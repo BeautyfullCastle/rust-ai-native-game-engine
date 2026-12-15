@@ -1,7 +1,7 @@
 use super::*;
 use crate::project_sprites::{Document, Source};
 use orr_reflect::{Scene, SceneEntity, Value};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 
 fn options(root: &Path, name: &str, seed: &str) -> CreateOptions {
     CreateOptions {

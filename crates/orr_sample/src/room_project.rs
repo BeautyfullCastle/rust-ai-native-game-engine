@@ -610,8 +610,8 @@ fn add_bytes(total: usize, count: usize, stride: usize) -> Result<usize, String>
         .ok_or_else(|| "room decoded model size overflow".into())
 }
 
-#[cfg(all(test, feature = "room-progress", feature = "project-create"))]
 #[cfg(all(test, feature = "room-progress", feature = "project-create", target_os = "linux"))]
+#[path = "room_progress_admission_tests.rs"]
 mod progress_admission_tests;
 
 #[cfg(all(test, feature = "project-create", target_os = "linux"))]

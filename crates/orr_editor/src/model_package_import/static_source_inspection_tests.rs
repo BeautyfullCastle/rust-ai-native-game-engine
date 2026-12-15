@@ -1,4 +1,5 @@
 use super::*;
+use std::fs::File;
 use source_inspection::{inspect_static_source, static_catalog_from_bytes};
 
 fn source() -> orr_model::StaticModel {
