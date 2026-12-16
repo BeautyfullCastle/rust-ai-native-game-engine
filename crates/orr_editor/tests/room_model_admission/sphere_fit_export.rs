@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::process::Command;
 
 #[test]
+#[ignore = "explicit CPU export acceptance; requires ORR_SPHERE_ROOM_RUNTIME"]
 fn edited_sphere_player_transform_is_used_by_source_hidden_exported_runtime() {
     let fixture = Fixture::new(false);
     let (mut editor, mut panel) = fixture.panel();

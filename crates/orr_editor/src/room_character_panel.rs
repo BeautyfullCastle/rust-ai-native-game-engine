@@ -761,6 +761,7 @@ mod tests {
 
     #[cfg(feature = "windows-export")]
     #[test]
+    #[ignore = "explicit export acceptance; requires ORR_CHARACTER_CLIP_RUNTIME"]
     fn clip_catalog_mapping_saves_into_source_hidden_real_export() {
         use sha2::{Digest, Sha256};
         let mut f = Fixture::new();
