@@ -1,6 +1,6 @@
 # Room lighting in the scene
 
-A `room-escape-v1` project keeps its lighting in its scene file. The scene holds an environment, a sun and one point light as `orr_gfx` components, and the editor, the native player, captures and exported games all read them from the same Frame. There is no lighting document, no lighting panel and no `room-lighting` feature any more. The manifest entry has no `lighting` field, and a manifest that still names one is refused.
+A `room-escape-v1` project keeps its lighting in its scene file. The scene holds an environment, a sun and one point light as `orr_gfx` components, and the editor, the native player, captures and exported games all read them from the same Frame. There is no lighting document, no lighting panel and no `room-lighting` feature any more. The manifest entry has no `lighting` field, and a manifest that still names one is refused. The refusal (`orr_package::REMOVED_ROOM_LIGHTING`) tells the author to keep a backup, move the values into the scene with the table below, and only then remove the field: deleting the field alone opens the Room with default lighting. There is no automatic converter.
 
 Lights and singletons are presentation data. No system reads them, so they change no simulation result. They are part of the Frame, so they are part of the Frame checksum, the snapshot and the replay start.
 
