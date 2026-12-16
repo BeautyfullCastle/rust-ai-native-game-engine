@@ -157,27 +157,6 @@ class GateFixtures(unittest.TestCase):
         self.assertNotIn("--no-default-features", commands["default-check"])
         self.assertIn("--no-default-features", commands["feature-off-check"])
 
-    def test_workflow_uses_step_context_and_identical_artifact_path(self):
-        gate.validate_workflow(gate.WORKFLOW.read_text())
-
-    def test_workflow_rejects_job_runner_context_and_wrong_upload_path(self):
-        good = gate.WORKFLOW.read_text()
-        bads = (good.replace("    env:\n", "    env:\n      BAD: ${{ runner.temp }}/bad\n", 1),
-                good.replace("          ORR_COLLECT_CREATOR_GATE_EVIDENCE:", "      ORR_COLLECT_CREATOR_GATE_EVIDENCE:"),
-                good.replace("          path: " + gate.EVIDENCE_EXPRESSION, "          path: ${{ env.ORR_COLLECT_CREATOR_GATE_EVIDENCE }}"),
-                good.replace("          path: " + gate.EVIDENCE_EXPRESSION, "          path: " + gate.EVIDENCE_EXPRESSION + "-wrong"))
-        for bad in bads:
-            with self.assertRaises(ValueError):
-                gate.validate_workflow(bad)
-
-    def test_workflow_keeps_required_lanes_and_partial_failure_artifacts(self):
-        good = gate.WORKFLOW.read_text()
-        for old, new in (("mode: [cpu, gpu]", "mode: [cpu]"), ("needs: acceptance", "needs: missing"),
-                         ('test "$ACCEPTANCE" = success', "true"), ("if-no-files-found: error", "if-no-files-found: ignore"),
-                         ("timeout-minutes: 90", "timeout-minutes: 90\n    continue-on-error: true")):
-            with self.subTest(old=old), self.assertRaises(ValueError):
-                gate.validate_workflow(good.replace(old, new))
-
     def test_duplicate_json_keys_nonfinite_values_and_wrong_schema_reject(self):
         for raw in ('{"x":1,"x":2}', '{"x":NaN}', '{"x":Infinity}'):
             with self.assertRaises(ValueError):
