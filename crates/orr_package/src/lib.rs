@@ -206,8 +206,7 @@ pub enum ProjectGame {
     RoomEscapeV1,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ProjectEntry {
     /// Optional finite Arena background tilemap. Null is not omission.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_sprites")]
@@ -242,6 +241,59 @@ pub struct ProjectEntry {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_sprites")]
     pub controls: Option<String>,
 
+}
+
+/// Refusal for a manifest written by an engine that kept Room lighting in a
+/// separate document. The refusal names the conversion instead of leaving the
+/// author with a bare "unknown field" error.
+pub const REMOVED_ROOM_LIGHTING: &str = "entry.lighting is no longer supported: \
+Room lighting now lives in the scene file as orr_gfx Environment, sun and point Light components. \
+Opening this project is refused so that its former lighting is not silently dropped. \
+Keep a backup copy of the project, then move the values of the lighting document into the scene \
+with the field table in docs/room-lighting.md (\"Fields of the former lighting document\"), \
+for example in the editor's scene window, and only then remove \"lighting\" from orr.project.json. \
+Deleting the field alone opens the Room with default lighting.";
+
+impl<'de> Deserialize<'de> for ProjectEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(default, deserialize_with = "present_sprites")]
+            tilemap: Option<String>,
+            #[serde(default, deserialize_with = "present_sprites")]
+            camera: Option<String>,
+            game: ProjectGame,
+            scene: String,
+            #[serde(default, deserialize_with = "present_sprites")]
+            sprites: Option<String>,
+            #[serde(default, deserialize_with = "present_sprites")]
+            models: Option<String>,
+            #[serde(default, deserialize_with = "present_ui")]
+            ui: Option<ProjectUi>,
+            #[serde(default, deserialize_with = "present_sprites")]
+            character: Option<String>,
+            #[serde(default, deserialize_with = "present_sprites")]
+            controls: Option<String>,
+            /// Removed Room lighting document. Present only to name the refusal.
+            #[serde(default, deserialize_with = "present_removed")]
+            lighting: Option<serde::de::IgnoredAny>,
+        }
+        let Wire { tilemap, camera, game, scene, sprites, models, ui, character, controls, lighting } =
+            Wire::deserialize(deserializer)?;
+        if lighting.is_some() {
+            return Err(serde::de::Error::custom(REMOVED_ROOM_LIGHTING));
+        }
+        Ok(Self { tilemap, camera, game, scene, sprites, models, ui, character, controls })
+    }
+}
+
+fn present_removed<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<serde::de::IgnoredAny>, D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1144,7 +1196,15 @@ mod tests {
         }
         // A manifest that still names a lighting document is refused: Room lighting lives in the scene now.
         let removed = r#"{"schema":2,"engine":"*","entry":{"game":"room-escape-v1","scene":"room.yaml","lighting":"room.lighting.json"}}"#;
-        assert!(serde_json::from_str::<ProjectManifest>(removed).is_err());
+        let refusal = serde_json::from_str::<ProjectManifest>(removed).unwrap_err().to_string();
+        assert!(refusal.contains("entry.lighting is no longer supported"), "{refusal}");
+        assert!(refusal.contains("backup") && refusal.contains("docs/room-lighting.md"), "{refusal}");
+        // Null or any other value is the same removed field, not a second spelling of absence.
+        for value in ["null", "{}", "42"] {
+            let encoded = format!(r#"{{"schema":2,"engine":"*","entry":{{"game":"room-escape-v1","scene":"room.yaml","lighting":{value}}}}}"#);
+            let refusal = serde_json::from_str::<ProjectManifest>(&encoded).unwrap_err().to_string();
+            assert!(refusal.contains("entry.lighting is no longer supported"), "{value}: {refusal}");
+        }
         for encoded in [
             r#"{"schema":2,"engine":"*","entry":{"game":"room-escape-v1","scene":"room.yaml","camera":"a.json","camera":"b.json"}}"#,
             r#"{"schema":2,"schema":2,"engine":"*"}"#,
