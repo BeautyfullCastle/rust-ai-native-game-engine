@@ -12,7 +12,7 @@ export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1
 printf '%s\n' "$evidence"
 git rev-parse HEAD 'HEAD^{tree}' > "$evidence/source-revision.txt"
 rustc -vV > "$evidence/rustc.txt"
-sha256sum crates/orr_editor/{Cargo.toml,src/input_map_authoring.rs,src/bin/orr_input_map.rs,tests/input_map_authoring.rs} Cargo.lock docs/arena-input-map-authoring.md tools/check-input-map-authoring.sh .github/workflows/input-map-authoring.yml > "$evidence/source-before.sha256"
+sha256sum crates/orr_editor/{Cargo.toml,src/input_map_authoring.rs,src/bin/orr_input_map.rs,tests/input_map_authoring.rs} Cargo.lock docs/arena-input-map-authoring.md tools/check-input-map-authoring.sh > "$evidence/source-before.sha256"
 reserve() {
   python3 - <<'PY'
 import shutil

@@ -45,7 +45,7 @@ runs the existing parser's actual 64-KiB boundary test, including an exactly
 integration tests, runs seven CPU widget tests (one explicit GPU case remains
 ignored here), reruns the unchanged six panel unit tests, the byte boundary,
 default check and strict default/Collect all-target Clippy. No Cargo or shared
-CI inventory change is needed. The standalone workflow requires both lanes.
+CI inventory change is needed. Run both lanes locally; there is no CI workflow.
 
 `tools/check-ui-subtree-duplicate.sh gpu` builds and fingerprints the exact
 runtime/exporter/generator producers, then explicitly executes the ignored GPU
