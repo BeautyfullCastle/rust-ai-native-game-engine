@@ -5,12 +5,6 @@ mod fixture {
         "/tests/fixtures/room_motion.rs"
     ));
 }
-fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
-    h.get_by_label(label).scroll_to_me();
-    h.run_steps(2);
-    h.get_by_label(label).click();
-    settle(h);
-}
 #[test]
 fn idle_motion_widgets_save_reopen_and_actual_keyboard_move_stop_seek_use_authored_clips() {
     let f = Fixture::new();

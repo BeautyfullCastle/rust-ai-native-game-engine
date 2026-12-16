@@ -124,6 +124,26 @@ fn settle(h: &mut Harness<'_, EditorApp>) {
     }
     assert!(h.state().editor.down().is_none());
 }
+/// Scroll `label` into view, wait for it to hold still, then click it.
+/// `scroll_to_me` is handled on a later frame and then animates; a rect read
+/// mid-animation sends the click to whatever moves under it (seen on Linux,
+/// where the side panel is tall enough to scroll).
+fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    let mut last = h.get_by_label(label).rect();
+    let mut still = 0;
+    for _ in 0..240 {
+        h.run_steps(1);
+        let rect = h.get_by_label(label).rect();
+        still = if rect == last { still + 1 } else { 0 };
+        last = rect;
+        if still >= 4 {
+            break;
+        }
+    }
+    h.get_by_label(label).click();
+    settle(h);
+}
 fn wait(h: &mut Harness<'_, EditorApp>, description: &str, ready: impl Fn(&EditorApp) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
@@ -223,13 +243,13 @@ fn workflow(gpu: bool) {
         };
         app.models.transform.scale = [1.1; 3];
     }
-    h.get_by_label("Static model binding").click();
+    click(&mut h, "Static model binding");
     settle(&mut h);
-    h.get_by_label("Load model asset").click();
+    click(&mut h, "Load model asset");
     settle(&mut h);
-    h.get_by_label("Assign animated model").click();
+    click(&mut h, "Assign animated model");
     settle(&mut h);
-    h.get_by_label("Static model binding").click();
+    click(&mut h, "Static model binding");
     settle(&mut h);
     assert_eq!(
         h.state()
@@ -270,17 +290,17 @@ fn workflow(gpu: bool) {
             &original_models
         );
     }
-    h.get_by_label("Room character").click();
+    click(&mut h, "Room character");
     settle(&mut h);
     for (label, choice) in [
         ("Searching clip", "1: carrying_key (1.50s)"),
         ("Carrying key clip", "2: escaped (1.00s)"),
         ("Escaped clip", "0: searching (2.00s)"),
     ] {
-        h.get_by_label(label).click();
+        click(&mut h, label);
         h.run_steps(2);
         assert!(h.query_by_label(format!("{label} 31").as_str()).is_none());
-        h.get_by_label(format!("{label} {choice}").as_str()).click();
+        click(&mut h, format!("{label} {choice}").as_str());
         h.run_steps(2);
     }
     assert!(h.state().room_character.as_ref().unwrap().has_unapplied_changes());
@@ -294,7 +314,7 @@ fn workflow(gpu: bool) {
     assert!(h.get_by_label("Save character and model bindings").accesskit_node().is_disabled());
     assert!(!h.get_by_label("Reset character draft").accesskit_node().is_disabled());
     assert_eq!(h.state().editor.room_character().unwrap(), &original);
-    h.get_by_label("Reset character draft").click(); settle(&mut h);
+    click(&mut h, "Reset character draft"); settle(&mut h);
     assert!(!h.state().room_character.as_ref().unwrap().dirty());
     assert!(!h.state().room_character.as_ref().unwrap().has_unapplied_changes());
     assert!(!h.get_by_label("Save character and model bindings").accesskit_node().is_disabled());
@@ -304,22 +324,22 @@ fn workflow(gpu: bool) {
         ("Carrying key clip", "2: escaped (1.00s)"),
         ("Escaped clip", "0: searching (2.00s)"),
     ] {
-        h.get_by_label(label).click(); h.run_steps(2);
-        h.get_by_label(format!("{label} {choice}").as_str()).click(); h.run_steps(2);
+        click(&mut h, label); h.run_steps(2);
+        click(&mut h, format!("{label} {choice}").as_str()); h.run_steps(2);
     }
-    h.get_by_label("Apply character settings").click();
+    click(&mut h, "Apply character settings");
     settle(&mut h);
     assert!(!h.get_by_label("Save character and model bindings").accesskit_node().is_disabled());
     assert_eq!(h.state().editor.room_character().unwrap().searching, 1);
     assert_eq!(h.state().editor.room_character().unwrap().carrying, 2);
     assert_eq!(h.state().editor.room_character().unwrap().escaped, 0);
-    h.get_by_label("Undo character edit").click();
+    click(&mut h, "Undo character edit");
     settle(&mut h);
     assert_eq!(h.state().editor.room_character().unwrap(), &original);
-    h.get_by_label("Redo character edit").click();
+    click(&mut h, "Redo character edit");
     settle(&mut h);
     assert_eq!(h.state().editor.room_character().unwrap().searching, 1);
-    h.get_by_label("Save character and model bindings").click();
+    click(&mut h, "Save character and model bindings");
     settle(&mut h);
     assert_eq!(frame_bytes(&mut h.state_mut().editor), initial);
     drop(h);
@@ -339,9 +359,9 @@ fn workflow(gpu: bool) {
     assert!(h.state_mut().editor.save());
     settle(&mut h);
     let authored = frame_bytes(&mut h.state_mut().editor);
-    h.get_by_label(orr_editor::app::LBL_PLAY).click();
+    click(&mut h, orr_editor::app::LBL_PLAY);
     wait(&mut h, "live play", |app| app.editor.can_take_control());
-    h.get_by_label("Take control").click();
+    click(&mut h, "Take control");
     wait(&mut h, "claim", |app| {
         app.editor.input_phase() == Phase::Active
     });
@@ -398,7 +418,7 @@ fn workflow(gpu: bool) {
     let zero = poses(&h);
     settle(&mut h);
     assert_eq!(poses(&h), zero);
-    h.get_by_label(orr_editor::app::LBL_STOP).click();
+    click(&mut h, orr_editor::app::LBL_STOP);
     wait(&mut h, "stop", |app| {
         app.editor.mode() == Mode::Edit
             && app
@@ -479,16 +499,16 @@ fn playback_rates_workflow(gpu: bool) {
     let legacy_pose = poses(&h);
     let at_thirty = frame_bytes(&mut h.state_mut().editor);
     let legacy_pixels = gpu.then(|| capture(&h, "character-speed-legacy"));
-    h.get_by_label(orr_editor::app::LBL_STOP).click();
+    click(&mut h, orr_editor::app::LBL_STOP);
     wait(&mut h, "legacy stop", |app| {
         app.editor.mode() == Mode::Edit && app.editor.yard_rows_coherent()
     });
     assert_eq!(poses(&h), rest);
 
-    h.get_by_label("Room character").click();
+    click(&mut h, "Room character");
     settle(&mut h);
     // Opening and applying an untouched legacy document must not upgrade it.
-    h.get_by_label("Apply character settings").click();
+    click(&mut h, "Apply character settings");
     settle(&mut h);
     assert_eq!(h.state().editor.room_character(), Some(&legacy));
     assert_eq!(
@@ -497,20 +517,18 @@ fn playback_rates_workflow(gpu: bool) {
     );
     // Exercise every real speed option; changes remain a candidate until Apply.
     for rate in PlaybackRate::ALL.into_iter().chain([PlaybackRate::Quarter]) {
-        h.get_by_label("Searching speed").click();
+        click(&mut h, "Searching speed");
         h.run_steps(2);
-        h.get_by_label(format!("Searching speed {}", rate.label()).as_str())
-            .click();
+        click(&mut h, format!("Searching speed {}", rate.label()).as_str());
         h.run_steps(2);
     }
     for (label, rate) in [
         ("Carrying key speed", PlaybackRate::Double),
         ("Escaped speed", PlaybackRate::Quadruple),
     ] {
-        h.get_by_label(label).click();
+        click(&mut h, label);
         h.run_steps(2);
-        h.get_by_label(format!("{label} {}", rate.label()).as_str())
-            .click();
+        click(&mut h, format!("{label} {}", rate.label()).as_str());
         h.run_steps(2);
     }
     assert_eq!(h.state().editor.room_character(), Some(&legacy));
@@ -518,7 +536,7 @@ fn playback_rates_workflow(gpu: bool) {
         fs::read(fixture.root.join("room.character.json")).unwrap(),
         disk
     );
-    h.get_by_label("Apply character settings").click();
+    click(&mut h, "Apply character settings");
     settle(&mut h);
     let authored = h.state().editor.room_character().unwrap().clone();
     assert_eq!(authored.schema, 2);
@@ -538,13 +556,13 @@ fn playback_rates_workflow(gpu: bool) {
         h.state().models.bindings.as_ref().unwrap().document(),
         &models
     );
-    h.get_by_label("Undo character edit").click();
+    click(&mut h, "Undo character edit");
     settle(&mut h);
     assert_eq!(h.state().editor.room_character(), Some(&legacy));
-    h.get_by_label("Redo character edit").click();
+    click(&mut h, "Redo character edit");
     settle(&mut h);
     assert_eq!(h.state().editor.room_character(), Some(&authored));
-    h.get_by_label("Save character and model bindings").click();
+    click(&mut h, "Save character and model bindings");
     settle(&mut h);
     assert_eq!(frame_bytes(&mut h.state_mut().editor), initial);
     assert_eq!(
@@ -599,7 +617,7 @@ fn playback_rates_workflow(gpu: bool) {
             assert_eq!(sample, rated_pose);
         }
     }
-    h.get_by_label(orr_editor::app::LBL_STOP).click();
+    click(&mut h, orr_editor::app::LBL_STOP);
     wait(&mut h, "rated stop", |app| {
         app.editor.mode() == Mode::Edit && app.editor.yard_rows_coherent()
     });
@@ -781,7 +799,7 @@ fn stale_room_character_binding_does_not_mutate_the_verified_cache() {
         &stale
     );
     assert_eq!(frame_bytes(&mut h.state_mut().editor), frame);
-    h.get_by_label("Room character").click(); settle(&mut h);
+    click(&mut h, "Room character"); settle(&mut h);
     for label in ["Searching clip", "Apply character settings", "Save character and model bindings"] {
         assert!(h.get_by_label(label).accesskit_node().is_disabled(), "{label}");
     }
@@ -833,7 +851,7 @@ fn crossfade_workflow(gpu: bool) {
         crossfade_ticks: Some(12),
         ..legacy.clone()
     };
-    h.get_by_label("Room character").click();
+    click(&mut h, "Room character");
     settle(&mut h);
     let _ = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Crossfade ticks");
     // The real panel transaction, history and paired save are shared with the
@@ -859,13 +877,13 @@ fn crossfade_workflow(gpu: bool) {
     }
     assert_eq!(h.state().editor.room_character(), Some(&authored));
     assert_eq!(h.state().models.bindings.as_ref().unwrap().document(), &bindings_before);
-    h.get_by_label("Undo character edit").click();
+    click(&mut h, "Undo character edit");
     settle(&mut h);
     assert_eq!(h.state().editor.room_character(), Some(&legacy));
-    h.get_by_label("Redo character edit").click();
+    click(&mut h, "Redo character edit");
     settle(&mut h);
     assert_eq!(h.state().editor.room_character(), Some(&authored));
-    h.get_by_label("Save character and model bindings").click();
+    click(&mut h, "Save character and model bindings");
     settle(&mut h);
     assert_eq!(frame_bytes(&mut h.state_mut().editor), initial);
     assert_eq!(
@@ -1097,9 +1115,9 @@ fn character_crossfade_committed_replacement_and_close_release_retired_assets() 
     wait(&mut h, "stop before model close", |app| {
         app.editor.mode() == Mode::Edit && app.editor.yard_rows_coherent()
     });
-    h.get_by_label("Static model binding").click();
+    click(&mut h, "Static model binding");
     settle(&mut h);
-    h.get_by_label("Discard model bindings").click();
+    click(&mut h, "Discard model bindings");
     settle(&mut h);
     assert!(h.state().models.bindings.is_none());
     assert!(
@@ -1164,9 +1182,6 @@ fn character_batch_removal_rejects_player_and_optional_targets_together_without_
 
 #[test]
 fn escaped_once_widgets_save_reopen_real_input_win_hold_and_seek_stop() {
-    fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
-        h.get_by_label(label).scroll_to_me(); h.run_steps(2); h.get_by_label(label).click(); settle(h);
-    }
     let fixture = Fixture::new(); let mut h = fixture.app(false); settle(&mut h);
     wait(&mut h, "coherent once editor", |app| app.editor.yard_rows_coherent());
     let before = frame_bytes(&mut h.state_mut().editor);

@@ -1,10 +1,4 @@
 use super::*;
-fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
-    h.get_by_label(label).scroll_to_me();
-    h.run_steps(2);
-    h.get_by_label(label).click();
-    settle(h);
-}
 #[test]
 fn camera_limits_widgets_save_reopen_real_movement_pan_reset_seek_and_stop() {
     let f = Fixture::new();
