@@ -1,5 +1,6 @@
 #![allow(clippy::float_arithmetic)]
 use super::*;
+use std::fs::File;
 use orr_model::{Dependency, Image, Material, ModelSource, Primitive, StaticModel, Vertex, Wrap};
 
 fn identity() -> StaticAssemblyPart {

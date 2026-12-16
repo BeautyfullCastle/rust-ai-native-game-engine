@@ -44,7 +44,12 @@ struct RootPin {
 impl RootPin {
     fn new(parent: &Path) -> Result<Self, String> {
         let path = checked_directory(parent)?;
-        let directory = orr_fsid::PinnedDirectory::open(&path)
+        // Only Unix syncs the folder after a save, so only Unix needs a readable handle.
+        #[cfg(unix)]
+        let directory = orr_fsid::PinnedDirectory::open_readable(&path);
+        #[cfg(not(unix))]
+        let directory = orr_fsid::PinnedDirectory::open(&path);
+        let directory = directory
             .map_err(|_| "Camera project root must be a regular non-reparse directory".to_string())?;
         Ok(Self { path, directory })
     }
@@ -182,7 +187,7 @@ impl Panel {
         self.saved_bytes = bytes;
         #[cfg(unix)]
         check(SaveStage::BeforeDirectorySync)
-            .and_then(|_| pin.directory.file().sync_all())
+            .and_then(|_| pin.directory.file().map_or(Ok(()), std::fs::File::sync_all))
             .map_err(|e| {
                 format!("Camera replaced, but directory sync failed; durability is uncertain: {e}")
             })?;

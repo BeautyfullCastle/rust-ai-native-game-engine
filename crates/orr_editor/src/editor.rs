@@ -1592,6 +1592,9 @@ impl Editor {
             #[cfg(feature = "room-project")]
             if self.game().is_room() {
                 self.yard_frame.items = orr_sample::room_view::items(frame);
+                // The look the Room player draws: its point light comes only through
+                // `room_view::point_light_settings`, never also as a scene light (#601).
+                self.yard_frame.look = Some(orr_sample::room_view::scene_look(frame));
                 self.yard_frame.poses.retain(|(entity,_)| self.yard_frame.items.iter().any(|item|item.entity==*entity));
             }
             if (s.timeline().is_none()&&self.yard_rows_checksum!=Some(frame.checksum())) || (s.timeline().is_some()&&self.yard_rows_tick>s.tick()) {self.dirty.rows=true;}

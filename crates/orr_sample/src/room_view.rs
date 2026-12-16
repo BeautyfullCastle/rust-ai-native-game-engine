@@ -39,9 +39,22 @@ pub fn presentation_lighting() -> orr_render::Lighting {
 /// `orr_gfx` lights and singletons it holds, over [`presentation_lighting`].
 /// A Room draws without shadows whatever its sun says.
 pub fn lighting_for_frame(frame: FrameView<'_>) -> orr_render::Lighting {
-    let mut lighting = orr_gfx_view::scene_look(frame, &presentation_lighting()).lighting;
-    lighting.shadows = false;
-    lighting
+    scene_look(frame).lighting
+}
+
+/// The scene's look as a Room draws it, for a view that applies a whole
+/// [`orr_gfx_view::SceneLook`] (the editor viewport): the lighting of
+/// [`lighting_for_frame`] and no scene lights. A Room's point light reaches the
+/// model renderer only through [`point_light_settings`], which follows the
+/// light's `RoomLightRule`; drawing it as a scene light too would light the
+/// models twice, light them while the rule holds it off, and leave light at its
+/// first position while it follows the player. Every light keeps its editor marker.
+pub fn scene_look(frame: FrameView<'_>) -> orr_gfx_view::SceneLook {
+    let mut look = orr_gfx_view::scene_look(frame, &presentation_lighting());
+    look.lighting.shadows = false;
+    look.scene_lights = orr_render::SceneLights::default();
+    look.dropped_lights = 0;
+    look
 }
 
 /// The room's point light as the imported-model renderer takes it, from the

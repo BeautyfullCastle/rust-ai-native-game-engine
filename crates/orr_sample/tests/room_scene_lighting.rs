@@ -129,3 +129,30 @@ fn a_scene_saved_before_the_lighting_components_opens_with_its_old_lighting() {
     // The same frame as the freshly built room.
     assert_eq!(prepared.frame().checksum(), parse(&text).unwrap().frame().checksum());
 }
+
+/// #601: the Room point light reaches a view only through `point_light_settings`,
+/// which follows its rule. The look a whole-look view (the editor viewport) applies
+/// carries no scene light, so the light is drawn once, not while the rule holds it
+/// off, and not at its first position while it follows the player.
+#[test]
+fn the_room_look_leaves_the_point_light_to_its_rule() {
+    let lit = parse(&room_lit_scene::with_lights(&base_text())).unwrap();
+    let frame = FrameView::of(lit.frame());
+    let look = room_view::scene_look(frame);
+    assert!(look.scene_lights.lights().is_empty(), "the point light is not also a scene light");
+    assert_eq!(look.dropped_lights, 0);
+    assert_eq!(look.lights.len(), 2, "both lights keep their editor markers");
+    assert_eq!(look.lighting, room_view::lighting_for_frame(frame), "the player's lighting");
+    assert!(room_view::point_light_settings(frame).point_light.is_some(), "on: drawn once, by its rule");
+    // Held off by its rule: nothing lights the models.
+    let off = parse(&room_lit_scene::with_lights(&base_text()).replacen("activation: key_missing", "activation: key_collected", 1)).unwrap();
+    let frame = FrameView::of(off.frame());
+    assert!(room_view::point_light_settings(frame).point_light.is_none());
+    assert!(room_view::scene_look(frame).scene_lights.lights().is_empty());
+    // Following the player: the only light is where the player is.
+    let mut walked = lit.simulation().unwrap();
+    walk_right(&mut walked, 30);
+    let frame = FrameView::of(walked.frame());
+    assert!(room_view::scene_look(frame).scene_lights.lights().is_empty(), "no light left at the first position");
+    assert!(room_view::point_light_settings(frame).point_light.unwrap().position[0] > 0.1);
+}

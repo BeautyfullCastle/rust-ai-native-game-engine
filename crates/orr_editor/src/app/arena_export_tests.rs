@@ -353,13 +353,14 @@ fn actual_widget_runtime_hash_changes_clear_trust_and_inspection_does_not_retry(
     app.arena_export.uncertain_output = Some(dir.path().join("out"));
     fs::create_dir(dir.path().join("out")).unwrap();
     fs::write(dir.path().join("out/keep"), "preserve").unwrap();
+    // Render the panel directly (as navigation_export_tests does): inside the full
+    // app's bottom panel the button can be clipped out of reach of the synthetic click.
     let mut h = egui_kittest::Harness::builder()
         .with_size([1500.0, 1000.0])
-        .renderer(egui_kittest::LazyRenderer::Uninitialized {
-            textures_delta: Default::default(),
-            builder: None,
-        })
-        .build_eframe(move |_| app);
+        .build_ui_state(
+            |ui, app: &mut EditorApp| app.show_arena_export(ui),
+            app,
+        );
     h.run_steps(3);
     for label in ["Runtime path", "Expected lowercase SHA256"] {
         h.state_mut().arena_export.trusted = true;

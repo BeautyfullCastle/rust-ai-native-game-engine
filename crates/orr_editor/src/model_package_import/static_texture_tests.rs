@@ -1,4 +1,5 @@
 use super::*;
+use std::fs::File;
 use orr_model::{Dependency, Image, StaticModel, Wrap};
 
 const PIXELS: [u8; 8] = [21, 83, 177, 255, 229, 41, 97, 113];

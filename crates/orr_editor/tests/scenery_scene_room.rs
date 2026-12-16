@@ -288,3 +288,17 @@ fn the_scene_window_changes_the_picture_of_a_lit_room() {
     let (a, b) = (viewport_brightness(before.width(), before.as_raw(), rect), viewport_brightness(after.width(), after.as_raw(), rect));
     assert!(b < a * 0.95, "the darker settings darken the Room: {a:.1} -> {b:.1}");
 }
+
+/// #601: the editor viewport draws a Room's point light the way the player does, only through
+/// `room_view::point_light_settings`, never also as a scene light of the list.
+#[test]
+fn the_viewport_draws_the_room_point_light_once_as_the_player_does() {
+    let root = tempfile::tempdir().unwrap();
+    let editor = room_editor(root.path(), room_lit_scene::with_lights);
+    let list = editor.yard_frame().list(&[], None);
+    assert!(list.scene_lights.lights().is_empty(), "the point light is not also a scene light");
+    assert_eq!(list.lighting, drawn_lighting(&editor), "the lighting the player draws");
+    assert!(room_view::point_light_settings(editor.snapshot().unwrap().predicted()).point_light.is_some());
+    // The markers still show both lights.
+    assert_eq!(editor.yard_frame().look.as_ref().unwrap().lights.len(), 2);
+}
