@@ -41,7 +41,7 @@ LEGACY_COUNTS = {"export-unit":25, "authored-ui":73, "player-settings":111,
  "new-arena":64, "collect-authored":68, "progress-disabled":68,
  "progress":94, "progress-joint":175, "progress-pinned":96,
  "collect-creator":113, "collect-ui":162, "collect-ui-creator":183}
-FIXTURE_COUNT = 20
+FIXTURE_COUNT = 19
 FENCE_FIXTURE_COUNT = 8
 
 

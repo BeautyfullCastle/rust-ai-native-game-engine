@@ -304,14 +304,6 @@ class Tests(unittest.TestCase):
             with self.assertRaises(AssertionError):self.pin(self.cargo(item))
             self.assertEqual(len(gate.runner.report['producer_target_selections']),1)
 
-    def test_workflow_requires_both_pairs_and_preserves_matrix(self):
-        text=(Path(__file__).resolve().parents[1]/'.github/workflows/determinism.yml').read_text()
-        for mode in ['cpu','native']:
-            self.assertIn('run: python -B tools/arena_editor_export_gate.py '+mode,text)
-            self.assertIn('Retain Arena editor export '+('CPU' if mode=='cpu' else 'native')+' evidence',text)
-        self.assertIn("if: always() && runner.os == 'Linux' && runner.arch == 'X64'",text)
-        self.assertNotIn('continue-on-error:',text[text.index('      - name: Required Arena editor export native acceptance'):text.index('      - name: Required authored Collect CPU and admission counts')])
-
 
 if __name__=='__main__':
     result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Tests))

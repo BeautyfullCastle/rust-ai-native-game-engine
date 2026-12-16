@@ -17,36 +17,6 @@ import package_update_gate as gate
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def workflow_contract(text):
-    assert text.startswith("name: Checked package update\non:\n  pull_request:\n    branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]\n    types: [ready_for_review]\n  workflow_dispatch:\npermissions:\n")
-    assert 'permissions:\n  contents: read\n' in text
-    assert re.findall(r'^  ([a-z]+):$', text[text.index('jobs:\n'):], re.M) == ['acceptance', 'required']
-    for marker in ('    runs-on: ${{ matrix.os }}\n', '    timeout-minutes: 90\n',
-                   '      fail-fast: false\n', '      PYTHONDONTWRITEBYTECODE: "1"\n',
-                   '      CARGO_PROFILE_RELEASE_DEBUG: "0"\n', '        shell: bash\n',
-                   '          components: clippy\n', '          if-no-files-found: error\n',
-                   '          include-hidden-files: true\n',
-                   '    if: always()\n    needs: acceptance\n',
-                   '          ACCEPTANCE: ${{ needs.acceptance.result }}\n'):
-        assert marker in text, marker
-    assert re.findall(r'          - \{mode: (\w+), os: ([\w.-]+)\}', text) == list(gate.WORKFLOW_ROWS)
-    assert text.count('      matrix:\n') == 1
-    for marker in ('continue-on-error', 'paths-ignore', 'paths:', 'branches-ignore:', 'cargo test', 'rust-cache'):
-        assert marker not in text
-    assert [line.strip() for line in text.splitlines() if line.strip().startswith('if:')] == [
-        "if: matrix.mode == 'ui'", 'if: always()', 'if: always()']
-    assert [line.strip() for line in text.splitlines() if line.strip().startswith('run:')] == [
-        'run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libxkbcommon-dev',
-        "run: python -B tools/package_update_gate.py '${{ matrix.mode }}'",
-        'run: test "$ACCEPTANCE" = success']
-    assert '        if: always()\n        uses: actions/upload-artifact@v4\n' in text
-    assert '          name: ' + gate.WORKFLOW_ARTIFACT + '\n' in text
-    assert '          path: ' + gate.WORKFLOW_EVIDENCE + '\n' in text
-    assert '        env:\n          ORR_PACKAGE_UPDATE_EVIDENCE: ' + gate.WORKFLOW_EVIDENCE + '\n' in text
-    assert [line for line in text.splitlines() if 'runner.temp' in line] == [
-        '          ORR_PACKAGE_UPDATE_EVIDENCE: ' + gate.WORKFLOW_EVIDENCE,
-        '          path: ' + gate.WORKFLOW_EVIDENCE]
-
 
 def result(names, filtered=0):
     return ('running ' + str(len(names)) + (' test\n' if len(names) == 1 else ' tests\n')
@@ -55,40 +25,6 @@ def result(names, filtered=0):
 
 
 class Fixtures(unittest.TestCase):
-    def test_workflow_contract(self):
-        workflow_contract((ROOT / '.github/workflows/package-update.yml').read_text())
-
-    def test_workflow_negative_mutations(self):
-        original = (ROOT / '.github/workflows/package-update.yml').read_text()
-        # Only explicit integration readiness or dispatch may start expensive CI.
-        trigger_filters = "    branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]\n    types: [ready_for_review]\n"
-        for old, new in [
-            (trigger_filters, ''),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', "branches: ['**']"),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [main, su/engine-correctness-hardening]'),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [main]'),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [su/engine-correctness-hardening]'),
-            ("    types: [ready_for_review]\n", ''),
-            ('types: [ready_for_review]', 'types: [opened, synchronize]'),
-            ('  pull_request:\n', ''),
-            ('  pull_request:\n', '  pull_request:\n    branches: [main]\n'),
-            ('  pull_request:\n', '  pull_request:\n    paths: [src/**]\n'),
-        ]:
-            with self.subTest(trigger=old), self.assertRaises(AssertionError):
-                workflow_contract(original.replace(old, new, 1))
-        for old, new in [('mode: ui', 'mode: cpu'), ('windows-latest', 'ubuntu-22.04'),
-                         ('if-no-files-found: error', 'if-no-files-found: warn'),
-                         ('include-hidden-files: true', 'include-hidden-files: false'),
-                         ('if: always()', 'if: success()'), ('needs: acceptance', 'needs: missing'),
-                         ('test "$ACCEPTANCE" = success', 'true'), ('fail-fast: false', 'fail-fast: true'),
-                         ('PYTHONDONTWRITEBYTECODE: "1"', 'PYTHONDONTWRITEBYTECODE: "0"'),
-                         ('        shell: bash', '        shell: pwsh')]:
-            with self.subTest(old=old), self.assertRaises(AssertionError):
-                workflow_contract(original.replace(old, new))
-        for altered in (original.replace('    env:\n', '    env:\n      BAD: ${{ runner.temp }}\n', 1),
-                        original.replace('    runs-on: ${{ matrix.os }}', '    if: false\n    runs-on: ${{ matrix.os }}')):
-            with self.assertRaises(AssertionError): workflow_contract(altered)
-
     def test_complete_current_source_inventory(self):
         names = set(gate.FEATURE_PATHS + gate.INFRA_PATHS)
         self.assertEqual(len(gate.FEATURE_PATHS), len(set(gate.FEATURE_PATHS)))

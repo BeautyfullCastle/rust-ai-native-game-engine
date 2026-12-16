@@ -130,11 +130,10 @@ title/HUD captures and both adapters remain part of the required artifact set.
 Software Vulkan with injected egui events does not qualify a native OS window or
 physical keyboard.
 
-The dedicated `collect-project-creator.yml` workflow runs independent Linux CPU
-and GPU lanes and an always-run aggregate that accepts only success. Its evidence
-environment is step-scoped; the upload uses the identical direct path expression,
-so failed logs and partial captures survive. Checker regression fixtures prevent
-moving `runner.temp` into unsupported job-level environment context.
+There is no CI workflow for this gate (the GitHub Actions workflows were
+removed). Run both lanes locally on Linux x86-64:
+`python3 -B tools/collect_project_creator_gate.py cpu` and `... gpu`, with
+`PYTHONDONTWRITEBYTECODE=1` and `ORR_COLLECT_CREATOR_GATE_EVIDENCE` set.
 
 This new menu acceptance does not replace `new_collect_workflow`, the three
 `new_collect_ui_workflow` creator/export/progress workflows, or mandatory syscall
