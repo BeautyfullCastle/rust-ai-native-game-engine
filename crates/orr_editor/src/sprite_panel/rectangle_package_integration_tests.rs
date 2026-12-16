@@ -430,7 +430,7 @@ fn assert_asset_oracle(asset: &Asset) {
     for (id, expected_uv) in [
         (10, [0.0 / 7.0, 0.0 / 5.0, 3.0 / 7.0, 2.0 / 5.0]),
         (42, [4.0 / 7.0, 1.0 / 5.0, 6.0 / 7.0, 4.0 / 5.0]),
-        (900, [1.0 / 7.0, 3.0 / 5.0, 5.0 / 7.0, 5.0 / 5.0]),
+        (900, [1.0 / 7.0, 3.0 / 5.0, 5.0 / 7.0, 1.0]),
     ] {
         assert_eq!(document.uv_rect(id), Some(expected_uv), "region {id} UV");
         let region = document.region(id).unwrap();
