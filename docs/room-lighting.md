@@ -1,6 +1,6 @@
 # Room lighting in the scene
 
-A `room-escape-v1` project keeps its lighting in its scene file. The scene holds an environment, a sun and one point light as `orr_gfx` components, and the editor, the native player, captures and exported games all read them from the same Frame. There is no lighting document, no lighting panel and no `room-lighting` feature any more. The manifest entry has no `lighting` field, and a manifest that still names one is refused. The refusal (`orr_package::REMOVED_ROOM_LIGHTING`) tells the author to keep a backup, move the values into the scene with the table below, and only then remove the field: deleting the field alone opens the Room with default lighting. There is no automatic converter.
+A `room-escape-v1` project keeps its lighting in its scene file. The scene holds an environment, a sun and one point light as `orr_gfx` components, and the editor, the native player, captures and exported games all read them from the same Frame. There is no lighting document, no lighting panel and no `room-lighting` feature any more. The manifest entry has no `lighting` field, and a manifest that still names one is refused. The refusal (`orr_package::REMOVED_ROOM_LIGHTING`) gives the conversion steps of [Converting a former lighting project](#converting-a-former-lighting-project). There is no automatic converter.
 
 Lights and singletons are presentation data. No system reads them, so they change no simulation result. They are part of the Frame, so they are part of the Frame checksum, the snapshot and the replay start.
 
@@ -39,6 +39,17 @@ A Room that has a light entity is lit only by its lights, as in every scene with
 | environment preset file (`.room-environment-preset.json`) | the same six environment fields. The scene window's own presets and the saved scene replace the preset file. |
 
 The sun direction `d` becomes pitch `asin(-d.y / |d|)` and yaw `atan2(d.x, d.z)`. A Room draws its sun without shadows, whatever the sun's shadow fields say. Fixed-point storage rounds colors and angles to about 0.00002. A converted Room differs from its former picture in a few hundred pixels by one level of one color channel.
+
+## Converting a former lighting project
+
+The editor cannot open a project while its manifest names `lighting`, so the conversion works on a copy. The refusal gives the same steps.
+
+1. Leave the project folder unchanged as the backup. It keeps `orr.project.json` with the field and the former lighting document (usually `room.lighting.json`).
+2. Copy the whole project folder. In the copy, remove only the `"lighting"` entry from `orr.project.json`. The copy now opens, with default lighting. The lighting document may stay in the copy; nothing reads it.
+3. Open the copy in the editor. Read the values in the lighting document and enter them in the scene with the table below, in the scene window (**Edit the open scene**) and the inspector. A Room without lights needs a sun and, if the document had one, a point light (see [Editing](#editing)).
+4. Save, close and reopen the copy, and check the lights in the hierarchy and the viewport.
+
+Removing the field without step 3 leaves the Room with default lighting. `crates/orr_sample/tests/room_project.rs` (`a_former_lighting_project_converts_on_a_copy`) follows these steps on a project with a lighting document, with the scene text edited instead of the editor.
 
 ## Editing
 

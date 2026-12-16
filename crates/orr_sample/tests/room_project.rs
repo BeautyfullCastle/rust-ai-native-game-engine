@@ -18,6 +18,9 @@ use orr_sample::{
     room_view,
 };
 use orr_sim::{Simulation, TickInputs};
+
+#[path = "support/room_lit_scene.rs"]
+mod room_lit_scene;
 use std::{
     collections::BTreeMap,
     fs,
@@ -566,3 +569,62 @@ fn camera_admission_rejects_nonregular_and_symlink_documents() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "room_pose_checks/room_project.rs"]
 mod pose_checks;
+
+/// Every file below `root`, by relative path.
+fn tree_bytes(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn visit(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(root, &path, out);
+            } else {
+                out.insert(path.strip_prefix(root).unwrap().to_path_buf(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    visit(root, root, &mut out);
+    out
+}
+
+/// #604: the refusal of a former lighting project gives steps that can be followed in order.
+/// The editor's scene window is stood in for by editing the scene text.
+#[test]
+fn a_former_lighting_project_converts_on_a_copy() {
+    let fixture = Fixture::new();
+    // A project as the removed lit starter wrote it: the manifest names a lighting document.
+    let former = br#"{"version":1,"point_light":{"position":[0,4,0],"color":[1,0.9,0.7],"intensity":3,"range":12},"follow_player":{"offset":[0,2,0]},"activation":"key_missing"}"#;
+    fs::write(fixture.root.join("room.lighting.json"), former).unwrap();
+    fixture.json("orr.project.json", |v| v["entry"]["lighting"] = "room.lighting.json".into());
+    let backup = tree_bytes(&fixture.root);
+    let refusal = PreparedProject::open(&fixture.root).err().expect("a lighting project was admitted");
+    assert!(refusal.contains(orr_package::REMOVED_ROOM_LIGHTING), "{refusal}");
+
+    // Step 2: copy the folder and remove only the key from the copy.
+    let copy = fixture.root.with_file_name("converted room");
+    copy_tree(&fixture.root, &copy);
+    let manifest = copy.join("orr.project.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert!(value["entry"].as_object_mut().unwrap().remove("lighting").is_some());
+    fs::write(&manifest, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    let opened = PreparedProject::open(&copy).expect("the copy opens once the key is gone");
+    assert_eq!(opened.scene().frame().count::<orr_gfx::Light>(), 0, "default lighting until step 3");
+
+    // Step 3: enter the document's values in the scene; step 4: save and reopen.
+    let scene_path = copy.join("room.scene.yaml");
+    let text = fs::read_to_string(&scene_path).unwrap();
+    fs::write(&scene_path, room_lit_scene::with_lights(&text)).unwrap();
+    let reopened = PreparedProject::open(&copy).unwrap();
+    let frame = reopened.scene().frame();
+    assert_eq!(frame.count::<orr_gfx::Light>(), 2);
+    let point = room_view::point_light_settings(FrameView::of(frame)).point_light.unwrap();
+    // Fixed-point storage rounds the colors by about 0.00002 (docs/room-lighting.md).
+    for (got, want) in point.color.iter().zip([1.0, 0.9, 0.7]) {
+        assert!((got - want).abs() < 1e-4, "{:?}", point.color);
+    }
+    assert_eq!((point.intensity, point.range), (3.0, 12.0));
+
+    // The backup and the former document are unchanged, and the copy keeps the document.
+    assert_eq!(tree_bytes(&fixture.root), backup);
+    assert_eq!(fs::read(copy.join("room.lighting.json")).unwrap(), former);
+}

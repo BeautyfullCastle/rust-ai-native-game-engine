@@ -249,10 +249,15 @@ pub struct ProjectEntry {
 pub const REMOVED_ROOM_LIGHTING: &str = "entry.lighting is no longer supported: \
 Room lighting now lives in the scene file as orr_gfx Environment, sun and point Light components. \
 Opening this project is refused so that its former lighting is not silently dropped. \
-Keep a backup copy of the project, then move the values of the lighting document into the scene \
+This project cannot be opened while the field is there, so convert a working copy: \
+1. Leave this project folder unchanged as the backup; it keeps orr.project.json and the former lighting document. \
+2. Copy the whole project folder and remove only \"lighting\" from the copy's orr.project.json. \
+The copy then opens, with default lighting. \
+3. Open the copy in the editor and enter the values of the former lighting document in the scene \
 with the field table in docs/room-lighting.md (\"Fields of the former lighting document\"), \
-for example in the editor's scene window, and only then remove \"lighting\" from orr.project.json. \
-Deleting the field alone opens the Room with default lighting.";
+for example with the scene window (Edit the open scene) and the inspector. \
+4. Save, reopen the copy and check its lights. \
+Removing the field without step 3 leaves the Room with default lighting.";
 
 impl<'de> Deserialize<'de> for ProjectEntry {
     fn deserialize<D: serde::Deserializer<'de>>(
@@ -1199,6 +1204,11 @@ mod tests {
         let refusal = serde_json::from_str::<ProjectManifest>(removed).unwrap_err().to_string();
         assert!(refusal.contains("entry.lighting is no longer supported"), "{refusal}");
         assert!(refusal.contains("backup") && refusal.contains("docs/room-lighting.md"), "{refusal}");
+        // The steps can be followed in order: the key is removed from a copy, which then opens,
+        // before the editor is needed.
+        let copy = refusal.find("Copy the whole project folder").expect(&refusal);
+        let editor = refusal.find("Open the copy in the editor").expect(&refusal);
+        assert!(copy < editor, "{refusal}");
         // Null or any other value is the same removed field, not a second spelling of absence.
         for value in ["null", "{}", "42"] {
             let encoded = format!(r#"{{"schema":2,"engine":"*","entry":{{"game":"room-escape-v1","scene":"room.yaml","lighting":{value}}}}}"#);
