@@ -1,6 +1,6 @@
 use orr_package::ProjectManifest;
 fn base() -> serde_json::Value {
-    serde_json::json!({"schema":2,"engine":"*","entry":{"game":"room-escape-v1","scene":"room.yaml","models":"room.models.json","camera":"room.camera.json","character":"room.character.json","lighting":"room.lighting.json"}})
+    serde_json::json!({"schema":2,"engine":"*","entry":{"game":"room-escape-v1","scene":"room.yaml","models":"room.models.json","camera":"room.camera.json","character":"room.character.json"}})
 }
 fn valid(value: serde_json::Value) -> bool {
     let temp = tempfile::tempdir().unwrap();
@@ -15,11 +15,15 @@ fn valid(value: serde_json::Value) -> bool {
 #[test]
 fn character_is_strict_room_only_and_cannot_alias_other_owned_documents() {
     assert!(valid(base()));
+    // Room lighting lives in the scene now; a manifest that still names the removed
+    // lighting document stays refused.
+    let mut removed = base();
+    removed["entry"]["lighting"] = serde_json::json!("room.lighting.json");
+    assert!(!valid(removed));
     for path in [
         "room.yaml",
         "ROOM.MODELS.JSON",
         "room.camera.json",
-        "room.lighting.json",
         "orr.project.json",
         "orr.packages.lock.json",
         ".hidden",
