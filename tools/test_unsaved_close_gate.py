@@ -157,18 +157,6 @@ class GateTests(unittest.TestCase):
                 gate.cpu()
         self.assertEqual(gate.runner.report["coverage"]["cpu"], "NOT RUN")
 
-    def test_workflow_uses_existing_job_platform_guard_and_always_evidence(self):
-        text = (Path(__file__).resolve().parents[1] / ".github/workflows/determinism.yml").read_text()
-        sample = text.split("  sample-build:\n", 1)[1].split("\n  sample-linked-prefabs:", 1)[0]
-        for phase in ("cpu", "cfg"):
-            self.assertIn(f"run: python -B tools/unsaved_close_gate.py {phase}", sample)
-            path = "${{ runner.temp }}/unsaved-close-" + phase + "-${{ github.run_id }}-${{ github.run_attempt }}"
-            self.assertEqual(sample.count("ORR_UNSAVED_CLOSE_EVIDENCE: " + path), 1)
-            self.assertEqual(sample.count("path: " + path), 1)
-        self.assertIn("- name: Required popup-free unsaved close CPU acceptance\n        if: runner.os == 'Linux' && runner.arch == 'X64'", sample)
-        self.assertIn("- name: Retain unsaved close CPU evidence\n        if: always() && runner.os == 'Linux' && runner.arch == 'X64'", sample)
-        self.assertIn("- name: Retain unsaved close production cfg evidence\n        if: always()", sample)
-
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(GateTests)

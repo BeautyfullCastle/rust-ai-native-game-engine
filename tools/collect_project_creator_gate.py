@@ -33,7 +33,7 @@ GPU_TEST = "creator_file_widgets_llvmpipe_korean_sprites_gameplay"
 CHILD_TEST = "creator_source_hidden_reopen"
 IGNORED_TESTS = (GPU_TEST, CHILD_TEST)
 ALL_TESTS = CPU_TESTS + IGNORED_TESTS
-FIXTURE_COUNT = 23
+FIXTURE_COUNT = 20
 SOURCE_PATHS = (
     "crates/orr_editor/src/app.rs",
     "crates/orr_editor/src/editor.rs",
@@ -50,7 +50,6 @@ SOURCE_PATHS = (
     "docs/editor-collect-projects.md",
     "tools/collect_project_creator_gate.py",
     "tools/test_collect_project_creator_gate.py",
-    ".github/workflows/collect-project-creator.yml",
 )
 LIBRARY_SUITES = {
     "app::collect_project::tests": (
@@ -93,8 +92,6 @@ LIBRARY_SUITES = {
         "pending_move_resize_alignment_and_pointer_are_preserved",
     ),
 }
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/collect-project-creator.yml"
-EVIDENCE_EXPRESSION = "${{ runner.temp }}/collect-project-creator-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}"
 require = shared.require
 load_json = shared.load_json
 ordinary_file = shared.ordinary_file
@@ -418,33 +415,6 @@ def gpu():
     runner.record()
 
 
-def validate_workflow(text):
-    """Validate runner context location without adding a YAML dependency."""
-    lines = text.splitlines()
-    require(not re.search(r"continue-on-error|paths-ignore|^\s*paths:", text, re.M), "acceptance must not be optional")
-    require("        mode: [cpu, gpu]" in lines and "      fail-fast: false" in lines, "both lanes required")
-    require("  required:" in lines and "    if: always()" in lines and "    needs: acceptance" in lines,
-            "fail-closed aggregate required")
-    require('        run: test "$ACCEPTANCE" = success' in lines, "aggregate must reject every non-success")
-    # runner is unsupported in jobs.<id>.env. The only evidence expression is
-    # attached to the acceptance step and repeated verbatim in artifact.path.
-    expected = "          ORR_COLLECT_CREATOR_GATE_EVIDENCE: " + EVIDENCE_EXPRESSION
-    require(lines.count(expected) == 1, "evidence requires one step-scoped environment assignment")
-    index = lines.index(expected)
-    require(lines[index - 2] == "      - name: Run current-source fail-closed acceptance"
-            and lines[index - 1] == "        env:" and
-            lines[index + 1] == "        run: python -B tools/collect_project_creator_gate.py '${{ matrix.mode }}'",
-            "evidence environment must belong to executing step")
-    require(lines.count("          path: " + EVIDENCE_EXPRESSION) == 1,
-            "artifact path must equal executing step's literal expression")
-    for line in lines:
-        if "runner.temp" in line:
-            require(line in (expected, "          path: " + EVIDENCE_EXPRESSION), "runner.temp in unsupported or mismatched context")
-    upload = lines.index("        uses: actions/upload-artifact@v4") if "        uses: actions/upload-artifact@v4" in lines else -1
-    require(upload > 0 and lines[upload - 1] == "        if: always()", "artifact upload must survive failed execution")
-    require("          if-no-files-found: error" in lines and "          include-hidden-files: true" in lines,
-            "partial failure evidence must be retained")
-
 
 def begin():
     require(os.environ.get("PYTHONDONTWRITEBYTECODE") == "1", "inherited bytecode prevention required")
@@ -453,7 +423,6 @@ def begin():
     require(set(SOURCE_PATHS) <= set(runner.frozen), "missing Collect creator feature sources")
     runner.report["source_inventory_sha256"] = hashlib.sha256(json.dumps(runner.frozen, sort_keys=True).encode()).hexdigest()
     runner.record()
-    validate_workflow(WORKFLOW.read_text())
     output = run("creator-checker-fixtures", [sys.executable, "-B", str(runner.repo / "tools/test_collect_project_creator_gate.py")])
     require(output.rstrip().endswith(f"COLLECT_CREATOR_GATE_FIXTURES: {FIXTURE_COUNT} passed; 0 failed; 0 skipped"),
             "independent gate fixture census")

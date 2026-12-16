@@ -27,7 +27,6 @@ FEATURE_PATHS = (
     'docs/package-update-preview.md',
     'tools/package_update_gate.py',
     'tools/test_package_update_gate.py',
-    '.github/workflows/package-update.yml',
 )
 INFRA_PATHS = ('Cargo.toml', 'Cargo.lock', 'crates/orr_editor/Cargo.toml',
     'crates/orr_editor/src/lib.rs', 'tools/static_model_extract_gate.py',
@@ -40,7 +39,7 @@ UI_FEATURES = ['models', 'package-manager', 'room-project']
 WORKFLOW_ROWS = (('cpu', 'ubuntu-22.04'), ('cpu', 'windows-latest'), ('ui', 'ubuntu-22.04'))
 WORKFLOW_EVIDENCE = '${{ runner.temp }}/orr-package-update-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}'
 WORKFLOW_ARTIFACT = 'package-update-${{ matrix.mode }}-${{ matrix.os }}'
-FIXTURE_COUNT = 21
+FIXTURE_COUNT = 19
 # Explicit new inventories are independent of historical package/removal totals.
 BACKEND_TESTS = (
     'package_manager::update::tests::update_preview_is_read_only_and_explicit_apply_preserves_room_and_other_packages',

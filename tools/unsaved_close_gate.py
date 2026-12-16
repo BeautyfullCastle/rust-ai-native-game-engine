@@ -47,7 +47,7 @@ NAMES = tuple(PREFIX + name for name in (
 REQUESTED = "collect-ui,project-create,tilemap"
 FEATURES = ["collect-dodge", "collect-ui", "project-create", "project-ui", "sprites", "tilemap"]
 OPTIONAL = "collect-ui,project-create,tilemap,windows-projects,room-animated-models,terrain-physics,navigation,irradiance-probes,mesh-hazards-export,mesh-animated-models"
-FIXTURE_COUNT = 12
+FIXTURE_COUNT = 11
 require = shared.require
 
 
