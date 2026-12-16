@@ -75,11 +75,24 @@ pub fn settle(h: &mut Harness<'_, EditorApp>) {
 }
 
 pub fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
-    h.get_by_role_and_label(egui::accesskit::Role::Button, label)
-        .scroll_to_me();
-    h.run_steps(2);
-    h.get_by_role_and_label(egui::accesskit::Role::Button, label)
-        .click();
+    use egui::accesskit::Role;
+    h.get_by_role_and_label(Role::Button, label).scroll_to_me();
+    // `scroll_to_me` is handled on a later frame and then animates. A rect
+    // read mid-animation sends the click to whatever moves under it (seen on
+    // Linux, where the inspector is tall enough to scroll). Wait until the
+    // button has held still for several frames.
+    let mut last = h.get_by_role_and_label(Role::Button, label).rect();
+    let mut still = 0;
+    for _ in 0..240 {
+        h.run_steps(1);
+        let rect = h.get_by_role_and_label(Role::Button, label).rect();
+        still = if rect == last { still + 1 } else { 0 };
+        last = rect;
+        if still >= 4 {
+            break;
+        }
+    }
+    h.get_by_role_and_label(Role::Button, label).click();
     settle(h);
 }
 
