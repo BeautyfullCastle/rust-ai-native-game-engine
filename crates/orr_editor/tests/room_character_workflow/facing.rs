@@ -2,12 +2,6 @@
 use super::*;
 use orr_model_bindings::model_bindings::{Document as Bindings, LocalTransform};
 use orr_sample::room_character::{Document, ForwardAxis};
-fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
-    h.get_by_label(label).scroll_to_me();
-    h.run_steps(2);
-    h.get_by_label(label).click();
-    settle(h);
-}
 fn position(app: &EditorApp, entity: orr_ecs::Entity) -> [f32; 3] {
     app.editor
         .yard_frame()
