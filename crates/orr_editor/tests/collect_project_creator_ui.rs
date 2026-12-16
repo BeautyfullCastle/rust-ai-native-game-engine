@@ -190,7 +190,21 @@ fn settle(h: &mut Harness<'_, EditorApp>) {
 }
 fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
     h.get_by_label(label).scroll_to_me();
-    h.run_steps(2);
+    // `scroll_to_me` is handled on a later frame and then animates. A rect
+    // read mid-animation sends the click to whatever moves under it (seen on
+    // Linux, where the inspector is tall enough to scroll). Wait until the
+    // widget has held still for several frames.
+    let mut last = h.get_by_label(label).rect();
+    let mut still = 0;
+    for _ in 0..240 {
+        h.run_steps(1);
+        let rect = h.get_by_label(label).rect();
+        still = if rect == last { still + 1 } else { 0 };
+        last = rect;
+        if still >= 4 {
+            break;
+        }
+    }
     h.get_by_label(label).click();
     settle(h);
 }
