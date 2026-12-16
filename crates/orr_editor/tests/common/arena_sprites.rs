@@ -78,8 +78,12 @@ pub fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
     h.get_by_role_and_label(egui::accesskit::Role::Button, label)
         .scroll_to_me();
     h.run_steps(2);
+    // An accessibility click, not a pointer click. Moving the pointer into
+    // the Inspector after `scroll_to_me` can move its scroll offset back
+    // before the press, so a pointer click at the node's old rectangle lands
+    // on a neighbouring widget (seen on Linux in `image_reimport`).
     h.get_by_role_and_label(egui::accesskit::Role::Button, label)
-        .click();
+        .click_accesskit();
     settle(h);
 }
 
@@ -130,7 +134,7 @@ pub fn two_locomotion_bindings(h: &mut Harness<'_, EditorApp>, fixture: &Fixture
     use egui::accesskit::Role;
     configure(h, fixture);
     h.get_by_role_and_label(Role::ComboBox, "Sprite source")
-        .click();
+        .click_accesskit();
     h.run_steps(2);
     click(h, "Idle / walk");
     assert!(matches!(
@@ -145,9 +149,9 @@ pub fn two_locomotion_bindings(h: &mut Harness<'_, EditorApp>, fixture: &Fixture
         h.get_by_role_and_label(Role::ComboBox, label)
             .scroll_to_me();
         h.run_steps(2);
-        h.get_by_role_and_label(Role::ComboBox, label).click();
+        h.get_by_role_and_label(Role::ComboBox, label).click_accesskit();
         h.run_steps(2);
-        h.get_by_role_and_label(Role::Button, value).click();
+        h.get_by_role_and_label(Role::Button, value).click_accesskit();
         settle(h);
     }
     click(h, "Assign sprite to selection");
