@@ -71,5 +71,4 @@ Historical focused harness checks (not the full current acceptance gate):
 cargo test -p orr_tui --test deps
 cargo test -p orr_editor --test ui
 cargo check -p orr_remote -p orr_mcp -p orr_server -p orr_tui -p orr_wasm_bench -p orr_sample -p orr_editor --bins
-python3 tools/test_determinism_workflow.py
 ```

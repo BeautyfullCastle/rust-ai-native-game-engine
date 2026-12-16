@@ -347,8 +347,8 @@ text, including hexadecimal text over WSS.
 
 `npm test --prefix tools/webtransport` has four test groups, including executable
 runner checks for absent Playwright, WASM packages, and Chromium in optional and
-required modes. `python3 tools/test_determinism_workflow.py` checks mandatory CI
-steps and the aggregate gate across all 1,296 combinations of four job results.
+required modes. The former `tools/test_determinism_workflow.py` checked the
+GitHub Actions workflow, which has been removed together with that test.
 
 Historical local validation (2026-10-02): both JS/WASM packages generated with
 wasm-bindgen 0.2.129, all four Node test groups passed with zero skips, the seven
