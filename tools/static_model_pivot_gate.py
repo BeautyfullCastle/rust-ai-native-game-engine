@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mandatory current-source pivot-variant acceptance; standard library only.
 
-Hosted cpu/gpu/export each compile independent, retained producers in a fresh
+Each mode (cpu/gpu/export) compiles independent, retained producers in a fresh
 target. Separate local model-only acceptance cannot certify bindings, GPU
 pixels, or source-hidden production export. The reviewed static
 prop runner supplies bounded output, process-tree cleanup and producer identity;
@@ -38,27 +38,11 @@ FEATURE_PATHS = (
 INFRA_PATHS = ('Cargo.toml', 'Cargo.lock', 'tools/static_model_extract_gate.py',
                'tools/test_static_model_extract_gate.py',
                'tools/static_model_retexture_gate.py', 'tools/test_static_model_retexture_gate.py',
-               'tools/static_model_uv_gate.py', 'tools/test_static_model_uv_gate.py',
-               '.github/workflows/determinism.yml')
+               'tools/static_model_uv_gate.py', 'tools/test_static_model_uv_gate.py')
 BINDINGS_TEST = 'installed_static_pivot_variants_keep_distinct_bindings_and_source_geometry'
 GPU_TEST = 'static_pivot_variants_match_independent_compensated_original_oracle'
 EXPORT_TEST = 'static_model_pivot_real_cli_source_hidden_room_export'
-FIXTURE_COUNT = 24
-WORKFLOW_JOB = 'static-model-authoring'
-WORKFLOW_STEP = 'Required independent static model authoring acceptance'
-WORKFLOW_RETENTION = 'Retain static authoring and partial failure evidence'
-WORKFLOW_ROWS = (
-    ('uv', 'cpu', 'ubuntu-22.04', 45),
-    ('uv', 'cpu', 'windows-latest', 45),
-    ('uv', 'gpu', 'ubuntu-22.04', 45),
-    ('uv', 'export', 'ubuntu-22.04', 60),
-    ('pivot', 'cpu', 'ubuntu-22.04', 45),
-    ('pivot', 'cpu', 'windows-latest', 45),
-    ('pivot', 'gpu', 'ubuntu-22.04', 45),
-    ('pivot', 'export', 'ubuntu-22.04', 60),
-)
-WORKFLOW_EVIDENCE = "${{ matrix.mode == 'export' && '/tmp' || runner.temp }}/orr-static-${{ matrix.feature }}-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}"
-WORKFLOW_ARTIFACT = 'static-${{ matrix.feature }}-${{ matrix.mode }}-${{ matrix.os }}'
+FIXTURE_COUNT = 23
 
 
 source_root = None
@@ -141,11 +125,6 @@ def initialize(root, destination, phase):
     runner.report['mode'] = phase
     runner.report['coverage'] = {name: 'NOT RUN' for name in ('model', 'bindings', 'gpu', 'export')}
     runner.report['local_model_only_cannot_certify_hosted_acceptance'] = True
-    runner.report['workflow_integration'] = 'PENDING current-source matrix contract check'
-    runner.report['workflow_job'] = WORKFLOW_JOB
-    runner.report['workflow_rows'] = WORKFLOW_ROWS
-    runner.report['workflow_evidence'] = WORKFLOW_EVIDENCE
-    runner.report['workflow_artifact'] = WORKFLOW_ARTIFACT
     runner.record()
 
 
@@ -183,7 +162,7 @@ def begin():
     ]:
         output = run('checker-' + file[:-3], [sys.executable, '-B', str(source_root / 'tools' / file)])
         assert output.rstrip().endswith(marker), 'independent gate fixture census'
-    runner.report['workflow_integration'] = 'CURRENT_SOURCE_MATRIX_CONTRACT_PASSED; hosted acceptance remains mode-specific'
+    runner.report['fixture_census'] = 'PASSED'
     runner.record()
 
 

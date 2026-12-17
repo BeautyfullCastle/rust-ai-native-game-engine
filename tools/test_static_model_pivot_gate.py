@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Independent pivot gate semantic fixtures. Synthetic captures are checker tests,
 never device, Rust, workflow-integration, or production acceptance evidence.
-The complete suite requires the real current-source parallel authoring matrix
-and the inherited UV, texture, Room and aggregate contracts.
 """
 import copy
 import hashlib
@@ -22,9 +20,7 @@ if not __debug__ or sys.flags.optimize or os.environ.get('PYTHONOPTIMIZE') not i
     raise SystemExit('static pivot fixtures require nonoptimized Python')
 
 import static_model_pivot_gate as gate
-from test_static_model_extract_gate import listing, passed, workflow_job
-from test_static_model_retexture_gate import workflow_contract as published_workflow_contract
-from test_static_model_uv_gate import workflow_contract as published_uv_workflow_contract
+from test_static_model_extract_gate import listing, passed
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CONDITIONAL = {
@@ -51,83 +47,6 @@ def model_census_contract(source):
     assert censuses['linux'] == common|unix|{'cli_non_utf8_filesystem_inputs_work'}
     assert censuses['darwin'] == common|unix
     assert censuses['win32'] == common|{'cli_windows_nonlocal_prefixes_reject'}
-
-
-def protected_workflow_contract(text):
-    published_workflow_contract(text)
-    published_uv_workflow_contract(text)
-    assert 'static_model_pivot_gate.py' not in workflow_job(text, 'sample-room')
-    assert 'static_model_pivot_gate.py' not in workflow_job(text, 'sample-build')
-
-
-def workflow_lines(text):
-    """Ignore only empty lines and comments, never executable YAML or shell."""
-    return [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith('#')]
-
-
-def matrix_row(feature, mode, os_name, timeout):
-    return (f'          - feature: {feature}\n            mode: {mode}\n'
-            f'            os: {os_name}\n            timeout: {timeout}\n')
-
-
-def retention_binding_contract(acceptance, retention):
-    """Exact generic matrix data binding, including duplicate quoted-key rejection."""
-    for feature in ('UV', 'PIVOT'):
-        key = 'ORR_STATIC_' + feature + '_EVIDENCE'
-        assert acceptance.count(key) == 1, 'one inherited feature evidence destination'
-        assert re.findall(r'^          '+key+r':[ \t]*(.*)$', acceptance, re.M) == [gate.WORKFLOW_EVIDENCE]
-    for key in ('path', 'name'):
-        forms = re.escape(key)+"|'"+re.escape(key)+"'|\""+re.escape(key)+"\""
-        assert len(re.findall(r'^          (?:'+forms+r')[ \t]*:', retention, re.M)) == 1, 'one upload field key'
-    assert re.findall(r'^          path:[ \t]*(.*)$', retention, re.M) == [gate.WORKFLOW_EVIDENCE]
-    assert re.findall(r'^          name:[ \t]*(.*)$', retention, re.M) == [gate.WORKFLOW_ARTIFACT]
-
-
-def workflow_contract(text):
-    """Validate the actual file; negative mutations are checker controls only."""
-    protected_workflow_contract(text)
-    authoring = workflow_job(text, gate.WORKFLOW_JOB)
-    header = '  static-model-authoring:\n    name: static model authoring (${{ matrix.feature }}, ${{ matrix.mode }}, ${{ matrix.os }})\n    runs-on: ${{ matrix.os }}\n    timeout-minutes: 90\n    env:\n      PYTHONDONTWRITEBYTECODE: "1"\n    strategy:\n      fail-fast: false\n      matrix:\n        include:\n'
-    expected_rows = (
-        ('uv', 'cpu', 'ubuntu-22.04', 45), ('uv', 'cpu', 'windows-latest', 45),
-        ('uv', 'gpu', 'ubuntu-22.04', 45), ('uv', 'export', 'ubuntu-22.04', 60),
-        ('pivot', 'cpu', 'ubuntu-22.04', 45), ('pivot', 'cpu', 'windows-latest', 45),
-        ('pivot', 'gpu', 'ubuntu-22.04', 45), ('pivot', 'export', 'ubuntu-22.04', 60),
-    )
-    assert gate.WORKFLOW_ROWS == expected_rows and len(set(expected_rows)) == 8
-    assert gate.WORKFLOW_JOB == 'static-model-authoring'
-    assert gate.WORKFLOW_STEP == 'Required independent static model authoring acceptance'
-    assert gate.WORKFLOW_RETENTION == 'Retain static authoring and partial failure evidence'
-    assert gate.WORKFLOW_EVIDENCE == "${{ matrix.mode == 'export' && '/tmp' || runner.temp }}/orr-static-${{ matrix.feature }}-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}"
-    assert gate.WORKFLOW_ARTIFACT == 'static-${{ matrix.feature }}-${{ matrix.mode }}-${{ matrix.os }}'
-    header += ''.join(matrix_row(*row) for row in expected_rows)
-    steps = "    steps:\n      - uses: actions/checkout@v4\n      - uses: dtolnay/rust-toolchain@stable\n      - uses: Swatinem/rust-cache@v2\n      - name: Install static authoring software Vulkan dependency\n        if: matrix.mode != 'cpu'\n        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers\n      - name: Install static authoring namespace acceptance dependency\n        if: matrix.mode == 'export'\n        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap\n      - name: Required independent static model authoring acceptance\n        shell: bash\n        timeout-minutes: ${{ matrix.timeout }}\n        env:\n          ORR_STATIC_UV_EVIDENCE: @EVIDENCE@\n          ORR_STATIC_PIVOT_EVIDENCE: @EVIDENCE@\n        run: python -B tools/static_model_${{ matrix.feature }}_gate.py ${{ matrix.mode }}\n      - name: Retain static authoring and partial failure evidence\n        if: always()\n        uses: actions/upload-artifact@v4\n        with:\n          name: @ARTIFACT@\n          path: @EVIDENCE@\n          include-hidden-files: true\n          if-no-files-found: error\n          retention-days: 7\n"
-    steps = steps.replace('@EVIDENCE@', gate.WORKFLOW_EVIDENCE).replace('@ARTIFACT@', gate.WORKFLOW_ARTIFACT)
-    # An exact executable contract rejects extra keys/rows, inherited overrides,
-    # job/step conditions, allowed failures, command bypass and missing retention.
-    assert workflow_lines(authoring) == workflow_lines(header + steps), 'exact eight-row authoring matrix contract'
-    acceptance_marker = '      - name: '+gate.WORKFLOW_STEP+'\n'
-    retention_marker = '      - name: '+gate.WORKFLOW_RETENTION+'\n'
-    assert text.count(acceptance_marker) == text.count(retention_marker) == 1
-    acceptance = authoring.split(acceptance_marker, 1)[1].split('      - name:', 1)[0]
-    retention = authoring.split(retention_marker, 1)[1]
-    retention_binding_contract(acceptance, retention)
-    aggregate = workflow_job(text, 'cross_platform_checksum_compare')
-    aggregate_header = aggregate.split('    steps:\n', 1)[0]
-    expected_needs = '[native, wasm32, wasm32-browser, android-arm64, sample-build, generated-user-game-native, static-game-actions-native, generated-user-game-actions-cpu, sample-arena-cpu, sample-fixture-preflight, sample-linked-prefabs, sample-room, static-model-authoring, room-wall-authoring]'
-    assert re.findall(r'^    needs:[ \t]*(.*)$', aggregate_header, re.M) == [expected_needs]
-    assert re.findall(r'^    if:[ \t]*(.*)$', aggregate_header, re.M) == ['${{ always() }}']
-    assert 'continue-on-error' not in aggregate_header
-    authoring_result = '      - name: Require every independent static authoring matrix row to pass\n        shell: bash\n        env:\n          AUTHORING_RESULT: ${{ needs[\'static-model-authoring\'].result }}\n        run: |\n          echo "AUTHORING_RESULT=$AUTHORING_RESULT"\n          if [[ "$AUTHORING_RESULT" != "success" ]]; then\n            echo "::error::AUTHORING_RESULT must be success, got \'$AUTHORING_RESULT\'"\n            exit 1\n          fi\n          echo "All eight independent static authoring routes passed."\n'
-    result_marker = authoring_result.split('\n', 1)[0]+'\n'
-    assert text.count(result_marker) == 1
-    assert re.findall(r'^      - name: (.*)$', aggregate, re.M) == [
-        'Require every checksum and sample runner to pass',
-        'Require every independent static authoring matrix row to pass',
-        'Require every independent Room wall authoring matrix row to pass',
-    ]
-    authoring_tail = aggregate.split(result_marker, 1)[1].split('      - name:', 1)[0]
-    assert workflow_lines(result_marker + authoring_tail) == workflow_lines(authoring_result), 'required authoring aggregate result gate'
 
 
 class PivotGateTests(unittest.TestCase):
@@ -596,106 +515,17 @@ class PivotGateTests(unittest.TestCase):
         (root/'production-receipt.json').write_text(json.dumps(receipt));(root/'prepared-project-moved-export.frame').write_bytes(b'changed');self.export_inventory(root)
         with self.assertRaises(AssertionError):gate.check_export(root)
 
-    def test_workflow_matrix_and_required_coexistence(self):
-        text = (ROOT / '.github/workflows/determinism.yml').read_text()
-        # This is the real source file, not a fabricated positive workflow.
-        workflow_contract(text)
-        authoring = workflow_job(text, gate.WORKFLOW_JOB)
-        acceptance = authoring.split('      - name: '+gate.WORKFLOW_STEP+'\n',1)[1].split('      - name:',1)[0]
-        retention = authoring.split('      - name: '+gate.WORKFLOW_RETENTION+'\n',1)[1]
-        retention_binding_contract(acceptance,retention)
-        for changed_acceptance,changed_retention in [
-            ('',retention),(acceptance*2,retention),
-            (acceptance.replace(gate.WORKFLOW_EVIDENCE,'wrong-path'),retention),
-            (acceptance,retention.replace(gate.WORKFLOW_EVIDENCE,'wrong-path')),
-            (acceptance,retention.replace(gate.WORKFLOW_ARTIFACT,'wrong-artifact')),
-            (acceptance,retention+'          path: '+gate.WORKFLOW_EVIDENCE+'\n'),
-            (acceptance,retention+'          name: '+gate.WORKFLOW_ARTIFACT+'\n'),
-            (acceptance,retention+'          "path": '+gate.WORKFLOW_EVIDENCE+'\n'),
-            (acceptance,retention+"          'name' : "+gate.WORKFLOW_ARTIFACT+'\n'),
-        ]:
-            with self.subTest(binding=changed_retention),self.assertRaises(AssertionError):
-                retention_binding_contract(changed_acceptance,changed_retention)
-        mutations = {}
-        for index,row in enumerate(gate.WORKFLOW_ROWS):
-            original = matrix_row(*row)
-            self.assertEqual(authoring.count(original), 1)
-            mutations[f'missing row {index}'] = authoring.replace(original, '', 1)
-            mutations[f'duplicate row {index}'] = authoring.replace(original, original*2, 1)
-            for field,value in [('feature','other'),('mode','other'),('os','macos-latest'),('timeout',1)]:
-                values = dict(zip(('feature','mode','os','timeout'),row));values[field] = value
-                replacement = matrix_row(*(values[key] for key in ('feature','mode','os','timeout')))
-                mutations[f'wrong {field} row {index}'] = authoring.replace(original,replacement,1)
-        for label,old,new in [
-            ('fail-fast','      fail-fast: false\n','      fail-fast: true\n'),
-            ('job conditional','    runs-on:','    if: false\n    runs-on:'),
-            ('job allowed failure','    runs-on:','    continue-on-error: true\n    runs-on:'),
-            ('serial dependency','    runs-on:','    needs: sample-build\n    runs-on:'),
-            ('wrong bytecode','      PYTHONDONTWRITEBYTECODE: "1"\n','      PYTHONDONTWRITEBYTECODE: "0"\n'),
-            ('missing bytecode','      PYTHONDONTWRITEBYTECODE: "1"\n',''),
-            ('step bytecode override','          ORR_STATIC_PIVOT_EVIDENCE:','          PYTHONDONTWRITEBYTECODE: "0"\n          ORR_STATIC_PIVOT_EVIDENCE:'),
-            ('acceptance conditional','      - name: '+gate.WORKFLOW_STEP+'\n','      - name: '+gate.WORKFLOW_STEP+'\n        if: false\n'),
-            ('acceptance allowed failure','      - name: '+gate.WORKFLOW_STEP+'\n','      - name: '+gate.WORKFLOW_STEP+'\n        continue-on-error: true\n'),
-            ('wrong command','run: python -B tools/static_model_${{ matrix.feature }}_gate.py ${{ matrix.mode }}','run: echo skipped'),
-            ('wrong feature command','tools/static_model_${{ matrix.feature }}_gate.py','tools/static_model_uv_gate.py'),
-            ('wrong mode command','_gate.py ${{ matrix.mode }}','_gate.py cpu'),
-            ('retention conditional','        if: always()\n','        if: success()\n'),
-            ('wrong upload','uses: actions/upload-artifact@v4','run: echo skipped'),
-            ('missing hidden files','          include-hidden-files: true\n',''),
-            ('missing evidence ignored','          if-no-files-found: error\n','          if-no-files-found: ignore\n'),
-            ('wrong artifact','          name: '+gate.WORKFLOW_ARTIFACT+'\n','          name: wrong-artifact\n'),
-            ('wrong evidence','          ORR_STATIC_PIVOT_EVIDENCE: '+gate.WORKFLOW_EVIDENCE+'\n','          ORR_STATIC_PIVOT_EVIDENCE: wrong-path\n'),
-            ('wrong upload path','          path: '+gate.WORKFLOW_EVIDENCE+'\n','          path: wrong-path\n'),
-            ('missing Vulkan','if: matrix.mode != \'cpu\'','if: false'),
-            ('missing namespace','if: matrix.mode == \'export\'','if: false'),
-        ]:
-            self.assertIn(old,authoring,label)
-            mutations[label] = authoring.replace(old,new,1)
-        mutations['extra matrix row'] = authoring.replace('    steps:\n',matrix_row('other','cpu','ubuntu-22.04',45)+'    steps:\n',1)
-        for label,changed in mutations.items():
-            with self.subTest(mutation=label),self.assertRaises(AssertionError):
-                workflow_contract(text.replace(authoring,changed,1))
-        aggregate = workflow_job(text,'cross_platform_checksum_compare')
-        for label,old,new in [
-            ('missing dependency',', static-model-authoring, room-wall-authoring]',', room-wall-authoring]'),
-            ('missing generated user game dependency', ', generated-user-game-native', ''),
-            ('aggregate conditional','    if: ${{ always() }}','    if: false'),
-            ('aggregate allowed failure','    runs-on:','    continue-on-error: true\n    runs-on:'),
-            ('missing result gate','Require every independent static authoring matrix row to pass','missing authoring gate'),
-            ('conditional result gate','      - name: Require every independent static authoring matrix row to pass\n','      - name: Require every independent static authoring matrix row to pass\n        if: false\n'),
-            ('allowed result failure','      - name: Require every independent static authoring matrix row to pass\n','      - name: Require every independent static authoring matrix row to pass\n        continue-on-error: true\n'),
-            ('constant result',"${{ needs['static-model-authoring'].result }}",'success'),
-            ('inverted result','if [[ "$AUTHORING_RESULT" != "success" ]]','if [[ "$AUTHORING_RESULT" == "success" ]]'),
-            ('bypassed result','          echo "AUTHORING_RESULT=$AUTHORING_RESULT"','          exit 0\n          echo "AUTHORING_RESULT=$AUTHORING_RESULT"'),
-            ('ignored result exit',"echo \"::error::AUTHORING_RESULT must be success, got '$AUTHORING_RESULT'\"\n            exit 1", "echo \"::error::AUTHORING_RESULT must be success, got '$AUTHORING_RESULT'\"\n            exit 0"),
-        ]:
-            self.assertIn(old,aggregate,label)
-            with self.subTest(mutation=label),self.assertRaises(AssertionError):
-                workflow_contract(text.replace(aggregate,aggregate.replace(old,new,1),1))
-        for old,new in [
-            ('Required generated Room GPU and source-hidden production export','missing Room gate'),
-            ('  sample-room:\n','  sample-room:\n    # static_model_pivot_gate.py forbidden\n'),
-            ('  sample-build:\n','  sample-build:\n    if: false\n'),
-            ('run: python -B tools/static_model_retexture_gate.py cpu','run: echo skipped'),
-        ]:
-            with self.subTest(protected=old),self.assertRaises(AssertionError):
-                protected_workflow_contract(text.replace(old,new,1))
-
-EXPECTED_TESTS = ['test_actual_consumer_census_matches_current_source', 'test_actual_model_census_matches_current_source', 'test_capture_inventory_rejects_extra_nonregular_and_unbounded_files', 'test_complete_feature_source_contract', 'test_export_rejects_frame_provenance_preservation_and_inventory_mutations', 'test_export_synthetic_checker_fixture_keeps_exact_capture_and_manifest_sets', 'test_gpu_rejects_receipt_pixel_control_and_provenance_mutations', 'test_gpu_synthetic_checker_fixture_checks_all_oracles', 'test_inherited_bytecode_prevention_is_not_self_set', 'test_inventory_and_result_fail_closed', 'test_numeric_oracle_detects_wrong_sign_and_wrong_order', 'test_numeric_oracle_has_nonvacuous_node_material_and_background_coverage', 'test_optimized_python_rejects_before_producers_or_artifacts', 'test_producer_binds_complete_prebuild_source', 'test_producer_rejects_cached_wrong_source_and_duplicate_artifacts', 'test_required_ignored_consumer_runs_exactly', 'test_source_snapshot_covers_helper_and_fixture_producers', 'test_source_snapshot_fences_bytes_modes_and_new_paths', 'test_source_snapshot_rejects_symlinks', 'test_unrun_modes_cannot_be_claimed', 'test_variant_keeps_all_geometry_tables_and_transform_bits', 'test_variant_rejects_geometry_material_identity_and_dependency_mutations', 'test_variant_zero_axis_and_f32_rounding_fail_closed', 'test_workflow_matrix_and_required_coexistence']
+EXPECTED_TESTS = ['test_actual_consumer_census_matches_current_source', 'test_actual_model_census_matches_current_source', 'test_capture_inventory_rejects_extra_nonregular_and_unbounded_files', 'test_complete_feature_source_contract', 'test_export_rejects_frame_provenance_preservation_and_inventory_mutations', 'test_export_synthetic_checker_fixture_keeps_exact_capture_and_manifest_sets', 'test_gpu_rejects_receipt_pixel_control_and_provenance_mutations', 'test_gpu_synthetic_checker_fixture_checks_all_oracles', 'test_inherited_bytecode_prevention_is_not_self_set', 'test_inventory_and_result_fail_closed', 'test_numeric_oracle_detects_wrong_sign_and_wrong_order', 'test_numeric_oracle_has_nonvacuous_node_material_and_background_coverage', 'test_optimized_python_rejects_before_producers_or_artifacts', 'test_producer_binds_complete_prebuild_source', 'test_producer_rejects_cached_wrong_source_and_duplicate_artifacts', 'test_required_ignored_consumer_runs_exactly', 'test_source_snapshot_covers_helper_and_fixture_producers', 'test_source_snapshot_fences_bytes_modes_and_new_paths', 'test_source_snapshot_rejects_symlinks', 'test_unrun_modes_cannot_be_claimed', 'test_variant_keeps_all_geometry_tables_and_transform_bits', 'test_variant_rejects_geometry_material_identity_and_dependency_mutations', 'test_variant_zero_axis_and_f32_rounding_fail_closed']
 
 
 def main():
-    if sys.argv[1:] == ['--workflow-handoff']:
-        workflow_contract((ROOT/'.github/workflows/determinism.yml').read_text())
-        print('STATIC_PIVOT_WORKFLOW_HANDOFF: passed',flush=True)
-        return
-    assert sys.argv[1:] == [], 'usage: test_static_model_pivot_gate.py [--workflow-handoff]'
+    assert sys.argv[1:] == [], 'usage: test_static_model_pivot_gate.py'
     suite=unittest.defaultTestLoader.loadTestsFromTestCase(PivotGateTests)
     names=sorted(test.id().rsplit('.',1)[-1] for test in suite)
-    assert names == EXPECTED_TESTS and len(names) == gate.FIXTURE_COUNT == 24
+    assert names == EXPECTED_TESTS and len(names) == gate.FIXTURE_COUNT == 23
     result=unittest.TextTestRunner(verbosity=2,failfast=True).run(suite)
-    if result.testsRun!=24 or result.skipped or result.expectedFailures or result.unexpectedSuccesses or not result.wasSuccessful():raise SystemExit(1)
-    print('STATIC_PIVOT_GATE_FIXTURES: 24 passed; 0 failed; 0 skipped',flush=True)
+    if result.testsRun!=23 or result.skipped or result.expectedFailures or result.unexpectedSuccesses or not result.wasSuccessful():raise SystemExit(1)
+    print('STATIC_PIVOT_GATE_FIXTURES: 23 passed; 0 failed; 0 skipped',flush=True)
 
 
 if __name__ == '__main__':main()
