@@ -307,6 +307,12 @@ class Fixtures(unittest.TestCase):
                 path.write_bytes(raw)
                 with self.assertRaises((AssertionError,json.JSONDecodeError,UnicodeDecodeError)):
                     gate.software_manifest({'VK_DRIVER_FILES':str(path)},root)
+            for accepted in ('1.0.0','1.0.1'):
+                path.write_text(json.dumps({**value,'file_format_version':accepted}))
+                self.assertEqual(gate.software_manifest({'VK_DRIVER_FILES':str(path)},root)[0],path)
+            for rejected in ('1.1.0','1.0','1.0.2'):
+                path.write_text(json.dumps({**value,'file_format_version':rejected}))
+                with self.assertRaises(AssertionError):gate.software_manifest({'VK_DRIVER_FILES':str(path)},root)
             path.write_text(json.dumps(value));other=root/'hardware.json';other.write_bytes(path.read_bytes())
             with self.assertRaises(AssertionError):gate.software_manifest({'VK_DRIVER_FILES':str(other)},root)
 

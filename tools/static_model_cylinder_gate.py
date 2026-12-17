@@ -329,7 +329,9 @@ def software_manifest(environment, system_directory=pathlib.Path('/usr/share/vul
         raw=stream.read(65537)
     assert 0<len(raw)<=65536, 'bounded Vulkan manifest bytes required'
     value=strict_json_text(raw.decode('utf-8'))
-    assert type(value) is dict and value.get('file_format_version')=='1.0.0', 'supported Vulkan manifest format required'
+    # Loader manifest format 1.0.1 (Mesa 25.x Lavapipe) only adds optional
+    # fields to 1.0.0; anything else is unreviewed.
+    assert type(value) is dict and value.get('file_format_version') in ('1.0.0','1.0.1'), 'supported Vulkan manifest format required'
     icd=value.get('ICD')
     assert type(icd) is dict and type(icd.get('library_path')) is str
     assert re.fullmatch(r'libvulkan_lvp\.so(?:\.[0-9]+)*',pathlib.Path(icd['library_path']).name), 'Lavapipe library required'
