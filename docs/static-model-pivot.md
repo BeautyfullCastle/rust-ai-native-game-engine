@@ -178,5 +178,13 @@ bindings, GPU, export, native-window, Windows/macOS or physical-device acceptanc
 Existing protected Room checks and required CI remain mandatory. Consumer and
 export gates must execute their source-bound tests, including explicitly invoked
 ignored device/export tests; a listing or ignored inventory is not acceptance.
-Full hosted checks must pass for the exact reviewed head before publication is
-considered verified.
+Run the gate directly from a clean checkout (no untracked or ignored files,
+including `tools/__pycache__`), with evidence in a new folder outside it:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_PIVOT_EVIDENCE=/tmp/pivot-cpu \
+  python3 -B tools/static_model_pivot_gate.py cpu
+```
+
+`cpu` runs on Linux and Windows; `gpu` needs exactly one Lavapipe ICD on Linux;
+`export` builds the Room runtime and source-hidden export on Linux.
