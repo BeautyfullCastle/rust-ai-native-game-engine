@@ -192,3 +192,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -B tools/animation_clip_sequence_gate.py
 
 The evidence directory keeps `gate-receipt.json`, logs, and the `render/` and
 `editor/` captures even when the gate fails.
+
+On 2026-12-17 these exact commands passed end to end on a clean Linux x86_64
+container with Debian `mesa-vulkan-drivers` Lavapipe (coverage: pure-cpu 4,
+actual-cli 1, renderer 1, editor 1).
