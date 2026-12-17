@@ -148,7 +148,9 @@ style-lint failures remain in the validation record.
 The new real-CLI test is explicitly ignored in generic test discovery because
 it requires a separately built executable. The dedicated acceptance gate must
 run it with `--ignored --exact`; four helper passes do not replace that result.
-The existing Linux CI job's staged gate has 13 passing Python checker tests.
-Its hosted adapter requirement is llvmpipe, not the locally tested SwiftShader.
+The hosted workflow was removed; run `tools/animation_clip_sequence_gate.py`
+directly (Linux x86_64, GPU adapter required). Its self-test has 13 passing
+Python checker tests. The former hosted adapter was llvmpipe, not the locally
+tested SwiftShader.
 Hosted CI, shared development/main integration, other platforms, physical GPU
 and workspace-wide verification are not established by these local results.

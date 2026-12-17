@@ -90,8 +90,10 @@ non-Unix directory sync is unavailable. A warning is not a rollback.
 
 ## Verification
 
-The additive `Animation pose bake` workflow runs full CPU acceptance on Linux and
-Windows and required software-Vulkan acceptance on Linux. It retains source and
+Run `PYTHONDONTWRITEBYTECODE=1 ORR_ANIMATION_POSE_BAKE_EVIDENCE=<new dir outside
+the checkout> python3 -B tools/animation_pose_bake_gate.py cpu|gpu` from a clean
+checkout (the hosted workflow was removed). `cpu` runs full CPU acceptance on Linux
+and Windows; `gpu` requires software-Vulkan acceptance on Linux. It retains source and
 producer identities, exact test inventories, logs, generated cooked output and
 GPU captures. The GPU test invokes the actual freshly built CLI and compares its
 output against independently constructed weighted geometry and normal lighting,

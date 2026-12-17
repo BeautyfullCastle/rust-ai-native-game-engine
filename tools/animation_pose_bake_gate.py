@@ -30,7 +30,6 @@ FEATURE_PATHS = (
     'docs/animation-pose-bake.md',
     'tools/animation_pose_bake_gate.py',
     'tools/test_animation_pose_bake_gate.py',
-    '.github/workflows/animation-pose-bake.yml',
 )
 INFRA_PATHS = ('Cargo.toml', 'Cargo.lock', 'tools/static_model_extract_gate.py',
                'tools/test_static_model_extract_gate.py')
@@ -81,7 +80,7 @@ def snapshot():
 
 
 def require_sources(value):
-    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 8
+    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 7
     required = set(FEATURE_PATHS + INFRA_PATHS)
     for package in ('orr_model', 'orr_render'):
         required.add(f'crates/{package}/Cargo.toml')
