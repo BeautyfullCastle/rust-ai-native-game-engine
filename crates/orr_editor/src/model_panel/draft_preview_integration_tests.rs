@@ -10,9 +10,8 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-#[allow(dead_code)]
-#[path = "../../../orr_model/tests/common/animation_clip_sequence_oracle.rs"]
-mod oracle;
+// Shared with the sibling pose-fit tests (same cfg) so the file loads once.
+use super::pose_fit_integration_tests::oracle;
 fn host_bytes(editor: &mut Editor) -> Vec<u8> {
     editor.sync();
     let snapshot = editor.snapshot().unwrap();

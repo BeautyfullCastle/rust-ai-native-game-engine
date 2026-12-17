@@ -9,7 +9,7 @@ use std::{
 };
 #[allow(dead_code)]
 #[path = "../../../orr_model/tests/common/animation_clip_sequence_oracle.rs"]
-mod oracle;
+pub(super) mod oracle;
 fn host_bytes(editor: &mut Editor) -> Vec<u8> {
     editor.sync();
     let snapshot = editor.snapshot().unwrap();

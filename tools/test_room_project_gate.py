@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Semantic checker fixtures, not execution of the Rust or GPU acceptance gates."""
-import copy
 import json
 from pathlib import Path
 import re
@@ -36,6 +35,10 @@ ROOM_SETUP = '''      - uses: actions/checkout@v4
 '''
 
 
+# The workflow helpers below read the deleted `.github/workflows/determinism.yml`.
+# No test in this file calls them any more; `test_static_model_uv_gate.py` and
+# `test_static_model_retexture_gate.py` still import `check_room_workflow` and
+# drop it when their own workflow tests are removed (#563).
 def workflow_section(text, header, indent):
     """Read one exact indentation-scoped section, not a whole-file substring."""
     lines = text.splitlines()
@@ -192,26 +195,50 @@ def room_view_source_tests(source, *, animated):
 
 class RoomProjectGateTests(unittest.TestCase):
     def test_source_inventories_and_cfg_scopes(self):
-        sources = [('room-simulation', 'orr_games/src/room_escape_game.rs', 'room_escape_game::tests::'),
-                   ('runtime-input', 'orr_sample/src/room_app.rs', 'room_app::tests::'),
-                   ('room-view-contracts', 'orr_sample/src/room_view.rs', 'room_view::tests::'),
-                   ('project-admission', 'orr_sample/tests/room_project.rs', ''),
-                   ('editor-workflow', 'orr_editor/tests/room_project_workflow.rs', ''),
-                   ('camera-schema', 'orr_sample/src/room_camera.rs', 'room_camera::tests::'),
-                   ('camera-editor-panel', 'orr_editor/src/room_camera_panel.rs', 'room_camera_panel::tests::'),
-                   ('editor-model-admission', 'orr_editor/tests/room_model_admission.rs', '')]
-        for lane, path, prefix in sources:
-            source = (ROOT / 'crates' / path).read_text()
-            if lane == 'room-view-contracts':
-                names = room_view_source_tests(source, animated=False)
-                animated_names = room_view_source_tests(source, animated=True)
-                self.assertEqual(sorted(set(animated_names) - set(names)), [
-                    ('room_view::tests::animated_sampling_uses_fixed_room_ticks_and_once_loop_policies', False),
-                    ('room_view::tests::animated_world_matrix_composes_body_before_binding_local_transform', False),
-                ])
-            else:
-                names = [(prefix + name, '#[ignore' in attributes)
-                         for attributes, name in re.findall(r'#\[test\]\s*((?:#\[[^\n]*\]\s*)*)fn\s+(\w+)\s*\(', source)]
+        # Each lane lists the source slices whose tests its Cargo filter and
+        # features run: (file, test path prefix, start marker, end marker).
+        # Sibling test modules that the lane filter does not reach (Room scene
+        # lighting, folder pinning) and tests behind features the lane does not
+        # enable are cut out here, so a new test in a slice must be inventoried.
+        whole = (None, None)
+        sources = [('room-simulation', [('orr_games/src/room_escape_game.rs', 'room_escape_game::tests::', *whole)], ()),
+                   ('runtime-input', [('orr_sample/src/room_app.rs', 'room_app::tests::', *whole)],
+                    ('#[cfg(feature = "room-input-actions")]',)),
+                   ('room-view-contracts', [('orr_sample/src/room_view.rs', 'room_view::tests::',
+                                             None, '#[cfg(test)]\nmod scene_lighting_tests {')], ()),
+                   ('project-admission', [('orr_sample/tests/room_project.rs', '', *whole),
+                                          ('orr_sample/tests/room_pose_checks/room_project.rs', 'pose_checks::', *whole)], ()),
+                   ('editor-workflow', [('orr_editor/tests/room_project_workflow.rs', '', *whole)], ()),
+                   ('camera-schema', [('orr_sample/src/room_camera.rs', 'room_camera::tests::', None, '    mod follow_tests {'),
+                                      ('orr_sample/src/room_camera.rs', 'room_camera::tests::follow_tests::',
+                                       '    mod follow_tests {', None)], ()),
+                   ('camera-editor-panel', [('orr_editor/src/room_camera_panel.rs', 'room_camera_panel::tests::',
+                                             None, '#[cfg(test)]\nmod root_pin_tests {')], ()),
+                   ('editor-model-admission', [('orr_editor/tests/room_model_admission.rs', '', *whole)] + [
+                       ('orr_editor/tests/room_model_admission/' + module + '.rs', module + '::', *whole)
+                       for module in ('batch', 'batch_remove', 'orphan_cleanup')], ())]
+        for lane, slices, disabled in sources:
+            names = []
+            for path, prefix, start, end in slices:
+                source = (ROOT / 'crates' / path).read_text()
+                if start is not None:
+                    self.assertEqual(source.count(start), 1, (lane, start))
+                    source = source[source.index(start):]
+                if end is not None:
+                    self.assertEqual(source.count(end), 1, (lane, end))
+                    source = source[:source.index(end)]
+                if lane == 'room-view-contracts':
+                    names += room_view_source_tests(source, animated=False)
+                    animated_names = room_view_source_tests(source, animated=True)
+                    self.assertEqual(sorted(set(animated_names) - set(names)), [
+                        ('room_view::tests::animated_sampling_uses_fixed_room_ticks_and_once_loop_policies', False),
+                        ('room_view::tests::animated_world_matrix_composes_body_before_binding_local_transform', False),
+                    ])
+                    continue
+                rows = re.findall(r'((?:#\[[^\n]*\]\s*)*)#\[test\]\s*((?:#\[[^\n]*\]\s*)*)fn\s+(\w+)\s*\(', source)
+                self.assertEqual(len(rows), source.count('#[test]'), (lane, path, 'unparsed test attribute'))
+                names += [(prefix + name, '#[ignore' in after) for before, after, name in rows
+                          if not any(attribute in before + after for attribute in disabled)]
             self.assertEqual(INVENTORIES[lane]['names'], sorted(name for name, _ in names), lane)
             self.assertEqual(INVENTORIES[lane]['ignored_names'], sorted(name for name, ignored in names if ignored), lane)
         source = (ROOT / 'crates/orr_sample/tests/new_room_project.rs').read_text()
@@ -224,7 +251,8 @@ class RoomProjectGateTests(unittest.TestCase):
         self.assertEqual(INVENTORIES['generated-room-camera']['expected_summary_rows'], [[3, 0, 1]])
         self.assertEqual(INVENTORIES['camera-schema-unified']['harness_rows'], [
             {'package': 'orr_editor', 'names': [], 'summary': [0, 0, 0]},
-            {'package': 'orr_sample', 'names': INVENTORIES['camera-schema']['names'], 'summary': [9, 0, 0]}])
+            {'package': 'orr_sample', 'names': INVENTORIES['camera-schema']['names'],
+             'summary': [len(INVENTORIES['camera-schema']['names']), 0, 0]}])
 
     def test_room_view_source_reader_keeps_feature_boundaries_and_fails_closed(self):
         static = '#[test]\nfn static_case() {}\n'
@@ -277,8 +305,9 @@ class RoomProjectGateTests(unittest.TestCase):
                 for invalid in bad:
                     with self.assertRaises(AssertionError): gate.check_log(expected, 'result', invalid)
 
-    def test_unified_zero_is_bound_to_editor_with_sample_nine_mandatory(self):
+    def test_unified_zero_is_bound_to_editor_with_sample_rows_mandatory(self):
         expected = INVENTORIES['camera-schema-unified']
+        sample = f"{len(INVENTORIES['camera-schema']['names'])} passed;"
         for mode in ('list', 'ignored', 'result'):
             valid = unified_log(mode)
             gate.check_log(expected, mode, valid)
@@ -288,8 +317,8 @@ class RoomProjectGateTests(unittest.TestCase):
                    'test outside ... ok\n' + valid, valid + '\n Running tests/unknown.rs (/tmp/unknown-abc)\n']
             if mode != 'ignored':
                 bad.extend([valid.replace(expected['names'][0], 'wrong_name', 1),
-                            valid.replace('9 passed;', '0 passed;'),
-                            valid.replace('0 passed;', '9 passed;', 1)] if mode == 'result' else [valid.replace(expected['names'][0], 'wrong_name', 1)])
+                            valid.replace(sample, '0 passed;'),
+                            valid.replace('0 passed;', sample, 1)] if mode == 'result' else [valid.replace(expected['names'][0], 'wrong_name', 1)])
             if mode == 'result':
                 bad.append(valid.replace('test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n', ''))
             for invalid in bad:
@@ -380,129 +409,6 @@ class RoomProjectGateTests(unittest.TestCase):
             self.assertIn(required, script)
         self.assertNotIn('target/release/', script)
         self.assertNotIn('continue-on-error', script)
-        workflow = (ROOT / '.github/workflows/determinism.yml').read_text()
-        check_room_workflow(workflow)
-
-    def test_workflow_checks_reject_missing_disabled_or_nonpropagating_gates(self):
-        workflow = (ROOT / '.github/workflows/determinism.yml').read_text()
-        check_room_workflow(workflow)
-        with self.assertRaises(AssertionError):
-            check_room_workflow(workflow.replace(', su/authoring-development-integration-20261021', '', 1))
-        steps = room_workflow_steps(workflow)
-        contracts = steps[ROOM_CONTRACTS]
-        command = 'if tools/check-room-project.sh contracts; then'
-        mutations = {
-            'missing command': (command, 'if true; then'),
-            'wrong command': (command, 'if tools/check-room-template.sh contracts; then'),
-            'wrong argument': (command, 'if tools/check-room-project.sh gpu; then'),
-            'commented command': (command, '# ' + command),
-            'extra argument': (command, 'if tools/check-room-project.sh contracts extra; then'),
-            'swallowed command failure': (command, 'if tools/check-room-project.sh contracts || true; then'),
-            'skipped command': (command, 'if false; then\n          ' + command),
-            'late status capture': ('  room_status=$?', '  :\n            room_status=$?'),
-            'reassigned status': ('  room_status=$?', '  room_status=0'),
-            'swallowed final exit': ('exit "$room_status"', 'exit 0'),
-            'missing final exit': ('exit "$room_status"', ':'),
-            'shell after heredoc': ('          PY\n', '          PY\n          room_status=0\n'),
-            'premature heredoc end': ('          import base64\n', '          PY\n          room_status=0\n          import base64\n'),
-            'no step trigger': ('        if: ' + ROOM_CONDITION + '\n', ''),
-            'disabled step': ('        if: ' + ROOM_CONDITION, '        if: false'),
-            'wrong architecture': ("runner.arch == 'X64'", "runner.arch == 'ARM64'"),
-            'wrong shell': ('        shell: bash', '        shell: python'),
-            'continue on error': ('        shell: bash', '        continue-on-error: true\n        shell: bash'),
-            'missing environment': ('          ORR_ROOM_EVIDENCE:', '          UNUSED_ROOM_EVIDENCE:'),
-            'wrong evidence destination': ('/tmp/orr-room-project-', '/tmp/wrong-room-'),
-        }
-        for label, (old, new) in mutations.items():
-            with self.subTest(mutation=label):
-                self.assertIn(old, contracts)
-                changed = contracts.replace(old, new, 1)
-                self.assertNotEqual(changed, contracts)
-                with self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(contracts, changed, 1))
-        for name, step in steps.items():
-            for label, replacement in [
-                ('removed step', ''), ('renamed step', step.replace(name, 'Unrelated step', 1)),
-                ('duplicate step', step + step),
-                ('comment-only command', step.replace('        run: tools/', '        # run: tools/', 1)
-                 if name != ROOM_CONTRACTS else contracts.replace(command, '# ' + command, 1)),
-            ]:
-                with self.subTest(step=name, mutation=label), self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(step, replacement, 1))
-        job = workflow_section(workflow, '  sample-build:', 2)
-        for field in ('if: false', 'continue-on-error: true', 'steps: []'):
-            with self.subTest(trailing_job_field=field), self.assertRaises(AssertionError):
-                check_room_workflow(workflow.replace(job, job + '    ' + field + '\n', 1))
-        relocated = workflow.replace(job, '', 1).replace('jobs:\n', 'unrelated:\n' + job + '\njobs:\n', 1)
-        with self.subTest(mutation='job outside jobs'), self.assertRaises(AssertionError):
-            check_room_workflow(relocated)
-        changed = job.replace('os: [ubuntu-22.04, windows-latest]', 'os: [windows-latest]', 1)
-        with self.subTest(mutation='no Linux sample runner'), self.assertRaises(AssertionError):
-            check_room_workflow(workflow.replace(job, changed, 1))
-        for label, old, new in [
-            ('missing jobs section', 'jobs:\n', 'unrelated:\n'),
-            ('missing PR trigger', '  pull_request:\n', ''),
-            ('conditional PR trigger', '  pull_request:\n', '  pull_request:\n    paths: [unrelated]\n'),
-            ('missing job', '  sample-build:\n', '  other-job:\n'),
-            ('disabled job', '  sample-build:\n', '  sample-build:\n    if: false\n'),
-            ('job allows failure', '  sample-build:\n', '  sample-build:\n    continue-on-error: true\n'),
-        ]:
-            with self.subTest(mutation=label):
-                self.assertIn(old, workflow)
-                with self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(old, new, 1))
-
-    def test_independent_room_job_rejects_placement_provision_and_evidence_changes(self):
-        workflow = (ROOT / '.github/workflows/determinism.yml').read_text()
-        check_room_workflow(workflow)
-        job = workflow_section(workflow, '  sample-room:', 2)
-        for field in ('if: false', 'continue-on-error: true', 'needs: [sample-build]',
-                      'env: {ORR_REQUIRE_GPU: "0"}', 'steps: []'):
-            for changed in (job.replace('    steps:\n', '    ' + field + '\n    steps:\n', 1),
-                            job + '    ' + field + '\n'):
-                with self.subTest(job_field=field), self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(job, changed, 1))
-        mutations = [
-            ('missing Room job', '  sample-room:\n', '  unrelated-room:\n'),
-            ('renamed check', 'name: sample room acceptance (ubuntu-22.04)', 'name: unrelated acceptance'),
-            ('wrong runner', '    runs-on: ubuntu-22.04\n', '    runs-on: ubuntu-latest\n'),
-            ('missing checkout', '      - uses: actions/checkout@v4\n', ''),
-            ('missing toolchain', '      - uses: dtolnay/rust-toolchain@stable\n', ''),
-            ('missing cache', '      - uses: Swatinem/rust-cache@v2\n', ''),
-            ('missing GPU provision', '        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers\n', ''),
-            ('missing namespace provision', '        run: sudo apt-get install -y -q bubblewrap\n', ''),
-            ('disabled provision', '      - name: Install Room namespace acceptance dependency\n',
-             '      - name: Install Room namespace acceptance dependency\n        if: false\n'),
-            ('disabled fixture', '        run: python3 tools/test_room_template_gate.py\n', '        run: true\n'),
-            ('missing failure evidence', '        if: always() && ' + ROOM_CONDITION,
-             '        if: success() && ' + ROOM_CONDITION),
-            ('missing evidence accepted', '          if-no-files-found: error\n', '          if-no-files-found: ignore\n'),
-            ('wrong artifact name', 'name: room-project-evidence-ubuntu-22.04', 'name: unrelated-evidence'),
-            ('artifact collision', 'name: room-template-evidence-ubuntu-22.04', 'name: room-project-evidence-ubuntu-22.04'),
-            ('missing capture glob', '            /tmp/orr-room-project-${{ github.run_id }}-${{ github.run_attempt }}/**/*.png\n', ''),
-        ]
-        for label, old, new in mutations:
-            self.assertIn(old, job, label)
-            with self.subTest(mutation=label), self.assertRaises(AssertionError):
-                check_room_workflow(workflow.replace(job, job.replace(old, new, 1), 1))
-        for name in ROOM_MIGRATED_NAMES:
-            step = workflow_section(job, '      - name: ' + name, 6)
-            for changed in (job.replace(step, '', 1), job.replace(step, step + step, 1)):
-                with self.subTest(step=name), self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(job, changed, 1))
-        provision = workflow_section(job, '      - name: Install Room namespace acceptance dependency', 6)
-        reordered = job.replace(provision, '', 1) + provision
-        with self.subTest(mutation='provision after GPU'), self.assertRaises(AssertionError):
-            check_room_workflow(workflow.replace(job, reordered, 1))
-        relocated = workflow.replace(job, '', 1).replace('jobs:\n', 'unrelated:\n' + job + '\njobs:\n', 1)
-        with self.subTest(mutation='Room outside jobs'), self.assertRaises(AssertionError):
-            check_room_workflow(relocated)
-        sample = workflow_section(workflow, '  sample-build:', 2)
-        for helper in ('check-room-project.sh', 'check-room-template.sh'):
-            duplicate = sample + ('      - name: Renamed duplicate Room gate\n'
-                                  '        run: tools/' + helper + ' contracts\n')
-            with self.subTest(duplicate=helper), self.assertRaises(AssertionError):
-                check_room_workflow(workflow.replace(sample, duplicate, 1))
 
 
 if __name__ == '__main__':
