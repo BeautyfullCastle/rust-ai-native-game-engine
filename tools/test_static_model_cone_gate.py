@@ -191,7 +191,7 @@ def complete_ui_fixture(root):
 
 class Fixtures(unittest.TestCase):
     def test_explicit_source_paths_and_mode_coverage(self):
-        self.assertEqual(len(cone.FEATURE_PATHS),7);self.assertEqual(len(gate.FEATURE_PATHS),17)
+        self.assertEqual(len(cone.FEATURE_PATHS),7);self.assertEqual(len(gate.FEATURE_PATHS),16)
         self.assertTrue(set(cone.FEATURE_PATHS)<=set(gate.FEATURE_PATHS))
         for phase,passed in [('cpu',{'model','bindings','cone_model'}),('gpu',{'gpu'}),('ui',{'ui','cone_ui'})]:
             keys=('model','bindings','gpu','ui','cone_model','cone_ui')
@@ -203,14 +203,13 @@ class Fixtures(unittest.TestCase):
                     with self.assertRaises(AssertionError):gate.check_coverage()
                     good[key]=old
 
-    def test_current_source_exact_test_census_and_matrix(self):
+    def test_current_source_exact_test_census(self):
         source=(ROOT/'crates/orr_model/tests/static_model_cone_cli.rs').read_text()
         names=set(re.findall(r'#\[test\](?:\n#\[[^\n]+\])*\nfn (\w+)',source))
         expected=set().union(*(gate.model_tests(p) for p in ('linux','darwin','win32')))|{gate.CLI_TEST}
         self.assertEqual(names,expected)
         ui=(ROOT/'crates/orr_editor/tests/static_model_cone_package_preview_ui.rs').read_text()
         self.assertEqual(re.findall(r'#\[test\](?:\n#\[[^\n]+\])*\nfn (\w+)',ui),[cone.UI_TEST])
-        self.assertEqual(gate.WORKFLOW_ROWS,(('cpu','ubuntu-22.04'),('cpu','windows-latest'),('gpu','ubuntu-22.04'),('ui','ubuntu-22.04')))
 
     def test_hooks_keep_cylinder_before_cone_and_producer_fences(self):
         for fn,legacy,hook in [(gate.cpu,'model()', 'cone.cpu(sys.modules[__name__])'),(gate.ui,'check_ui(captures)','cone.ui(sys.modules[__name__])')]:

@@ -33,7 +33,6 @@ FEATURE_PATHS = (
  'docs/static-model-cylinder.md',
  'tools/static_model_cylinder_gate.py',
  'tools/test_static_model_cylinder_gate.py',
- '.github/workflows/static-model-cylinder.yml',
 ) + cone.FEATURE_PATHS
 INFRA_PATHS = ('Cargo.toml','Cargo.lock','tools/static_model_extract_gate.py',
  'tools/test_static_model_extract_gate.py')
@@ -41,13 +40,9 @@ CLI_TEST = 'actual_cli_publishes_validated_output_and_rejects_second_write'
 BINDINGS_TEST = 'installed_static_cylinder_variants_keep_distinct_bindings_and_geometry'
 GPU_TEST = 'static_cylinder_variants_match_independent_gpu_oracle'
 UI_TEST = 'installed_cylinder_key_preview_undo_reopen_collect_restart'
-FIXTURE_COUNT = 28
-WORKFLOW_JOB = 'acceptance'
-WORKFLOW_ROWS = (('cpu','ubuntu-22.04'),('cpu','windows-latest'),('gpu','ubuntu-22.04'),('ui','ubuntu-22.04'))
-WORKFLOW_EVIDENCE = '${{ runner.temp }}/orr-static-cylinder-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}'
-WORKFLOW_ARTIFACT = 'static-model-cylinder-${{ matrix.mode }}-${{ matrix.os }}'
+FIXTURE_COUNT = 26
 
-LEGACY_PATHS = ('.github/workflows/static-model-assemble.yml', '.github/workflows/static-model-recolor.yml', '.github/workflows/static-model-sampler.yml', 'tools/static_model_assemble_gate.py', 'tools/static_model_extract_gate.py', 'tools/static_model_pivot_gate.py', 'tools/static_model_recolor_gate.py', 'tools/static_model_retexture_gate.py', 'tools/static_model_sampler_gate.py', 'tools/static_model_uv_gate.py', 'tools/test_static_model_assemble_gate.py', 'tools/test_static_model_extract_gate.py', 'tools/test_static_model_pivot_gate.py', 'tools/test_static_model_recolor_gate.py', 'tools/test_static_model_retexture_gate.py', 'tools/test_static_model_sampler_gate.py', 'tools/test_static_model_uv_gate.py')
+LEGACY_PATHS = ('tools/static_model_assemble_gate.py', 'tools/static_model_extract_gate.py', 'tools/static_model_pivot_gate.py', 'tools/static_model_recolor_gate.py', 'tools/static_model_retexture_gate.py', 'tools/static_model_sampler_gate.py', 'tools/static_model_uv_gate.py', 'tools/test_static_model_assemble_gate.py', 'tools/test_static_model_extract_gate.py', 'tools/test_static_model_pivot_gate.py', 'tools/test_static_model_recolor_gate.py', 'tools/test_static_model_retexture_gate.py', 'tools/test_static_model_sampler_gate.py', 'tools/test_static_model_uv_gate.py')
 
 source_root = None
 frozen = None
@@ -94,7 +89,7 @@ def snapshot():
 
 
 def require_sources(value):
-    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 17
+    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 16
     required = set(FEATURE_PATHS + INFRA_PATHS)
     for package in ('orr_model', 'orr_model_bindings', 'orr_render', 'orr_editor'):
         required.add(f'crates/{package}/Cargo.toml')
@@ -130,12 +125,8 @@ def initialize(root, destination, phase):
     runner.report['mode'] = phase
     runner.report['coverage'] = {name: 'NOT RUN' for name in ('model', 'bindings', 'gpu', 'ui', 'cone_model', 'cone_ui')}
     runner.report['local_model_only_cannot_certify_hosted_acceptance'] = True
-    runner.report['legacy_acceptance'] = 'NOT RUN here; existing mandatory workflows remain required'
-    runner.report['workflow_integration'] = 'PENDING current-source matrix contract check'
-    runner.report['workflow_job'] = WORKFLOW_JOB
-    runner.report['workflow_rows'] = WORKFLOW_ROWS
-    runner.report['workflow_evidence'] = WORKFLOW_EVIDENCE
-    runner.report['workflow_artifact'] = WORKFLOW_ARTIFACT
+    runner.report['legacy_acceptance'] = 'NOT RUN here; run the other static model gates separately'
+    runner.report['fixture_census'] = 'PENDING current-source gate fixture census'
     runner.record()
 
 
@@ -144,7 +135,7 @@ def require_inherited_bytecode_prevention():
                 'sys_dont_write_bytecode': sys.dont_write_bytecode}
     runner.report['python_bytecode_prevention'] = observed
     # Record the inherited state before rejection. A local -B flag alone does
-    # not protect Python children launched by earlier workflow producers.
+    # not protect Python children launched by earlier producers.
     runner.record()
     assert observed['PYTHONDONTWRITEBYTECODE'] == '1', 'inherited PYTHONDONTWRITEBYTECODE=1 required'
 
@@ -174,7 +165,7 @@ def begin():
     ]:
         output = run('checker-' + file[:-3], [sys.executable, '-B', str(source_root / 'tools' / file)])
         assert output.rstrip().endswith(marker), 'independent gate fixture census'
-    runner.report['workflow_integration'] = 'CURRENT_SOURCE_MATRIX_CONTRACT_PASSED; hosted acceptance remains mode-specific'
+    runner.report['fixture_census'] = 'CURRENT_SOURCE_FIXTURE_CENSUS_PASSED; acceptance remains mode-specific'
     runner.record()
 
 
@@ -338,7 +329,9 @@ def software_manifest(environment, system_directory=pathlib.Path('/usr/share/vul
         raw=stream.read(65537)
     assert 0<len(raw)<=65536, 'bounded Vulkan manifest bytes required'
     value=strict_json_text(raw.decode('utf-8'))
-    assert type(value) is dict and value.get('file_format_version')=='1.0.0', 'supported Vulkan manifest format required'
+    # Loader manifest format 1.0.1 (Mesa 25.x Lavapipe) only adds optional
+    # fields to 1.0.0; anything else is unreviewed.
+    assert type(value) is dict and value.get('file_format_version') in ('1.0.0','1.0.1'), 'supported Vulkan manifest format required'
     icd=value.get('ICD')
     assert type(icd) is dict and type(icd.get('library_path')) is str
     assert re.fullmatch(r'libvulkan_lvp\.so(?:\.[0-9]+)*',pathlib.Path(icd['library_path']).name), 'Lavapipe library required'

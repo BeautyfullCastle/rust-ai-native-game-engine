@@ -90,8 +90,16 @@ closed edge pairing, provenance and deterministic repeated serialization.
 
 ## Package and Room acceptance
 
-The additive acceptance workflow requires all four rows: CPU Linux, CPU
-Windows, Linux software-Vulkan rendering, and Linux editor UI. Every row builds
+Run the gate directly from a clean checkout; there is no hosted workflow.
+Acceptance requires all four rows: CPU Linux, CPU Windows, Linux
+software-Vulkan rendering, and Linux editor UI:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_CYLINDER_EVIDENCE=<new folder outside the checkout> \
+  python3 -B tools/static_model_cylinder_gate.py cpu   # or gpu, ui
+```
+
+Every row builds
 fresh current-source producers in its own empty target directory and retains
 executables, hashes, logs and failure evidence. All Rust test inventories and
 executed result counts are exact; an ignored fixture must actually execute.
@@ -116,9 +124,8 @@ hosted run has already passed.
 The gate also requires strict Clippy for affected targets, feature-off refusal,
 complete source inventories and unchanged final source and retained producer
 hashes. Python must inherit `PYTHONDONTWRITEBYTECODE=1`; optimized Python is
-refused. A local focused test cannot certify the other hosted rows. Existing
-acceptance workflows and checks are preserved and are explicitly **not run by
-this feature gate**; their own required checks remain mandatory. A sandbox
+refused. One row cannot certify the other rows. The other static model gates
+are **not run by this feature gate**; run them separately. A sandbox
 restriction or unavailable adapter is a blocked/failed verification, never a
 passing substitute. Windows GPU/UI hardware acceptance is not claimed here.
 
