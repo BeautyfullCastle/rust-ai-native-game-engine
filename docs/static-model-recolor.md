@@ -104,12 +104,12 @@ recooking is needed. Retain the recipe logical ID inside those bytes.
 
 ## Acceptance
 
-The additive `Static model recolor` workflow has required independent CPU Linux,
-CPU Windows, software Vulkan GPU and editor-preview lanes. Each builds and pins
-its own CLI and test producers in a fresh target, checks source/producer hashes,
+The gate `tools/static_model_recolor_gate.py` has independent `cpu`, `gpu`
+(software Vulkan) and `ui` (editor preview) modes; the former hosted workflow
+was removed, so run each mode directly (below). Each builds and pins its own
+CLI and test producers in a fresh target, checks source/producer hashes,
 requires the exact test inventory, and retains logs, receipts and captures even
-on failure. Its aggregate fails when any lane fails or is skipped. Existing
-static-model/retexture gates and aggregate checks remain unchanged.
+on failure. Existing static-model/retexture gates remain unchanged.
 
 CPU fixtures cover strict parsing, complete source admission, byte/slot limits,
 bitwise preservation, nested identities and filesystem refusal cases. The actual

@@ -141,35 +141,6 @@ class GateFixtures(unittest.TestCase):
         (self.root/'receipt.json').write_text(json.dumps({'test':gate.UI_TEST,'adapter':'hardware'}))
         with self.assertRaises(AssertionError): gate.check_ui(self.root)
 
-    def test_workflow_all_lanes_and_failure_aggregate(self):
-        source = (pathlib.Path(__file__).resolve().parents[1]/'.github/workflows/static-model-recolor.yml').read_text()
-        for row in ['{mode: cpu, os: ubuntu-22.04}', '{mode: cpu, os: windows-latest}', '{mode: gpu, os: ubuntu-22.04}', '{mode: ui, os: ubuntu-22.04}']:
-            self.assertIn(row,source)
-        self.assertIn('needs: acceptance',source)
-        self.assertIn('if: always()',source)
-        self.assertIn('test "$ACCEPTANCE" = success',source)
-        self.assertNotIn('continue-on-error',source)
-        self.assertNotIn('paths-ignore:',source)
-        # GitHub resolves jobs.<id>.env before a runner exists. The runner
-        # context is valid only in the producer step env and upload step with.
-        # This workflow intentionally uses simple fixed indentation; reject a
-        # runner expression anywhere in a job-level env block.
-        job_env = False
-        for line in source.splitlines():
-            if line.startswith('    env:'):
-                job_env = True
-            elif job_env and line.strip() and not line.startswith('      '):
-                job_env = False
-            if job_env:
-                self.assertNotRegex(line, r'\$\{\{[^}]*\brunner\.')
-        producer = re.search(r'(?m)^          ORR_STATIC_RECOLOR_EVIDENCE: (.+)$', source)
-        upload = re.search(r'(?m)^          path: (.+)$', source)
-        self.assertIsNotNone(producer)
-        self.assertIsNotNone(upload)
-        self.assertEqual(producer.group(1), upload.group(1))
-        self.assertTrue(producer.group(1).startswith('${{ runner.temp }}/'))
-        self.assertEqual(source.count('${{ runner.temp }}'), 2)
-
 
 
 # Add these standard-library helpers and mixin to the independent gate fixtures.

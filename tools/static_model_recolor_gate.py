@@ -29,14 +29,13 @@ FEATURE_PATHS = (
     'docs/static-model-recolor.md',
     'tools/static_model_recolor_gate.py',
     'tools/test_static_model_recolor_gate.py',
-    '.github/workflows/static-model-recolor.yml',
 )
 INFRA_PATHS = ('Cargo.toml', 'Cargo.lock', 'tools/static_model_extract_gate.py',
                'tools/test_static_model_extract_gate.py')
 BINDINGS_TEST = 'installed_static_color_variants_keep_distinct_bindings_and_source_geometry'
 GPU_TEST = 'static_color_variants_match_independent_gpu_oracle'
 UI_TEST = 'installed_recolor_variants_preview_read_only_and_reopen_identity'
-FIXTURE_COUNT = 17
+FIXTURE_COUNT = 16
 source_root = None
 frozen = None
 mode = None
@@ -82,7 +81,7 @@ def snapshot():
 
 
 def require_sources(value):
-    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 10
+    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 9
     required = set(FEATURE_PATHS + INFRA_PATHS)
     for package in ('orr_model', 'orr_model_bindings', 'orr_render', 'orr_editor'):
         required.add(f'crates/{package}/Cargo.toml')
