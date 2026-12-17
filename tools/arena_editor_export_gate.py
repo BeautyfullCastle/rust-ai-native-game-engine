@@ -487,7 +487,12 @@ def structural_proof():
     marker = "#[cfg(test)]\nmod tests {"
     assert hashlib.sha256(text[text.index(marker):].encode()).hexdigest() == "4ad19d9dd79bac4ce4c339f25ec13cf7e4d292e595bb2fefe89b0fdd6fbe7824"
     source = (runner.repo / "crates/orr_sample/src/project_export/editor_arena.rs").read_text()
-    suffix = source[source.index(marker):]
+    # d468696 made the exporter test module Linux-only (it spawns the Linux smoke binary).
+    arena_cfg = '#[cfg(all(test, target_os = "linux"))]'
+    suffix = source[source.index(arena_cfg + "\nmod tests {"):]
+    # The separate tilemap test module (its own path file, not in SAMPLE) ends the census.
+    tilemap = '#[cfg(all(test, target_os = "linux", feature = "tilemap"))]\nmod tilemap_tests;'
+    suffix = suffix[:suffix.index(tilemap)]
     assert "#[ignore" not in suffix
     has_ui = "fn ui_constructor_bounds_closed_descriptor_font_length_and_digest" in suffix
     expected = SAMPLE + (UI_SAMPLE_BASE + UI_SAMPLE if has_ui else ())
@@ -495,7 +500,7 @@ def structural_proof():
     conditional = re.findall(r'#\[cfg\(feature = "game-ui"\)\]\s*(?:#\[test\]\s*)?fn (\w+)', suffix)
     assert sorted(conditional) == sorted([n.split("::")[-1] for n in UI_SAMPLE] + ["capture_ui", "install_ui"]) if has_ui else not conditional
     # No unknown cfg may hide a listed case or change the expected feature contract.
-    remaining = suffix[len("#[cfg(test)]"):].replace('#[cfg(feature = "game-ui")]', '')
+    remaining = suffix[len(arena_cfg):].replace('#[cfg(feature = "game-ui")]', '')
     assert "#[cfg" not in remaining
     library = (runner.repo / "crates/orr_sample/src/lib.rs").read_text()
     assert '#[cfg(all(feature = "project-export", target_os = "linux", target_arch = "x86_64"))]\npub mod project_export;' in library

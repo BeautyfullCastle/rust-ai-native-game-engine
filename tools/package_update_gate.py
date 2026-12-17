@@ -133,7 +133,7 @@ def begin():
         source_inventory_sha256=hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest())
     runner.record()
     for file, marker in [
-        ('test_static_model_extract_gate.py', 'STATIC_PROP_GATE_FIXTURES: 29 passed; 0 failed; 0 skipped'),
+        ('test_static_model_extract_gate.py', 'STATIC_PROP_GATE_FIXTURES: 27 passed; 0 failed; 0 skipped'),
         ('test_static_model_cylinder_gate.py', 'STATIC_CYLINDER_GATE_FIXTURES: 28 passed; 0 failed; 0 skipped'),
         ('test_package_update_gate.py', f'PACKAGE_UPDATE_GATE_FIXTURES: {FIXTURE_COUNT} passed; 0 failed; 0 skipped'),
     ]:

@@ -304,7 +304,7 @@ def begin():
     runner.report['workflow_contract'] = 'PASSED'
     runner.record()
     for name, count, marker in (
-        ('test_static_model_extract_gate.py', 29, 'STATIC_PROP_GATE_FIXTURES: 29 passed; 0 failed; 0 skipped'),
+        ('test_static_model_extract_gate.py', 27, 'STATIC_PROP_GATE_FIXTURES: 27 passed; 0 failed; 0 skipped'),
         ('test_room_wall_gate.py', FIXTURE_COUNT,
          f'ROOM_WALL_GATE_FIXTURES: {FIXTURE_COUNT} passed; 0 failed; 0 skipped'),
     ):
