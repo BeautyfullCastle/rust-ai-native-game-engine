@@ -167,6 +167,10 @@ Requirements checked by the script before or during the run:
   and fails if it already exists).
 - A clean committed checkout (`git status --porcelain --untracked-files=all`
   empty before and after). If `GITHUB_SHA` is set it must equal `HEAD`.
+  Ignored files also fail the gate: apart from the root `.git` and `target`,
+  every file on disk must be tracked. A `tools/__pycache__` left by an earlier
+  run without `PYTHONDONTWRITEBYTECODE=1` is rejected with
+  `untracked/ignored source cannot enter producers`; delete it first.
 - Exactly one Lavapipe Vulkan ICD manifest matching
   `/usr/share/vulkan/icd.d/lvp_icd*.json`. Any other GPU or driver does not
   count: the gate pins `VK_ICD_FILENAMES`/`VK_DRIVER_FILES` to that manifest
@@ -180,6 +184,7 @@ From the checkout root (copy as-is):
 ```sh
 sudo apt-get install -y mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config
 ls /usr/share/vulkan/icd.d/lvp_icd*.json   # must print exactly one file
+rm -rf tools/__pycache__
 PYTHONDONTWRITEBYTECODE=1 python3 -B tools/test_animation_clip_sequence_gate.py
 export ORR_ANIMATION_SEQUENCE_EVIDENCE="$(mktemp -d)/clip-sequence-evidence"
 PYTHONDONTWRITEBYTECODE=1 python3 -B tools/animation_clip_sequence_gate.py
