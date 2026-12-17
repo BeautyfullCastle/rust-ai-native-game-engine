@@ -149,8 +149,50 @@ The new real-CLI test is explicitly ignored in generic test discovery because
 it requires a separately built executable. The dedicated acceptance gate must
 run it with `--ignored --exact`; four helper passes do not replace that result.
 The hosted workflow was removed; run `tools/animation_clip_sequence_gate.py`
-directly (Linux x86_64, GPU adapter required). Its self-test has 13 passing
+directly (see "Run the acceptance gate" below). Its self-test has 13 passing
 Python checker tests. The former hosted adapter was llvmpipe, not the locally
 tested SwiftShader.
 Hosted CI, shared development/main integration, other platforms, physical GPU
 and workspace-wide verification are not established by these local results.
+
+## Run the acceptance gate
+
+Requirements checked by the script before or during the run:
+
+- Linux x86_64 and a non-optimized CPython 3 (no `-O`).
+- `PYTHONDONTWRITEBYTECODE=1` in the **environment**. `python3 -B` alone does
+  not satisfy this check; the gate exits with `Inherited no-bytecode required`.
+- `ORR_ANIMATION_SEQUENCE_EVIDENCE` set to an absolute, symlink-free directory
+  path **outside the checkout** that does **not exist yet** (the gate creates it
+  and fails if it already exists).
+- A clean committed checkout (`git status --porcelain --untracked-files=all`
+  empty before and after). If `GITHUB_SHA` is set it must equal `HEAD`.
+  Ignored files also fail the gate: apart from the root `.git` and `target`,
+  every file on disk must be tracked. A `tools/__pycache__` left by an earlier
+  run without `PYTHONDONTWRITEBYTECODE=1` is rejected with
+  `untracked/ignored source cannot enter producers`; delete it first.
+- Exactly one Lavapipe Vulkan ICD manifest matching
+  `/usr/share/vulkan/icd.d/lvp_icd*.json`. Any other GPU or driver does not
+  count: the gate pins `VK_ICD_FILENAMES`/`VK_DRIVER_FILES` to that manifest
+  and sets `WGPU_BACKEND=vulkan`, `ORR_REQUIRE_GPU=1`. On Debian/Ubuntu it is
+  provided by `mesa-vulkan-drivers`.
+- A Rust toolchain plus the usual Linux build packages; builds go to a fresh
+  private `target/static-prop-gpu-<uuid>` directory.
+
+From the checkout root (copy as-is):
+
+```sh
+sudo apt-get install -y mesa-vulkan-drivers libasound2-dev libudev-dev pkg-config
+ls /usr/share/vulkan/icd.d/lvp_icd*.json   # must print exactly one file
+rm -rf tools/__pycache__
+PYTHONDONTWRITEBYTECODE=1 python3 -B tools/test_animation_clip_sequence_gate.py
+export ORR_ANIMATION_SEQUENCE_EVIDENCE="$(mktemp -d)/clip-sequence-evidence"
+PYTHONDONTWRITEBYTECODE=1 python3 -B tools/animation_clip_sequence_gate.py
+```
+
+The evidence directory keeps `gate-receipt.json`, logs, and the `render/` and
+`editor/` captures even when the gate fails.
+
+On 2026-12-17 these exact commands passed end to end on a clean Linux x86_64
+container with Debian `mesa-vulkan-drivers` Lavapipe (coverage: pure-cpu 4,
+actual-cli 1, renderer 1, editor 1).
