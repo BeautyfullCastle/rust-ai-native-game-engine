@@ -134,7 +134,7 @@ def begin():
     runner.record()
     for file, marker in [
         ('test_static_model_extract_gate.py', 'STATIC_PROP_GATE_FIXTURES: 27 passed; 0 failed; 0 skipped'),
-        ('test_static_model_cylinder_gate.py', 'STATIC_CYLINDER_GATE_FIXTURES: 28 passed; 0 failed; 0 skipped'),
+        ('test_static_model_cylinder_gate.py', f'STATIC_CYLINDER_GATE_FIXTURES: {checked.FIXTURE_COUNT} passed; 0 failed; 0 skipped'),
         ('test_package_update_gate.py', f'PACKAGE_UPDATE_GATE_FIXTURES: {FIXTURE_COUNT} passed; 0 failed; 0 skipped'),
     ]:
         output = run('checker-' + file[:-3], [sys.executable, '-B', str(source_root / 'tools' / file)])

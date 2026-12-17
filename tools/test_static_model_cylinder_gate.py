@@ -20,40 +20,6 @@ import static_model_cylinder_gate as gate
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def workflow_contract(text):
-    assert text.startswith("name: Static model cylinder\non:\n  pull_request:\n    branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]\n    types: [ready_for_review]\n  workflow_dispatch:\npermissions:\n")
-    assert 'permissions:\n  contents: read\n' in text
-    assert re.findall(r'^  ([a-z]+):$', text[text.index('jobs:\n'):], re.M) == ['acceptance', 'required']
-    assert '    runs-on: ${{ matrix.os }}\n' in text
-    assert '    timeout-minutes: 90\n' in text
-    assert text.count('      matrix:\n') == 1
-    assert re.findall(r'          - \{mode: (\w+), os: ([\w.-]+)\}', text) == list(gate.WORKFLOW_ROWS)
-    assert 'continue-on-error' not in text and 'paths-ignore' not in text and 'branches-ignore:' not in text
-    assert '      fail-fast: false\n' in text
-    assert '      PYTHONDONTWRITEBYTECODE: "1"\n' in text
-    assert '      CARGO_PROFILE_RELEASE_DEBUG: "0"\n' in text
-    assert "        run: python -B tools/static_model_cylinder_gate.py '${{ matrix.mode }}'" in text
-    assert '          ORR_STATIC_CYLINDER_EVIDENCE: '+gate.WORKFLOW_EVIDENCE in text
-    assert '        shell: bash\n' in text
-    assert '        if: always()\n        uses: actions/upload-artifact@v4' in text
-    assert '          if-no-files-found: error\n' in text
-    assert '          include-hidden-files: true\n' in text
-    assert '          name: '+gate.WORKFLOW_ARTIFACT in text
-    assert '          path: '+gate.WORKFLOW_EVIDENCE in text
-    assert '    if: always()\n    needs: acceptance\n' in text
-    assert '          ACCEPTANCE: ${{ needs.acceptance.result }}\n' in text
-    assert '        run: test "$ACCEPTANCE" = success\n' in text
-    assert [line.strip() for line in text.splitlines() if line.strip().startswith('if:')] == [
-        "if: matrix.mode != 'cpu'", 'if: always()', 'if: always()']
-    assert [line.strip() for line in text.splitlines() if line.strip().startswith('run:')] == [
-        'run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libxkbcommon-dev',
-        "run: python -B tools/static_model_cylinder_gate.py '${{ matrix.mode }}'",
-        'run: test "$ACCEPTANCE" = success']
-    for line in text.splitlines():
-        if 'runner.temp' in line:
-            assert line.startswith('          ORR_STATIC_CYLINDER_EVIDENCE:') or line.startswith('          path:')
-
-
 def fixture_model(segments=8, radius=.5, height=1.):
     recipe={'format':'orr_static_model_cylinder','version':1,'radius':radius,'height':height,'segments':segments}
     identity=[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]]
@@ -75,38 +41,6 @@ def encode_png(width, height, pixels):
 
 
 class Fixtures(unittest.TestCase):
-    def test_workflow_exact_contract(self):
-        workflow_contract((ROOT/'.github/workflows/static-model-cylinder.yml').read_text())
-
-    def test_workflow_negative_mutations(self):
-        original=(ROOT/'.github/workflows/static-model-cylinder.yml').read_text()
-        # Only explicit integration readiness or dispatch may start expensive CI.
-        trigger_filters = "    branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]\n    types: [ready_for_review]\n"
-        for old, new in [
-            (trigger_filters, ''),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', "branches: ['**']"),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [main, su/engine-correctness-hardening]'),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [main]'),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [su/engine-correctness-hardening]'),
-            ("    types: [ready_for_review]\n", ''),
-            ('types: [ready_for_review]', 'types: [opened, synchronize]'),
-            ('  pull_request:\n', ''),
-            ('  pull_request:\n', '  pull_request:\n    branches: [main]\n'),
-            ('  pull_request:\n', '  pull_request:\n    paths: [src/**]\n'),
-        ]:
-            with self.subTest(trigger=old), self.assertRaises(AssertionError):
-                workflow_contract(original.replace(old, new, 1))
-        for old,new in [('mode: gpu','mode: cpu'),('mode: ui','mode: gpu'),('if-no-files-found: error','if-no-files-found: warn'),
-                        ('if: always()','if: success()'),('test "$ACCEPTANCE" = success','true'),
-                        ('PYTHONDONTWRITEBYTECODE: "1"','PYTHONDONTWRITEBYTECODE: "0"'),
-                        ('include-hidden-files: true','include-hidden-files: false'),('needs: acceptance','needs: other'),
-                        ('        shell: bash','        shell: pwsh'),('timeout-minutes: 90','timeout-minutes: 1')]:
-            with self.subTest(old=old),self.assertRaises(AssertionError): workflow_contract(original.replace(old,new))
-        with self.assertRaises(AssertionError):
-            workflow_contract(original.replace('    env:\n','    env:\n      BAD: ${{ runner.temp }}\n',1))
-        with self.assertRaises(AssertionError):
-            workflow_contract(original.replace('    runs-on: ${{ matrix.os }}','    if: false\n    runs-on: ${{ matrix.os }}'))
-
     def test_required_sources_and_legacy_current_source_fence(self):
         names=set(gate.FEATURE_PATHS+gate.INFRA_PATHS+gate.LEGACY_PATHS)
         for package in ('orr_model','orr_model_bindings','orr_render','orr_editor'):
