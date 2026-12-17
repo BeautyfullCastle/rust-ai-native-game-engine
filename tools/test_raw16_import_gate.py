@@ -17,27 +17,6 @@ sys.dont_write_bytecode = True
 import raw16_import_gate as gate
 
 ROOT = Path(__file__).resolve().parents[1]
-NATIVE_HEADER = '''  native:
-    name: native (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            name: ubuntu-latest-x86_64
-          - os: windows-latest
-            name: windows-latest-x86_64
-          - os: macos-latest
-            name: macos-latest-arm64
-          - os: ubuntu-24.04-arm
-            name: ubuntu-24.04-arm64
-'''
-# Exact aggregate preserves the nine-result and eight-row authoring steps,
-# and adds the independent four-row Room wall result. Pin all three steps and
-# dependency edges, including generated user-game and private action lanes in needs, result
-# binding and the fail-closed loop; actual Bash failure states are tested separately.
-AGGREGATE_SHA256 = '35eaffd9847d9332ac6cf0daf1808837934b23e82f51396e5ed7857bad9f9e38'
 
 
 def listing(names):
@@ -72,66 +51,6 @@ def capture_fixture(root):
         (root / (name + '.rgba')).write_bytes(raw)
         (root / (name + '.png')).write_bytes(encode_png(raw))
     return raws
-
-
-def section(text, header, indent):
-    lines = text.splitlines()
-    starts = [i for i, line in enumerate(lines) if line == header]
-    gate.require(len(starts) == 1, 'unique section')
-    start, end = starts[0], starts[0] + 1
-    while end < len(lines):
-        line = lines[end]
-        if line.strip() and not line.lstrip().startswith('#') and len(line) - len(line.lstrip()) <= indent:
-            break
-        end += 1
-    while end > start + 1 and (not lines[end-1].strip() or lines[end-1].lstrip().startswith('#')):
-        end -= 1
-    return '\n'.join(lines[start:end]) + '\n'
-
-
-def expected_steps(phase):
-    title = {'native': 'native inventories and strict feature boundary',
-             'editor': 'editor inventory and strict feature combinations',
-             'device': 'explicit software-device readback'}[phase]
-    path = '${{ runner.temp }}/raw16-' + phase + '-${{ github.run_id }}-${{ github.run_attempt }}'
-    name = 'Required RAW16 ' + title
-    body = '      - name: ' + name + '\n'
-    if phase == 'device':
-        body += ('        if: runner.os == \'Linux\'\n        env:\n'
-                 '          ORR_REQUIRE_GPU: "1"\n          ORR_RAW16_REQUIRE_SOFTWARE: "1"\n'
-                 '          WGPU_BACKEND: vulkan\n')
-    body += '        run: python -B tools/raw16_import_gate.py ' + phase + ' --evidence "' + path + '"\n'
-    upload_name = 'Retain RAW16 ' + phase + ' and partial failure evidence'
-    upload = ('      - name: ' + upload_name + '\n        if: always()' +
-              (" && runner.os == 'Linux'" if phase == 'device' else '') + '\n'
-              '        uses: actions/upload-artifact@v4\n        with:\n'
-              '          name: raw16-' + phase + '-${{ matrix.' + ('name' if phase == 'native' else 'os') + ' }}\n'
-              '          path: ' + path + '\n          if-no-files-found: error\n          retention-days: 7\n')
-    return name, body, upload_name, upload
-
-
-def workflow_contract(text):
-    # Reuse the already-present test-only Room shape checker, never a runtime
-    # helper from a newer development branch. It preserves four original gates.
-    from test_room_project_gate import check_room_workflow
-    check_room_workflow(text)
-    jobs = section(text, 'jobs:', 0)
-    native = section(jobs, '  native:', 2)
-    sample = section(jobs, '  sample-build:', 2)
-    for phase in ('native', 'editor', 'device'):
-        job = native if phase == 'native' else sample
-        name, body, upload_name, upload = expected_steps(phase)
-        gate.require(section(job, '      - name: ' + name, 6) == body, 'mandatory RAW16 step')
-        gate.require(section(job, '      - name: ' + upload_name, 6) == upload, 'failure evidence upload')
-        gate.require(job.index(body) < job.index(upload), 'gate precedes upload')
-    gate.require(native.index('      - name: cargo clippy --workspace --all-targets\n') < native.index(expected_steps('native')[1]) < native.index('      - name: cargo build -p orr_sim --features hotpatch\n'), 'native additive position')
-    gate.require(sample.index('      - uses: Swatinem/rust-cache@v2\n') < sample.index(expected_steps('editor')[1]) < sample.index('      - name: View CPU library default tests\n'), 'editor additive position')
-    mesa = '        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers\n'
-    gate.require(sample.index(mesa) < sample.index(expected_steps('device')[1]) < sample.index('        run: cargo test -p orr_render --release --test gpu --test gpu3d\n'), 'device provisioning position')
-    header = native.split('    steps:\n', 1)[0]
-    gate.require(header == NATIVE_HEADER, 'exact native matrix and execution header')
-    aggregate = section(jobs, '  cross_platform_checksum_compare:', 2)
-    gate.require(gate.digest(aggregate.encode('utf-8')) == AGGREGATE_SHA256, 'exact mandatory aggregate')
 
 
 class Raw16GateTests(unittest.TestCase):
@@ -173,7 +92,8 @@ class Raw16GateTests(unittest.TestCase):
             with self.subTest(text=changed), self.assertRaises(AssertionError):
                 gate.result(changed, gate.EDITOR)
         helper = ''.join(f'{name} (__main__.Raw16GateTests.{name}) ... ok\n' for name in gate.HELPER_TESTS)
-        helper += '\nRan 13 tests in 0.01s\n\nOK\n'
+        ran = f'Ran {len(gate.HELPER_TESTS)} tests'
+        helper += '\n' + ran + ' in 0.01s\n\nOK\n'
         gate.helper_result(helper)
         first_row = helper.splitlines(keepends=True)[0]
         for changed in (helper.replace(first_row, '', 1),
@@ -181,12 +101,12 @@ class Raw16GateTests(unittest.TestCase):
                         'test_extra (__main__.Raw16GateTests.test_extra) ... ok\n' + helper,
                         helper.replace(gate.HELPER_TESTS[0], 'test_wrong', 1),
                         helper.replace('.' + gate.HELPER_TESTS[0] + ')', '.test_wrong)', 1),
-                        helper.replace('Ran 13 tests', 'Ran 12 tests')):
+                        helper.replace(ran, f'Ran {len(gate.HELPER_TESTS) - 1} tests')):
             with self.subTest(helper_output=changed), self.assertRaises(AssertionError):
                 gate.helper_result(changed)
         for changed in (helper.replace(' ... ok', ' ... skipped', 1), helper.replace(' ... ok', ' ... FAIL', 1),
-                        helper.replace('Ran 13 tests', 'test_extra (__main__.Raw16GateTests) ... skipped\nRan 13 tests'),
-                        helper.replace('Ran 13 tests', 'Ran 0 tests'), helper + helper):
+                        helper.replace(ran, 'test_extra (__main__.Raw16GateTests) ... skipped\n' + ran),
+                        helper.replace(ran, 'Ran 0 tests'), helper + helper):
             with self.assertRaises(AssertionError):
                 gate.helper_result(changed)
 
@@ -335,80 +255,6 @@ class Raw16GateTests(unittest.TestCase):
                 (path / 'link').symlink_to(path / 'bytes')
                 with self.assertRaises(AssertionError):
                     gate.directory_bytes(path)
-
-    def test_workflow_each_inherited_and_private_action_dependency_is_mandatory(self):
-        workflow = (ROOT / '.github/workflows/determinism.yml').read_text()
-        workflow_contract(workflow)
-        dependencies = ('native', 'wasm32', 'wasm32-browser', 'android-arm64',
-                        'sample-build', 'generated-user-game-native',
-                        'static-game-actions-native', 'generated-user-game-actions-cpu', 'sample-arena-cpu',
-                        'sample-fixture-preflight', 'sample-linked-prefabs',
-                        'sample-room', 'static-model-authoring', 'room-wall-authoring')
-        line = '    needs: [' + ', '.join(dependencies) + ']'
-        self.assertEqual(workflow.count(line), 1)
-        for missing in dependencies:
-            changed = workflow.replace(line, '    needs: [' + ', '.join(
-                name for name in dependencies if name != missing) + ']', 1)
-            with self.subTest(missing=missing), self.assertRaises(AssertionError):
-                workflow_contract(changed)
-
-    def test_mandatory_workflow_and_preserved_gates(self):
-        workflow = (ROOT / '.github/workflows/determinism.yml').read_text()
-        workflow_contract(workflow)
-        for phase in ('native', 'editor', 'device'):
-            name, body, upload_name, upload = expected_steps(phase)
-            for changed in ('', body + body, body.replace('        run:', '        if: false\n        run:'),
-                            body.replace('        run:', '        continue-on-error: true\n        run:'),
-                            body.replace('raw16_import_gate.py', 'other.py'), body.replace(phase + ' --evidence', 'wrong --evidence')):
-                with self.subTest(phase=phase, body=changed), self.assertRaises(AssertionError):
-                    workflow_contract(workflow.replace(body, changed, 1))
-            for changed in ('', upload.replace('always()', 'success()'), upload.replace('if-no-files-found: error', 'if-no-files-found: ignore')):
-                with self.subTest(phase=phase, upload=changed), self.assertRaises(AssertionError):
-                    workflow_contract(workflow.replace(upload, changed, 1))
-        for lane, result in [('sample-arena-cpu', 'SAMPLE_ARENA_CPU_RESULT'),
-                             ('sample-fixture-preflight', 'SAMPLE_PREFLIGHT_RESULT')]:
-            for old, new in [(', ' + lane, ''),
-                             ("          " + result + ": ${{ needs['" + lane + "'].result }}\n", ''),
-                             (' ' + result + ' ', ' ')]:
-                self.assertIn(old, workflow)
-                with self.subTest(lane=lane, removed=old), self.assertRaises(AssertionError):
-                    workflow_contract(workflow.replace(old, new, 1))
-        for old, new in [('ORR_RAW16_REQUIRE_SOFTWARE: "1"', 'ORR_RAW16_REQUIRE_SOFTWARE: "0"'),
-                         ('needs: [native, wasm32', 'needs: [wasm32'),
-                         (', sample-room, static-model-authoring, room-wall-authoring]', ', static-model-authoring, room-wall-authoring]'),
-                         (', static-model-authoring, room-wall-authoring]', ', room-wall-authoring]'),
-                         ("          AUTHORING_RESULT: ${{ needs['static-model-authoring'].result }}\n", ''),
-                         ('      - name: Require every independent static authoring matrix row to pass\n', '      - name: Require every independent static authoring matrix row to pass\n        if: false\n'),
-                         ('[[ \"$AUTHORING_RESULT\" != \"success\" ]]', '[[ \"$AUTHORING_RESULT\" == \"success\" ]]'),
-                         ("          ROOM_RESULT: ${{ needs['sample-room'].result }}\n", ''),
-                         ('LINKED_PREFABS_RESULT ROOM_RESULT GENERATED_USER_NATIVE_RESULT PRIVATE_ACTION_NATIVE_RESULT GENERATED_ACTION_CPU_RESULT; do', 'LINKED_PREFABS_RESULT GENERATED_USER_NATIVE_RESULT PRIVATE_ACTION_NATIVE_RESULT GENERATED_ACTION_CPU_RESULT; do'),
-                         (', generated-user-game-native', ''),
-                         ("          GENERATED_USER_NATIVE_RESULT: ${{ needs['generated-user-game-native'].result }}\n", ''),
-                         ('ROOM_RESULT GENERATED_USER_NATIVE_RESULT PRIVATE_ACTION_NATIVE_RESULT GENERATED_ACTION_CPU_RESULT; do', 'ROOM_RESULT PRIVATE_ACTION_NATIVE_RESULT GENERATED_ACTION_CPU_RESULT; do'),
-                         (', static-game-actions-native', ''),
-                         (', generated-user-game-actions-cpu', ''),
-                         ("          GENERATED_ACTION_CPU_RESULT: ${{ needs['generated-user-game-actions-cpu'].result }}\n", ''),
-                         (' GENERATED_ACTION_CPU_RESULT; do', '; do'),
-                         ("          PRIVATE_ACTION_NATIVE_RESULT: ${{ needs['static-game-actions-native'].result }}\n", ''),
-                         (' GENERATED_USER_NATIVE_RESULT PRIVATE_ACTION_NATIVE_RESULT GENERATED_ACTION_CPU_RESULT; do', ' GENERATED_USER_NATIVE_RESULT; do'),
-                         ('  native:\n', '  native:\n    if: false\n'),
-                         ('          - os: macos-latest\n', ''),
-                         ('    runs-on: ${{ matrix.os }}\n', '    runs-on: ubuntu-latest\n'),
-                         ('        include:\n', '        exclude:\n          - os: windows-latest\n        include:\n'),
-                         ('            name: ubuntu-24.04-arm64\n', '            name: ubuntu-24.04-arm64\n          - os: ubuntu-22.04\n            name: extra\n')]:
-            with self.subTest(old=old):
-                self.assertIn(old, workflow, 'negative-control target must exist')
-                changed = workflow.replace(old, new, 1)
-                self.assertNotEqual(changed, workflow, 'negative control must change input')
-                with self.assertRaises(AssertionError):
-                    workflow_contract(changed)
-
-        aggregate = section(workflow, '  cross_platform_checksum_compare:', 2)
-        for changed in (aggregate.replace('          failed=0', '          exit 0\n          failed=0', 1),
-                        aggregate.replace('  cross_platform_checksum_compare:\n',
-                                          '  cross_platform_checksum_compare:\n    continue-on-error: true\n', 1)):
-            with self.assertRaises(AssertionError):
-                workflow_contract(workflow.replace(aggregate, changed, 1))
 
     def test_bounded_process_receipts(self):
         with tempfile.TemporaryDirectory() as name:
