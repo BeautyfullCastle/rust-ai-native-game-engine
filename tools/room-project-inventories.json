@@ -1,6 +1,8 @@
 {
   "room-simulation": {
     "names": [
+      "room_escape_game::tests::admission_accepts_one_sun_and_one_point_light_with_a_rule",
+      "room_escape_game::tests::admission_refuses_everything_else_next_to_the_lights",
       "room_escape_game::tests::admission_rejects_hostile_hidden_fields_missing_roles_and_anonymous_entities",
       "room_escape_game::tests::canonical_setup_and_initial_only_admission",
       "room_escape_game::tests::hostile_samples_are_wholly_neutral",
@@ -9,13 +11,14 @@
       "room_escape_game::tests::only_connected_slot_zero_controls_player",
       "room_escape_game::tests::rejects_noncanonical_and_unbounded_authoring_before_math",
       "room_escape_game::tests::snapshot_replay_and_initial_frame_restart_match_exact_bytes",
+      "room_escape_game::tests::the_rule_follows_the_run_state",
       "room_escape_game::tests::wall_blocks_key_interaction_and_exit_stays_locked",
       "room_escape_game::tests::walls_stop_motion_and_diagonal_is_normalized"
     ],
     "ignored_names": [],
     "expected_summary_rows": [
       [
-        10,
+        13,
         0,
         0
       ]
@@ -25,13 +28,15 @@
   "runtime-input": {
     "names": [
       "room_app::tests::focus_synthetic_and_restart_withhold_keys",
+      "room_app::tests::help_distinguishes_defaults_authored_keys_and_reserved_controls",
       "room_app::tests::reset_inserts_neutral_tick_before_new_press",
-      "room_app::tests::strict_options"
+      "room_app::tests::strict_options",
+      "room_app::tests::title_preserves_legacy_defaults_and_run_status"
     ],
     "ignored_names": [],
     "expected_summary_rows": [
       [
-        3,
+        5,
         0,
         0
       ]
@@ -55,6 +60,7 @@
   },
   "project-admission": {
     "names": [
+      "a_former_lighting_project_converts_on_a_copy",
       "admission_rejects_player_transform_that_exceeds_bounds_only_after_movement",
       "admission_rejects_reused_model_aggregate_draw_budget_before_export_smoke",
       "authored_camera_is_owned_presentation_without_simulation_changes",
@@ -63,6 +69,8 @@
       "camera_admission_rejects_nonregular_and_symlink_documents",
       "owned_real_model_offscreen_readback_is_nonblank_and_read_only",
       "owned_scene_and_models_survive_removal_of_every_source",
+      "pose_checks::cpu_pose_check_counts_visible_static_models_and_rejects_stale_guid",
+      "pose_checks::runtime_cpu_pose_flag_checks_tick_zero_and_each_step_without_gpu",
       "prepared_initial_frame_session_and_simulation_have_exact_parity",
       "project_manifest_rejects_unsupported_routes_and_escaping_model_paths",
       "sidecar_rejects_redirected_roots_unknown_guids_missing_packages_and_stale_identity"
@@ -72,7 +80,7 @@
     ],
     "expected_summary_rows": [
       [
-        10,
+        13,
         0,
         1
       ]
@@ -107,6 +115,11 @@
       "room_camera::tests::capture_and_native_use_identical_centered_cameras",
       "room_camera::tests::every_field_is_required_and_projection_shapes_are_closed",
       "room_camera::tests::finite_extreme_gestures_saturate_and_wrap",
+      "room_camera::tests::follow_tests::absent_duplicate_missing_body_or_out_of_range_player_fails_without_mutation",
+      "room_camera::tests::follow_tests::fixed_legacy_camera_ignores_game_frame_and_bad_session_is_rejected_atomically",
+      "room_camera::tests::follow_tests::real_input_motion_follows_player_plus_offset_without_frame_or_session_writes",
+      "room_camera::tests::follow_tests::session_pan_bias_zoom_orbit_and_bounded_extreme_targets_stay_finite",
+      "room_camera::tests::follow_tests::strict_schema2_offset_roundtrip_and_legacy_bytes_are_preserved",
       "room_camera::tests::invalid_inputs_and_invalid_sessions_are_noops",
       "room_camera::tests::orthographic_portrait_fit_and_session_zoom_are_exact",
       "room_camera::tests::pan_tracks_pixels_for_both_projections_after_resize_and_zoom",
@@ -116,7 +129,7 @@
     "ignored_names": [],
     "expected_summary_rows": [
       [
-        9,
+        14,
         0,
         0
       ]
@@ -130,6 +143,7 @@
       "room_camera_panel::tests::failed_directory_sync_reports_uncertainty_and_advances_baseline_for_retry",
       "room_camera_panel::tests::failed_pre_persist_preserves_file_baseline_history_and_dirty_state",
       "room_camera_panel::tests::invalid_candidate_is_atomic_and_history_is_bounded",
+      "room_camera_panel::tests::invalid_tracking_limits_preserve_applied_history_and_saved_bytes",
       "room_camera_panel::tests::invalid_widget_apply_preserves_document_and_reset_is_explicit",
       "room_camera_panel::tests::play_widgets_cannot_apply_or_save_staged_values",
       "room_camera_panel::tests::save_preserves_undo_and_tracks_saved_baseline",
@@ -139,7 +153,7 @@
     "ignored_names": [],
     "expected_summary_rows": [
       [
-        10,
+        11,
         0,
         0
       ]
@@ -168,13 +182,18 @@
   "editor-model-admission": {
     "names": [
       "aggregate_assignment_rejection_preserves_cache_document_dirty_and_history",
+      "batch::room_batch_assign_save_reopen_consumes_every_guid_and_undo_is_one_step",
+      "batch_remove::room_batch_removes_optional_binding_saves_runtime_and_preserves_last_required_model",
+      "fitted_room_binding_saves_and_reopens_in_actual_runtime_pose_path",
       "last_binding_removal_and_forged_hints_preserve_last_good_state",
+      "orphan_cleanup::room_cleanup_cannot_commit_empty_or_stale_retained_state",
+      "orphan_cleanup::room_cleanup_keeps_closed_live_binding_and_saved_runtime_consumption",
       "unknown_guid_open_rejection_preserves_document_cache_and_redo"
     ],
     "ignored_names": [],
     "expected_summary_rows": [
       [
-        3,
+        8,
         0,
         0
       ]
@@ -187,6 +206,11 @@
       "room_camera::tests::capture_and_native_use_identical_centered_cameras",
       "room_camera::tests::every_field_is_required_and_projection_shapes_are_closed",
       "room_camera::tests::finite_extreme_gestures_saturate_and_wrap",
+      "room_camera::tests::follow_tests::absent_duplicate_missing_body_or_out_of_range_player_fails_without_mutation",
+      "room_camera::tests::follow_tests::fixed_legacy_camera_ignores_game_frame_and_bad_session_is_rejected_atomically",
+      "room_camera::tests::follow_tests::real_input_motion_follows_player_plus_offset_without_frame_or_session_writes",
+      "room_camera::tests::follow_tests::session_pan_bias_zoom_orbit_and_bounded_extreme_targets_stay_finite",
+      "room_camera::tests::follow_tests::strict_schema2_offset_roundtrip_and_legacy_bytes_are_preserved",
       "room_camera::tests::invalid_inputs_and_invalid_sessions_are_noops",
       "room_camera::tests::orthographic_portrait_fit_and_session_zoom_are_exact",
       "room_camera::tests::pan_tracks_pixels_for_both_projections_after_resize_and_zoom",
@@ -201,7 +225,7 @@
         0
       ],
       [
-        9,
+        14,
         0,
         0
       ]
@@ -224,6 +248,11 @@
           "room_camera::tests::capture_and_native_use_identical_centered_cameras",
           "room_camera::tests::every_field_is_required_and_projection_shapes_are_closed",
           "room_camera::tests::finite_extreme_gestures_saturate_and_wrap",
+          "room_camera::tests::follow_tests::absent_duplicate_missing_body_or_out_of_range_player_fails_without_mutation",
+          "room_camera::tests::follow_tests::fixed_legacy_camera_ignores_game_frame_and_bad_session_is_rejected_atomically",
+          "room_camera::tests::follow_tests::real_input_motion_follows_player_plus_offset_without_frame_or_session_writes",
+          "room_camera::tests::follow_tests::session_pan_bias_zoom_orbit_and_bounded_extreme_targets_stay_finite",
+          "room_camera::tests::follow_tests::strict_schema2_offset_roundtrip_and_legacy_bytes_are_preserved",
           "room_camera::tests::invalid_inputs_and_invalid_sessions_are_noops",
           "room_camera::tests::orthographic_portrait_fit_and_session_zoom_are_exact",
           "room_camera::tests::pan_tracks_pixels_for_both_projections_after_resize_and_zoom",
@@ -231,7 +260,7 @@
           "room_camera::tests::strict_json_round_trip_and_size_bound"
         ],
         "summary": [
-          9,
+          14,
           0,
           0
         ]

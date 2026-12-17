@@ -195,26 +195,50 @@ def room_view_source_tests(source, *, animated):
 
 class RoomProjectGateTests(unittest.TestCase):
     def test_source_inventories_and_cfg_scopes(self):
-        sources = [('room-simulation', 'orr_games/src/room_escape_game.rs', 'room_escape_game::tests::'),
-                   ('runtime-input', 'orr_sample/src/room_app.rs', 'room_app::tests::'),
-                   ('room-view-contracts', 'orr_sample/src/room_view.rs', 'room_view::tests::'),
-                   ('project-admission', 'orr_sample/tests/room_project.rs', ''),
-                   ('editor-workflow', 'orr_editor/tests/room_project_workflow.rs', ''),
-                   ('camera-schema', 'orr_sample/src/room_camera.rs', 'room_camera::tests::'),
-                   ('camera-editor-panel', 'orr_editor/src/room_camera_panel.rs', 'room_camera_panel::tests::'),
-                   ('editor-model-admission', 'orr_editor/tests/room_model_admission.rs', '')]
-        for lane, path, prefix in sources:
-            source = (ROOT / 'crates' / path).read_text()
-            if lane == 'room-view-contracts':
-                names = room_view_source_tests(source, animated=False)
-                animated_names = room_view_source_tests(source, animated=True)
-                self.assertEqual(sorted(set(animated_names) - set(names)), [
-                    ('room_view::tests::animated_sampling_uses_fixed_room_ticks_and_once_loop_policies', False),
-                    ('room_view::tests::animated_world_matrix_composes_body_before_binding_local_transform', False),
-                ])
-            else:
-                names = [(prefix + name, '#[ignore' in attributes)
-                         for attributes, name in re.findall(r'#\[test\]\s*((?:#\[[^\n]*\]\s*)*)fn\s+(\w+)\s*\(', source)]
+        # Each lane lists the source slices whose tests its Cargo filter and
+        # features run: (file, test path prefix, start marker, end marker).
+        # Sibling test modules that the lane filter does not reach (Room scene
+        # lighting, folder pinning) and tests behind features the lane does not
+        # enable are cut out here, so a new test in a slice must be inventoried.
+        whole = (None, None)
+        sources = [('room-simulation', [('orr_games/src/room_escape_game.rs', 'room_escape_game::tests::', *whole)], ()),
+                   ('runtime-input', [('orr_sample/src/room_app.rs', 'room_app::tests::', *whole)],
+                    ('#[cfg(feature = "room-input-actions")]',)),
+                   ('room-view-contracts', [('orr_sample/src/room_view.rs', 'room_view::tests::',
+                                             None, '#[cfg(test)]\nmod scene_lighting_tests {')], ()),
+                   ('project-admission', [('orr_sample/tests/room_project.rs', '', *whole),
+                                          ('orr_sample/tests/room_pose_checks/room_project.rs', 'pose_checks::', *whole)], ()),
+                   ('editor-workflow', [('orr_editor/tests/room_project_workflow.rs', '', *whole)], ()),
+                   ('camera-schema', [('orr_sample/src/room_camera.rs', 'room_camera::tests::', None, '    mod follow_tests {'),
+                                      ('orr_sample/src/room_camera.rs', 'room_camera::tests::follow_tests::',
+                                       '    mod follow_tests {', None)], ()),
+                   ('camera-editor-panel', [('orr_editor/src/room_camera_panel.rs', 'room_camera_panel::tests::',
+                                             None, '#[cfg(test)]\nmod root_pin_tests {')], ()),
+                   ('editor-model-admission', [('orr_editor/tests/room_model_admission.rs', '', *whole)] + [
+                       ('orr_editor/tests/room_model_admission/' + module + '.rs', module + '::', *whole)
+                       for module in ('batch', 'batch_remove', 'orphan_cleanup')], ())]
+        for lane, slices, disabled in sources:
+            names = []
+            for path, prefix, start, end in slices:
+                source = (ROOT / 'crates' / path).read_text()
+                if start is not None:
+                    self.assertEqual(source.count(start), 1, (lane, start))
+                    source = source[source.index(start):]
+                if end is not None:
+                    self.assertEqual(source.count(end), 1, (lane, end))
+                    source = source[:source.index(end)]
+                if lane == 'room-view-contracts':
+                    names += room_view_source_tests(source, animated=False)
+                    animated_names = room_view_source_tests(source, animated=True)
+                    self.assertEqual(sorted(set(animated_names) - set(names)), [
+                        ('room_view::tests::animated_sampling_uses_fixed_room_ticks_and_once_loop_policies', False),
+                        ('room_view::tests::animated_world_matrix_composes_body_before_binding_local_transform', False),
+                    ])
+                    continue
+                rows = re.findall(r'((?:#\[[^\n]*\]\s*)*)#\[test\]\s*((?:#\[[^\n]*\]\s*)*)fn\s+(\w+)\s*\(', source)
+                self.assertEqual(len(rows), source.count('#[test]'), (lane, path, 'unparsed test attribute'))
+                names += [(prefix + name, '#[ignore' in after) for before, after, name in rows
+                          if not any(attribute in before + after for attribute in disabled)]
             self.assertEqual(INVENTORIES[lane]['names'], sorted(name for name, _ in names), lane)
             self.assertEqual(INVENTORIES[lane]['ignored_names'], sorted(name for name, ignored in names if ignored), lane)
         source = (ROOT / 'crates/orr_sample/tests/new_room_project.rs').read_text()
@@ -227,7 +251,8 @@ class RoomProjectGateTests(unittest.TestCase):
         self.assertEqual(INVENTORIES['generated-room-camera']['expected_summary_rows'], [[3, 0, 1]])
         self.assertEqual(INVENTORIES['camera-schema-unified']['harness_rows'], [
             {'package': 'orr_editor', 'names': [], 'summary': [0, 0, 0]},
-            {'package': 'orr_sample', 'names': INVENTORIES['camera-schema']['names'], 'summary': [9, 0, 0]}])
+            {'package': 'orr_sample', 'names': INVENTORIES['camera-schema']['names'],
+             'summary': [len(INVENTORIES['camera-schema']['names']), 0, 0]}])
 
     def test_room_view_source_reader_keeps_feature_boundaries_and_fails_closed(self):
         static = '#[test]\nfn static_case() {}\n'
@@ -280,8 +305,9 @@ class RoomProjectGateTests(unittest.TestCase):
                 for invalid in bad:
                     with self.assertRaises(AssertionError): gate.check_log(expected, 'result', invalid)
 
-    def test_unified_zero_is_bound_to_editor_with_sample_nine_mandatory(self):
+    def test_unified_zero_is_bound_to_editor_with_sample_rows_mandatory(self):
         expected = INVENTORIES['camera-schema-unified']
+        sample = f"{len(INVENTORIES['camera-schema']['names'])} passed;"
         for mode in ('list', 'ignored', 'result'):
             valid = unified_log(mode)
             gate.check_log(expected, mode, valid)
@@ -291,8 +317,8 @@ class RoomProjectGateTests(unittest.TestCase):
                    'test outside ... ok\n' + valid, valid + '\n Running tests/unknown.rs (/tmp/unknown-abc)\n']
             if mode != 'ignored':
                 bad.extend([valid.replace(expected['names'][0], 'wrong_name', 1),
-                            valid.replace('9 passed;', '0 passed;'),
-                            valid.replace('0 passed;', '9 passed;', 1)] if mode == 'result' else [valid.replace(expected['names'][0], 'wrong_name', 1)])
+                            valid.replace(sample, '0 passed;'),
+                            valid.replace('0 passed;', sample, 1)] if mode == 'result' else [valid.replace(expected['names'][0], 'wrong_name', 1)])
             if mode == 'result':
                 bad.append(valid.replace('test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n', ''))
             for invalid in bad:
