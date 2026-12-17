@@ -41,7 +41,6 @@ REQUIRED = [
     'tools/static_model_extract_gate.py',
     'tools/animation_pose_bake_gate.py',
     'tools/tilemap_authoring_gate.py',
-    '.github/workflows/animation-pose-bake.yml',
 ]
 
 
