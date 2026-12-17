@@ -68,10 +68,21 @@ a partial output or replaces an existing file.
 
 ## Verification
 
-The additive workflow runs CPU acceptance on Linux and Windows and required
-software-Vulkan rendering on Linux. It leaves existing mandatory workflows
-unchanged. CPU tests independently construct matrices and table-offset oracles,
-exercise the real CLI and keep the Unix socket tests mandatory on hosted Linux.
+Run the gate directly from a clean checkout (no untracked or ignored files,
+including `tools/__pycache__`), with evidence in a new folder outside it:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_ASSEMBLE_EVIDENCE=/tmp/assemble-cpu \
+  python3 -B tools/static_model_assemble_gate.py cpu
+```
+
+`cpu` runs on Linux and Windows; `gpu` needs exactly one Lavapipe ICD on Linux.
+CPU tests independently construct matrices and table-offset oracles, exercise
+the real CLI (`actual_cli_publishes_validated_output_and_rejects_second_write`
+is `#[ignore]` without `ORR_STATIC_MODEL_ASSEMBLE_BIN`; the gate builds the CLI,
+sets it and runs that test with the others) and keep the Unix socket tests
+mandatory on Linux. A root user can open a socket path, so that test fails
+when the gate runs as root.
 GPU acceptance installs cooked assembly output using existing public package
 APIs, hides authoring sources, reloads installed bytes and compares actual pixels
 against independent geometry/material oracles and incorrect-order controls.

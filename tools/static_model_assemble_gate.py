@@ -26,17 +26,15 @@ FEATURE_PATHS = (
  'docs/static-model-assemble.md',
  'tools/static_model_assemble_gate.py',
  'tools/test_static_model_assemble_gate.py',
- '.github/workflows/static-model-assemble.yml',
 )
 INFRA_PATHS = ('Cargo.toml','Cargo.lock','tools/static_model_extract_gate.py',
  'tools/test_static_model_extract_gate.py','tools/static_model_assemble_gpu_check.py',
  'tools/test_static_model_assemble_gpu_check.py')
 GPU_TEST = 'static_assembly_installed_models_match_independent_oracles'
-FIXTURE_COUNT = 8
-WORKFLOW_JOB = 'acceptance'
-WORKFLOW_ROWS = (('cpu','ubuntu-22.04'),('cpu','windows-latest'),('gpu','ubuntu-22.04'))
-WORKFLOW_EVIDENCE = '${{ runner.temp }}/orr-static-assemble-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}'
-WORKFLOW_ARTIFACT = 'static-model-assemble-${{ matrix.mode }}-${{ matrix.os }}'
+FIXTURE_COUNT = 6
+# Ignored by default because it needs ORR_STATIC_MODEL_ASSEMBLE_BIN; build_cli()
+# sets it, and model() runs it together with the ordinary tests.
+CLI_TEST = 'actual_cli_publishes_validated_output_and_rejects_second_write'
 
 source_root = None
 frozen = None
@@ -83,7 +81,7 @@ def snapshot():
 
 
 def require_sources(value):
-    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 8
+    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 7
     required = set(FEATURE_PATHS + INFRA_PATHS)
     for package in ('orr_model', 'orr_render'):
         required.add(f'crates/{package}/Cargo.toml')
@@ -118,11 +116,6 @@ def initialize(root, destination, phase):
     runner.report['mode'] = phase
     runner.report['coverage'] = {name: 'NOT RUN' for name in ('model', 'gpu')}
     runner.report['local_model_only_cannot_certify_hosted_acceptance'] = True
-    runner.report['workflow_integration'] = 'PENDING current-source matrix contract check'
-    runner.report['workflow_job'] = WORKFLOW_JOB
-    runner.report['workflow_rows'] = WORKFLOW_ROWS
-    runner.report['workflow_evidence'] = WORKFLOW_EVIDENCE
-    runner.report['workflow_artifact'] = WORKFLOW_ARTIFACT
     runner.record()
 
 
@@ -161,7 +154,7 @@ def begin():
     ]:
         output = run('checker-' + file[:-3], [sys.executable, '-B', str(source_root / 'tools' / file)])
         assert output.rstrip().endswith(marker), 'independent gate fixture census'
-    runner.report['workflow_integration'] = 'CURRENT_SOURCE_MATRIX_CONTRACT_PASSED; hosted acceptance remains mode-specific'
+    runner.report['fixture_census'] = 'PASSED'
     runner.record()
 
 
@@ -197,7 +190,7 @@ def build_cli():
 
 def model_tests(platform):
     assert platform in {'linux', 'darwin', 'win32'}, 'unsupported model test platform'
-    names = ['aggregate_material_geometry_decoded_and_input_budgets_are_independent', 'positional_and_duplicate_part_records_are_rejected', 'actual_cli_publishes_validated_output_and_rejects_second_write', 'first_use_tables_repeated_sources_colliding_ids_and_bit_preservation', 'placement_left_multiplies_noncommuting_source_and_mirrors', 'strict_recipe_parts_aliases_types_and_byte_limits_reject_before_resolution', 'singular_nonaffine_nonfinite_and_composition_overflow_reject', 'full_source_admission_includes_unused_resources_and_aggregate_limits', 'thirty_two_repeated_parts_resolve_once_and_roundtrip_deterministically', 'cli_publishes_once_without_overwrite_and_preserves_all_inputs', 'cli_help_and_three_unique_pairs_are_bounded', 'cli_bad_arguments_fail_without_output_or_staging', 'cli_portable_output_names_and_package_store_rejection', 'cli_missing_nonregular_and_oversized_inputs_leave_no_output', 'cli_resolver_is_anchored_to_recipe_parent', 'cli_parent_traversal_preserves_raw_spelling_and_never_publishes']
+    names = ['aggregate_material_geometry_decoded_and_input_budgets_are_independent', 'positional_and_duplicate_part_records_are_rejected', 'first_use_tables_repeated_sources_colliding_ids_and_bit_preservation', 'placement_left_multiplies_noncommuting_source_and_mirrors', 'strict_recipe_parts_aliases_types_and_byte_limits_reject_before_resolution', 'singular_nonaffine_nonfinite_and_composition_overflow_reject', 'full_source_admission_includes_unused_resources_and_aggregate_limits', 'thirty_two_repeated_parts_resolve_once_and_roundtrip_deterministically', 'cli_publishes_once_without_overwrite_and_preserves_all_inputs', 'cli_help_and_three_unique_pairs_are_bounded', 'cli_bad_arguments_fail_without_output_or_staging', 'cli_portable_output_names_and_package_store_rejection', 'cli_missing_nonregular_and_oversized_inputs_leave_no_output', 'cli_resolver_is_anchored_to_recipe_parent', 'cli_parent_traversal_preserves_raw_spelling_and_never_publishes']
     if platform == 'win32':
         names.append('cli_windows_nonlocal_prefixes_reject')
     else:
@@ -206,7 +199,7 @@ def model_tests(platform):
                       'cli_unix_socket_inputs_reject_without_opening_or_publishing'])
         if platform == 'linux':
             names.append('cli_non_utf8_filesystem_inputs_work')
-    assert len(names) == {'linux': 20, 'darwin': 19, 'win32': 17}[platform]
+    assert len(names) == {'linux': 19, 'darwin': 18, 'win32': 16}[platform]
     assert len(names) == len(set(names))
     return names
 
@@ -222,7 +215,10 @@ def model():
     output = run('build-model-test', ['cargo', 'test', *flags, '--features', 'import',
                                     '--test', 'static_model_assemble', '--no-run', '--message-format=json'])
     binary = pin(output, 'model-test', 'orr_model', 'static_model_assemble', 'test', ['import'])
-    test('model', binary, model_tests(sys.platform))
+    names = model_tests(sys.platform) + [CLI_TEST]
+    runner.inventory(run('model-inventory', [binary, '--list']), names)
+    runner.inventory(run('model-ignored', [binary, '--ignored', '--list']), [CLI_TEST])
+    runner.result(run('model-run', [binary, '--include-ignored', '--test-threads=1']), names)
     # Target only model library and the new source-bound fixture. Other workspace
     # acceptance (including existing socket fixtures) has its own required gates.
     run('model-library-regressions', ['cargo', 'test', *flags, '--features', 'import', '--lib'])
