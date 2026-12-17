@@ -1,6 +1,5 @@
 //! CPU actual-widget focus-loss regression; never initializes a GPU.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
-use super::*;
 use crate::{Editor, EditorApp, HostSpec};
 use egui::accesskit::{Action, ActionRequest, Role};
 use egui_kittest::{
