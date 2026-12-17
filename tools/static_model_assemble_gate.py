@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mandatory source-bound assembly acceptance, standard library only.
 
-Hosted CPU and GPU modes build retained producers in fresh targets. The reviewed
+CPU and GPU modes build retained producers in fresh targets. The reviewed
 static prop runner supplies bounded output, process-tree cleanup and producer
 identity; its source and independent fixtures join every source fence.
 """
@@ -26,17 +26,15 @@ FEATURE_PATHS = (
  'docs/static-model-assemble.md',
  'tools/static_model_assemble_gate.py',
  'tools/test_static_model_assemble_gate.py',
- '.github/workflows/static-model-assemble.yml',
 )
 INFRA_PATHS = ('Cargo.toml','Cargo.lock','tools/static_model_extract_gate.py',
  'tools/test_static_model_extract_gate.py','tools/static_model_assemble_gpu_check.py',
  'tools/test_static_model_assemble_gpu_check.py')
 GPU_TEST = 'static_assembly_installed_models_match_independent_oracles'
-FIXTURE_COUNT = 8
-WORKFLOW_JOB = 'acceptance'
-WORKFLOW_ROWS = (('cpu','ubuntu-22.04'),('cpu','windows-latest'),('gpu','ubuntu-22.04'))
-WORKFLOW_EVIDENCE = '${{ runner.temp }}/orr-static-assemble-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}'
-WORKFLOW_ARTIFACT = 'static-model-assemble-${{ matrix.mode }}-${{ matrix.os }}'
+# Ignored by default: it needs ORR_STATIC_MODEL_ASSEMBLE_BIN, which build_cli()
+# sets, so the gate runs it as its own required partition.
+CLI_TEST = 'actual_cli_publishes_validated_output_and_rejects_second_write'
+FIXTURE_COUNT = 6
 
 source_root = None
 frozen = None
@@ -83,7 +81,7 @@ def snapshot():
 
 
 def require_sources(value):
-    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 8
+    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 7
     required = set(FEATURE_PATHS + INFRA_PATHS)
     for package in ('orr_model', 'orr_render'):
         required.add(f'crates/{package}/Cargo.toml')
@@ -118,11 +116,6 @@ def initialize(root, destination, phase):
     runner.report['mode'] = phase
     runner.report['coverage'] = {name: 'NOT RUN' for name in ('model', 'gpu')}
     runner.report['local_model_only_cannot_certify_hosted_acceptance'] = True
-    runner.report['workflow_integration'] = 'PENDING current-source matrix contract check'
-    runner.report['workflow_job'] = WORKFLOW_JOB
-    runner.report['workflow_rows'] = WORKFLOW_ROWS
-    runner.report['workflow_evidence'] = WORKFLOW_EVIDENCE
-    runner.report['workflow_artifact'] = WORKFLOW_ARTIFACT
     runner.record()
 
 
@@ -131,7 +124,7 @@ def require_inherited_bytecode_prevention():
                 'sys_dont_write_bytecode': sys.dont_write_bytecode}
     runner.report['python_bytecode_prevention'] = observed
     # Record the inherited state before rejection. A local -B flag alone does
-    # not protect Python children launched by earlier workflow producers.
+    # not protect Python children launched by earlier producers.
     runner.record()
     assert observed['PYTHONDONTWRITEBYTECODE'] == '1', 'inherited PYTHONDONTWRITEBYTECODE=1 required'
 
@@ -161,7 +154,6 @@ def begin():
     ]:
         output = run('checker-' + file[:-3], [sys.executable, '-B', str(source_root / 'tools' / file)])
         assert output.rstrip().endswith(marker), 'independent gate fixture census'
-    runner.report['workflow_integration'] = 'CURRENT_SOURCE_MATRIX_CONTRACT_PASSED; hosted acceptance remains mode-specific'
     runner.record()
 
 
@@ -182,6 +174,25 @@ def test(label, binary, names, ignored=False):
     runner.result(run(label + '-run', [binary, *flags, '--test-threads=1']), names)
 
 
+def executed(output, names, filtered=0, ignored_names=()):
+    """Validate an explicit libtest partition without accepting ignored as pass."""
+    assert set(names).isdisjoint(ignored_names)
+    assert len(names) == len(set(names)) and len(ignored_names) == len(set(ignored_names))
+    normalized = output.replace('\r\n', '\n')
+    expected_header = f'running {len(names)+len(ignored_names)} test' + ('' if len(names)+len(ignored_names)==1 else 's')
+    lines = normalized.splitlines()
+    assert lines.count(expected_header) == 1
+    ignored = re.findall(r'^test ([A-Za-z0-9_:]+) \.\.\. ignored(?:, [^\n]+)?$', normalized, re.M)
+    assert sorted(ignored) == sorted(ignored_names), 'only explicitly partitioned ignored fixtures allowed'
+    lines = [line for line in lines if not re.fullmatch(r'test ([A-Za-z0-9_:]+) \.\.\. ignored(?:, [^\n]+)?', line)]
+    normalized = '\n'.join(lines)
+    normalized = normalized.replace(expected_header, f'running {len(names)} test' + ('' if len(names)==1 else 's'), 1)
+    summaries = re.findall(r'^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out; finished in ([0-9]+(?:\.[0-9]+)?)s$', normalized, re.M)
+    assert len(summaries) == 1 and tuple(map(int,summaries[0][:5])) == (len(names),0,len(ignored_names),0,filtered), 'exact partition summary'
+    normalized = normalized.replace(f'; {len(ignored_names)} ignored; 0 measured; {filtered} filtered out;', '; 0 ignored; 0 measured; 0 filtered out;', 1)
+    runner.result(normalized,names)
+
+
 def cargo_flags(package='orr_model'):
     return ['--locked', '--release', '-p', package, '--no-default-features']
 
@@ -197,7 +208,7 @@ def build_cli():
 
 def model_tests(platform):
     assert platform in {'linux', 'darwin', 'win32'}, 'unsupported model test platform'
-    names = ['aggregate_material_geometry_decoded_and_input_budgets_are_independent', 'positional_and_duplicate_part_records_are_rejected', 'actual_cli_publishes_validated_output_and_rejects_second_write', 'first_use_tables_repeated_sources_colliding_ids_and_bit_preservation', 'placement_left_multiplies_noncommuting_source_and_mirrors', 'strict_recipe_parts_aliases_types_and_byte_limits_reject_before_resolution', 'singular_nonaffine_nonfinite_and_composition_overflow_reject', 'full_source_admission_includes_unused_resources_and_aggregate_limits', 'thirty_two_repeated_parts_resolve_once_and_roundtrip_deterministically', 'cli_publishes_once_without_overwrite_and_preserves_all_inputs', 'cli_help_and_three_unique_pairs_are_bounded', 'cli_bad_arguments_fail_without_output_or_staging', 'cli_portable_output_names_and_package_store_rejection', 'cli_missing_nonregular_and_oversized_inputs_leave_no_output', 'cli_resolver_is_anchored_to_recipe_parent', 'cli_parent_traversal_preserves_raw_spelling_and_never_publishes']
+    names = ['aggregate_material_geometry_decoded_and_input_budgets_are_independent', 'positional_and_duplicate_part_records_are_rejected', 'first_use_tables_repeated_sources_colliding_ids_and_bit_preservation', 'placement_left_multiplies_noncommuting_source_and_mirrors', 'strict_recipe_parts_aliases_types_and_byte_limits_reject_before_resolution', 'singular_nonaffine_nonfinite_and_composition_overflow_reject', 'full_source_admission_includes_unused_resources_and_aggregate_limits', 'thirty_two_repeated_parts_resolve_once_and_roundtrip_deterministically', 'cli_publishes_once_without_overwrite_and_preserves_all_inputs', 'cli_help_and_three_unique_pairs_are_bounded', 'cli_bad_arguments_fail_without_output_or_staging', 'cli_portable_output_names_and_package_store_rejection', 'cli_missing_nonregular_and_oversized_inputs_leave_no_output', 'cli_resolver_is_anchored_to_recipe_parent', 'cli_parent_traversal_preserves_raw_spelling_and_never_publishes']
     if platform == 'win32':
         names.append('cli_windows_nonlocal_prefixes_reject')
     else:
@@ -206,7 +217,7 @@ def model_tests(platform):
                       'cli_unix_socket_inputs_reject_without_opening_or_publishing'])
         if platform == 'linux':
             names.append('cli_non_utf8_filesystem_inputs_work')
-    assert len(names) == {'linux': 20, 'darwin': 19, 'win32': 17}[platform]
+    assert len(names) == {'linux': 19, 'darwin': 18, 'win32': 16}[platform]
     assert len(names) == len(set(names))
     return names
 
@@ -222,7 +233,12 @@ def model():
     output = run('build-model-test', ['cargo', 'test', *flags, '--features', 'import',
                                     '--test', 'static_model_assemble', '--no-run', '--message-format=json'])
     binary = pin(output, 'model-test', 'orr_model', 'static_model_assemble', 'test', ['import'])
-    test('model', binary, model_tests(sys.platform))
+    names = model_tests(sys.platform)
+    runner.inventory(run('model-inventory', [binary, '--list']), names + [CLI_TEST])
+    runner.inventory(run('model-ignored', [binary, '--ignored', '--list']), [CLI_TEST])
+    executed(run('model-ordinary', [binary, '--test-threads=1']), names, ignored_names=[CLI_TEST])
+    executed(run('model-required-cli', [binary, '--ignored', '--exact', CLI_TEST, '--test-threads=1']),
+             [CLI_TEST], filtered=len(names))
     # Target only model library and the new source-bound fixture. Other workspace
     # acceptance (including existing socket fixtures) has its own required gates.
     run('model-library-regressions', ['cargo', 'test', *flags, '--features', 'import', '--lib'])

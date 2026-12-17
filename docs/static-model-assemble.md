@@ -68,15 +68,18 @@ a partial output or replaces an existing file.
 
 ## Verification
 
-The additive workflow runs CPU acceptance on Linux and Windows and required
-software-Vulkan rendering on Linux. It leaves existing mandatory workflows
-unchanged. CPU tests independently construct matrices and table-offset oracles,
-exercise the real CLI and keep the Unix socket tests mandatory on hosted Linux.
+Run the gate directly: `ORR_STATIC_ASSEMBLE_EVIDENCE=<new folder>
+PYTHONDONTWRITEBYTECODE=1 python3 -B tools/static_model_assemble_gate.py cpu`
+(Linux or Windows) or `gpu` (Linux with software Vulkan). CPU tests
+independently construct matrices and table-offset oracles, exercise the real
+CLI (the ignored `actual_cli_publishes_validated_output_and_rejects_second_write`
+runs as its own required partition) and keep the Unix socket tests mandatory
+on Linux.
 GPU acceptance installs cooked assembly output using existing public package
 APIs, hides authoring sources, reloads installed bytes and compares actual pixels
 against independent geometry/material oracles and incorrect-order controls.
 Source inventories, retained producer hashes, logs and failure receipts are
-preserved. Local model-only results cannot certify hosted GPU acceptance; a
+preserved. Local model-only results cannot certify GPU acceptance; a
 sandbox denial creating a Unix socket is a blocked test, never a passing one.
 
 Placement matrices are cooked affine authoring data, not glTF node TRS; glTF
