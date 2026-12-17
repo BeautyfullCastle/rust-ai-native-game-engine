@@ -146,14 +146,6 @@ def main():
     reject(lambda:gate.checked_result(output,['test_name'],0))
     reject(lambda:gate.checked_result(output.replace('1 passed','0 passed'),['test_name'],4))
     reject(lambda:gate.checked_result(output+output,['test_name'],4))
-    workflow=(pathlib.Path(__file__).resolve().parents[1]/'.github/workflows/static-model-sampler.yml').read_text()
-    block=workflow.split('      - name: Required grouped planar UV acceptance\n')[1].split('      - name: Retain evidence and failures')[0]
-    assert "if: matrix.mode == 'ui'" in block
-    assert block.count('python -B tools/static_model_planar_uv_gate.py') == 1
-    assert 'ORR_STATIC_PLANAR_UV_EVIDENCE="$RUNNER_TEMP/orr-static-sampler-' in block
-    assert '/planar-uv"' in block and '--' not in block
-    assert workflow.count('${{ runner.temp }}') == 2
-    assert 'timeout-minutes: 90' in workflow
     print('STATIC_PLANAR_UV_GATE_FIXTURES: passed')
 
 if __name__=='__main__': main()

@@ -91,10 +91,9 @@ hidden. Corrupt or removed installed bytes are refused, including after caching.
 
 ## Mandatory acceptance and evidence
 
-`.github/workflows/static-model-sampler.yml` requires independent CPU Linux,
-CPU Windows, software Vulkan GPU and actual EditorApp UI lanes. Its aggregate
-fails unless every matrix lane succeeds. All lanes retain logs, receipts and
-partial failure evidence with `always()`, including hidden package files.
+There is no hosted workflow. Run the CPU, GPU and UI lanes separately with
+`tools/static_model_sampler_gate.py`; each lane keeps logs, receipts and partial
+failure evidence in its evidence directory, including hidden package files.
 
 `tools/static_model_sampler_gate.py cpu|gpu|ui` requires a clean committed source,
 `PYTHONDONTWRITEBYTECODE=1`, unoptimized Python and a fresh absolute
@@ -127,9 +126,9 @@ CLI logs and source-hidden project/package evidence. The checker decodes PNG
 pixels with bounded CRC/decompression validation, recomputes wrap/filter/orbit/
 zoom differences, requires exact reset and fresh-reopen viewport pixels, and
 checks cooked preservation, sidecar identity and installed-package hashes.
-Twelve independent Python selftests cover census, fail-closed execution,
+Fifteen independent Python selftests cover census, fail-closed execution,
 source/inventory mutation, JSON/PNG corruption, sampler arithmetic, cooked
-negative controls, workflow routing/retention and optimized-Python refusal.
+negative controls and optimized-Python refusal.
 
 Hosted gates compile release (`opt-level=3`) producers with release debug info
 explicitly disabled to fit the existing 128 MiB pin limit. Local debug0 test
