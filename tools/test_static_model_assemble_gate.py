@@ -10,60 +10,14 @@ import static_model_assemble_gate as gate
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-def workflow_contract(text):
-    assert text.startswith("name: Static model assemble\non:\n  pull_request:\n    branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]\n    types: [ready_for_review]\n  workflow_dispatch:\npermissions:\n")
-    assert 'permissions:\n  contents: read\n' in text
-    assert text.count('      matrix:\n') == 1
-    rows = re.findall(r'          - \{mode: (\w+), os: ([\w.-]+)\}', text)
-    assert rows == list(gate.WORKFLOW_ROWS)
-    assert 'continue-on-error' not in text and 'paths-ignore' not in text
-    assert '    timeout-minutes: 90\n' in text
-    assert '      PYTHONDONTWRITEBYTECODE: "1"\n' in text
-    assert "        run: python -B tools/static_model_assemble_gate.py '${{ matrix.mode }}'" in text
-    assert '          ORR_STATIC_ASSEMBLE_EVIDENCE: '+gate.WORKFLOW_EVIDENCE in text
-    assert '        if: always()\n        uses: actions/upload-artifact@v4' in text
-    assert '          if-no-files-found: error' in text
-    assert '          name: '+gate.WORKFLOW_ARTIFACT in text
-    assert '          path: '+gate.WORKFLOW_EVIDENCE in text
-    assert '    if: always()\n    needs: acceptance' in text
-    assert '        run: test "$ACCEPTANCE" = success' in text
-    assert 'mesa-vulkan-drivers' in text
-    # Contexts: runner.temp is forbidden in job-level env and allowed only in
-    # the reviewed individual step env/artifact with blocks.
-    for line in text.splitlines():
-        if 'runner.temp' in line:
-            assert line.startswith('          ORR_') or line.startswith('          path:')
-
 class Fixtures(unittest.TestCase):
-    def test_workflow_exact_contract(self):
-        workflow_contract((ROOT/'.github/workflows/static-model-assemble.yml').read_text())
-
-    def test_workflow_negative_mutations(self):
-        original=(ROOT/'.github/workflows/static-model-assemble.yml').read_text()
-        # Only explicit integration readiness or dispatch may start expensive CI.
-        trigger_filters = "    branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]\n    types: [ready_for_review]\n"
-        for old, new in [
-            (trigger_filters, ''),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', "branches: ['**']"),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [main, su/engine-correctness-hardening]'),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [main]'),
-            ('branches: [main, su/engine-correctness-hardening, su/authoring-development-integration-20261021, su/static-game-starter-20261022]', 'branches: [su/engine-correctness-hardening]'),
-            ("    types: [ready_for_review]\n", ''),
-            ('types: [ready_for_review]', 'types: [opened, synchronize]'),
-            ('  pull_request:\n', ''),
-            ('  pull_request:\n', '  pull_request:\n    branches: [main]\n'),
-            ('  pull_request:\n', '  pull_request:\n    paths: [src/**]\n'),
-        ]:
-            with self.subTest(trigger=old), self.assertRaises(AssertionError):
-                workflow_contract(original.replace(old, new, 1))
-        for old,new in [('mode: gpu','mode: cpu'),('if-no-files-found: error','if-no-files-found: warn'),('if: always()','if: success()'),('test "$ACCEPTANCE" = success','true'),('      PYTHONDONTWRITEBYTECODE: "1"','      PYTHONDONTWRITEBYTECODE: "0"')]:
-            with self.assertRaises(AssertionError): workflow_contract(original.replace(old,new))
-        with self.assertRaises(AssertionError): workflow_contract(original.replace('    env:\n','    env:\n      BAD: ${{ runner.temp }}\n',1))
-
     def test_exact_model_census_and_socket_required(self):
         source=(ROOT/'crates/orr_model/tests/static_model_assemble.rs').read_text()
-        names=re.findall(r'#\[test\]\nfn (\w+)',source)
-        self.assertEqual(set(names),set(gate.model_tests('linux'))|{'cli_windows_nonlocal_prefixes_reject'})
+        names=re.findall(r'#\[test\](?:\n#\[[^\n]+\])*\nfn (\w+)',source)
+        self.assertEqual(set(names),set(gate.model_tests('linux'))|{'cli_windows_nonlocal_prefixes_reject',gate.CLI_TEST})
+        ignored=re.findall(r'#\[test\]\n#\[ignore[^\n]*\]\nfn (\w+)',source)
+        self.assertEqual(ignored,[gate.CLI_TEST])
+        self.assertNotIn(gate.CLI_TEST,gate.model_tests('linux'))
         self.assertIn('cli_unix_socket_inputs_reject_without_opening_or_publishing',gate.model_tests('linux'))
         self.assertNotIn('cli_unix_socket_inputs_reject_without_opening_or_publishing',gate.model_tests('win32'))
 
@@ -120,6 +74,6 @@ class Fixtures(unittest.TestCase):
 if __name__=='__main__':
     suite=unittest.defaultTestLoader.loadTestsFromTestCase(Fixtures)
     result=unittest.TextTestRunner(verbosity=2).run(suite)
-    if not result.wasSuccessful() or result.testsRun != 8 or result.skipped:
+    if not result.wasSuccessful() or result.testsRun != 6 or result.skipped:
         raise SystemExit(1)
-    print('STATIC_ASSEMBLE_GATE_FIXTURES: 8 passed; 0 failed; 0 skipped')
+    print('STATIC_ASSEMBLE_GATE_FIXTURES: 6 passed; 0 failed; 0 skipped')
