@@ -14,7 +14,7 @@ import zlib
 
 INVENTORY = Path(__file__).with_name('room-template-inventories.json')
 TOOLS = ('orr_new_arena', 'room_escape', 'orr_export_room')
-FEATURES = {'default', 'project', 'project-create', 'project-export', 'room-project', 'sprites'}
+FEATURES = {'default', 'project', 'project-create', 'project-export', 'room-project', 'runtime-export-support', 'sprites'}
 FORBIDDEN = re.compile(
     r'SKIP:|negative skipped|without capture|direct relocated execution used|'
     r'source-hiding acceptance not requested|without source hiding|source_hiding=false|'
