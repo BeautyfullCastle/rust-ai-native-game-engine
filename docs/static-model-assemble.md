@@ -81,8 +81,11 @@ CPU tests independently construct matrices and table-offset oracles, exercise
 the real CLI (`actual_cli_publishes_validated_output_and_rejects_second_write`
 is `#[ignore]` without `ORR_STATIC_MODEL_ASSEMBLE_BIN`; the gate builds the CLI,
 sets it and runs that test with the others) and keep the Unix socket tests
-mandatory on Linux. Run as root, `cli_unix_socket_inputs_reject_without_opening_or_publishing`
-fails with ENXIO, so run the gate as a normal user.
+mandatory on Linux. The gate runs as root or as a normal user: the socket test
+`cli_unix_socket_inputs_reject_without_opening_or_publishing` passes in both.
+(Before `c70e955`, merged in `903496e`, it failed with a raw ENXIO for every
+account, not only root; `orr_fsid::open_file` now maps ENXIO to the same
+`InvalidInput` rejection.)
 GPU acceptance installs cooked assembly output using existing public package
 APIs, hides authoring sources, reloads installed bytes and compares actual pixels
 against independent geometry/material oracles and incorrect-order controls.
