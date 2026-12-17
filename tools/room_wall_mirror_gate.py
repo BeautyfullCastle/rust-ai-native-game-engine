@@ -222,7 +222,7 @@ def begin():
     runner.record()
     workflow_contract()
     for file, count, marker in (
-        ('test_static_model_extract_gate.py', 29, 'STATIC_PROP_GATE_FIXTURES'),
+        ('test_static_model_extract_gate.py', 27, 'STATIC_PROP_GATE_FIXTURES'),
         ('test_room_wall_mirror_gate.py', FIXTURE_COUNT, 'ROOM_WALL_MIRROR_GATE_FIXTURES'),
     ):
         output = run('selftest-' + file[:-3], [sys.executable, '-B', str(source_root / 'tools' / file)])

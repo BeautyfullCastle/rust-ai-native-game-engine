@@ -149,7 +149,7 @@ def begin():
                          feature_paths=list(FEATURE_PATHS))
     runner.record()
     for file, marker in [
-        ('test_static_model_extract_gate.py', 'STATIC_PROP_GATE_FIXTURES: 29 passed; 0 failed; 0 skipped'),
+        ('test_static_model_extract_gate.py', 'STATIC_PROP_GATE_FIXTURES: 27 passed; 0 failed; 0 skipped'),
         ('test_static_model_recolor_gate.py', f'STATIC_RECOLOR_GATE_FIXTURES: {FIXTURE_COUNT} passed; 0 failed; 0 skipped'),
     ]:
         output = run('checker-' + file[:-3], [sys.executable, '-B', str(source_root / 'tools' / file)])

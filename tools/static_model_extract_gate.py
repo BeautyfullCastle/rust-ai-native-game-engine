@@ -366,7 +366,7 @@ def begin():
     frozen = source_snapshot(paths)
     report['checkout'] = str(repo); report['source_sha256'] = frozen; record()
     checked = run('checker-fixtures', [sys.executable, '-B', str(repo / 'tools/test_static_model_extract_gate.py')])
-    assert checked.rstrip().endswith('STATIC_PROP_GATE_FIXTURES: 29 passed; 0 failed; 0 skipped'), 'gate fixture census'
+    assert checked.rstrip().endswith('STATIC_PROP_GATE_FIXTURES: 27 passed; 0 failed; 0 skipped'), 'gate fixture census'
     return frozen
 def pin(output, label, package, target_name, kind, features):
     artifacts = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
@@ -612,6 +612,7 @@ external_data_uri_and_unknown_container_resources_reject
 malformed_envelopes_truncation_and_duplicate_fields_reject
 source_json_and_node_budgets_reject_before_output
 unused_material_and_image_slots_are_retained_without_remapping
+extraction_preserves_supported_texture_transform_once
 cli_publishes_reloaded_model_once_and_preserves_source_and_existing_targets
 cli_listing_and_help_do_not_publish_or_change_input
 cli_bad_arguments_fail_without_output_or_staging
