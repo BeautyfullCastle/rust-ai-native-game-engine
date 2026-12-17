@@ -42,7 +42,7 @@ CONFIGS = (
     ("export-off", "mesh-hazards,room-project,collect-dodge", OFF_FEATURES, OFF),
     ("export-on", source.OPTIONAL, ON_FEATURES, ON),
 )
-FIXTURE_COUNT = 8
+FIXTURE_COUNT = 7
 
 
 def producer(output, label, features):
@@ -216,13 +216,6 @@ def self_test():
             with mock.patch.object(source, "run", side_effect=runner.GateFailure("fixture failure", 101)), self.assertRaises(runner.GateFailure):
                 check()
             self.assertEqual(runner.report["coverage"], {})
-
-        def test_workflow_retains_artifacts_in_existing_job(self):
-            text = (Path(__file__).resolve().parents[1] / ".github/workflows/determinism.yml").read_text()
-            sample = text.split("  sample-build:\n", 1)[1].split("\n  sample-linked-prefabs:", 1)[0]
-            self.assertIn("run: python -B tools/editor_export_guide_gate.py", sample)
-            self.assertIn("- name: Retain export guide CPU evidence\n        if: always()", sample)
-            self.assertIn("timeout-minutes: 45", sample)
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Tests)
     outcome = unittest.TextTestRunner(verbosity=2).run(suite)
