@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Semantic checker fixtures, not execution of the Rust or GPU acceptance gates."""
-import copy
 import json
 from pathlib import Path
 import re
@@ -36,6 +35,10 @@ ROOM_SETUP = '''      - uses: actions/checkout@v4
 '''
 
 
+# The workflow helpers below read the deleted `.github/workflows/determinism.yml`.
+# No test in this file calls them any more; `test_static_model_uv_gate.py` and
+# `test_static_model_retexture_gate.py` still import `check_room_workflow` and
+# drop it when their own workflow tests are removed (#563).
 def workflow_section(text, header, indent):
     """Read one exact indentation-scoped section, not a whole-file substring."""
     lines = text.splitlines()
@@ -380,129 +383,6 @@ class RoomProjectGateTests(unittest.TestCase):
             self.assertIn(required, script)
         self.assertNotIn('target/release/', script)
         self.assertNotIn('continue-on-error', script)
-        workflow = (ROOT / '.github/workflows/determinism.yml').read_text()
-        check_room_workflow(workflow)
-
-    def test_workflow_checks_reject_missing_disabled_or_nonpropagating_gates(self):
-        workflow = (ROOT / '.github/workflows/determinism.yml').read_text()
-        check_room_workflow(workflow)
-        with self.assertRaises(AssertionError):
-            check_room_workflow(workflow.replace(', su/authoring-development-integration-20261021', '', 1))
-        steps = room_workflow_steps(workflow)
-        contracts = steps[ROOM_CONTRACTS]
-        command = 'if tools/check-room-project.sh contracts; then'
-        mutations = {
-            'missing command': (command, 'if true; then'),
-            'wrong command': (command, 'if tools/check-room-template.sh contracts; then'),
-            'wrong argument': (command, 'if tools/check-room-project.sh gpu; then'),
-            'commented command': (command, '# ' + command),
-            'extra argument': (command, 'if tools/check-room-project.sh contracts extra; then'),
-            'swallowed command failure': (command, 'if tools/check-room-project.sh contracts || true; then'),
-            'skipped command': (command, 'if false; then\n          ' + command),
-            'late status capture': ('  room_status=$?', '  :\n            room_status=$?'),
-            'reassigned status': ('  room_status=$?', '  room_status=0'),
-            'swallowed final exit': ('exit "$room_status"', 'exit 0'),
-            'missing final exit': ('exit "$room_status"', ':'),
-            'shell after heredoc': ('          PY\n', '          PY\n          room_status=0\n'),
-            'premature heredoc end': ('          import base64\n', '          PY\n          room_status=0\n          import base64\n'),
-            'no step trigger': ('        if: ' + ROOM_CONDITION + '\n', ''),
-            'disabled step': ('        if: ' + ROOM_CONDITION, '        if: false'),
-            'wrong architecture': ("runner.arch == 'X64'", "runner.arch == 'ARM64'"),
-            'wrong shell': ('        shell: bash', '        shell: python'),
-            'continue on error': ('        shell: bash', '        continue-on-error: true\n        shell: bash'),
-            'missing environment': ('          ORR_ROOM_EVIDENCE:', '          UNUSED_ROOM_EVIDENCE:'),
-            'wrong evidence destination': ('/tmp/orr-room-project-', '/tmp/wrong-room-'),
-        }
-        for label, (old, new) in mutations.items():
-            with self.subTest(mutation=label):
-                self.assertIn(old, contracts)
-                changed = contracts.replace(old, new, 1)
-                self.assertNotEqual(changed, contracts)
-                with self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(contracts, changed, 1))
-        for name, step in steps.items():
-            for label, replacement in [
-                ('removed step', ''), ('renamed step', step.replace(name, 'Unrelated step', 1)),
-                ('duplicate step', step + step),
-                ('comment-only command', step.replace('        run: tools/', '        # run: tools/', 1)
-                 if name != ROOM_CONTRACTS else contracts.replace(command, '# ' + command, 1)),
-            ]:
-                with self.subTest(step=name, mutation=label), self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(step, replacement, 1))
-        job = workflow_section(workflow, '  sample-build:', 2)
-        for field in ('if: false', 'continue-on-error: true', 'steps: []'):
-            with self.subTest(trailing_job_field=field), self.assertRaises(AssertionError):
-                check_room_workflow(workflow.replace(job, job + '    ' + field + '\n', 1))
-        relocated = workflow.replace(job, '', 1).replace('jobs:\n', 'unrelated:\n' + job + '\njobs:\n', 1)
-        with self.subTest(mutation='job outside jobs'), self.assertRaises(AssertionError):
-            check_room_workflow(relocated)
-        changed = job.replace('os: [ubuntu-22.04, windows-latest]', 'os: [windows-latest]', 1)
-        with self.subTest(mutation='no Linux sample runner'), self.assertRaises(AssertionError):
-            check_room_workflow(workflow.replace(job, changed, 1))
-        for label, old, new in [
-            ('missing jobs section', 'jobs:\n', 'unrelated:\n'),
-            ('missing PR trigger', '  pull_request:\n', ''),
-            ('conditional PR trigger', '  pull_request:\n', '  pull_request:\n    paths: [unrelated]\n'),
-            ('missing job', '  sample-build:\n', '  other-job:\n'),
-            ('disabled job', '  sample-build:\n', '  sample-build:\n    if: false\n'),
-            ('job allows failure', '  sample-build:\n', '  sample-build:\n    continue-on-error: true\n'),
-        ]:
-            with self.subTest(mutation=label):
-                self.assertIn(old, workflow)
-                with self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(old, new, 1))
-
-    def test_independent_room_job_rejects_placement_provision_and_evidence_changes(self):
-        workflow = (ROOT / '.github/workflows/determinism.yml').read_text()
-        check_room_workflow(workflow)
-        job = workflow_section(workflow, '  sample-room:', 2)
-        for field in ('if: false', 'continue-on-error: true', 'needs: [sample-build]',
-                      'env: {ORR_REQUIRE_GPU: "0"}', 'steps: []'):
-            for changed in (job.replace('    steps:\n', '    ' + field + '\n    steps:\n', 1),
-                            job + '    ' + field + '\n'):
-                with self.subTest(job_field=field), self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(job, changed, 1))
-        mutations = [
-            ('missing Room job', '  sample-room:\n', '  unrelated-room:\n'),
-            ('renamed check', 'name: sample room acceptance (ubuntu-22.04)', 'name: unrelated acceptance'),
-            ('wrong runner', '    runs-on: ubuntu-22.04\n', '    runs-on: ubuntu-latest\n'),
-            ('missing checkout', '      - uses: actions/checkout@v4\n', ''),
-            ('missing toolchain', '      - uses: dtolnay/rust-toolchain@stable\n', ''),
-            ('missing cache', '      - uses: Swatinem/rust-cache@v2\n', ''),
-            ('missing GPU provision', '        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers\n', ''),
-            ('missing namespace provision', '        run: sudo apt-get install -y -q bubblewrap\n', ''),
-            ('disabled provision', '      - name: Install Room namespace acceptance dependency\n',
-             '      - name: Install Room namespace acceptance dependency\n        if: false\n'),
-            ('disabled fixture', '        run: python3 tools/test_room_template_gate.py\n', '        run: true\n'),
-            ('missing failure evidence', '        if: always() && ' + ROOM_CONDITION,
-             '        if: success() && ' + ROOM_CONDITION),
-            ('missing evidence accepted', '          if-no-files-found: error\n', '          if-no-files-found: ignore\n'),
-            ('wrong artifact name', 'name: room-project-evidence-ubuntu-22.04', 'name: unrelated-evidence'),
-            ('artifact collision', 'name: room-template-evidence-ubuntu-22.04', 'name: room-project-evidence-ubuntu-22.04'),
-            ('missing capture glob', '            /tmp/orr-room-project-${{ github.run_id }}-${{ github.run_attempt }}/**/*.png\n', ''),
-        ]
-        for label, old, new in mutations:
-            self.assertIn(old, job, label)
-            with self.subTest(mutation=label), self.assertRaises(AssertionError):
-                check_room_workflow(workflow.replace(job, job.replace(old, new, 1), 1))
-        for name in ROOM_MIGRATED_NAMES:
-            step = workflow_section(job, '      - name: ' + name, 6)
-            for changed in (job.replace(step, '', 1), job.replace(step, step + step, 1)):
-                with self.subTest(step=name), self.assertRaises(AssertionError):
-                    check_room_workflow(workflow.replace(job, changed, 1))
-        provision = workflow_section(job, '      - name: Install Room namespace acceptance dependency', 6)
-        reordered = job.replace(provision, '', 1) + provision
-        with self.subTest(mutation='provision after GPU'), self.assertRaises(AssertionError):
-            check_room_workflow(workflow.replace(job, reordered, 1))
-        relocated = workflow.replace(job, '', 1).replace('jobs:\n', 'unrelated:\n' + job + '\njobs:\n', 1)
-        with self.subTest(mutation='Room outside jobs'), self.assertRaises(AssertionError):
-            check_room_workflow(relocated)
-        sample = workflow_section(workflow, '  sample-build:', 2)
-        for helper in ('check-room-project.sh', 'check-room-template.sh'):
-            duplicate = sample + ('      - name: Renamed duplicate Room gate\n'
-                                  '        run: tools/' + helper + ' contracts\n')
-            with self.subTest(duplicate=helper), self.assertRaises(AssertionError):
-                check_room_workflow(workflow.replace(sample, duplicate, 1))
 
 
 if __name__ == '__main__':
