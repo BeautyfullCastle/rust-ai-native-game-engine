@@ -500,8 +500,12 @@ fn checked_path(path: &Path, output: bool) -> Result<PathBuf, String> {
 }
 fn read_input(path: &Path) -> Result<Vec<u8>, String> {
     let path = checked_path(path, false)?;
-    // `open_file` refuses a link, a folder or a FIFO without waiting for a writer.
-    let file = orr_fsid::open_file(&path).map_err(|e| e.to_string())?;
+    // `open_file` refuses a link, a folder, a FIFO or a socket without waiting for a
+    // writer, and reports every such special file as `InvalidInput`.
+    let file = orr_fsid::open_file(&path).map_err(|e| match e.kind() {
+        io::ErrorKind::InvalidInput => "input must be a bounded regular file".to_string(),
+        _ => e.to_string(),
+    })?;
     let opened = file.metadata().map_err(|e| e.to_string())?;
     if opened.len() > MAX_FILE_BYTES as u64 {
         return Err("input must be a bounded regular file".into());

@@ -60,17 +60,22 @@ fn check_directory(file: File) -> io::Result<File> {
 /// Open a regular file without following a link at the end of the path.
 ///
 /// The call fails when the path is a folder, a symbolic link, a reparse point, a FIFO or
-/// another special file. On Unix the open does not wait for a writer.
+/// another special file. A folder, a FIFO, a socket or another special file gives
+/// `ErrorKind::InvalidInput`. On Unix the open does not wait for a writer.
 pub fn open_file(path: &Path) -> io::Result<File> {
     let file = imp::open_file(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || imp::is_link(&metadata) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "path must be a regular file, not a link or reparse point",
-        ));
+        return Err(not_regular_file());
     }
     Ok(file)
+}
+
+fn not_regular_file() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "path must be a regular file, not a link, reparse point or special file",
+    )
 }
 
 /// Identity of what `path` names, after the call follows links.
@@ -373,6 +378,15 @@ mod imp {
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(path)
+            .map_err(|error| {
+                // Opening a Unix socket (or a device with no driver) fails with ENXIO
+                // before `fstat` can see the type. Report it like any other special file.
+                if error.raw_os_error() == Some(libc::ENXIO) {
+                    super::not_regular_file()
+                } else {
+                    error
+                }
+            })
     }
 
     pub fn open_following(path: &Path) -> io::Result<File> {
@@ -597,6 +611,24 @@ mod tests {
                 assert!(open_directory(&path).is_err());
                 assert!(PinnedDirectory::open(&path).is_err());
             });
+        }
+
+        #[test]
+        fn open_file_reports_a_fifo_or_a_socket_as_invalid_input() {
+            let temp = tempfile::tempdir().unwrap();
+            let fifo = temp.path().join("fifo");
+            make_fifo(&fifo);
+            let path = fifo.clone();
+            finishes_in_time(&fifo, move || {
+                let error = open_file(&path).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+            });
+            // Opening a socket fails with ENXIO before `fstat`; it must not leak as is.
+            let socket = temp.path().join("socket");
+            let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let error = open_file(&socket).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+            assert_ne!(error.raw_os_error(), Some(libc::ENXIO));
         }
 
         #[test]
