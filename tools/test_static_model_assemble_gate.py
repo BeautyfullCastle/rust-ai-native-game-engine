@@ -13,10 +13,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class Fixtures(unittest.TestCase):
     def test_exact_model_census_and_socket_required(self):
         source=(ROOT/'crates/orr_model/tests/static_model_assemble.rs').read_text()
-        names=re.findall(r'#\[test\]\n(?:#\[ignore[^\n]*\n)?fn (\w+)',source)
-        ignored=re.findall(r'#\[test\]\n#\[ignore[^\n]*\nfn (\w+)',source)
-        self.assertEqual(ignored,[gate.CLI_TEST])
+        names=re.findall(r'#\[test\](?:\n#\[[^\n]+\])*\nfn (\w+)',source)
         self.assertEqual(set(names),set(gate.model_tests('linux'))|{'cli_windows_nonlocal_prefixes_reject',gate.CLI_TEST})
+        ignored=re.findall(r'#\[test\]\n#\[ignore[^\n]*\]\nfn (\w+)',source)
+        self.assertEqual(ignored,[gate.CLI_TEST])
         self.assertNotIn(gate.CLI_TEST,gate.model_tests('linux'))
         self.assertIn('cli_unix_socket_inputs_reject_without_opening_or_publishing',gate.model_tests('linux'))
         self.assertNotIn('cli_unix_socket_inputs_reject_without_opening_or_publishing',gate.model_tests('win32'))

@@ -68,18 +68,26 @@ a partial output or replaces an existing file.
 
 ## Verification
 
-Run the gate directly: `ORR_STATIC_ASSEMBLE_EVIDENCE=<new folder>
-PYTHONDONTWRITEBYTECODE=1 python3 -B tools/static_model_assemble_gate.py cpu`
-(Linux or Windows) or `gpu` (Linux with software Vulkan). CPU tests
-independently construct matrices and table-offset oracles, exercise the real
-CLI (the ignored `actual_cli_publishes_validated_output_and_rejects_second_write`
-runs as its own required partition) and keep the Unix socket tests mandatory
-on Linux.
+Run the gate directly from a clean checkout (no untracked or ignored files,
+including `tools/__pycache__`), with evidence in a new folder outside it:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_ASSEMBLE_EVIDENCE=/tmp/assemble-cpu \
+  python3 -B tools/static_model_assemble_gate.py cpu
+```
+
+`cpu` runs on Linux and Windows; `gpu` needs exactly one Lavapipe ICD on Linux.
+CPU tests independently construct matrices and table-offset oracles, exercise
+the real CLI (`actual_cli_publishes_validated_output_and_rejects_second_write`
+is `#[ignore]` without `ORR_STATIC_MODEL_ASSEMBLE_BIN`; the gate builds the CLI,
+sets it and runs that test with the others) and keep the Unix socket tests
+mandatory on Linux. Run as root, `cli_unix_socket_inputs_reject_without_opening_or_publishing`
+fails with ENXIO, so run the gate as a normal user.
 GPU acceptance installs cooked assembly output using existing public package
 APIs, hides authoring sources, reloads installed bytes and compares actual pixels
 against independent geometry/material oracles and incorrect-order controls.
 Source inventories, retained producer hashes, logs and failure receipts are
-preserved. Local model-only results cannot certify GPU acceptance; a
+preserved. Local model-only results cannot certify hosted GPU acceptance; a
 sandbox denial creating a Unix socket is a blocked test, never a passing one.
 
 Placement matrices are cooked affine authoring data, not glTF node TRS; glTF
