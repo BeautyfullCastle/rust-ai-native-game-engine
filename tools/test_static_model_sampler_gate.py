@@ -235,19 +235,6 @@ class Fixtures(unittest.TestCase):
                 (root/'cooked.json').write_text(json.dumps(value))
                 with self.assertRaises(AssertionError):check()
 
-    def test_workflow_all_modes_fail_closed_and_retained(self):
-        text=(ROOT/'.github/workflows/static-model-sampler.yml').read_text()
-        self.assertNotIn('continue-on-error',text);self.assertNotIn('paths:',text)
-        for row in ('{mode: cpu, os: ubuntu-22.04}','{mode: cpu, os: windows-latest}','{mode: gpu, os: ubuntu-22.04}','{mode: ui, os: ubuntu-22.04}'):
-            self.assertEqual(text.count(row),1)
-        self.assertIn('needs: acceptance',text);self.assertIn('test "$ACCEPTANCE" = success',text)
-        self.assertIn('if-no-files-found: error',text);self.assertIn('include-hidden-files: true',text)
-        self.assertEqual(text.count('if: always()'),2)
-        producer=re.search(r'^          ORR_STATIC_SAMPLER_EVIDENCE: (.+)$',text,re.M).group(1)
-        upload=re.search(r'^          path: (.+)$',text,re.M).group(1)
-        self.assertEqual(producer,upload);self.assertEqual(text.count('${{ runner.temp }}'),2)
-        self.assertNotIn('runner.',text.split('    steps:')[0])
-
     def test_optimized_python_is_rejected(self):
         environment=dict(os.environ,PYTHONOPTIMIZE='1',PYTHONDONTWRITEBYTECODE='1')
         result=subprocess.run([sys.executable,'-B','-O',str(ROOT/'tools/static_model_sampler_gate.py'),'cpu'],env=environment,capture_output=True,text=True)

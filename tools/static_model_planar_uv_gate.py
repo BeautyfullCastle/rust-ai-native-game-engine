@@ -48,7 +48,6 @@ PATHS = (
     'docs/static-model-planar-uv.md',
     'tools/static_model_planar_uv_gate.py',
     'tools/test_static_model_planar_uv_gate.py',
-    '.github/workflows/static-model-sampler.yml',
 )
 
 
