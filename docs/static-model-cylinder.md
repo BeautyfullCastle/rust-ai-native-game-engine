@@ -95,9 +95,59 @@ Acceptance requires all four rows: CPU Linux, CPU Windows, Linux
 software-Vulkan rendering, and Linux editor UI:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_CYLINDER_EVIDENCE=<new folder outside the checkout> \
-  python3 -B tools/static_model_cylinder_gate.py cpu   # or gpu, ui
+# Each row needs its own absolute, not-yet-existing evidence folder outside
+# the checkout. The gate creates it and refuses an existing or symlinked path.
+EVIDENCE_ROOT="$(realpath "$(mktemp -d)")"
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_CYLINDER_EVIDENCE="$EVIDENCE_ROOT/cylinder-cpu" \
+  python3 -B tools/static_model_cylinder_gate.py cpu
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_CYLINDER_EVIDENCE="$EVIDENCE_ROOT/cylinder-gpu" \
+  python3 -B tools/static_model_cylinder_gate.py gpu
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_CYLINDER_EVIDENCE="$EVIDENCE_ROOT/cylinder-ui" \
+  python3 -B tools/static_model_cylinder_gate.py ui
 ```
+
+On Windows (CPU row only), set a new, fully expanded absolute folder (no
+8.3 short names such as `RUNNER~1`, which fail the resolved-path check):
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = "1"
+$env:ORR_STATIC_CYLINDER_EVIDENCE = "C:\orr-evidence\cylinder-cpu-$(Get-Random)"
+python -B tools/static_model_cylinder_gate.py cpu
+```
+
+### Lavapipe requirement (`gpu` and `ui`)
+
+Both the `gpu` and `ui` rows force Mesa Lavapipe (software Vulkan). A hardware
+Vulkan driver is not a substitute; the gate refuses any manifest that is not an
+`lvp_icd*.json` file pointing at `libvulkan_lvp.so*`. Install it on
+Debian/Ubuntu with:
+
+```sh
+sudo apt-get install -y mesa-vulkan-drivers
+ls /usr/share/vulkan/icd.d/lvp_icd*.json   # e.g. lvp_icd.json or lvp_icd.x86_64.json
+```
+
+The manifest is selected in one of two ways:
+
+- Leave `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` unset. Then
+  `/usr/share/vulkan/icd.d` must contain exactly one `lvp_icd*.json`;
+  zero or several (for example both `x86_64` and `i686` multiarch manifests)
+  fail.
+- Or select it explicitly with an absolute, non-symlink path to a single file.
+  If both variables are set they must be identical; path lists (`:`/`;`) are
+  refused:
+
+  ```sh
+  export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json   # the file listed above
+  export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+  ```
+
+Supported manifest `file_format_version` values are `1.0.0` and `1.0.1`. The
+gate then sets `WGPU_BACKEND=vulkan`, `ORR_REQUIRE_GPU=1` and a private
+`XDG_RUNTIME_DIR` itself and retains the manifest bytes as
+`lavapipe-icd.json` in the evidence folder.
+
+### What each row checks
 
 Every row builds
 fresh current-source producers in its own empty target directory and retains
