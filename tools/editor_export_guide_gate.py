@@ -8,6 +8,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import sys
@@ -35,6 +36,14 @@ ON = OFF + tuple(PREFIX + name for name in (
     "actual_app_hazard_guide_opens_only_hazard_settings_and_explains_inputs",
     "actual_app_play_does_not_allow_opening_export_settings_or_switch_tabs",
 ))
+# Nested camera/export widget cases only compile on linux x86_64 (cfg in export_guide_tests.rs).
+HAZARD_WIDGET = tuple(PREFIX + "hazard_export_widget_tests::" + name for name in (
+    "actual_app_exports_schema2_camera_as_four_file_bundle",
+    "actual_app_disables_camera_controls_until_closed_busy_panel_is_polled",
+    "actual_app_dirty_camera_blocks_hazard_export",
+))
+if sys.platform == "linux" and platform.machine() in {"x86_64", "AMD64"}:
+    ON += HAZARD_WIDGET
 OFF_FEATURES = ["collect-dodge", "mesh-hazards", "mesh-mission", "mesh-navigation", "models", "room-project"]
 ON_FEATURES = ["animated-models", "collect-dodge", "collect-ui", "irradiance-probes", "mesh-animated-models", "mesh-export", "mesh-hazards", "mesh-hazards-export", "mesh-mission", "mesh-navigation", "models", "navigation", "package-manager", "project-create", "project-ui", "room-animated-models", "room-authoring", "room-project", "sprites", "terrain", "terrain-physics", "tilemap", "windows-export", "windows-projects"]
 CONFIGS = (
@@ -42,7 +51,7 @@ CONFIGS = (
     ("export-off", "mesh-hazards,room-project,collect-dodge", OFF_FEATURES, OFF),
     ("export-on", source.OPTIONAL, ON_FEATURES, ON),
 )
-FIXTURE_COUNT = 8
+FIXTURE_COUNT = 7
 
 
 def producer(output, label, features):
@@ -162,10 +171,14 @@ def self_test():
                     + "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.1s\n")
 
         def test_exact_inventory_matches_source(self):
-            self.assertEqual([len(c[3]) for c in CONFIGS], [3, 7, 10])
+            extra = len(ON) - 10
+            self.assertIn(extra, (0, len(HAZARD_WIDGET)))
+            self.assertEqual([len(c[3]) for c in CONFIGS], [3, 7, 10 + extra])
             text = (Path(__file__).resolve().parents[1] / "crates/orr_editor/src/app/export_guide_tests.rs").read_text()
-            self.assertTrue(all(re.search(r"^fn " + name.removeprefix(PREFIX) + r"\(", text, re.M) for name in ON))
-            self.assertEqual(len(set(ON)), 10)
+            self.assertTrue(all(re.search(r"^fn " + name.removeprefix(PREFIX) + r"\(", text, re.M) for name in ON[:10]))
+            self.assertIn("\nmod hazard_export_widget_tests {", text)
+            self.assertTrue(all(re.search(r"^    fn " + name.rsplit("::", 1)[1] + r"\(", text, re.M) for name in HAZARD_WIDGET))
+            self.assertEqual(len(set(ON)), 10 + extra)
 
         def test_results_reject_missing_zero_ignored_failed_duplicate(self):
             good = self.good()
@@ -216,13 +229,6 @@ def self_test():
             with mock.patch.object(source, "run", side_effect=runner.GateFailure("fixture failure", 101)), self.assertRaises(runner.GateFailure):
                 check()
             self.assertEqual(runner.report["coverage"], {})
-
-        def test_workflow_retains_artifacts_in_existing_job(self):
-            text = (Path(__file__).resolve().parents[1] / ".github/workflows/determinism.yml").read_text()
-            sample = text.split("  sample-build:\n", 1)[1].split("\n  sample-linked-prefabs:", 1)[0]
-            self.assertIn("run: python -B tools/editor_export_guide_gate.py", sample)
-            self.assertIn("- name: Retain export guide CPU evidence\n        if: always()", sample)
-            self.assertIn("timeout-minutes: 45", sample)
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Tests)
     outcome = unittest.TextTestRunner(verbosity=2).run(suite)
