@@ -8,19 +8,16 @@ import pathlib
 import shutil
 import sys
 import tempfile
-import textwrap
 import unittest
 import urllib.parse
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / '.github/workflows/determinism.yml'
+GATE = ROOT / 'tools/animation_clip_extract_gate.py'
 
 
 def cpu_source():
-    text = WORKFLOW.read_text(encoding='utf-8')
-    return textwrap.dedent(text.split("python -B - <<'PYCLIPCPU'\n", 1)[1]
-                          .split('\n          PYCLIPCPU', 1)[0])
+    return GATE.read_text(encoding='utf-8')
 
 
 class Prerequisites(unittest.TestCase):
@@ -31,7 +28,7 @@ class Prerequisites(unittest.TestCase):
         self.ns = dict(pathlib=pathlib, json=json, urllib=urllib, os=os, shutil=shutil,
                        digest=lambda path: hashlib.sha256(path.read_bytes()).hexdigest(),
                        record=lambda: None, report={}, base=['--locked', '--release', '-p', 'orr_model'])
-        exec(compile(ast.Module(body=functions, type_ignores=[]), str(WORKFLOW), 'exec'), self.ns)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(GATE), 'exec'), self.ns)
 
     def test_exact_build_pin_and_environment(self):
         run = mock.Mock(return_value='producer-json')
@@ -136,7 +133,7 @@ class Prerequisites(unittest.TestCase):
         node = next(node for node in self.tree.body if isinstance(node, ast.Assign)
                     and any(isinstance(target, ast.Name) and target.id == 'paths' for target in node.targets))
         paths = ast.literal_eval(node.value)
-        for path in ['.github/workflows/determinism.yml', 'tools/test_animation_clip_extract_gate.py',
+        for path in ['tools/animation_clip_extract_gate.py', 'tools/test_animation_clip_extract_gate.py',
                      'crates/orr_model/examples/static_model_assemble.rs',
                      'crates/orr_model/examples/static_model_assemble/authoring.rs',
                      'crates/orr_model/tests/static_model_assemble.rs',
