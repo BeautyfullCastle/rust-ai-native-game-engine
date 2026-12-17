@@ -172,8 +172,7 @@ as an exact singleton, verifies the enabled empty binary harness and disabled
 feature inventory, runs the existing workspace binary guards and default/feature
 strict checks. `acceptance` freezes an exact input-actions Arena producer, runs
 both mandatory ignored CLI/GPU singletons explicitly and retains all output.
-The dedicated input-map-authoring workflow triggers on every PR and pushes to
-`su/engine-correctness-hardening`; existing checks are unchanged. Its resource
+There is no CI workflow; run both modes locally. Its resource
 checks are per-command boundaries. Local execution additionally requires the
 coordinator’s admitted resource budget and continuously monitored owned guard;
 this script is not authorization to take the Cargo lease.

@@ -6,7 +6,7 @@ evidence=${ORR_UI_DUPLICATE_EVIDENCE:-target/ui-subtree-duplicate-evidence}
 mkdir -p "$evidence"
 evidence=$(cd "$evidence" && pwd)
 export CARGO_TERM_COLOR=never
-sha256sum crates/orr_editor/src/collect_ui_panel.rs crates/orr_editor/tests/ui_subtree_duplicate.rs docs/ui-subtree-duplication.md .github/workflows/ui-subtree-duplicate.yml tools/check-ui-subtree-duplicate.sh > "$evidence/source-$mode.sha256"
+sha256sum crates/orr_editor/src/collect_ui_panel.rs crates/orr_editor/tests/ui_subtree_duplicate.rs docs/ui-subtree-duplication.md tools/check-ui-subtree-duplicate.sh > "$evidence/source-$mode.sha256"
 git rev-parse HEAD > "$evidence/commit-$mode.txt"
 rustc -vV > "$evidence/rustc-$mode.txt"
 run() { local name=$1; shift; "$@" 2>&1 | tee "$evidence/$name.log"; }

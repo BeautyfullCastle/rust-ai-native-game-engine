@@ -2,6 +2,9 @@
 //! the finished picture (color grade, vignette, film grain). They run inside
 //! the HDR post chain of [`crate::PostProcessor`]; exposure and tone mapping
 //! still happen once, in the final pass.
+// The GPU chain is only reached through `imported-scene`; the default build keeps
+// the public settings types and `inverse` (decals) but not the passes.
+#![cfg_attr(not(feature = "imported-scene"), allow(dead_code))]
 use crate::Lighting;
 use orr_rhi::{Binding, Blend, BufferDesc, BufferUsage, ColorAttachment, Command, PipelineDesc, Rhi, SamplerDesc, TextureDesc, TextureFormat, TextureUsage};
 use std::cell::{Cell, Ref, RefCell};
