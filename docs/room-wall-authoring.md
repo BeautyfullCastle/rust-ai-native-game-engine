@@ -122,6 +122,24 @@ PYTHONDONTWRITEBYTECODE=1 ORR_ROOM_WALL_GATE_EVIDENCE="$(realpath "$(mktemp -d)"
   python -B tools/room_wall_gate.py cpu
 ```
 
-Use `gpu` on Linux with Mesa Lavapipe installed, and `export` on Linux x86-64
-with bubblewrap (as a non-root user). The fixtures alone
+Use `gpu` on Linux with exactly one Mesa Lavapipe manifest
+(`/usr/share/vulkan/icd.d/lvp_icd*.json`; the gate pins it through
+`VK_ICD_FILENAMES`/`VK_DRIVER_FILES` itself). `export` has stricter conditions;
+the CPU example above is not enough:
+
+- Linux x86-64, a non-root account, bubblewrap able to create a namespace
+  (`bwrap --ro-bind / / -- /bin/true` is run first);
+- the same single Lavapipe manifest as `gpu` (checked before the build);
+- an evidence directory outside the checkout's **parent** directory, because
+  the parent is hidden during the run. A checkout at `/tmp/repo` with a plain
+  `mktemp -d` (also under `/tmp`) therefore fails with `evidence must survive
+  workspace hiding`; pick a base elsewhere.
+
+```sh
+# checkout outside /var/tmp, e.g. ~/src/rust-ai-native-game-engine
+PYTHONDONTWRITEBYTECODE=1 ORR_ROOM_WALL_GATE_EVIDENCE="$(realpath "$(mktemp -d -p /var/tmp)")/room-wall-export" \
+  python -B tools/room_wall_gate.py export
+```
+
+The fixtures alone
 (`python -B tools/test_room_wall_gate.py`) are not acceptance credit.
