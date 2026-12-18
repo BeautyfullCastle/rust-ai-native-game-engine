@@ -199,10 +199,25 @@ fn surface_payload_missing_tampered_rebound_or_wrong_profile_is_refused() {
     fs::rename(&path, f.root.join("hidden")).unwrap();
     assert!(verify_bundle(&f.root, None).is_err());
 }
+/// A terrain-patrol build refuses the legacy surface bundle on purpose
+/// (`SavedSource::capture`); check that refusal instead of the binding.
+fn refused_under_terrain_patrol(scene: &std::path::Path) -> bool {
+    if !orr_games::navigation_yard3d_game::TERRAIN_PATROL_ENABLED {
+        return false;
+    }
+    let error = crate::surface_bundle::SavedSource::capture(scene)
+        .err()
+        .expect("terrain patrol must refuse the legacy surface bundle");
+    assert!(error.contains("terrain patrol"), "{error}");
+    true
+}
 #[test]
 fn saved_source_binds_surface_bytes_and_identity() {
     let temp = tempfile::tempdir().unwrap();
     let scene = support::fixture(temp.path());
+    if refused_under_terrain_patrol(&scene) {
+        return;
+    }
     let source = crate::surface_bundle::SavedSource::capture(&scene).unwrap();
     let sidecar = temp
         .path()
@@ -242,6 +257,9 @@ fn runtime_and_surface_bounds_and_typed_stale_source_are_not_bypassed() {
     }
     let source_root = tempfile::tempdir().unwrap();
     let scene = support::fixture(source_root.path());
+    if refused_under_terrain_patrol(&scene) {
+        return;
+    }
     let source = crate::surface_bundle::SavedSource::capture(&scene).unwrap();
     fs::write(
         source_root

@@ -92,11 +92,29 @@ fn surface_is_presentation_only_and_preserves_every_frame_and_overlay() {
 
 #[test]
 fn surface_parser_is_closed_and_legacy_capabilities_and_capture_refusal_stay_unchanged() {
-    assert!(!surface_player::capabilities().contains("_V1"));
-    assert_eq!(
-        orr_navigation_view::player::capabilities(),
-        "ORR_NAVIGATION_PLAYER_V1\nORR_NAVIGATION_BUNDLE_V1"
-    );
+    // A terrain-patrol build replaces both legacy profiles and refuses the
+    // legacy surface bundle on purpose.
+    let patrol = orr_games::navigation_yard3d_game::TERRAIN_PATROL_ENABLED;
+    if patrol {
+        assert_eq!(
+            surface_player::capabilities(),
+            "ORR_TERRAIN_PATROL_SURFACE_SCENE_PLAYER_V1"
+        );
+        assert_eq!(
+            orr_navigation_view::player::capabilities(),
+            if cfg!(feature = "terrain-patrol-bundle") {
+                "ORR_TERRAIN_PATROL_SCENE_PLAYER_V1\nORR_TERRAIN_PATROL_BUNDLE_V1"
+            } else {
+                "ORR_TERRAIN_PATROL_SCENE_PLAYER_V1"
+            }
+        );
+    } else {
+        assert!(!surface_player::capabilities().contains("_V1"));
+        assert_eq!(
+            orr_navigation_view::player::capabilities(),
+            "ORR_NAVIGATION_PLAYER_V1\nORR_NAVIGATION_BUNDLE_V1"
+        );
+    }
     for args in [
         vec!["--bundle", "x", "--scene", "y", "--ticks", "0"],
         vec!["--bundle", "x", "--bundle", "y", "--ticks", "0"],
@@ -111,7 +129,7 @@ fn surface_parser_is_closed_and_legacy_capabilities_and_capture_refusal_stay_unc
     assert!(orr_navigation_view::player::parse_command(args.map(OsString::from)).is_err());
     assert_eq!(
         surface_player::parse_command(args.map(OsString::from)).is_ok(),
-        cfg!(feature = "gpu")
+        cfg!(feature = "gpu") && !patrol
     );
 }
 
