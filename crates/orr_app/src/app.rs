@@ -68,7 +68,7 @@ type Offline<G> = InProc<G, PlayHost<G>>;
 /// The bridge of a run: the game inside this process (offline), or a relay client on its own thread.
 enum Driver<G: Game> {
     Offline(Box<Offline<G>>),
-    Net(Threaded<G>),
+    Net(Box<Threaded<G>>),
 }
 
 impl<G: Game> Driver<G> {
@@ -607,7 +607,7 @@ impl<G: Game> App<G> {
         eprintln!("hosting {players} players on {} (other windows: --connect {})", server.addr(), server.client_address());
         let join = Join { addr: server.client_address(), slot: Some(0), token: 0, player_data: std::mem::take(&mut self.player_data) };
         let joined = net::join::<G>(join, config)?;
-        Ok((Driver::Net(joined.bridge), server))
+        Ok((Driver::Net(Box::new(joined.bridge)), server))
     }
 
     /// `--connect`: this window is a client of the server at `addr`.
@@ -619,7 +619,7 @@ impl<G: Game> App<G> {
             "playing as slot {} of {}. To take the seat again after closing this window: --connect {} --slot {} --token {}",
             joined.slot, joined.players, addr, joined.slot, joined.token
         );
-        Ok(Driver::Net(joined.bridge))
+        Ok(Driver::Net(Box::new(joined.bridge)))
     }
 
     fn run_window(mut self, args: Args) -> Result<(), Error> {
