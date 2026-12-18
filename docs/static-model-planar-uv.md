@@ -186,5 +186,26 @@ was retained rather than overwritten.
 This evidence is local Linux x86_64 with SwiftShader Device (Subzero), Vulkan CPU,
 using real egui/GPU rendering. It does not establish native OS input, Windows,
 hosted CI, the full workspace matrix, general UV unwrapping or export certification.
-Any integration into an existing CI job and its exact-head hosted result remain
-separate from this local acceptance; no new workflow matrix is claimed here.
+The CI workflows were later removed; run the gate directly instead.
+
+## Running the gate (Linux)
+
+The gate takes no mode argument and runs every lane (feature-off CLI, grouped
+strict clippy, CPU, actual CLI, renderer and editor). It needs Linux, exactly one
+Mesa Lavapipe manifest (`mesa-vulkan-drivers`, `/usr/share/vulkan/icd.d/lvp_icd*.json`),
+a clean checkout (no ignored files, including `tools/__pycache__`), Python bytecode
+disabled and a new absolute evidence directory outside the checkout:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 \
+ORR_STATIC_PLANAR_UV_EVIDENCE="$(realpath "$(mktemp -d)")/planar" \
+  python3 -B tools/static_model_planar_uv_gate.py
+```
+
+On 2026-12-18 this command passed end to end in a clean clone of `main`
+(`749ff98`) on a Linux x86_64 container running as root with Lavapipe
+(`llvmpipe (LLVM 20.1.2)`): coverage `cpu`, `cli`, `gpu` and `editor` all
+`PASSED`. The renderer kept 721 non-target pixels identical; the editor reached
+tick 12 with presentation-off/on Frame byte parity (checksum
+`11214526878555352557`; the Room frame has grown since the 2026-10-20 run) and a
+1,264-pixel viewport change. Native OS input and Windows remain unverified.
