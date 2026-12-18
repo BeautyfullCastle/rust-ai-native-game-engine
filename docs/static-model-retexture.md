@@ -178,6 +178,6 @@ PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_RETEXTURE_EVIDENCE=/new/evidence/retexture-
 ```
 
 Use `gpu` on Linux with Mesa Lavapipe installed, and `export` on Linux x86-64
-with bubblewrap. Local model-only offline validation is separate evidence and does
+with bubblewrap as a non-root user (the gate rejects root). Local model-only offline validation is separate evidence and does
 not establish bindings, GPU, export, native-window, Windows/macOS or
 physical-device acceptance.
