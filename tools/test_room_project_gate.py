@@ -36,9 +36,9 @@ ROOM_SETUP = '''      - uses: actions/checkout@v4
 
 
 # The workflow helpers below read the deleted `.github/workflows/determinism.yml`.
-# No test in this file calls them any more; `test_static_model_uv_gate.py` and
-# `test_static_model_retexture_gate.py` still import `check_room_workflow` and
-# drop it when their own workflow tests are removed (#563).
+# No test in this file calls them any more; `test_static_model_uv_gate.py` still
+# imports `check_room_workflow` and drops it when its own workflow tests are
+# removed (#563).
 def workflow_section(text, header, indent):
     """Read one exact indentation-scoped section, not a whole-file substring."""
     lines = text.splitlines()

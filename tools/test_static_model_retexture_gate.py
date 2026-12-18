@@ -14,8 +14,7 @@ from unittest import mock
 import zlib
 
 import static_model_retexture_gate as gate
-from test_room_project_gate import check_room_workflow
-from test_static_model_extract_gate import listing, passed, workflow_job, mutate_workflow_job
+from test_static_model_extract_gate import listing, passed
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXPECTED_TESTS = [
@@ -36,160 +35,7 @@ EXPECTED_TESTS = [
     'test_variant_rejects_geometry_material_and_dependency_mutations',
     'test_export_capture_inventory_and_provenance',
     'test_export_rejects_receipt_frame_and_inventory_mutations',
-    'test_workflow_required_modes_and_retention',
-    'test_workflow_rejects_disabled_moved_or_unretained_modes',
-    'test_workflow_preserves_required_room_and_aggregate',
 ]
-BYTECODE_SETUP = '''      - name: Prevent Python bytecode in source checkout
-        shell: bash
-        run: printf '%s\\n' 'PYTHONDONTWRITEBYTECODE=1' >> "$GITHUB_ENV"
-'''
-
-
-# These independently owned Arena steps repeat the inherited value without
-# changing it. Pin complete executable blocks: this is not a general exemption
-# for same-value overrides on the protected static-model producers. Unsupported
-# YAML/shell spellings fail closed and require an explicit contract review.
-ARENA_BYTECODE_STEPS = (
-    ("Required Arena editor export CPU acceptance", "arena_editor_export_gate.py cpu",
-     "ORR_ARENA_EXPORT_GATE_EVIDENCE", "${{ runner.temp }}/arena-editor-export-cpu-", ""),
-    ("Required Arena editor export native acceptance", "arena_editor_export_gate.py native",
-     "ORR_ARENA_EXPORT_GATE_EVIDENCE", "/tmp/orr-arena-editor-export-",
-     "        if: runner.os == 'Linux' && runner.arch == 'X64'\n"),
-    ("Required Arena editor UI export native acceptance", "arena_editor_ui_export_gate.py native",
-     "ORR_ARENA_UI_EXPORT_GATE_EVIDENCE", "/tmp/orr-arena-editor-ui-export-",
-     "        if: runner.os == 'Linux' && runner.arch == 'X64'\n"),
-)
-
-
-def arena_bytecode_step(title, command, evidence_key, evidence_prefix, condition):
-    return (f"      - name: {title}\n" + condition +
-            "        shell: bash\n        timeout-minutes: 90\n        env:\n" +
-            f"          {evidence_key}: {evidence_prefix}" +
-            "${{ github.run_id }}-${{ github.run_attempt }}\n" +
-            "          PYTHONDONTWRITEBYTECODE: '1'\n" +
-            "          CARGO_BUILD_JOBS: '2'\n" +
-            f"        run: python -B tools/{command}\n")
-
-
-def inherited_bytecode_contract(sample):
-    header, body = sample.split('    steps:\n', 1)
-    assert 'PYTHONDONTWRITEBYTECODE' not in header, 'no job override of inherited setup'
-    steps = re.split(r'(?=^      - )', body, flags=re.M)
-    assert steps.pop(0) == ''
-    assert steps.pop(0) == BYTECODE_SETUP, 'exact unconditional inherited setup'
-    allowed = {arena_bytecode_step(*entry) for entry in ARENA_BYTECODE_STEPS}
-    seen = set()
-    for step in steps:
-        if 'PYTHONDONTWRITEBYTECODE' not in step:
-            continue
-        # Comments separating the next step are not part of this command.
-        lines = step.splitlines(keepends=True)
-        while lines and (not lines[-1].strip() or lines[-1].lstrip().startswith('#')):
-            lines.pop()
-        executable = ''.join(lines)
-        assert executable in allowed, 'inherited setting must not be overridden later'
-        assert executable not in seen, 'duplicate Arena bytecode exception'
-        seen.add(executable)
-
-
-def check_bytecode_boundary_fixtures(test, text, contract):
-    # Each independently owned command is checked, not just the first occurrence.
-    for entry in ARENA_BYTECODE_STEPS:
-        block = arena_bytecode_step(*entry)
-        test.assertEqual(text.count(block), 1)
-        unrelated = "      - name: Unrelated command boundary\n        run: echo unrelated\n"
-        for side in ('before', 'after'):
-            changed = unrelated + block if side == 'before' else block + unrelated
-            with test.subTest(arena_command=entry[1], unrelated=side):
-                contract(text.replace(block, changed, 1))
-        mutations = {
-            'empty': block.replace("PYTHONDONTWRITEBYTECODE: '1'", "PYTHONDONTWRITEBYTECODE: ''"),
-            'disabled': block.replace("PYTHONDONTWRITEBYTECODE: '1'", "PYTHONDONTWRITEBYTECODE: '0'"),
-            'dynamic': block.replace("PYTHONDONTWRITEBYTECODE: '1'", "PYTHONDONTWRITEBYTECODE: ${{ env.BYTECODE }}"),
-            'duplicate key': block.replace("          PYTHONDONTWRITEBYTECODE: '1'\n", "          PYTHONDONTWRITEBYTECODE: '1'\n" * 2),
-            'renamed step': block.replace(entry[0], 'Unrelated acceptance'),
-            'lookalike command': block.replace(entry[1], entry[1] + '-lookalike'),
-            'additional command': block.replace(entry[1], entry[1] + '; echo extra'),
-            'shell reassignment': block.replace('run: python', 'run: PYTHONDONTWRITEBYTECODE=0 python'),
-            'shell unset': block.replace('run: python', 'run: env -u PYTHONDONTWRITEBYTECODE python'),
-            'multiline command': block.replace('run: python', 'run: |\n          unset PYTHONDONTWRITEBYTECODE\n          python'),
-            'not step env': block.replace('        env:\n', '        with:\n'),
-            'duplicate step': block + block,
-        }
-        for label, changed in mutations.items():
-            with test.subTest(arena_command=entry[1], mutation=label), test.assertRaises(AssertionError):
-                contract(text.replace(block, changed, 1))
-        # A following unrelated step cannot borrow the prior step's exemption.
-        for command in ('unset PYTHONDONTWRITEBYTECODE',
-                        "echo 'PYTHONDONTWRITEBYTECODE=0' >> \"$GITHUB_ENV\"",
-                        'PYTHONDONTWRITEBYTECODE=1 python -B unrelated.py'):
-            extra = unrelated.replace('echo unrelated', command)
-            with test.subTest(arena_command=entry[1], following=command), test.assertRaises(AssertionError):
-                contract(text.replace(block, block + extra, 1))
-
-
-def workflow_contract(text):
-    # Reuse the protected checker unchanged: its exact sample header is part
-    # of the Room/RAW16 contract, even though this setup belongs to sample-build.
-    check_room_workflow(text)
-    sample = workflow_job(text, 'sample-build')
-    room = workflow_job(text, 'sample-room')
-    aggregate = workflow_job(text, 'cross_platform_checksum_compare')
-    assert 'static_model_retexture_gate.py' not in room
-    header = sample.split('    steps:', 1)[0]
-    assert 'continue-on-error' not in header
-    assert re.findall(r'^    if:[ \t]*(.*)$', header, re.M) == [], 'sample job is unconditional'
-    body = sample.split('    steps:\n', 1)[1]
-    steps = list(re.finditer(r'^      - ', body, re.M))
-    assert len(steps) > 1 and body[:steps[1].start()] == BYTECODE_SETUP, 'exact unconditional first setup step'
-    assert sample.count(BYTECODE_SETUP) == 1, 'unique bytecode setup in sample-build'
-    arena = workflow_job(text, 'sample-arena-cpu')
-    assert arena.count(BYTECODE_SETUP) == 1, 'unique bytecode setup in Arena CPU'
-    inherited_bytecode_contract(arena)
-    inherited_bytecode_contract(sample)
-    assert 'os: [ubuntu-22.04, windows-latest]' in header
-    assert 'needs: [native, wasm32, wasm32-browser, android-arm64, sample-build, generated-user-game-native, static-game-actions-native, generated-user-game-actions-cpu, sample-arena-cpu, sample-fixture-preflight, sample-linked-prefabs, sample-room, static-model-authoring, room-wall-authoring]' in aggregate
-    assert re.findall(r'^    if:[ \t]*(.*)$', aggregate, re.M) == ['${{ always() }}'], 'one failure-aware aggregate condition'
-    prerequisites = {
-        'gpu': "        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers\n",
-        'export': "        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap\n",
-    }
-    entries = [
-        ('cpu', 'CPU CLI and bindings', 'CPU', None, 45),
-        ('gpu', 'actual software GPU', 'GPU', "runner.os == 'Linux'", 45),
-        ('export', 'source-hidden Room export', 'Room export', "runner.os == 'Linux' && runner.arch == 'X64'", 60),
-    ]
-    for mode, title, artifact, condition, timeout in entries:
-        marker = '      - name: Required static texture variant ' + title + ' acceptance\n'
-        assert text.count(marker) == 1 and marker in sample
-        block = sample.split(marker, 1)[1].split('      - name:', 1)[0]
-        assert f'        run: python -B tools/static_model_retexture_gate.py {mode}\n' in block
-        assert '        shell: bash\n' in block and f'        timeout-minutes: {timeout}\n' in block
-        assert 'continue-on-error' not in block and 'ORR_STATIC_RETEXTURE_EVIDENCE:' in block
-        conditions = re.findall(r'^        if:[ \t]*(.*)$', block, re.M)
-        assert conditions == ([] if condition is None else [condition]), 'exact acceptance condition census'
-        if condition is not None:
-            assert sample.index(prerequisites[mode]) < sample.index(marker)
-        marker = '      - name: Retain static texture variant ' + artifact + ' and partial failure evidence\n'
-        assert text.count(marker) == 1 and marker in sample
-        block = sample.split(marker, 1)[1].split('      - name:', 1)[0]
-        expected_condition = 'always()' + (' && ' + condition if condition else '')
-        assert re.findall(r'^        if:[ \t]*(.*)$', block, re.M) == [expected_condition], 'exact retention condition census'
-        assert '        uses: actions/upload-artifact@v4\n' in block
-        assert '          if-no-files-found: error\n' in block and '          retention-days: 7\n' in block
-        if mode == 'export':
-            assert '          include-hidden-files: true\n' in block
-    for title in ['Required static prop CPU CLI and bindings acceptance',
-                  'Required static prop actual software GPU acceptance',
-                  'Required static prop source-hidden Room export acceptance',
-                  'Required animation clip extraction cpu acceptance',
-                  'Required animation clip extraction gpu acceptance',
-                  'RoomEscapeV1 actual GPU and source-hidden production export',
-                  'Required generated Room GPU and source-hidden production export']:
-        assert text.count('      - name: ' + title + '\n') == 1
-
-
 def model_census_contract(source):
     # Inspect the complete test attribute block, so a narrowed/broadened cfg or
     # an ignored test cannot be concealed by an otherwise correct name census.
@@ -197,7 +43,7 @@ def model_census_contract(source):
     actual = {name: attributes.splitlines() for attributes, name in declarations
               if '#[test]' in attributes.splitlines()}
     names = re.findall(r'^#\[test\]\s+fn ([A-Za-z0-9_]+)\(', source, re.M)
-    assert len(names) == len(set(names)) == len(actual) == 29
+    assert len(names) == len(set(names)) == len(actual) == 31
     censuses = {platform: set(gate.model_tests(platform)) for platform in ('linux', 'darwin', 'win32')}
     assert set(actual) == set.union(*censuses.values())
     conditional = {
@@ -209,7 +55,7 @@ def model_census_contract(source):
     for name, attributes in actual.items():
         assert attributes == ([conditional[name], '#[test]'] if name in conditional else ['#[test]']), name
     common = set(actual) - set(conditional)
-    assert len(common) == 25
+    assert len(common) == 27
     unix = {'cli_symlink_inputs_ancestors_and_destinations_reject', 'cli_non_utf8_option_names_and_logical_ids_reject'}
     assert censuses['linux'] == common | unix | {'cli_non_utf8_filesystem_inputs_work'}
     assert censuses['darwin'] == common | unix
@@ -232,7 +78,7 @@ class RetextureGateTests(unittest.TestCase):
             for name in ('Cargo.toml', 'src/lib.rs'):
                 value[f'crates/{package}/{name}'] = {}
         gate.require_sources(value)
-        self.assertEqual(len(gate.FEATURE_PATHS), 10)
+        self.assertEqual(len(gate.FEATURE_PATHS), 9)
         for name in value:
             missing = dict(value); del missing[name]
             with self.subTest(name=name), self.assertRaises(AssertionError):
@@ -670,140 +516,15 @@ class RetextureGateTests(unittest.TestCase):
         self.export_inventory(root)
         return root, accepted
 
-    def test_workflow_required_modes_and_retention(self):
-        text = (ROOT / '.github/workflows/determinism.yml').read_text()
-        workflow_contract(text)
-        check_bytecode_boundary_fixtures(self, text, workflow_contract)
-        for value, dont_write in ((None, False), (None, True), ('', True), ('0', True), ('true', True)):
-            with self.subTest(inherited=value, dont_write_bytecode=dont_write), mock.patch.dict(os.environ, {}, clear=False), \
-                    mock.patch.object(sys, 'dont_write_bytecode', dont_write), \
-                    mock.patch.object(gate, 'run') as run, mock.patch.object(gate, 'build_cli') as build:
-                if value is None:
-                    os.environ.pop('PYTHONDONTWRITEBYTECODE', None)
-                else:
-                    os.environ['PYTHONDONTWRITEBYTECODE'] = value
-                with self.assertRaisesRegex(AssertionError, 'inherited PYTHONDONTWRITEBYTECODE=1 required'):
-                    gate.begin()
-                run.assert_not_called()
-                build.assert_not_called()
-                self.assertEqual(os.environ.get('PYTHONDONTWRITEBYTECODE'), value, 'preflight must not self-set')
-                self.assertIs(sys.dont_write_bytecode, dont_write)
-                recorded = json.loads((gate.runner.evidence / 'gate-receipt.json').read_text())
-                self.assertEqual(recorded['python_bytecode_prevention'],
-                                 {'PYTHONDONTWRITEBYTECODE': value, 'sys_dont_write_bytecode': dont_write})
-                self.assertEqual(recorded['commands'], [])
-                self.assertEqual(recorded['producers'], {})
-        with mock.patch.dict(os.environ, {'PYTHONDONTWRITEBYTECODE': '1'}), \
-                mock.patch.object(sys, 'dont_write_bytecode', True), \
-                mock.patch.object(gate, 'run') as run:
-            gate.require_inherited_bytecode_prevention()
-            run.assert_not_called()
-            recorded = json.loads((gate.runner.evidence / 'gate-receipt.json').read_text())
-            self.assertEqual(recorded['python_bytecode_prevention'],
-                             {'PYTHONDONTWRITEBYTECODE': '1', 'sys_dont_write_bytecode': True})
-
-    def test_workflow_rejects_disabled_moved_or_unretained_modes(self):
-        text = (ROOT / '.github/workflows/determinism.yml').read_text()
-        workflow_contract(text)
-        for old, new in [('run: python -B tools/static_model_retexture_gate.py cpu', 'run: echo skipped'),
-                         ('run: python -B tools/static_model_retexture_gate.py gpu', 'run: echo skipped'),
-                         ('run: python -B tools/static_model_retexture_gate.py export', 'run: echo skipped'),
-                         ('Retain static texture variant CPU and partial failure evidence', 'missing retention'),
-                         ('os: [ubuntu-22.04, windows-latest]', 'os: [ubuntu-22.04]')]:
-            changed = (mutate_workflow_job(text, 'sample-build', old, new)
-                       if old.startswith('os:') else text.replace(old, new, 1))
-            self.assertNotEqual(changed, text)
-            with self.subTest(old=old), self.assertRaises(AssertionError):
-                workflow_contract(changed)
-        setup_mutations = {
-            'missing': '',
-            'duplicate': BYTECODE_SETUP * 2,
-            'conditional': BYTECODE_SETUP.replace('        shell:', '        if: false\n        shell:'),
-            'continue on error': BYTECODE_SETUP.replace('        shell:', '        continue-on-error: true\n        shell:'),
-            'wrong shell': BYTECODE_SETUP.replace('shell: bash', 'shell: pwsh'),
-            'wrong value': BYTECODE_SETUP.replace('PYTHONDONTWRITEBYTECODE=1', 'PYTHONDONTWRITEBYTECODE=0'),
-            'wrong file': BYTECODE_SETUP.replace('$GITHUB_ENV', '$GITHUB_OUTPUT'),
-            'export only': BYTECODE_SETUP.split('        run:', 1)[0] + '        run: export PYTHONDONTWRITEBYTECODE=1\n',
-            'noop': BYTECODE_SETUP.split('        run:', 1)[0] + '        run: ":"\n',
-        }
-        for label, setup in setup_mutations.items():
-            for owner in ('sample-build', 'sample-arena-cpu'):
-                changed = mutate_workflow_job(text, owner, BYTECODE_SETUP, setup)
-                with self.subTest(job=owner, setup=label), self.assertRaises(AssertionError):
-                    workflow_contract(changed)
-        sample = workflow_job(text, 'sample-build')
-        for action in ('actions/checkout@v4', 'dtolnay/rust-toolchain@stable', 'Swatinem/rust-cache@v2'):
-            anchor = '      - uses: ' + action + '\n'
-            moved = sample.replace(BYTECODE_SETUP, '', 1).replace(anchor, anchor + BYTECODE_SETUP, 1)
-            with self.subTest(moved_after=action), self.assertRaises(AssertionError):
-                workflow_contract(text.replace(sample, moved, 1))
-        job_environment = sample.replace('    strategy:\n',
-            '    env:\n      PYTHONDONTWRITEBYTECODE: "1"\n    strategy:\n', 1)
-        with self.assertRaises(AssertionError):
-            workflow_contract(text.replace(sample, job_environment, 1))
-        old = '      - name: Required static texture variant CPU CLI and bindings acceptance\n'
-        with self.assertRaises(AssertionError):
-            workflow_contract(text.replace(old, old + '        if: false\n'))
-        for key in ('PYTHONDONTWRITEBYTECODE', "'PYTHONDONTWRITEBYTECODE'", '"PYTHONDONTWRITEBYTECODE"'):
-            for value in ('""', '"0"', '"1"'):
-                overridden = text.replace('          ORR_STATIC_GATE_EVIDENCE:',
-                    '          ' + key + ': ' + value + '\n          ORR_STATIC_GATE_EVIDENCE:', 1)
-                with self.subTest(step_override_key=key, value=value), self.assertRaises(AssertionError):
-                    workflow_contract(overridden)
-        for title, condition, middle in [
-            ('Required static texture variant CPU CLI and bindings acceptance', None, '        shell: bash\n'),
-            ('Required static texture variant actual software GPU acceptance', "runner.os == 'Linux'", '        shell: bash\n'),
-            ('Required static texture variant source-hidden Room export acceptance', "runner.os == 'Linux' && runner.arch == 'X64'", '        shell: bash\n'),
-            ('Retain static texture variant CPU and partial failure evidence', 'always()', '        uses: actions/upload-artifact@v4\n'),
-            ('Retain static texture variant GPU and partial failure evidence', "always() && runner.os == 'Linux'", '        uses: actions/upload-artifact@v4\n'),
-            ('Retain static texture variant Room export and partial failure evidence', "always() && runner.os == 'Linux' && runner.arch == 'X64'", '        uses: actions/upload-artifact@v4\n'),
-        ]:
-            marker = '      - name: ' + title + '\n'
-            block = text.split(marker, 1)[1].split('      - name:', 1)[0]
-            mutations = {
-                'first conditional': '        if: false\n' + block,
-                'middle conditional': block.replace(middle, middle + '        if: false\n', 1),
-                'duplicate conditional': '        if: ' + (condition or 'false') + '\n' + block,
-            }
-            if condition is None:
-                mutations['duplicate conditional'] = '        if: false\n        if: false\n' + block
-            else:
-                line = '        if: ' + condition + '\n'
-                mutations['missing conditional'] = block.replace(line, '', 1)
-                mutations['wrong conditional'] = block.replace(line, '        if: false\n', 1)
-                mutations['middle duplicate conditional'] = block.replace(middle, middle + line, 1)
-            for label, changed in mutations.items():
-                with self.subTest(title=title, mutation=label), self.assertRaises(AssertionError):
-                    workflow_contract(text.replace(marker + block, marker + changed, 1))
-        start = text.index(old)
-        end = text.index('      - name: Required animation clip extraction cpu acceptance\n', start)
-        pair = text[start:end]
-        relocated = (text[:start] + text[end:]).replace('  sample-room:\n', '  sample-room:\n' + pair, 1)
-        with self.assertRaises(AssertionError):
-            workflow_contract(relocated)
-
-    def test_workflow_preserves_required_room_and_aggregate(self):
-        text = (ROOT / '.github/workflows/determinism.yml').read_text()
-        workflow_contract(text)
-        for old, new in [('needs: [native, wasm32, wasm32-browser, android-arm64, sample-build, generated-user-game-native, static-game-actions-native, generated-user-game-actions-cpu, sample-arena-cpu, sample-fixture-preflight, sample-linked-prefabs, sample-room, static-model-authoring, room-wall-authoring]', 'needs: [native]'),
-                         (', generated-user-game-native', ''),
-                         ('Required generated Room GPU and source-hidden production export', 'missing Room gate'),
-                         ('  sample-room:\n', '  sample-room:\n    # static_model_retexture_gate.py forbidden\n'),
-                         ('  sample-build:\n', '  sample-build:\n    if: false\n'),
-                         ('    name: sample build (${{ matrix.os }})\n', '    name: sample build (${{ matrix.os }})\n    if: false\n'),
-                         ('  cross_platform_checksum_compare:\n', '  cross_platform_checksum_compare:\n    if: ${{ always() }}\n')]:
-            with self.subTest(old=old), self.assertRaises(AssertionError):
-                workflow_contract(text.replace(old, new, 1))
-
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(RetextureGateTests)
     names = sorted(test.id().rsplit('.', 1)[-1] for test in suite)
-    assert names == sorted(EXPECTED_TESTS) and len(names) == gate.FIXTURE_COUNT == 20
+    assert names == sorted(EXPECTED_TESTS) and len(names) == gate.FIXTURE_COUNT == 17
     result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
-    if result.testsRun != 20 or result.skipped or result.expectedFailures or result.unexpectedSuccesses or not result.wasSuccessful():
+    if result.testsRun != 17 or result.skipped or result.expectedFailures or result.unexpectedSuccesses or not result.wasSuccessful():
         raise SystemExit(1)
-    print('STATIC_RETEXTURE_GATE_FIXTURES: 20 passed; 0 failed; 0 skipped', flush=True)
+    print('STATIC_RETEXTURE_GATE_FIXTURES: 17 passed; 0 failed; 0 skipped', flush=True)
 
 
 if __name__ == '__main__':
