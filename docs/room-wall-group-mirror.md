@@ -78,7 +78,8 @@ placements, saved composed/viewport, fresh source-hidden composed/viewport and
 fresh gameplay. The checker fully decodes PNG chunks/pixels, validates bounds,
 requires nonuniform rendered content, verifies each 890×797 interior viewport
 region against its composed framebuffer, and compares exact saved/reopened
-viewport pixels. All three complete frames must be 1730×1009 with identical
+viewport pixels. All three complete frames must be 1736×1177 (the docked layout
+with a 900×850 viewport) with identical
 viewport origins, logical rectangles and panel widths. The checker independently
 counts more than 1,000 changed source-versus-placed viewport pixels and matches
 the receipt count. The receipt also binds the compiled UI test source SHA-256. A sorted
@@ -87,12 +88,14 @@ their actual bytes. A receipt or screenshot alone is not execution credit.
 
 ## Additive gates and honest limitations
 
-`tools/room_wall_mirror_gate.py` has independent `cpu` and `gpu` routes. The new
-workflow requires CPU on Linux and Windows plus Linux software-Vulkan UI, and
-its aggregate fails if any matrix route is failed, skipped or cancelled.
-The checker SHA-pins the existing wall-group/quarter-turn gates and workflows,
-prior template/placement/store test sources, and existing Linux/Windows UI
-sources. It does not edit, disable or replace them.
+`tools/room_wall_mirror_gate.py` has independent `cpu` and `gpu` routes. There
+is no hosted workflow for it any more (the workflows were deleted); run each
+route directly as shown under "Running the checker". Acceptance means CPU on
+Linux and Windows plus Linux software-Vulkan UI.
+The checker SHA-pins the existing wall-group/quarter-turn gate scripts, prior
+template/placement/store test sources, and existing Linux/Windows UI sources
+(`preserved_contract`). It does not edit, disable or replace them; an
+intentional change to a pinned file must update `PRESERVED_SHA256`.
 
 The CPU route also executes the unchanged quarter-turn CPU gate, retaining:
 
@@ -102,13 +105,13 @@ The CPU route also executes the unchanged quarter-turn CPU gate, retaining:
 - Original editor transactions: 3 tests
 - Store: 2 Linux / 3 Windows tests
 - Linux filesystem: all 17 tests, including Unix-socket rejection
-- Dependency boundaries: 6 tests
+- Dependency boundaries: 8 tests
 - Default/minimal-feature checks and strict Clippy with warnings denied
 
 An existing Linux socket restriction stays a failed or blocked prerequisite.
 A passing mirror subset or Linux UI run does not resolve that failure. Existing
 Windows hardware-Vulkan UI acceptance is separately mandatory before merge;
-these hosted CPU/Linux-software routes do not supply it. Every mirror receipt
+these CPU/Linux-software routes do not supply it. Every mirror receipt
 keeps that Windows coverage **NOT RUN** and does not certify merge eligibility.
 No generated receipt claims a merge, physical input, or hardware GPU execution.
 
@@ -152,9 +155,11 @@ remain recorded. Optimized Python is rejected before assertion-based helpers
 are imported. The 29 independent Python adversarial fixtures validate the
 checker only and are not Rust, rendering or gameplay evidence.
 
-The workflow explicitly sets `CARGO_PROFILE_DEV_DEBUG=0` and
-`CARGO_PROFILE_TEST_DEBUG=0` to limit debug-symbol disk usage while retaining
-normal test optimization and debug assertions. Local overrides are recorded in
-the gate receipt. All receipts, screenshots, retained executables and partial
-failure logs are uploaded even when a gate fails. A successful local subset must
-still be distinguished from a completed clean-checkout gate and required CI.
+The checker defaults `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`
+when they are unset (the deleted workflow used to set them). Without them the
+editor library test producer exceeds the 512 MiB retention bound. Normal test
+optimization and debug assertions are retained; the effective values, including
+explicit caller overrides, are recorded in the gate receipt. Receipts,
+screenshots, retained executables and partial failure logs stay in the evidence
+folder even when a gate fails. A successful local subset must still be
+distinguished from a completed clean-checkout gate.

@@ -34,7 +34,7 @@ Windows CPU jobs require these exact suites:
 - Existing editor transaction tests: 3
 - Existing store tests: Linux 2; Windows 3
 - Linux filesystem tests: 17
-- Dependency boundary integration tests: 6
+- Dependency boundary integration tests: 8
 
 Default and minimal-feature library checks and strict Clippy (`-D warnings`) run
 alongside the authoring-feature lint. Windows uses `windows-projects`; Linux uses

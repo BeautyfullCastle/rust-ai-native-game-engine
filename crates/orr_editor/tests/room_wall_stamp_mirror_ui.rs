@@ -166,7 +166,9 @@ fn pixels(
     // Native texture sampling depends on the full framebuffer geometry too.
     // Restore identical public egui remembered panel widths in both app runs;
     // otherwise history text can widen the inspector before save only.
-    h.set_size(egui::vec2(1730.0, 1009.0));
+    // With the docked layout (Timeline below, 230/600 side panels) the fixed
+    // 900x850 viewport needs this complete window; the loop below re-checks it.
+    h.set_size(egui::vec2(1736.0, 1177.0));
     settle(h);
     dock_panels::set_panel_widths(h, 600.0, 230.0);
     h.run_steps(20);
@@ -190,7 +192,7 @@ fn pixels(
     assert_eq!(h.ctx.pixels_per_point(), 1.0);
     assert_eq!(
         h.ctx.viewport_rect().size(),
-        egui::vec2(1730.0, 1009.0),
+        egui::vec2(1736.0, 1177.0),
         "identical complete framebuffer geometry is required for exact native composition"
     );
     assert_eq!(

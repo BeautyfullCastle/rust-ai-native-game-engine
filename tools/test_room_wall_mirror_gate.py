@@ -18,7 +18,7 @@ import zlib
 import room_wall_mirror_gate as gate
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_TESTS = ('test_all_commands_use_bounded_runner_between_source_fences', 'test_bad_explicit_vulkan_configuration_never_falls_back', 'test_capture_census_rejects_extra_missing_unsafe_or_duplicate_entries', 'test_configured_local_lavapipe_is_supported_and_recorded', 'test_exact_cpu_source_census_is_frozen', 'test_exact_inventory_rejects_missing_duplicate_extra_and_diagnostics', 'test_executed_accepts_only_known_filtered_census_and_crlf', 'test_execution_rejects_skip_missing_failed_duplicate_and_wrong_names', 'test_final_fence_failure_preserves_original_failure', 'test_fixture_marker_cannot_launder_skipped_failed_or_missing_cases', 'test_fresh_private_evidence_and_target', 'test_gameplay_rejects_wrong_controls_vacuity_nonfinite_and_boolean_numbers', 'test_geometry_and_mirror_order_oracles_are_independent_literals', 'test_gpu_source_census_and_fresh_evidence_are_explicit', 'test_mode_coverage_never_certifies_unrun_windows_ui_or_merge', 'test_png_decoder_rejects_truncation_crc_and_wrong_dimensions', 'test_python_guard_precedes_assertion_helpers', 'test_receipt_requires_all_actual_ui_and_windows_limitation_fields', 'test_retained_producer_binds_current_source_and_artifact_bytes', 'test_retained_producer_rejects_stale_wrong_features_manifest_and_profile', 'test_retained_project_and_hidden_source_exact_bytes_are_required', 'test_source_fences_paths_bytes_and_modes', 'test_source_inventory_includes_ignored_and_ignores_worktree_metadata', 'test_source_rejects_symlink_files_and_directories', 'test_strict_json_rejects_duplicates_nonfinite_and_nonregular', 'test_test_runner_cannot_shrink_selected_or_ignored_census', 'test_viewport_regions_require_real_composed_pixels_and_exact_bounds', 'test_workflow_and_all_prior_regressions_are_pinned', 'test_workflow_weakened_matrix_skip_or_artifact_retention_rejected')
+EXPECTED_TESTS = ('test_all_commands_use_bounded_runner_between_source_fences', 'test_all_prior_regressions_are_pinned', 'test_changed_or_missing_preserved_regression_rejected', 'test_bad_explicit_vulkan_configuration_never_falls_back', 'test_capture_census_rejects_extra_missing_unsafe_or_duplicate_entries', 'test_configured_local_lavapipe_is_supported_and_recorded', 'test_exact_cpu_source_census_is_frozen', 'test_exact_inventory_rejects_missing_duplicate_extra_and_diagnostics', 'test_executed_accepts_only_known_filtered_census_and_crlf', 'test_execution_rejects_skip_missing_failed_duplicate_and_wrong_names', 'test_final_fence_failure_preserves_original_failure', 'test_fixture_marker_cannot_launder_skipped_failed_or_missing_cases', 'test_fresh_private_evidence_and_target', 'test_gameplay_rejects_wrong_controls_vacuity_nonfinite_and_boolean_numbers', 'test_geometry_and_mirror_order_oracles_are_independent_literals', 'test_gpu_source_census_and_fresh_evidence_are_explicit', 'test_mode_coverage_never_certifies_unrun_windows_ui_or_merge', 'test_png_decoder_rejects_truncation_crc_and_wrong_dimensions', 'test_python_guard_precedes_assertion_helpers', 'test_receipt_requires_all_actual_ui_and_windows_limitation_fields', 'test_retained_producer_binds_current_source_and_artifact_bytes', 'test_retained_producer_rejects_stale_wrong_features_manifest_and_profile', 'test_retained_project_and_hidden_source_exact_bytes_are_required', 'test_source_fences_paths_bytes_and_modes', 'test_source_inventory_includes_ignored_and_ignores_worktree_metadata', 'test_source_rejects_symlink_files_and_directories', 'test_strict_json_rejects_duplicates_nonfinite_and_nonregular', 'test_test_runner_cannot_shrink_selected_or_ignored_census', 'test_viewport_regions_require_real_composed_pixels_and_exact_bounds')
 
 
 def listing(names):
@@ -96,6 +96,9 @@ class MirrorGateTests(unittest.TestCase):
         self.assertEqual(list(gate.runner.target_dir.iterdir()), [])
         self.assertFalse(gate.runner.evidence.is_relative_to(self.repo))
         self.assertEqual(os.environ['TMPDIR'], str(gate.runner.evidence / 'temporary'))
+        for key in ('CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG'):
+            self.assertIn(key, os.environ)
+            self.assertEqual(gate.runner.report['cargo_environment'][key], os.environ[key])
         for destination in (Path('relative'), self.repo / 'evidence', self.root / 'evidence', self.root):
             with self.subTest(destination=destination), self.assertRaises(AssertionError):
                 gate.initialize(self.repo, destination, 'cpu')
@@ -165,40 +168,12 @@ class MirrorGateTests(unittest.TestCase):
         self.assertEqual(len(gate.CAPTURES), 17)
         self.assertEqual(list(gate.CAPTURES), sorted(set(gate.CAPTURES)))
 
-    def test_workflow_and_all_prior_regressions_are_pinned(self):
+    def test_all_prior_regressions_are_pinned(self):
         with mock.patch.object(gate, 'source_root', ROOT):
-            gate.workflow_contract()
-        # runner is available in step env/with, but not job env. Keep both
-        # evidence producers and always-run uploads on the identical path.
-        for filename, variable, step in (
-                ('room-wall-mirror', 'ORR_ROOM_WALL_MIRROR_EVIDENCE',
-                 'Require current-source mirror acceptance and preserved regressions'),
-                ('png-sequence-clips', 'ORR_PNG_SEQUENCE_CLIPS_EVIDENCE',
-                 'Run current-source fail-closed acceptance')):
-            path = ('${{ runner.temp }}/' + filename
-                    + '-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}')
-            header = '      - name: ' + step + '\n'
-            step_env = '        env:\n          ' + variable + ': ' + path + '\n'
-            artifact_path = '          path: ' + path + '\n'
-
-            def evidence_wiring(text):
-                for job_env in re.findall(r'(?m)^    env:\n((?:^ {6}[^\n]*\n)*)', text):
-                    self.assertNotRegex(job_env, r'\$\{\{\s*runner(?:\.|\[)')
-                self.assertIn(header + step_env, text)
-                self.assertIn(artifact_path, text)
-
-            original = (ROOT / '.github/workflows' / (filename + '.yml')).read_text()
-            with self.subTest(workflow=filename):
-                evidence_wiring(original)
-                illegal_job_env = original.replace(
-                    '    steps:\n', '      ' + variable + ': ' + path + '\n    steps:\n', 1)
-                with self.assertRaises(AssertionError):
-                    evidence_wiring(illegal_job_env)
-                with self.assertRaises(AssertionError):
-                    evidence_wiring(original.replace(step_env, ''))
-                with self.assertRaises(AssertionError):
-                    evidence_wiring(original.replace(artifact_path,
-                        '          path: ${{ env.' + variable + ' }}\n'))
+            gate.preserved_contract()
+        self.assertEqual(gate.runner.report['preserved_contract'], 'passed')
+        self.assertFalse(any(name.startswith('.github/') for name in gate.PRESERVED_SHA256))
+        self.assertFalse(any(name.startswith('.github/') for name in gate.REQUIRED_PATHS))
         for required in ('tools/check-room-wall-group-rotation.py',
                          'crates/orr_editor/src/room_wall_stamp_store/linux_tests.rs',
                          'crates/orr_editor/tests/room_wall_stamp_ui.rs'):
@@ -206,27 +181,22 @@ class MirrorGateTests(unittest.TestCase):
         source = (ROOT / 'tools/room_wall_mirror_gate.py').read_text()
         self.assertIn("run('retained-rotation-cpu'", source)
 
-    def test_workflow_weakened_matrix_skip_or_artifact_retention_rejected(self):
+    def test_changed_or_missing_preserved_regression_rejected(self):
         for name in gate.PRESERVED_SHA256:
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((ROOT / name).read_bytes())
-        workflow = self.repo / '.github/workflows/room-wall-mirror.yml'
-        original = (ROOT / '.github/workflows/room-wall-mirror.yml').read_bytes()
-        workflow.write_bytes(original)
-        gate.workflow_contract()
-        for before, after in [('os: windows-latest', 'os: ubuntu-22.04'),
-                              ('mode: gpu', 'mode: cpu'), ('if: always()', 'if: success()'),
-                              ('if-no-files-found: error', 'if-no-files-found: warn'),
-                              ('python -B tools/room_wall_mirror_gate.py', 'echo skipped')]:
-            workflow.write_bytes(original.replace(before.encode(), after.encode()))
-            with self.subTest(before=before), self.assertRaises(AssertionError):
-                gate.workflow_contract()
-        workflow.write_bytes(original)
+        gate.preserved_contract()
         old = self.repo / 'tools/check-room-wall-group-rotation.py'
-        old.write_bytes(old.read_bytes().replace(b'17)', b'16)'))
+        original = old.read_bytes()
+        old.write_bytes(original.replace(b'17)', b'16)'))
         with self.assertRaises(AssertionError):
-            gate.workflow_contract()
+            gate.preserved_contract()
+        old.write_bytes(original)
+        gate.preserved_contract()
+        old.unlink()
+        with self.assertRaises((AssertionError, OSError)):
+            gate.preserved_contract()
 
     def test_exact_inventory_rejects_missing_duplicate_extra_and_diagnostics(self):
         self.assertEqual(gate.inventory(listing(['a', 'b'])), ['a', 'b'])
@@ -398,12 +368,12 @@ class MirrorGateTests(unittest.TestCase):
         for prefix in ('01-source', '04-mirrored-saved', '05-fresh-source-hidden'):
             name = prefix + '-viewport.png'
             composed = prefix + '-composed.png'
-            full = b'\x11\x22\x33\xff' * (1730 * 1009)
-            values[composed] = (1730, 1009, full)
+            full = b'\x11\x22\x33\xff' * (1736 * 1177)
+            values[composed] = (1736, 1177, full)
             values[name] = (890, 797, b'\x11\x22\x33\xff' * (890 * 797))
             regions.append({'name': name, 'composed_name': composed, 'x': 235, 'y': 134,
                             'width': 890, 'height': 797, 'viewport_rect': [230, 86, 1130, 936],
-                            'framebuffer_width': 1730, 'framebuffer_height': 1009,
+                            'framebuffer_width': 1736, 'framebuffer_height': 1177,
                             'panel_widths': {'hierarchy': 230, 'inspector': 600}})
         return values, regions
 
