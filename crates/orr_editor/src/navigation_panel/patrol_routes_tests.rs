@@ -5,7 +5,7 @@ fn p(x: i32, z: i32) -> [FP; 2] {
 }
 fn assets(ramp: bool, split: bool) -> (Terrain, TerrainGraph) {
     let heights = if ramp {
-        (0..9).map(|i| FP::from_int((i % 3) as i32)).collect()
+        (0..9).map(|i| FP::from_int(i % 3)).collect()
     } else {
         vec![FP::ZERO; 9]
     };

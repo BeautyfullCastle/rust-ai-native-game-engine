@@ -186,7 +186,7 @@ fn camera_limits_source_hidden_export_and_native_headless_consume_saved_bounds()
     fs::rename(&f.root, f.root.with_extension("hidden")).unwrap();
     fs::rename(&runtime, runtime.with_extension("hidden")).unwrap();
     let prepared = PreparedProject::open_with_capabilities(
-        &bundle.join("project"),
+        bundle.join("project"),
         orr_sample::room_project::RoomProjectCapabilities {
             character: true,
         },

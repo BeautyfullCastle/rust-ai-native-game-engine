@@ -76,10 +76,12 @@ fn fixture() -> (
     });
     terrain.document.apply(&edits).unwrap();
     terrain.save_for_editor(&editor).unwrap();
-    let mut panel = NavigationPanel::default();
-    panel.start = ["-3".into(), "0".into()];
-    panel.goal = ["3".into(), "0".into()];
-    panel.distance_per_tick = "1".into();
+    let mut panel = NavigationPanel {
+        start: ["-3".into(), "0".into()],
+        goal: ["3".into(), "0".into()],
+        distance_per_tick: "1".into(),
+        ..Default::default()
+    };
     panel.build_route(&mut editor, &terrain).unwrap();
     wait(&mut editor);
     assert!(editor.save());

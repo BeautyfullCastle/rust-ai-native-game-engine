@@ -53,7 +53,7 @@ fn rotated_model_settings_are_used_in_source_hidden_deployed_runtime() {
     )
     .unwrap();
     fs::rename(&runtime, runtime.with_extension("hidden")).unwrap();
-    let deployed = PreparedProject::open(&bundle.join("project")).unwrap();
+    let deployed = PreparedProject::open(bundle.join("project")).unwrap();
     assert_eq!(
         deployed.models().document.bindings[&fixture.guids[&PLAYER].to_string()].transform,
         rotated

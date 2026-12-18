@@ -122,7 +122,7 @@ fn actual_inspection_toggle_draws_independent_bent_elevated_path_without_host_or
         ),
     ] {
         let center = endpoint.map(FP::to_f32);
-        for axis in 0..3 {
+        for (axis, &center) in center.iter().enumerate() {
             let min = lines
                 .iter()
                 .flat_map(|l| [l.a[axis], l.b[axis]])
@@ -131,7 +131,7 @@ fn actual_inspection_toggle_draws_independent_bent_elevated_path_without_host_or
                 .iter()
                 .flat_map(|l| [l.a[axis], l.b[axis]])
                 .fold(f32::NEG_INFINITY, f32::max);
-            assert!(((min + max) * 0.5 - center[axis]).abs() < 0.00001);
+            assert!(((min + max) * 0.5 - center).abs() < 0.00001);
         }
         assert!(lines.iter().all(|line| line.color == color));
     }

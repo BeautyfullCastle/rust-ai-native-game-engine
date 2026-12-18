@@ -22,8 +22,10 @@ fn context() -> Context {
 }
 
 fn state() -> State {
-    let mut state = State::default();
-    state.context = Some(context());
+    let mut state = State {
+        context: Some(context()),
+        ..Default::default()
+    };
     state.form.enabled = true;
     state.form.points = vec![["1".into(), "2".into()], ["3".into(), "4".into()]];
     state

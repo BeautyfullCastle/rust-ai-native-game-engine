@@ -52,7 +52,7 @@ fn edited_sphere_player_transform_is_used_by_source_hidden_exported_runtime() {
     )
     .unwrap();
     fs::rename(&runtime, runtime.with_extension("hidden")).unwrap();
-    let deployed = PreparedProject::open(&bundle.join("project")).unwrap();
+    let deployed = PreparedProject::open(bundle.join("project")).unwrap();
     assert_eq!(
         deployed.models().document.bindings[&fixture.guids[&PLAYER].to_string()].transform,
         fit

@@ -134,7 +134,7 @@ fn raw_and_cooked_formats_are_explicit_and_external_resources_rejected() {
     let mut json: serde_json::Value = serde_json::from_slice(&raw[20..20 + len]).unwrap();
     json["buffers"][0]["uri"] = serde_json::json!("missing.bin");
     let mut data = serde_json::to_vec(&json).unwrap();
-    while data.len() % 4 != 0 {
+    while !data.len().is_multiple_of(4) {
         data.push(b' ');
     }
     let rest = &raw[20 + len..];

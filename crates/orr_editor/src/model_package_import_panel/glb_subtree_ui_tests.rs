@@ -126,12 +126,14 @@ fn glb_subtree_actual_asset_and_package_input_edits_revoke_consent() {
 #[cfg(target_os = "linux")]
 fn inspected(source: &Path) -> Harness<'static, Panel> {
     use std::time::{Duration, Instant};
-    let mut p = Panel::default();
-    p.source = source.display().to_string();
-    p.license = "/license.txt".into();
-    p.destination = "/package".into();
-    p.name = "glb-subtree".into();
-    p.version = "1.0.0".into();
+    let p = Panel {
+        source: source.display().to_string(),
+        license: "/license.txt".into(),
+        destination: "/package".into(),
+        name: "glb-subtree".into(),
+        version: "1.0.0".into(),
+        ..Default::default()
+    };
     let mut h = harness(p);
     click(&mut h, "Create static GLB subtree");
     click(&mut h, "Inspect GLB nodes");

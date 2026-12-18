@@ -69,10 +69,12 @@ fn decimal_bounds_underflow_missing_catalog_and_busy_fields_fail_closed() {
     assert_eq!(number("-1000000", false).unwrap(), -1000000.0);
     assert!(number(&f64::from(f32::MAX).to_string(), true).is_ok());
     assert_eq!(number("-65536", false).unwrap(), -65536.0);
-    let mut p = Panel::default();
-    p.source_format = SourceFormat::CookedAnimated;
-    p.kind = ModelKind::Animated;
-    p.source = "/input.animated.json".into();
+    let mut p = Panel {
+        source_format: SourceFormat::CookedAnimated,
+        kind: ModelKind::Animated,
+        source: "/input.animated.json".into(),
+        ..Default::default()
+    };
     p.uv.enabled = true;
     p.uv.material = Some(0);
     assert!(p.uv_request().is_err());
@@ -107,10 +109,12 @@ fn inspected_used_material_uv_widgets_pin_hash_generation_and_reject_bad_ids_rot
     let source = dir.path().join("courier.animated.json");
     let bytes = include_bytes!("../../../../assets/room_character_demo/courier.orrmodel.json");
     std::fs::write(&source, bytes).unwrap();
-    let mut p = Panel::default();
-    p.source_format = SourceFormat::CookedAnimated;
-    p.kind = ModelKind::Animated;
-    p.source = source.to_string_lossy().into();
+    let p = Panel {
+        source_format: SourceFormat::CookedAnimated,
+        kind: ModelKind::Animated,
+        source: source.to_string_lossy().into(),
+        ..Default::default()
+    };
     let mut h = harness(p);
     click(&mut h, "Create animated UV variant");
     click(&mut h, "Inspect animated source");

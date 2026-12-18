@@ -242,10 +242,16 @@ impl Panel {
 #[cfg(feature = "particle-preset-preview")]
 impl App {
     #[cfg(test)]
+    // Test-only accessor: this module is also compiled into the bin and into
+    // test binaries that do not call it.
+    #[allow(dead_code)]
     pub fn preview(&self) -> &super::preview::Preview {
         &self.preview
     }
     #[cfg(test)]
+    // Test-only accessor: this module is also compiled into the bin and into
+    // test binaries that do not call it.
+    #[allow(dead_code)]
     pub fn preview_gpu(&self) -> Option<&super::preview_gpu::PreviewGpu> {
         self.preview_gpu.as_ref()
     }

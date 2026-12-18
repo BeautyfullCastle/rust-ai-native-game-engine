@@ -94,7 +94,7 @@ fn color_widgets_bake_assign_save_and_source_hidden_export_use_authored_material
     fs::rename(&fixture.root, fixture.root.with_extension("hidden")).unwrap();
     fs::rename(&fixture.source, fixture.source.with_extension("hidden")).unwrap();
     fs::rename(&runtime, runtime.with_extension("hidden")).unwrap();
-    let prepared = PreparedProject::open(&bundle.join("project")).unwrap();
+    let prepared = PreparedProject::open(bundle.join("project")).unwrap();
     let asset = prepared
         .models()
         .assets
