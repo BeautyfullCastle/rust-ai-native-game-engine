@@ -62,7 +62,6 @@ FEATURE_PATHS = (
     "docs/png-sequence-package.md",
     "tools/png_sequence_clips_gate.py",
     "tools/test_png_sequence_clips_gate.py",
-    ".github/workflows/png-sequence-clips.yml",
 )
 
 
@@ -220,7 +219,7 @@ def software_manifest(environment, system_directory=Path("/usr/share/vulkan/icd.
     require(re.fullmatch(r"lvp_icd[^/]*\.json", path.name), "explicit manifest is not identified as Lavapipe")
     raw = ordinary_file(path, 65536)
     value = load_json(raw.decode("utf-8"))
-    require(type(value) is dict and value.get("file_format_version") == "1.0.0", "unsupported Vulkan manifest format")
+    require(type(value) is dict and value.get("file_format_version") in ("1.0.0", "1.0.1"), "unsupported Vulkan manifest format")
     icd = value.get("ICD")
     require(type(icd) is dict and type(icd.get("library_path")) is str
             and re.fullmatch(r"libvulkan_lvp\.so(?:\.[0-9]+)*", Path(icd["library_path"]).name), "manifest does not name the Lavapipe library")

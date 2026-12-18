@@ -58,6 +58,10 @@ class GateFixtures(unittest.TestCase):
         self.assertIn("crates/orr_sample/examples/png_sequence_package/clips.rs", gate.FEATURE_PATHS)
         self.assertIn("crates/orr_sample/examples/png_sequence_package/offline_io.rs", gate.FEATURE_PATHS)
         self.assertIn("crates/orr_editor/tests/png_sequence_clips_ui.rs", gate.FEATURE_PATHS)
+        # Hosted workflows were deleted; every required feature source must exist.
+        for name in gate.FEATURE_PATHS:
+            self.assertFalse(name.startswith(".github/"), name)
+            self.assertTrue((Path(__file__).resolve().parents[1] / name).is_file(), name)
         self.assertEqual(len(gate.sample_inventory()), 675)
         self.assertEqual(len(gate.EDITOR_CAPTURES), 5)
 
@@ -187,6 +191,13 @@ class GateFixtures(unittest.TestCase):
                     json.dumps({**value, "file_format_version": "2.0.0"}).encode(),
                     json.dumps({**value, "ICD": {"api_version": "1.4.0", "library_path": "other-driver.so"}}).encode()):
             path.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                gate.software_manifest({"VK_DRIVER_FILES": str(path)}, self.root)
+        for accepted in ("1.0.0", "1.0.1"):
+            path.write_text(json.dumps({**value, "file_format_version": accepted}))
+            self.assertEqual(gate.software_manifest({"VK_DRIVER_FILES": str(path)}, self.root)[0], path)
+        for rejected in ("1.1.0", "1.0", "1.0.2"):
+            path.write_text(json.dumps({**value, "file_format_version": rejected}))
             with self.assertRaises(ValueError):
                 gate.software_manifest({"VK_DRIVER_FILES": str(path)}, self.root)
 

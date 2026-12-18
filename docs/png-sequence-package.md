@@ -232,7 +232,8 @@ captures and a receipt, checks their hashes and exact expected capture inventory
 and requires both the original schema-1 GPU test and the separate schema-2 test.
 No missing adapter, empty test filter or skipped GPU run is accepted as success.
 
-Schema-3 acceptance is separate in `.github/workflows/png-sequence-clips.yml`.
+Schema-3 acceptance is the separate `tools/png_sequence_clips_gate.py` gate (its
+hosted workflow was deleted; run the gate directly as shown below).
 It builds the real CLI before the CPU contracts, requires the producer binary
 rather than silently skipping, and checks the accepted compiled test inventory.
 Its GPU lane installs generated packages and exercises both Arena's production
@@ -256,6 +257,7 @@ absolute directory outside that checkout; each lane builds its own pinned releas
 CLI and test binaries. The GPU lane requires Mesa Lavapipe. It accepts one
 explicit existing manifest through `VK_DRIVER_FILES` and/or `VK_ICD_FILENAMES`
 (they must agree if both are set), or selects the single system `lvp_icd*.json`.
+Manifest `file_format_version` 1.0.0 and 1.0.1 are accepted.
 The manifest must identify the Lavapipe library; its bytes and hash are retained.
 The actual renderer must still report software Vulkan and pass the pixel checks. The complete commands are:
 
