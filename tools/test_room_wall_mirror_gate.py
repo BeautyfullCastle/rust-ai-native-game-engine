@@ -96,6 +96,9 @@ class MirrorGateTests(unittest.TestCase):
         self.assertEqual(list(gate.runner.target_dir.iterdir()), [])
         self.assertFalse(gate.runner.evidence.is_relative_to(self.repo))
         self.assertEqual(os.environ['TMPDIR'], str(gate.runner.evidence / 'temporary'))
+        for key in ('CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG'):
+            self.assertIn(key, os.environ)
+            self.assertEqual(gate.runner.report['cargo_environment'][key], os.environ[key])
         for destination in (Path('relative'), self.repo / 'evidence', self.root / 'evidence', self.root):
             with self.subTest(destination=destination), self.assertRaises(AssertionError):
                 gate.initialize(self.repo, destination, 'cpu')

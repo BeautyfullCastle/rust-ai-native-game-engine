@@ -187,6 +187,11 @@ def initialize(root, destination, phase):
     temporary.mkdir(mode=0o700)
     os.environ.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary))
     runner.report['private_temporary'] = str(temporary)
+    # The deleted workflow used to set these; without them the editor lib test
+    # producer carries full debug info and exceeds the 512 MiB retention bound.
+    # Explicit caller values are kept and recorded.
+    for key in ('CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG'):
+        os.environ.setdefault(key, '0')
     runner.report['cargo_environment'] = {key: value for key, value in os.environ.items()
                                          if key.startswith('CARGO_PROFILE_') or key in ('CARGO_BUILD_JOBS', 'CARGO_INCREMENTAL')}
     runner.record()

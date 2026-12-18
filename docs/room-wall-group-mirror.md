@@ -154,9 +154,11 @@ remain recorded. Optimized Python is rejected before assertion-based helpers
 are imported. The 29 independent Python adversarial fixtures validate the
 checker only and are not Rust, rendering or gameplay evidence.
 
-Setting `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0` limits
-debug-symbol disk usage while retaining normal test optimization and debug
-assertions; any such overrides are recorded in the gate receipt. Receipts,
+The checker defaults `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`
+when they are unset (the deleted workflow used to set them). Without them the
+editor library test producer exceeds the 512 MiB retention bound. Normal test
+optimization and debug assertions are retained; the effective values, including
+explicit caller overrides, are recorded in the gate receipt. Receipts,
 screenshots, retained executables and partial failure logs stay in the evidence
 folder even when a gate fails. A successful local subset must still be
 distinguished from a completed clean-checkout gate.
