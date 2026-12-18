@@ -152,10 +152,7 @@ fn missing_malformed_and_animated_candidate_assets_never_publish() {
         orr_package::inspect(&f.source, &room_runtime()).unwrap();
         let before = files(f.temp.path());
         let output = f.output("incompatible-copy");
-        match plan_copy(&f.root, &f.source) {
-            Ok(plan) => assert!(apply_copy(&plan, &output, true).is_err()),
-            Err(_) => {}
-        }
+        if let Ok(plan) = plan_copy(&f.root, &f.source) { assert!(apply_copy(&plan, &output, true).is_err()) }
         assert!(!output.exists());
         assert_eq!(files(f.temp.path()), before);
         no_stages(f.temp.path());

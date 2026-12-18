@@ -242,10 +242,14 @@ impl Panel {
 #[cfg(feature = "particle-preset-preview")]
 impl App {
     #[cfg(test)]
+    // Shared with the bin and several #[path] test crates; not every crate reads it.
+    #[allow(dead_code)]
     pub fn preview(&self) -> &super::preview::Preview {
         &self.preview
     }
     #[cfg(test)]
+    // Shared with the bin and several #[path] test crates; not every crate reads it.
+    #[allow(dead_code)]
     pub fn preview_gpu(&self) -> Option<&super::preview_gpu::PreviewGpu> {
         self.preview_gpu.as_ref()
     }

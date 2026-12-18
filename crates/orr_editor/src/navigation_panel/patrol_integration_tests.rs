@@ -7,10 +7,7 @@ use egui_kittest::{
     Harness,
 };
 use orr_remote::navigation_yard3d::{self as remote, patrol};
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 fn wait(editor: &mut Editor) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -55,10 +52,12 @@ fn fixture() -> (
     terrain.initial_height = "0".into();
     terrain.create_for_editor(&editor).unwrap();
     terrain.save_for_editor(&editor).unwrap();
-    let mut panel = NavigationPanel::default();
-    panel.start = ["-3".into(), "0".into()];
-    panel.goal = ["3".into(), "0".into()];
-    panel.distance_per_tick = "1".into();
+    let mut panel = NavigationPanel {
+        start: ["-3".into(), "0".into()],
+        goal: ["3".into(), "0".into()],
+        distance_per_tick: "1".into(),
+        ..Default::default()
+    };
     panel.build_route(&mut editor, &terrain).unwrap();
     wait(&mut editor);
     assert!(editor.save());
@@ -250,5 +249,5 @@ fn terrain_patrol_unreachable_later_point_rejects_atomically_and_same_path_new_e
             .as_deref(),
         Some("99")
     );
-    assert_eq!(std::fs::read(PathBuf::from(scene)).unwrap(), bytes);
+    assert_eq!(std::fs::read(scene).unwrap(), bytes);
 }

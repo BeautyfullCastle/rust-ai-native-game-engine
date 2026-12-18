@@ -57,10 +57,12 @@ fn sampler_default_off_feature_gate_and_exclusive_modes_reset() {
 #[cfg(feature = "room-animated-models")]
 #[test]
 fn missing_current_used_catalog_refuses_workers_and_busy_disables_typed_controls() {
-    let mut p = Panel::default();
-    p.source_format = SourceFormat::CookedAnimated;
-    p.kind = ModelKind::Animated;
-    p.source = "/source.animated.json".into();
+    let mut p = Panel {
+        source_format: SourceFormat::CookedAnimated,
+        kind: ModelKind::Animated,
+        source: "/source.animated.json".into(),
+        ..Default::default()
+    };
     p.sampler.enabled = true;
     p.sampler.material = Some(0);
     p.inspected_hash = Some("a".repeat(64));
@@ -98,10 +100,12 @@ fn actual_inspection_used_material_typed_sampler_changes_pin_hash_and_generation
     )
     .unwrap();
     let original = std::fs::read(&source).unwrap();
-    let mut p = Panel::default();
-    p.source_format = SourceFormat::CookedAnimated;
-    p.kind = ModelKind::Animated;
-    p.source = source.to_string_lossy().into();
+    let p = Panel {
+        source_format: SourceFormat::CookedAnimated,
+        kind: ModelKind::Animated,
+        source: source.to_string_lossy().into(),
+        ..Default::default()
+    };
     let mut h = harness(p);
     click(&mut h, "Create animated sampler variant");
     click(&mut h, "Inspect animated source");

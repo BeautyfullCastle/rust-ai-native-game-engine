@@ -4,7 +4,7 @@ use super::*;
 use egui::accesskit::Role;
 use egui_kittest::{
     Harness,
-    kittest::{NodeT, Queryable},
+    kittest::Queryable,
 };
 fn settle(app: &mut EditorApp) {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(5);

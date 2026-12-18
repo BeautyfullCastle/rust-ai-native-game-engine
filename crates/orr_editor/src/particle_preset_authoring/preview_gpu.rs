@@ -119,6 +119,8 @@ impl PreviewTarget {
     /// Synchronous diagnostic readback of the actual production render target.
     /// Kept out of the normal frame path; no CPU texture upload is performed.
     #[cfg(test)]
+    // Shared with the bin and several #[path] test crates; not every crate reads it.
+    #[allow(dead_code)]
     pub(super) fn read_rgba8(&self) -> Vec<u8> {
         self.color.read_rgba8()
     }
@@ -167,6 +169,8 @@ impl PreviewGpu {
     }
 
     #[cfg(test)]
+    // Shared with the bin and several #[path] test crates; not every crate reads it.
+    #[allow(dead_code)]
     pub fn read_rgba8(&self) -> Vec<u8> {
         self.target.read_rgba8()
     }

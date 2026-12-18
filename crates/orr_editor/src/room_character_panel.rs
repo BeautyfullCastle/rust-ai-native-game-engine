@@ -782,7 +782,7 @@ mod tests {
         assert_eq!(fs::read(bundle.join("project/room.character.json")).unwrap(), character_bytes);
         assert_eq!(fs::read(bundle.join("project/room.models.json")).unwrap(), model_bytes);
         fs::rename(&f.root, f.root.with_extension("hidden")).unwrap(); fs::rename(&runtime, runtime.with_extension("hidden")).unwrap();
-        let prepared = PreparedProject::open_with_capabilities(&bundle.join("project"),
+        let prepared = PreparedProject::open_with_capabilities(bundle.join("project"),
             orr_sample::room_project::RoomProjectCapabilities { character: true }).unwrap();
         assert_eq!(prepared.character().unwrap().document, document);
         assert_eq!(prepared.models().document.bindings[&document.player].animation.unwrap().clip_index, document.searching);

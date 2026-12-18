@@ -25,8 +25,10 @@ fn fixture() -> (State, Context, MeshScenePin) {
         checksum: 2,
         revision: g.revision(),
     };
-    let mut s = State::default();
-    s.context = Some(context.clone());
+    let mut s = State {
+        context: Some(context.clone()),
+        ..Default::default()
+    };
     s.form.enabled = true;
     s.form.points = vec![
         ["1".into(), "0".into(), "1".into()],

@@ -124,7 +124,7 @@ fn pickup_once_source_hidden_export_native_pose_and_restart() {
     fs::rename(&f.root, f.root.with_extension("hidden")).unwrap();
     fs::rename(&runtime, runtime.with_extension("hidden")).unwrap();
     let prepared = PreparedProject::open_with_capabilities(
-        &bundle.join("project"),
+        bundle.join("project"),
         orr_sample::room_project::RoomProjectCapabilities {
             character: true,
         },
