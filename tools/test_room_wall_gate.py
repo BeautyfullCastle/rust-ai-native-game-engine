@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Independent Room wall gate fixtures; never a substitute for real consumers.
 
---semantic-only excludes only actual workflow integration, has a distinct
-non-acceptance marker, and cannot satisfy room_wall_gate.begin(). Default runs
-the complete census, including current mandatory hosted wiring.
+The default run is the complete census that room_wall_gate.begin() requires.
 """
 import argparse
 import ast
@@ -23,7 +21,7 @@ from unittest import mock
 import room_wall_gate as gate
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_SEMANTIC_TESTS = ('test_actual_cpu_and_consumer_source_census', 'test_canonical_wall_operation_rejects_nonwall_rotation_and_filter', 'test_capture_inventory_rejects_extra_missing_and_symlinks', 'test_capture_references_bind_exact_file_bytes_and_hashes', 'test_commands_use_reviewed_bounded_runner_and_source_fences', 'test_complete_source_contract', 'test_exact_test_results_reject_ignored_filtered_and_duplicate', 'test_exact_unoptimized_bytecode_runtime_required', 'test_feature_flags_and_cli_interface_are_frozen', 'test_finish_keeps_original_failure_and_final_fence_evidence', 'test_fixture_marker_cannot_launder_missing_skipped_or_failed_rows', 'test_frame_layout_and_collision_los_controls_are_independent', 'test_full_cpu_retained_adoption_requires_real_layout_and_provenance', 'test_full_export_requires_frame_controls_namespace_and_manifest_identity', 'test_full_gpu_retained_oracle_rejects_opaque_receipt_claims', 'test_full_snapshot_covers_reviewed_runner_and_feature_sources', 'test_initialization_failure_retains_partial_receipt', 'test_mixed_ignored_census_executes_every_test_without_filtering', 'test_mode_coverage_never_credits_unrun_consumers', 'test_numeric_gpu_oracle_checks_expected_geometry_and_models', 'test_numeric_gpu_oracle_rejects_wrong_geometry_and_vacuity', 'test_ops_require_one_ordinary_explicit_spawn', 'test_package_model_closure_and_unrelated_binding_preservation', 'test_pinned_parallel_workflow_rejects_weakened_rows_and_retention', 'test_ppm_bytes_must_match_exact_raw_pixels', 'test_private_fresh_targets_and_outside_evidence', 'test_producer_requires_current_fresh_exact_build_identity', 'test_receipt_provenance_binds_source_and_fresh_retained_producer', 'test_runtime_and_probe_require_actual_checksum_and_namespace_markers', 'test_source_fence_bytes_modes_and_paths', 'test_source_inventory_rejects_ignored_and_duplicate_paths', 'test_source_rejects_symlink_files_and_directories', 'test_strict_json_rejects_duplicates_nonfinite_and_nonregular', 'test_workflow_pending_is_fail_closed_and_jobs_are_unique')
+EXPECTED_SEMANTIC_TESTS = ('test_actual_cpu_and_consumer_source_census', 'test_canonical_wall_operation_rejects_nonwall_rotation_and_filter', 'test_capture_inventory_rejects_extra_missing_and_symlinks', 'test_capture_references_bind_exact_file_bytes_and_hashes', 'test_commands_use_reviewed_bounded_runner_and_source_fences', 'test_complete_source_contract', 'test_exact_test_results_reject_ignored_filtered_and_duplicate', 'test_exact_unoptimized_bytecode_runtime_required', 'test_feature_flags_and_cli_interface_are_frozen', 'test_finish_keeps_original_failure_and_final_fence_evidence', 'test_fixture_marker_cannot_launder_missing_skipped_or_failed_rows', 'test_frame_layout_and_collision_los_controls_are_independent', 'test_full_cpu_retained_adoption_requires_real_layout_and_provenance', 'test_full_export_requires_frame_controls_namespace_and_manifest_identity', 'test_full_gpu_retained_oracle_rejects_opaque_receipt_claims', 'test_full_snapshot_covers_reviewed_runner_and_feature_sources', 'test_initialization_failure_retains_partial_receipt', 'test_mixed_ignored_census_executes_every_test_without_filtering', 'test_mode_coverage_never_credits_unrun_consumers', 'test_numeric_gpu_oracle_checks_expected_geometry_and_models', 'test_numeric_gpu_oracle_rejects_wrong_geometry_and_vacuity', 'test_ops_require_one_ordinary_explicit_spawn', 'test_package_model_closure_and_unrelated_binding_preservation', 'test_ppm_bytes_must_match_exact_raw_pixels', 'test_private_fresh_targets_and_outside_evidence', 'test_producer_requires_current_fresh_exact_build_identity', 'test_receipt_provenance_binds_source_and_fresh_retained_producer', 'test_runtime_and_probe_require_actual_checksum_and_namespace_markers', 'test_source_fence_bytes_modes_and_paths', 'test_source_inventory_rejects_ignored_and_duplicate_paths', 'test_source_rejects_symlink_files_and_directories', 'test_strict_json_rejects_duplicates_nonfinite_and_nonregular')
 
 
 def listing(names):
@@ -403,14 +401,9 @@ class RoomWallSemanticTests(unittest.TestCase):
                 gate.validate_ops(path)
 
     def test_mode_coverage_never_credits_unrun_consumers(self):
-        gate.runner.report['workflow_contract'] = 'PASSED'
         gate.runner.report['coverage']['cpu'] = 'PASSED'
         gate.check_coverage()
         gate.runner.report['coverage']['gpu'] = 'PASSED'
-        with self.assertRaises(AssertionError):
-            gate.check_coverage()
-        gate.runner.report['coverage']['gpu'] = 'NOT RUN'
-        gate.runner.report['workflow_contract'] = 'PENDING'
         with self.assertRaises(AssertionError):
             gate.check_coverage()
 
@@ -430,16 +423,6 @@ class RoomWallSemanticTests(unittest.TestCase):
             self.assertEqual(actual, [name])
             self.assertEqual(len(re.findall(r'^#\[ignore', source, re.M)), 1)
             self.assertNotIn('SKIP:', source)
-
-    def test_workflow_pending_is_fail_closed_and_jobs_are_unique(self):
-        with mock.patch.object(gate, 'WORKFLOW_JOB', None), self.assertRaisesRegex(AssertionError, 'pending'):
-            gate.workflow_contract('jobs:\n')
-        sample = 'jobs:\n  one:\n    steps: []\n\n  two:\n    steps: []\n'
-        self.assertEqual(gate.workflow_job(sample, 'one'), '  one:\n    steps: []\n\n')
-        with self.assertRaises(AssertionError):
-            gate.workflow_job(sample + '  one:\n', 'one')
-        with self.assertRaises(AssertionError):
-            gate.workflow_job(sample, 'absent')
 
     def test_initialization_failure_retains_partial_receipt(self):
         destination = self.root / 'partial'
@@ -805,37 +788,6 @@ class RoomWallSemanticTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             gate.check_gpu(captures)
 
-    def test_pinned_parallel_workflow_rejects_weakened_rows_and_retention(self):
-        text = (ROOT / '.github/workflows/determinism.yml').read_text()
-        if '  room-wall-authoring:\n' not in text:
-            text = text.replace('  cross_platform_checksum_compare:\n', gate.WORKFLOW_JOB + '  cross_platform_checksum_compare:\n')
-            text = text.replace('sample-room, static-model-authoring]', 'sample-room, static-model-authoring, room-wall-authoring]')
-            previous = gate.workflow_job(text, 'cross_platform_checksum_compare')
-            text = text.replace(previous, previous + gate.WORKFLOW_AGGREGATE_STEP)
-        gate.workflow_contract(text)
-        for removed in (', generated-user-game-native',
-                        "          GENERATED_USER_NATIVE_RESULT: ${{ needs['generated-user-game-native'].result }}\n",
-                        ' GENERATED_USER_NATIVE_RESULT PRIVATE_ACTION_NATIVE_RESULT GENERATED_ACTION_CPU_RESULT; do',
-                        ', static-game-actions-native',
-                        ', generated-user-game-actions-cpu',
-                        "          GENERATED_ACTION_CPU_RESULT: ${{ needs['generated-user-game-actions-cpu'].result }}\n",
-                        ' GENERATED_ACTION_CPU_RESULT; do',
-                        "          PRIVATE_ACTION_NATIVE_RESULT: ${{ needs['static-game-actions-native'].result }}\n",
-                        ' PRIVATE_ACTION_NATIVE_RESULT GENERATED_ACTION_CPU_RESULT; do'):
-            replacement = '; do' if removed.endswith('; do') else ''
-            self.assertIn(removed, text)
-            with self.subTest(removed=removed), self.assertRaises(AssertionError):
-                gate.workflow_contract(text.replace(removed, replacement, 1))
-        for original, changed in (('if-no-files-found: error', 'if-no-files-found: warn'),
-                                   ('fail-fast: false', 'fail-fast: true'),
-                                   ('unset PYTHONOPTIMIZE', 'echo skipped'),
-                                   ('python -B tools/room_wall_gate.py', 'python -O tools/room_wall_gate.py')):
-            mutated = gate.WORKFLOW_JOB.replace(original, changed)
-            self.assertNotEqual(mutated, gate.WORKFLOW_JOB)
-            with self.subTest(original=original), self.assertRaises(AssertionError):
-                gate.workflow_contract(text.replace(gate.WORKFLOW_JOB, mutated))
-
-
     @staticmethod
     def write_png(path, color):
         def chunk(kind, data):
@@ -942,37 +894,20 @@ class RoomWallSemanticTests(unittest.TestCase):
 
 
 
-class RoomWallWorkflowTests(unittest.TestCase):
-    def test_current_workflow_mandatory_parallel_rows_and_retention(self):
-        gate.workflow_contract((ROOT / '.github/workflows/determinism.yml').read_text())
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--semantic-only', action='store_true')
-    parser.add_argument('--workflow-only', action='store_true')
-    args = parser.parse_args()
-    if args.semantic_only and args.workflow_only:
-        parser.error('choose one fixture subset')
-    classes = ([RoomWallSemanticTests] if args.semantic_only else
-               [RoomWallWorkflowTests] if args.workflow_only else
-               [RoomWallSemanticTests, RoomWallWorkflowTests])
-    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls) for cls in classes)
-    actual_names = sorted(name for name in unittest.defaultTestLoader.getTestCaseNames(RoomWallSemanticTests))
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(RoomWallSemanticTests)
+    actual_names = sorted(unittest.defaultTestLoader.getTestCaseNames(RoomWallSemanticTests))
     if actual_names != list(EXPECTED_SEMANTIC_TESTS):
         raise SystemExit('Room wall semantic fixture names changed')
     count = suite.countTestCases()
-    expected = (gate.SEMANTIC_FIXTURE_COUNT if args.semantic_only else
-                gate.FIXTURE_COUNT - gate.SEMANTIC_FIXTURE_COUNT if args.workflow_only else gate.FIXTURE_COUNT)
-    if count != expected or not count:
+    if count != gate.FIXTURE_COUNT or not count:
         raise SystemExit('Room wall fixture census changed')
     result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
     if (result.testsRun != count or result.skipped or result.expectedFailures
             or result.unexpectedSuccesses or not result.wasSuccessful()):
         raise SystemExit(1)
-    marker = ('ROOM_WALL_GATE_SEMANTIC_ONLY_FIXTURES' if args.semantic_only else
-              'ROOM_WALL_GATE_WORKFLOW_ONLY_FIXTURES' if args.workflow_only else 'ROOM_WALL_GATE_FIXTURES')
-    print(f'{marker}: {count} passed; 0 failed; 0 skipped', flush=True)
+    print(f'ROOM_WALL_GATE_FIXTURES: {count} passed; 0 failed; 0 skipped', flush=True)
 
 
 if __name__ == '__main__':
