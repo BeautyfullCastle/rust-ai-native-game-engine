@@ -104,7 +104,7 @@ The CPU route also executes the unchanged quarter-turn CPU gate, retaining:
 - Original editor transactions: 3 tests
 - Store: 2 Linux / 3 Windows tests
 - Linux filesystem: all 17 tests, including Unix-socket rejection
-- Dependency boundaries: 6 tests
+- Dependency boundaries: 8 tests
 - Default/minimal-feature checks and strict Clippy with warnings denied
 
 An existing Linux socket restriction stays a failed or blocked prerequisite.

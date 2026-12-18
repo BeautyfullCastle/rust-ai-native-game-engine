@@ -63,7 +63,7 @@ def cpu(evidence):
         helpers["validate_tests"](output, suite, count)
     deps = run(evidence, "deps", ["test", "--test", "deps", "--features", features,
                                 "--", "--format=pretty", "--color=never", "--test-threads=1"])
-    validate_executed(deps, 6)
+    validate_executed(deps, 8)
     for name, args in (
         ("default-check", ["check", "--lib"]),
         ("default-lint", ["clippy", "--lib", "--", "-D", "warnings"]),
