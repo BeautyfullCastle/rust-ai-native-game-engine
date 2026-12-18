@@ -397,6 +397,18 @@ class GateFixtures(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.validate_editor(self.root)
 
+    # #612: the documented local commands must not depend on CI-only variables.
+    def test_documented_gate_commands_use_a_local_fresh_evidence_parent(self):
+        doc = (Path(__file__).resolve().parents[1] / "docs" / "png-sequence-package.md").read_text(encoding="utf-8")
+        start = doc.index("ORR_PNG_SEQUENCE_CLIPS_EVIDENCE=")
+        block = doc[doc.rindex("```sh", 0, start):doc.index("```", start)]
+        self.assertNotIn("RUNNER_TEMP", block)
+        self.assertNotIn("GITHUB_", block)
+        self.assertIn('evidence_parent="$(mktemp -d)"', block)
+        lanes = re.findall(r'ORR_PNG_SEQUENCE_CLIPS_EVIDENCE="\$evidence_parent/([^"]+)"[^\n]*\n\s*python -B tools/png_sequence_clips_gate\.py (cpu|gpu)', block)
+        self.assertEqual([lane for _, lane in lanes], ["cpu", "gpu"])
+        self.assertEqual(len({folder for folder, _ in lanes}), 2, "each lane needs its own new evidence directory")
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(GateFixtures)

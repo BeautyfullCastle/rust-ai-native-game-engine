@@ -259,14 +259,23 @@ explicit existing manifest through `VK_DRIVER_FILES` and/or `VK_ICD_FILENAMES`
 (they must agree if both are set), or selects the single system `lvp_icd*.json`.
 Manifest `file_format_version` 1.0.0 and 1.0.1 are accepted.
 The manifest must identify the Lavapipe library; its bytes and hash are retained.
-The actual renderer must still report software Vulkan and pass the pixel checks. The complete commands are:
+The actual renderer must still report software Vulkan and pass the pixel checks.
+The gate creates the evidence directory itself and refuses one that already
+exists, so pass a new path inside a private temporary parent. The path must
+already be canonical (no symlinks), and each lane needs its own new directory.
+The complete local commands are:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 ORR_PNG_SEQUENCE_CLIPS_EVIDENCE="$RUNNER_TEMP/png-clips-cpu" \
+evidence_parent="$(mktemp -d)"
+evidence_parent="$(cd "$evidence_parent" && pwd -P)"
+PYTHONDONTWRITEBYTECODE=1 ORR_PNG_SEQUENCE_CLIPS_EVIDENCE="$evidence_parent/png-clips-cpu" \
   python -B tools/png_sequence_clips_gate.py cpu
-PYTHONDONTWRITEBYTECODE=1 ORR_PNG_SEQUENCE_CLIPS_EVIDENCE="$RUNNER_TEMP/png-clips-gpu" \
+PYTHONDONTWRITEBYTECODE=1 ORR_PNG_SEQUENCE_CLIPS_EVIDENCE="$evidence_parent/png-clips-gpu" \
   python -B tools/png_sequence_clips_gate.py gpu
 ```
+
+Run a lane again with a new `mktemp -d` parent (or a new subdirectory name);
+the old evidence directory is never reused.
 
 The gate supplies `ORR_PNG_SEQUENCE_PACKAGE_BIN` and
 `ORR_REQUIRE_PNG_SEQUENCE_CLIPS=1` after building the producer. CPU admission
