@@ -49,7 +49,7 @@ CPU_TESTS = (
 )
 SAMPLE_TESTS = ("cli_named_clips_same_document_locomotion_pixels_and_authoritative_parity",)
 EDITOR_TESTS = ("generated_named_clips_drive_composed_editor_locomotion_after_reopen",)
-FIXTURE_COUNT = 24
+FIXTURE_COUNT = 25
 FEATURE_PATHS = (
     "crates/orr_sample/examples/png_sequence_package.rs",
     "crates/orr_sample/examples/png_sequence_package/authoring.rs",
