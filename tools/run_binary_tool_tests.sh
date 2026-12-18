@@ -2,13 +2,16 @@
 # Build the trusted binaries that the removed GitHub Actions workflows used to
 # provide, then run the tools/ self-tests that refuse to start without them.
 #
-#   bash tools/run_binary_tool_tests.sh <new-work-dir-outside-checkout> [package|room|all]
+#   bash tools/run_binary_tool_tests.sh <new-work-dir-outside-checkout> [package|room|collect|all]
 #
 # package (default): orr_pkg authoring commands, coop-defense web/offline,
 #   audio bank, attack timing, deployment manifest, user-game bootstrap,
 #   scene report (12 test files). Needs Node and the wasm32-unknown-unknown
 #   target. Fetches the two pinned bootstrap engine commits if missing.
 # room: Room controls attachment/export CPU reopen (builds orr_sample bins).
+# collect: Collect delivery bundle under Unicode paths. Builds the separate
+#   examples/collect-delivery-game workspace with ORR_STATIC_STANDALONE_BUILD_SHA
+#   set to the checkout's HEAD, so the player's --provenance matches.
 #
 # Binaries go to <work>/target so the checkout's target/release/orr_pkg is not
 # replaced (tools/build_coop_defense_web.sh rebuilds it with fewer features).
@@ -17,9 +20,9 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd -P)
-WORK=${1:?usage: run_binary_tool_tests.sh <new-work-dir-outside-checkout> [package|room|all]}
+WORK=${1:?usage: run_binary_tool_tests.sh <new-work-dir-outside-checkout> [package|room|collect|all]}
 LANE=${2:-package}
-case "$LANE" in package|room|all) ;; *) echo "unknown lane: $LANE" >&2; exit 2 ;; esac
+case "$LANE" in package|room|collect|all) ;; *) echo "unknown lane: $LANE" >&2; exit 2 ;; esac
 [ ! -e "$WORK" ] || { echo "work dir must not exist yet: $WORK" >&2; exit 2; }
 WORK=$(realpath -m "$WORK")
 case "$WORK/" in "$REPO"/*) echo "work dir must be outside the checkout" >&2; exit 2 ;; esac
@@ -35,7 +38,9 @@ run() { # name, command...
   if "$@"; then echo "PASS $name"; else echo "FAIL $name"; failed+=("$name"); fi
 }
 
-if [ "$LANE" != room ]; then
+lane() { [ "$LANE" = all ] || [ "$LANE" = "$1" ]; }
+
+if lane package; then
   command -v node >/dev/null || { echo "node is required" >&2; exit 2; }
   rustup target list --installed | grep -qx wasm32-unknown-unknown \
     || { echo "run: rustup target add wasm32-unknown-unknown" >&2; exit 2; }
@@ -76,9 +81,21 @@ if [ "$LANE" != room ]; then
   run test_deployment_manifest python3 -B -m unittest tools.test_deployment_manifest
 fi
 
-if [ "$LANE" != package ]; then
+if lane room; then
   cargo build --locked --release -p orr_sample --features room-controls-attach,project-create --bins
   run test_attach_room_controls python3 -B "$REPO/tools/test_attach_room_controls.py" --binary-dir "$BIN"
+fi
+
+if lane collect; then
+  sha=$(git -C "$REPO" rev-parse HEAD)
+  ORR_STATIC_STANDALONE_BUILD_SHA=$sha cargo build --locked --release \
+    --manifest-path "$REPO/examples/collect-delivery-game/Cargo.toml" \
+    --bin collect-delivery-player --bin collect-delivery-bundle
+  run test_collect_delivery_unicode_distribution python3 -B \
+    "$REPO/tools/test_collect_delivery_unicode_distribution.py" \
+    --bundle "$BIN/collect-delivery-bundle" --player "$BIN/collect-delivery-player" \
+    --source-sha "$sha" --scene "$REPO/examples/collect-delivery-game/scenes/collect-delivery.scene.yaml" \
+    --evidence "$WORK/collect-evidence"
 fi
 
 if [ ${#failed[@]} -ne 0 ]; then echo "FAILED: ${failed[*]}"; exit 1; fi
