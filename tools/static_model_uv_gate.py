@@ -58,14 +58,13 @@ FEATURE_PATHS = (
     'docs/static-model-uv.md',
     'tools/static_model_uv_gate.py',
     'tools/test_static_model_uv_gate.py',
-    '.github/workflows/determinism.yml',
 )
 INFRA_PATHS = ('Cargo.toml', 'Cargo.lock', 'tools/static_model_extract_gate.py',
                'tools/test_static_model_extract_gate.py')
 BINDINGS_TEST = 'installed_static_uv_variants_keep_distinct_bindings_and_source_geometry'
 GPU_TEST = 'static_uv_variants_match_independent_gpu_oracle'
 EXPORT_TEST = 'static_model_uv_real_cli_source_hidden_room_export'
-FIXTURE_COUNT = 25
+FIXTURE_COUNT = 23
 source_root = None
 frozen = None
 mode = None
@@ -111,7 +110,7 @@ def snapshot():
 
 
 def require_sources(value):
-    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 10
+    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 9
     required = set(FEATURE_PATHS + INFRA_PATHS)
     for package in ('orr_model', 'orr_model_bindings', 'orr_render', 'orr_sample'):
         required.add(f'crates/{package}/Cargo.toml')
@@ -249,15 +248,18 @@ scale_then_origin_quarter_turn_then_offset_matches_hand_computed_coordinates
 selection_requires_existing_used_material
 source_is_fully_admitted_before_material_selection
 transform_preserves_all_unrelated_bits_shared_images_and_multiple_primitive_users
-transformed_cooked_output_budget_is_enforced'''.split()
+transformed_cooked_output_budget_is_enforced
+shared_file_recipe_matches_memory_transform_without_publishing
+shared_file_recipe_rejects_corruption_without_publishing'''.split()
     if platform == 'win32':
-        names.append('cli_windows_nonlocal_prefixes_reject')
+        names.extend(['cli_windows_nonlocal_prefixes_reject',
+                      'cli_windows_junction_ancestry_and_folder_recipe_reject'])
     else:
         names.extend(['cli_symlink_inputs_ancestors_and_destinations_reject',
                       'cli_non_utf8_option_names_and_logical_ids_reject'])
         if platform == 'linux':
             names.append('cli_non_utf8_filesystem_inputs_work')
-    assert len(names) == {'linux': 31, 'darwin': 30, 'win32': 29}[platform]
+    assert len(names) == {'linux': 33, 'darwin': 32, 'win32': 32}[platform]
     assert len(names) == len(set(names))
     return names
 

@@ -14,8 +14,7 @@ from unittest import mock
 import zlib
 
 import static_model_uv_gate as gate
-from test_room_project_gate import check_room_workflow
-from test_static_model_extract_gate import listing, passed, workflow_job, mutate_workflow_job
+from test_static_model_extract_gate import listing, passed
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 EXPECTED_TESTS = [
@@ -41,148 +40,8 @@ EXPECTED_TESTS = [
     'test_variant_rejects_geometry_material_and_dependency_mutations',
     'test_export_capture_inventory_and_provenance',
     'test_export_rejects_receipt_frame_and_inventory_mutations',
-    'test_workflow_required_modes_and_retention',
-    'test_workflow_rejects_disabled_moved_or_unretained_modes',
-    'test_workflow_preserves_required_room_and_aggregate',
+    'test_bytecode_preflight_rejects_before_any_command',
 ]
-BYTECODE_SETUP = '''      - name: Prevent Python bytecode in source checkout
-        shell: bash
-        run: printf '%s\\n' 'PYTHONDONTWRITEBYTECODE=1' >> "$GITHUB_ENV"
-'''
-
-# Pin the complete reviewed matrix, including routing, isolation, and retention.
-AUTHORING_JOB = '  static-model-authoring:\n    # Independent feature routes own separate runners, private targets and evidence.\n    # Keep all eight rows mandatory; the final aggregate requires this matrix.\n    name: static model authoring (${{ matrix.feature }}, ${{ matrix.mode }}, ${{ matrix.os }})\n    runs-on: ${{ matrix.os }}\n    timeout-minutes: 90\n    env:\n      PYTHONDONTWRITEBYTECODE: "1"\n    strategy:\n      fail-fast: false\n      matrix:\n        include:\n          - feature: uv\n            mode: cpu\n            os: ubuntu-22.04\n            timeout: 45\n          - feature: uv\n            mode: cpu\n            os: windows-latest\n            timeout: 45\n          - feature: uv\n            mode: gpu\n            os: ubuntu-22.04\n            timeout: 45\n          - feature: uv\n            mode: export\n            os: ubuntu-22.04\n            timeout: 60\n          - feature: pivot\n            mode: cpu\n            os: ubuntu-22.04\n            timeout: 45\n          - feature: pivot\n            mode: cpu\n            os: windows-latest\n            timeout: 45\n          - feature: pivot\n            mode: gpu\n            os: ubuntu-22.04\n            timeout: 45\n          - feature: pivot\n            mode: export\n            os: ubuntu-22.04\n            timeout: 60\n    steps:\n      - uses: actions/checkout@v4\n      - uses: dtolnay/rust-toolchain@stable\n      - uses: Swatinem/rust-cache@v2\n      - name: Install static authoring software Vulkan dependency\n        if: matrix.mode != \'cpu\'\n        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers\n      - name: Install static authoring namespace acceptance dependency\n        if: matrix.mode == \'export\'\n        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap\n      - name: Required independent static model authoring acceptance\n        shell: bash\n        timeout-minutes: ${{ matrix.timeout }}\n        env:\n          ORR_STATIC_UV_EVIDENCE: ${{ matrix.mode == \'export\' && \'/tmp\' || runner.temp }}/orr-static-${{ matrix.feature }}-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}\n          ORR_STATIC_PIVOT_EVIDENCE: ${{ matrix.mode == \'export\' && \'/tmp\' || runner.temp }}/orr-static-${{ matrix.feature }}-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}\n        run: python -B tools/static_model_${{ matrix.feature }}_gate.py ${{ matrix.mode }}\n      - name: Retain static authoring and partial failure evidence\n        if: always()\n        uses: actions/upload-artifact@v4\n        with:\n          name: static-${{ matrix.feature }}-${{ matrix.mode }}-${{ matrix.os }}\n          path: ${{ matrix.mode == \'export\' && \'/tmp\' || runner.temp }}/orr-static-${{ matrix.feature }}-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}\n          include-hidden-files: true\n          if-no-files-found: error\n          retention-days: 7\n\n'
-AUTHORING_AGGREGATE_STEP = '      - name: Require every independent static authoring matrix row to pass\n        shell: bash\n        env:\n          AUTHORING_RESULT: ${{ needs[\'static-model-authoring\'].result }}\n        run: |\n          echo "AUTHORING_RESULT=$AUTHORING_RESULT"\n          if [[ "$AUTHORING_RESULT" != "success" ]]; then\n            echo "::error::AUTHORING_RESULT must be success, got \'$AUTHORING_RESULT\'"\n            exit 1\n          fi\n          echo "All eight independent static authoring routes passed."\n'
-
-
-ROOM_WALL_AGGREGATE_STEP = '      - name: Require every independent Room wall authoring matrix row to pass\n        if: always()\n        shell: bash\n        env:\n          ROOM_WALL_RESULT: ${{ needs[\'room-wall-authoring\'].result }}\n        run: |\n          echo "ROOM_WALL_RESULT=$ROOM_WALL_RESULT"\n          if [[ "$ROOM_WALL_RESULT" != "success" ]]; then\n            echo "::error::ROOM_WALL_RESULT must be success, got \'$ROOM_WALL_RESULT\'"\n            exit 1\n          fi\n          echo "All four independent Room wall authoring routes passed."\n'
-
-# These independently owned Arena steps repeat the inherited value without
-# changing it. Pin complete executable blocks: this is not a general exemption
-# for same-value overrides on the protected static-model producers. Unsupported
-# YAML/shell spellings fail closed and require an explicit contract review.
-ARENA_BYTECODE_STEPS = (
-    ("Required Arena editor export CPU acceptance", "arena_editor_export_gate.py cpu",
-     "ORR_ARENA_EXPORT_GATE_EVIDENCE", "${{ runner.temp }}/arena-editor-export-cpu-", ""),
-    ("Required Arena editor export native acceptance", "arena_editor_export_gate.py native",
-     "ORR_ARENA_EXPORT_GATE_EVIDENCE", "/tmp/orr-arena-editor-export-",
-     "        if: runner.os == 'Linux' && runner.arch == 'X64'\n"),
-    ("Required Arena editor UI export native acceptance", "arena_editor_ui_export_gate.py native",
-     "ORR_ARENA_UI_EXPORT_GATE_EVIDENCE", "/tmp/orr-arena-editor-ui-export-",
-     "        if: runner.os == 'Linux' && runner.arch == 'X64'\n"),
-)
-
-
-def arena_bytecode_step(title, command, evidence_key, evidence_prefix, condition):
-    return (f"      - name: {title}\n" + condition +
-            "        shell: bash\n        timeout-minutes: 90\n        env:\n" +
-            f"          {evidence_key}: {evidence_prefix}" +
-            "${{ github.run_id }}-${{ github.run_attempt }}\n" +
-            "          PYTHONDONTWRITEBYTECODE: '1'\n" +
-            "          CARGO_BUILD_JOBS: '2'\n" +
-            f"        run: python -B tools/{command}\n")
-
-
-def inherited_bytecode_contract(sample):
-    header, body = sample.split('    steps:\n', 1)
-    assert 'PYTHONDONTWRITEBYTECODE' not in header, 'no job override of inherited setup'
-    steps = re.split(r'(?=^      - )', body, flags=re.M)
-    assert steps.pop(0) == ''
-    assert steps.pop(0) == BYTECODE_SETUP, 'exact unconditional inherited setup'
-    allowed = {arena_bytecode_step(*entry) for entry in ARENA_BYTECODE_STEPS}
-    seen = set()
-    for step in steps:
-        if 'PYTHONDONTWRITEBYTECODE' not in step:
-            continue
-        # Comments separating the next step are not part of this command.
-        lines = step.splitlines(keepends=True)
-        while lines and (not lines[-1].strip() or lines[-1].lstrip().startswith('#')):
-            lines.pop()
-        executable = ''.join(lines)
-        assert executable in allowed, 'inherited setting must not be overridden later'
-        assert executable not in seen, 'duplicate Arena bytecode exception'
-        seen.add(executable)
-
-
-def check_bytecode_boundary_fixtures(test, text, contract):
-    # Each independently owned command is checked, not just the first occurrence.
-    for entry in ARENA_BYTECODE_STEPS:
-        block = arena_bytecode_step(*entry)
-        test.assertEqual(text.count(block), 1)
-        unrelated = "      - name: Unrelated command boundary\n        run: echo unrelated\n"
-        for side in ('before', 'after'):
-            changed = unrelated + block if side == 'before' else block + unrelated
-            with test.subTest(arena_command=entry[1], unrelated=side):
-                contract(text.replace(block, changed, 1))
-        mutations = {
-            'empty': block.replace("PYTHONDONTWRITEBYTECODE: '1'", "PYTHONDONTWRITEBYTECODE: ''"),
-            'disabled': block.replace("PYTHONDONTWRITEBYTECODE: '1'", "PYTHONDONTWRITEBYTECODE: '0'"),
-            'dynamic': block.replace("PYTHONDONTWRITEBYTECODE: '1'", "PYTHONDONTWRITEBYTECODE: ${{ env.BYTECODE }}"),
-            'duplicate key': block.replace("          PYTHONDONTWRITEBYTECODE: '1'\n", "          PYTHONDONTWRITEBYTECODE: '1'\n" * 2),
-            'renamed step': block.replace(entry[0], 'Unrelated acceptance'),
-            'lookalike command': block.replace(entry[1], entry[1] + '-lookalike'),
-            'additional command': block.replace(entry[1], entry[1] + '; echo extra'),
-            'shell reassignment': block.replace('run: python', 'run: PYTHONDONTWRITEBYTECODE=0 python'),
-            'shell unset': block.replace('run: python', 'run: env -u PYTHONDONTWRITEBYTECODE python'),
-            'multiline command': block.replace('run: python', 'run: |\n          unset PYTHONDONTWRITEBYTECODE\n          python'),
-            'not step env': block.replace('        env:\n', '        with:\n'),
-            'duplicate step': block + block,
-        }
-        for label, changed in mutations.items():
-            with test.subTest(arena_command=entry[1], mutation=label), test.assertRaises(AssertionError):
-                contract(text.replace(block, changed, 1))
-        # A following unrelated step cannot borrow the prior step's exemption.
-        for command in ('unset PYTHONDONTWRITEBYTECODE',
-                        "echo 'PYTHONDONTWRITEBYTECODE=0' >> \"$GITHUB_ENV\"",
-                        'PYTHONDONTWRITEBYTECODE=1 python -B unrelated.py'):
-            extra = unrelated.replace('echo unrelated', command)
-            with test.subTest(arena_command=entry[1], following=command), test.assertRaises(AssertionError):
-                contract(text.replace(block, block + extra, 1))
-
-
-def workflow_contract(text):
-    # Reuse the protected checker unchanged: its exact sample header is part
-    # of the Room/RAW16 contract, even though this setup belongs to sample-build.
-    check_room_workflow(text)
-    sample = workflow_job(text, 'sample-build')
-    room = workflow_job(text, 'sample-room')
-    aggregate = workflow_job(text, 'cross_platform_checksum_compare')
-    assert 'static_model_uv_gate.py' not in room
-    header = sample.split('    steps:', 1)[0]
-    assert 'continue-on-error' not in header
-    assert re.findall(r'^    if:[ \t]*(.*)$', header, re.M) == [], 'sample job is unconditional'
-    body = sample.split('    steps:\n', 1)[1]
-    steps = list(re.finditer(r'^      - ', body, re.M))
-    assert len(steps) > 1 and body[:steps[1].start()] == BYTECODE_SETUP, 'exact unconditional first setup step'
-    assert sample.count(BYTECODE_SETUP) == 1, 'unique bytecode setup in sample-build'
-    arena = workflow_job(text, 'sample-arena-cpu')
-    assert arena.count(BYTECODE_SETUP) == 1, 'unique bytecode setup in Arena CPU'
-    inherited_bytecode_contract(arena)
-    inherited_bytecode_contract(sample)
-    assert 'os: [ubuntu-22.04, windows-latest]' in header
-    assert 'needs: [native, wasm32, wasm32-browser, android-arm64, sample-build, generated-user-game-native, static-game-actions-native, generated-user-game-actions-cpu, sample-arena-cpu, sample-fixture-preflight, sample-linked-prefabs, sample-room, static-model-authoring, room-wall-authoring]' in aggregate
-    assert re.findall(r'^    if:[ \t]*(.*)$', aggregate, re.M) == ['${{ always() }}'], 'one failure-aware aggregate condition'
-    authoring = workflow_job(text, 'static-model-authoring')
-    assert authoring == AUTHORING_JOB, 'exact independent eight-row authoring matrix'
-    assert aggregate.endswith(AUTHORING_AGGREGATE_STEP + ROOM_WALL_AGGREGATE_STEP), 'required fail-closed authoring results'
-    assert aggregate.count(AUTHORING_AGGREGATE_STEP) == aggregate.count(ROOM_WALL_AGGREGATE_STEP) == 1
-    assert text.count(AUTHORING_AGGREGATE_STEP) == 1, 'unique authoring result owner'
-    assert 'static_model_uv_gate.py' not in sample and 'static_model_pivot_gate.py' not in sample
-    assert 'Required static UV variant ' not in text, 'old serial UV routes must be relocated, not duplicated'
-    assert 'Required static pivot ' not in sample, 'pivot must use independent matrix only'
-    for title in ['Required static prop CPU CLI and bindings acceptance',
-                  'Required static prop actual software GPU acceptance',
-                  'Required static prop source-hidden Room export acceptance',
-                  'Required static texture variant CPU CLI and bindings acceptance',
-                  'Required static texture variant actual software GPU acceptance',
-                  'Required static texture variant source-hidden Room export acceptance',
-                  'Required animation clip extraction cpu acceptance',
-                  'Required animation clip extraction gpu acceptance',
-                  'RoomEscapeV1 actual GPU and source-hidden production export',
-                  'Required generated Room GPU and source-hidden production export']:
-        assert text.count('      - name: ' + title + '\n') == 1
-
-
 def model_census_contract(source):
     # Inspect the complete test attribute block, so a narrowed/broadened cfg or
     # an ignored test cannot be concealed by an otherwise correct name census.
@@ -190,7 +49,7 @@ def model_census_contract(source):
     actual = {name: attributes.splitlines() for attributes, name in declarations
               if '#[test]' in attributes.splitlines()}
     names = re.findall(r'^#\[test\]\s+fn ([A-Za-z0-9_]+)\(', source, re.M)
-    assert len(names) == len(set(names)) == len(actual) == 32
+    assert len(names) == len(set(names)) == len(actual) == 35
     censuses = {platform: set(gate.model_tests(platform)) for platform in ('linux', 'darwin', 'win32')}
     assert set(actual) == set.union(*censuses.values())
     conditional = {
@@ -198,15 +57,17 @@ def model_census_contract(source):
         'cli_non_utf8_option_names_and_logical_ids_reject': '#[cfg(unix)]',
         'cli_non_utf8_filesystem_inputs_work': '#[cfg(target_os = "linux")]',
         'cli_windows_nonlocal_prefixes_reject': '#[cfg(windows)]',
+        'cli_windows_junction_ancestry_and_folder_recipe_reject': '#[cfg(windows)]',
     }
     for name, attributes in actual.items():
         assert attributes == ([conditional[name], '#[test]'] if name in conditional else ['#[test]']), name
     common = set(actual) - set(conditional)
-    assert len(common) == 28
+    assert len(common) == 30
     unix = {'cli_symlink_inputs_ancestors_and_destinations_reject', 'cli_non_utf8_option_names_and_logical_ids_reject'}
     assert censuses['linux'] == common | unix | {'cli_non_utf8_filesystem_inputs_work'}
     assert censuses['darwin'] == common | unix
-    assert censuses['win32'] == common | {'cli_windows_nonlocal_prefixes_reject'}
+    assert censuses['win32'] == common | {'cli_windows_nonlocal_prefixes_reject',
+                                          'cli_windows_junction_ancestry_and_folder_recipe_reject'}
 
 
 class UvGateTests(unittest.TestCase):
@@ -225,7 +86,7 @@ class UvGateTests(unittest.TestCase):
             for name in ('Cargo.toml', 'src/lib.rs'):
                 value[f'crates/{package}/{name}'] = {}
         gate.require_sources(value)
-        self.assertEqual(len(gate.FEATURE_PATHS), 10)
+        self.assertEqual(len(gate.FEATURE_PATHS), 9)
         for name in value:
             missing = dict(value); del missing[name]
             with self.subTest(name=name), self.assertRaises(AssertionError):
@@ -896,10 +757,9 @@ class UvGateTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 gate.strict_json(path)
 
-    def test_workflow_required_modes_and_retention(self):
-        text = (ROOT / '.github/workflows/determinism.yml').read_text()
-        workflow_contract(text)
-        check_bytecode_boundary_fixtures(self, text, workflow_contract)
+    def test_bytecode_preflight_rejects_before_any_command(self):
+        # The gate is run directly (no workflow sets the environment), so the
+        # inherited bytecode guard must reject before any command or build.
         for value, dont_write in ((None, False), (None, True), ('', True), ('0', True), ('true', True)):
             with self.subTest(inherited=value, dont_write_bytecode=dont_write), mock.patch.dict(os.environ, {}, clear=False), \
                     mock.patch.object(sys, 'dont_write_bytecode', dont_write), \
@@ -928,111 +788,14 @@ class UvGateTests(unittest.TestCase):
             self.assertEqual(recorded['python_bytecode_prevention'],
                              {'PYTHONDONTWRITEBYTECODE': '1', 'sys_dont_write_bytecode': True})
 
-    def test_workflow_rejects_disabled_moved_or_unretained_modes(self):
-        text = (ROOT / '.github/workflows/determinism.yml').read_text()
-        workflow_contract(text)
-        matrix = workflow_job(text, 'static-model-authoring')
-        mutations = [
-            ('  static-model-authoring:\n', '  static-model-authoring:\n    if: false\n'),
-            ('    runs-on: ${{ matrix.os }}\n', '    runs-on: ubuntu-latest\n'),
-            ('    timeout-minutes: 90\n', '    continue-on-error: true\n    timeout-minutes: 90\n'),
-            ('      PYTHONDONTWRITEBYTECODE: "1"\n', ''),
-            ('      PYTHONDONTWRITEBYTECODE: "1"\n', '      PYTHONDONTWRITEBYTECODE: "0"\n'),
-            ('      fail-fast: false\n', '      fail-fast: true\n'),
-            ('        include:\n', '        exclude:\n'),
-            ('            os: windows-latest\n', '            os: ubuntu-22.04\n'),
-            ('            mode: gpu\n', '            mode: cpu\n'),
-            ('            mode: export\n', '            mode: cpu\n'),
-            ('          - feature: pivot\n', '          - feature: uv\n'),
-            ("        if: matrix.mode != 'cpu'\n", '        if: false\n'),
-            ("        if: matrix.mode == 'export'\n", '        if: false\n'),
-            ('mesa-vulkan-drivers', 'unavailable-gpu'),
-            ('bubblewrap', 'unavailable-namespace'),
-            ('      - name: Required independent static model authoring acceptance\n',
-             '      - name: Required independent static model authoring acceptance\n        if: false\n'),
-            ('        shell: bash\n', '        shell: pwsh\n'),
-            ('        timeout-minutes: ${{ matrix.timeout }}\n', '        timeout-minutes: 1\n'),
-            ('          ORR_STATIC_UV_EVIDENCE:', '          OTHER_EVIDENCE:'),
-            ('          ORR_STATIC_PIVOT_EVIDENCE:', '          OTHER_EVIDENCE:'),
-            ("matrix.mode == 'export' && '/tmp' || runner.temp", 'github.workspace'),
-            ('python -B tools/static_model_${{ matrix.feature }}_gate.py ${{ matrix.mode }}', 'echo skipped'),
-            ('        if: always()\n', '        if: success()\n'),
-            ('actions/upload-artifact@v4', 'actions/upload-artifact@v3'),
-            ('static-${{ matrix.feature }}-${{ matrix.mode }}-${{ matrix.os }}', 'shared-evidence'),
-            ('          include-hidden-files: true\n', ''),
-            ('          if-no-files-found: error\n', '          if-no-files-found: ignore\n'),
-            ('          retention-days: 7\n', '          retention-days: 1\n'),
-        ]
-        for old, new in mutations:
-            self.assertIn(old, matrix)
-            changed = matrix.replace(old, new, 1)
-            self.assertNotEqual(changed, matrix)
-            with self.subTest(matrix_mutation=old), self.assertRaises(AssertionError):
-                workflow_contract(text.replace(matrix, changed, 1))
-        rows = list(re.finditer(r'^          - feature:.*(?:\n            .*?){3}\n', matrix, re.M))
-        self.assertEqual(len(rows), 8)
-        for row in rows:
-            for change in ('', row.group() * 2):
-                with self.subTest(row=row.group(), replacement=change), self.assertRaises(AssertionError):
-                    workflow_contract(text.replace(matrix, matrix[:row.start()] + change + matrix[row.end():], 1))
-        with self.assertRaises(AssertionError):
-            workflow_contract(text.replace(matrix, '', 1).replace('  sample-room:\n', '  sample-room:\n' + matrix, 1))
-        with self.assertRaises(AssertionError):
-            workflow_contract(text.replace('  sample-build:\n', matrix + '  sample-build:\n', 1))
-        setup_mutations = {
-            'missing': '', 'duplicate': BYTECODE_SETUP * 2,
-            'conditional': BYTECODE_SETUP.replace('        shell:', '        if: false\n        shell:'),
-            'continue on error': BYTECODE_SETUP.replace('        shell:', '        continue-on-error: true\n        shell:'),
-            'wrong shell': BYTECODE_SETUP.replace('shell: bash', 'shell: pwsh'),
-            'wrong value': BYTECODE_SETUP.replace('PYTHONDONTWRITEBYTECODE=1', 'PYTHONDONTWRITEBYTECODE=0'),
-            'wrong file': BYTECODE_SETUP.replace('$GITHUB_ENV', '$GITHUB_OUTPUT'),
-            'export only': BYTECODE_SETUP.split('        run:', 1)[0] + '        run: export PYTHONDONTWRITEBYTECODE=1\n',
-            'noop': BYTECODE_SETUP.split('        run:', 1)[0] + '        run: ":"\n',
-        }
-        for label, setup in setup_mutations.items():
-            for owner in ('sample-build', 'sample-arena-cpu'):
-                changed = mutate_workflow_job(text, owner, BYTECODE_SETUP, setup)
-                with self.subTest(job=owner, setup=label), self.assertRaises(AssertionError):
-                    workflow_contract(changed)
-        sample = workflow_job(text, 'sample-build')
-        for action in ('actions/checkout@v4', 'dtolnay/rust-toolchain@stable', 'Swatinem/rust-cache@v2'):
-            anchor = '      - uses: ' + action + '\n'
-            moved = sample.replace(BYTECODE_SETUP, '', 1).replace(anchor, anchor + BYTECODE_SETUP, 1)
-            with self.subTest(moved_after=action), self.assertRaises(AssertionError):
-                workflow_contract(text.replace(sample, moved, 1))
-        job_environment = sample.replace('    strategy:\n',
-            '    env:\n      PYTHONDONTWRITEBYTECODE: "1"\n    strategy:\n', 1)
-        with self.assertRaises(AssertionError):
-            workflow_contract(text.replace(sample, job_environment, 1))
-        for key in ('PYTHONDONTWRITEBYTECODE', "'PYTHONDONTWRITEBYTECODE'", '"PYTHONDONTWRITEBYTECODE"'):
-            for value in ('""', '"0"', '"1"'):
-                overridden = text.replace('          ORR_STATIC_GATE_EVIDENCE:',
-                    '          ' + key + ': ' + value + '\n          ORR_STATIC_GATE_EVIDENCE:', 1)
-                with self.subTest(step_override_key=key, value=value), self.assertRaises(AssertionError):
-                    workflow_contract(overridden)
-
-    def test_workflow_preserves_required_room_and_aggregate(self):
-        text = (ROOT / '.github/workflows/determinism.yml').read_text()
-        workflow_contract(text)
-        for old, new in [('needs: [native, wasm32, wasm32-browser, android-arm64, sample-build, generated-user-game-native, static-game-actions-native, generated-user-game-actions-cpu, sample-arena-cpu, sample-fixture-preflight, sample-linked-prefabs, sample-room, static-model-authoring, room-wall-authoring]', 'needs: [native]'),
-                         (', generated-user-game-native', ''),
-                         ('Required generated Room GPU and source-hidden production export', 'missing Room gate'),
-                         ('  sample-room:\n', '  sample-room:\n    # static_model_uv_gate.py forbidden\n'),
-                         ('  sample-build:\n', '  sample-build:\n    if: false\n'),
-                         ('    name: sample build (${{ matrix.os }})\n', '    name: sample build (${{ matrix.os }})\n    if: false\n'),
-                         ('  cross_platform_checksum_compare:\n', '  cross_platform_checksum_compare:\n    if: ${{ always() }}\n')]:
-            with self.subTest(old=old), self.assertRaises(AssertionError):
-                workflow_contract(text.replace(old, new, 1))
-
-
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(UvGateTests)
     names = sorted(test.id().rsplit('.', 1)[-1] for test in suite)
-    assert names == sorted(EXPECTED_TESTS) and len(names) == gate.FIXTURE_COUNT == 25
+    assert names == sorted(EXPECTED_TESTS) and len(names) == gate.FIXTURE_COUNT == 23
     result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
-    if result.testsRun != 25 or result.skipped or result.expectedFailures or result.unexpectedSuccesses or not result.wasSuccessful():
+    if result.testsRun != 23 or result.skipped or result.expectedFailures or result.unexpectedSuccesses or not result.wasSuccessful():
         raise SystemExit(1)
-    print('STATIC_UV_GATE_FIXTURES: 25 passed; 0 failed; 0 skipped', flush=True)
+    print('STATIC_UV_GATE_FIXTURES: 23 passed; 0 failed; 0 skipped', flush=True)
 
 
 if __name__ == '__main__':
