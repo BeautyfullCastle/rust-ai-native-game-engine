@@ -43,14 +43,27 @@ pub(crate) fn target(url: &str) -> Result<String, NetError> {
     Ok(url.into())
 }
 
-pub(crate) fn config(trust: &QuicTrust, cfg: &NetConfig) -> Result<wtransport::ClientConfig, NetError> {
+/// Local bind for the native WT client. `DualStack` (`[::]:0`) reaches both
+/// address families; `Ipv4Any` (`0.0.0.0:0`) is the fallback for hosts whose
+/// kernel has IPv6 disabled, where the dual-stack socket cannot be created.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Bind { DualStack, Ipv4Any }
+
+/// Binds in preference order: dual-stack first, then IPv4 only.
+pub(crate) const BIND_ORDER: [Bind; 2] = [Bind::DualStack, Bind::Ipv4Any];
+
+pub(crate) fn config(trust: &QuicTrust, cfg: &NetConfig, bind: Bind) -> Result<wtransport::ClientConfig, NetError> {
     let error = || NetError("WT TLS configuration failed (use WebPki or a valid certificate CA)".into());
     // The verified-only WSS builder already rejects fingerprint/bypass trust.
     let mut tls = crate::tls::build_client_rustls(trust, true).map_err(|_| error())?;
     tls.alpn_protocols = vec![crate::tls::ALPN_H3.to_vec()];
     let transport = crate::tls::transport_config(cfg, false, true).map_err(|_| error())?;
-    Ok(wtransport::ClientConfig::builder().with_bind_default()
-        .with_custom_tls_and_transport(tls, transport).build())
+    let builder = wtransport::ClientConfig::builder();
+    let builder = match bind {
+        Bind::DualStack => builder.with_bind_default(),
+        Bind::Ipv4Any => builder.with_bind_address(([0, 0, 0, 0], 0).into()),
+    };
+    Ok(builder.with_custom_tls_and_transport(tls, transport).build())
 }
 
 pub(crate) async fn client_conn(ep: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>, shared: Arc<Shared>, id: ConnId, url: String) {
@@ -193,10 +206,21 @@ async fn writer(cs: &ConnShared, conn: &Connection, mut rx: mpsc::UnboundedRecei
 
 #[cfg(test)]
 mod tests {
-    use super::{in_stage, payload_limit, ConnectStage};
+    use super::{config, in_stage, payload_limit, Bind, ConnectStage, BIND_ORDER};
     use std::future::{pending, ready, Future};
     use std::task::{Context, Poll, Waker};
     use std::time::Duration;
+
+    #[test]
+    fn ipv4_fallback_binds_an_ipv4_socket_after_dual_stack() {
+        assert_eq!(BIND_ORDER, [Bind::DualStack, Bind::Ipv4Any]);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let _guard = rt.enter();
+        let cfg = crate::NetConfig::default();
+        let ep = wtransport::Endpoint::client(config(&crate::QuicTrust::WebPki, &cfg, Bind::Ipv4Any).unwrap()).unwrap();
+        let local = ep.local_addr().unwrap();
+        assert!(local.is_ipv4() && local.ip().is_unspecified(), "{local}");
+    }
 
     const STAGES: [ConnectStage; 4] = [ConnectStage::SessionConnect, ConnectStage::OpenBi, ConnectStage::InitializeBi, ConnectStage::HelloWrite];
 
