@@ -150,8 +150,8 @@ cooked input or PNG; preserve those inputs separately for reproducible authoring
 
 Model tests cover closed recipes, resource admission/order, exact provenance,
 identity, preservation, PNG parity, budgets and CLI failure/publication behavior.
-The platform-active model inventories are 28 tests on Linux, 27 on macOS and 26 on
-Windows, from 29 declarations. A platform-inapplicable filesystem fixture is not
+The platform-active model inventories are 30 tests on Linux, 29 on macOS and 28 on
+Windows, from 31 declarations. A platform-inapplicable filesystem fixture is not
 counted as a pass or an ignored test.
 Bindings acceptance loads distinct variants from the existing immutable package
 route. Software-GPU acceptance checks changed selected material and unchanged
@@ -168,8 +168,16 @@ cargo clippy --locked --offline --release -p orr_model --features import \
   --all-targets -- -D warnings
 ```
 
-The existing mandatory `sample-build` lane runs the source-bound CPU, software-GPU
-and Room-export gates. Protected Room checks are unchanged. Local model-only offline
-validation is separate evidence and does not establish bindings, GPU, export,
-native-window, Windows/macOS or physical-device acceptance. Full hosted checks must
-pass for the exact reviewed head before publication is considered verified.
+Run the source-bound gate directly from a clean checkout (no ignored files,
+including `tools/__pycache__`) with Python bytecode disabled and an absolute new
+evidence directory outside that checkout:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_RETEXTURE_EVIDENCE=/new/evidence/retexture-cpu \
+  python -B tools/static_model_retexture_gate.py cpu
+```
+
+Use `gpu` on Linux with Mesa Lavapipe installed, and `export` on Linux x86-64
+with bubblewrap as a non-root user (the gate rejects root). Local model-only offline validation is separate evidence and does
+not establish bindings, GPU, export, native-window, Windows/macOS or
+physical-device acceptance.

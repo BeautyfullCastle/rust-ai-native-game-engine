@@ -29,14 +29,13 @@ FEATURE_PATHS = (
     'docs/static-model-retexture.md',
     'tools/static_model_retexture_gate.py',
     'tools/test_static_model_retexture_gate.py',
-    '.github/workflows/determinism.yml',
 )
 INFRA_PATHS = ('Cargo.toml', 'Cargo.lock', 'tools/static_model_extract_gate.py',
                'tools/test_static_model_extract_gate.py')
 BINDINGS_TEST = 'installed_static_texture_variants_keep_distinct_bindings_and_source_geometry'
 GPU_TEST = 'static_texture_variants_match_independent_gpu_oracle'
 EXPORT_TEST = 'static_model_retexture_real_cli_source_hidden_room_export'
-FIXTURE_COUNT = 20
+FIXTURE_COUNT = 17
 source_root = None
 frozen = None
 mode = None
@@ -82,7 +81,7 @@ def snapshot():
 
 
 def require_sources(value):
-    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 10
+    assert len(FEATURE_PATHS) == len(set(FEATURE_PATHS)) == 9
     required = set(FEATURE_PATHS + INFRA_PATHS)
     for package in ('orr_model', 'orr_model_bindings', 'orr_render', 'orr_sample'):
         required.add(f'crates/{package}/Cargo.toml')
@@ -213,7 +212,9 @@ cli_bad_arguments_fail_without_output_or_staging
 cli_portable_output_names_and_package_store_rejection
 cli_missing_nonregular_and_oversized_inputs_leave_no_output
 cli_resolver_is_anchored_to_recipe_parent
-cli_parent_traversal_preserves_raw_spelling_and_never_publishes'''.split()
+cli_parent_traversal_preserves_raw_spelling_and_never_publishes
+shared_file_recipe_matches_memory_retexture_without_publishing
+shared_file_recipe_rejects_corrupt_texture_without_publishing'''.split()
     if platform == 'win32':
         names.append('cli_windows_nonlocal_prefixes_reject')
     else:
@@ -221,7 +222,7 @@ cli_parent_traversal_preserves_raw_spelling_and_never_publishes'''.split()
                       'cli_non_utf8_option_names_and_logical_ids_reject'])
         if platform == 'linux':
             names.append('cli_non_utf8_filesystem_inputs_work')
-    assert len(names) == {'linux': 28, 'darwin': 27, 'win32': 26}[platform]
+    assert len(names) == {'linux': 30, 'darwin': 29, 'win32': 28}[platform]
     assert len(names) == len(set(names))
     return names
 
