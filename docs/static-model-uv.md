@@ -170,8 +170,23 @@ PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_UV_EVIDENCE="$(realpath "$(mktemp -d)")/uv-
   python -B tools/static_model_uv_gate.py cpu
 ```
 
-Use `gpu` on Linux with Mesa Lavapipe installed, and `export` on Linux x86-64
-with bubblewrap. Local offline model-only checks are separate from
+Use `gpu` on Linux with exactly one Mesa Lavapipe manifest
+(`/usr/share/vulkan/icd.d/lvp_icd*.json`). `export` has stricter conditions;
+the CPU example above is not enough:
+
+- Linux x86-64, a non-root account, bubblewrap able to create a namespace;
+- the same single Lavapipe manifest as `gpu` (checked first);
+- an evidence directory outside the checkout's **parent** directory, because
+  the parent is hidden during the run. A checkout at `/tmp/repo` with a plain
+  `mktemp -d` (also under `/tmp`) therefore fails; pick a base elsewhere.
+
+```sh
+# checkout outside /var/tmp, e.g. ~/src/rust-ai-native-game-engine
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_UV_EVIDENCE="$(realpath "$(mktemp -d -p /var/tmp)")/uv-export" \
+  python -B tools/static_model_uv_gate.py export
+```
+
+Local offline model-only checks are separate from
 installed-consumer, software-GPU, source-hidden export and native-platform
 acceptance. No full-workspace, native-window or physical-device acceptance
 follows from these focused checks.
