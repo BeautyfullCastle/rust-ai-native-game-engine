@@ -502,7 +502,7 @@ class RoomWallSemanticTests(unittest.TestCase):
                 'producer_' + suffix: {name: function((gate.runner.evidence / name).read_bytes()) for name in names}}
 
     @staticmethod
-    def frame_fixture(tick=0, wall=(40960, 32768, 0), key=0, player_x=None):
+    def frame_fixture(tick=0, wall=(40960, 32768, 0), key=0, player_x=None, optional=()):
         count = 8 if wall is not None else 7
         out = bytearray(b'ORRF' + struct.pack('<IQ', 2, tick))
         for section in gate.FRAME_SCHEMA:
@@ -514,7 +514,14 @@ class RoomWallSemanticTests(unittest.TestCase):
         walls = [(327680, 32768, 0), (-327680, 32768, 0), (0, 32768, 327680), (0, 32768, -327680)]
         if wall is not None:
             walls.append(wall)
-        for name, size in gate.FRAME_SCHEMA[0]:
+        for position, (name, size) in enumerate(gate.FRAME_SCHEMA[0]):
+            if position >= gate.ACTOR_COMPONENTS:
+                owners = optional if name == 'orr_gfx::Light' else ()
+                out.extend(struct.pack('<I', len(owners)))
+                for index in owners:
+                    out.extend(struct.pack('<II', index, 0))
+                out.extend(bytes(size * len(owners)))
+                continue
             out.extend(struct.pack('<I', count))
             for index in range(count):
                 out.extend(struct.pack('<II', index, 0))
@@ -530,7 +537,8 @@ class RoomWallSemanticTests(unittest.TestCase):
                 else:
                     struct.pack_into('<II', value, 0, kind, 0)
                 out.extend(value)
-        out.extend(bytes(16 + 120) + struct.pack('<II', 0, 1) + struct.pack('<4I', key, 0, int(key != 0), 0))
+        out.extend(bytes(16 + 120) + struct.pack('<II', 0, 1) + struct.pack('<4I', key, 0, int(key != 0), 0)
+                   + bytes(sum(size for _, size in gate.FRAME_SCHEMA[1][3:])))
         out.extend(struct.pack('<II', 1, 1) + b'\x01' + struct.pack('<II', 0, 0))
         checksum = 1000 + count + tick + key + (0 if wall is None else abs(wall[0]))
         out.extend(struct.pack('<Q', checksum))
@@ -547,6 +555,15 @@ class RoomWallSemanticTests(unittest.TestCase):
                         data[:-21] + struct.pack('<I', 0) + data[-17:]):
             with self.subTest(), self.assertRaises(AssertionError):
                 gate.room_frame(changed)
+        gate.room_frame(self.frame_fixture(optional=(0, 4))[0])
+        for optional in ((0, 0), (8,), tuple(range(9))):
+            with self.subTest(optional=optional), self.assertRaises(AssertionError):
+                gate.room_frame(self.frame_fixture(optional=optional)[0])
+        actor = struct.pack('<I', len('RoomEscapeV1::Actor')) + b'RoomEscapeV1::Actor' + struct.pack('<I', 8)
+        self.assertEqual(data.count(actor), 1)
+        light = struct.pack('<I', len('orr_gfx::Light')) + b'orr_gfx::Light' + struct.pack('<I', 112)
+        with self.assertRaises(AssertionError):
+            gate.room_frame(data.replace(light, light[:-4] + struct.pack('<I', 111)))
         for tick, wall, key, x in ((120, (40960, 32768, 0), 0, 65536), (120, None, 0, 0)):
             data, checksum = self.frame_fixture(tick, wall, key, player_x=x)
             with self.subTest(), self.assertRaises(AssertionError):

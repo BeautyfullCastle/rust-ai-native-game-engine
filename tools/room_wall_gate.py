@@ -829,10 +829,18 @@ NAMESPACE_MARKER = 'Room wall namespace: verified; project read-only'
 
 
 FRAME_SCHEMA = (
-    (('orr_physics3d::Body', 168), ('orr_physics3d::Collider', 72), ('RoomEscapeV1::Actor', 8)),
-    (('orr_sim::FrameRng', 16), ('orr_physics3d::PhysicsState', 128), ('RoomEscapeV1::Run', 16)),
+    (('orr_physics3d::Body', 168), ('orr_physics3d::Collider', 72), ('RoomEscapeV1::Actor', 8),
+     ('RoomEscapeV1::LightRule', 32), ('orr_gfx::Transform3', 72), ('orr_gfx::Light', 112),
+     ('orr_gfx::RenderLayers', 8), ('orr_gfx::Material', 696), ('orr_gfx::Camera', 48),
+     ('orr_gfx::Terrain', 160), ('orr_gfx::Water', 104), ('orr_gfx::Scatter', 144),
+     ('orr_gfx::Decal', 72)),
+    (('orr_sim::FrameRng', 16), ('orr_physics3d::PhysicsState', 128), ('RoomEscapeV1::Run', 16),
+     ('orr_gfx::Environment', 56), ('orr_gfx::Sky', 88), ('orr_gfx::PostProcess', 336)),
     (('orr_physics3d::ContactCache', 48),),
 )
+# Every Room actor carries body, collider and actor identity; presentation
+# components are optional per entity and are framed but not decoded here.
+ACTOR_COMPONENTS = 3
 
 
 def room_frame(data):
@@ -869,11 +877,15 @@ def room_frame(data):
     require(versions == bytes(slots * 4) and take(slots) == b'\x01' * slots and u32() == 0,
             'canonical nonreused Room entities')
     stores = {}
-    for name, size in FRAME_SCHEMA[0]:
+    live = {(index, 0) for index in range(slots)}
+    for position, (name, size) in enumerate(FRAME_SCHEMA[0]):
         count = u32()
-        require(count == slots, 'every Room actor has all three components')
+        required = position < ACTOR_COMPONENTS
+        require(count == slots if required else count <= slots,
+                'every Room actor has all three actor components')
         identities = [struct.unpack('<II', take(8)) for _ in range(count)]
-        require(set(identities) == {(index, 0) for index in range(slots)}, 'complete unique live entity store')
+        require(len(set(identities)) == count and set(identities) <= live
+                and (set(identities) == live or not required), 'complete unique live entity store')
         stores[name] = {identity[0]: take(size) for identity in identities}
     singletons = {name: take(size) for name, size in FRAME_SCHEMA[1]}
     require(singletons['orr_physics3d::PhysicsState'][-8:] == struct.pack('<II', 0, 1),
