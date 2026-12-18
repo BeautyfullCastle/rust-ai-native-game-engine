@@ -161,8 +161,18 @@ cargo clippy --locked --offline --release -p orr_model --features import \
   --all-targets -- -D warnings
 ```
 
-Local offline model-only checks are separate from installed-consumer, software-GPU,
-source-hidden export and native-platform acceptance. Fresh exact-head required CI
-and independent review are required before development integration. No full-workspace,
-native-window or physical-device acceptance follows from these focused checks.
+Run the source-bound gate directly from a clean checkout (no ignored files,
+including `tools/__pycache__`) with Python bytecode disabled and an absolute new
+evidence directory outside that checkout:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_STATIC_UV_EVIDENCE="$(realpath "$(mktemp -d)")/uv-cpu" \
+  python -B tools/static_model_uv_gate.py cpu
+```
+
+Use `gpu` on Linux with Mesa Lavapipe installed, and `export` on Linux x86-64
+with bubblewrap. Local offline model-only checks are separate from
+installed-consumer, software-GPU, source-hidden export and native-platform
+acceptance. No full-workspace, native-window or physical-device acceptance
+follows from these focused checks.
 This is one bounded authoring increment; #99/#94 remain broader open work.
