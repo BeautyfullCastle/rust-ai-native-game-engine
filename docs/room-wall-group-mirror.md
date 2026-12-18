@@ -78,7 +78,8 @@ placements, saved composed/viewport, fresh source-hidden composed/viewport and
 fresh gameplay. The checker fully decodes PNG chunks/pixels, validates bounds,
 requires nonuniform rendered content, verifies each 890×797 interior viewport
 region against its composed framebuffer, and compares exact saved/reopened
-viewport pixels. All three complete frames must be 1730×1009 with identical
+viewport pixels. All three complete frames must be 1736×1177 (the docked layout
+with a 900×850 viewport) with identical
 viewport origins, logical rectangles and panel widths. The checker independently
 counts more than 1,000 changed source-versus-placed viewport pixels and matches
 the receipt count. The receipt also binds the compiled UI test source SHA-256. A sorted

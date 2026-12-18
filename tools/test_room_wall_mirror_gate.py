@@ -368,12 +368,12 @@ class MirrorGateTests(unittest.TestCase):
         for prefix in ('01-source', '04-mirrored-saved', '05-fresh-source-hidden'):
             name = prefix + '-viewport.png'
             composed = prefix + '-composed.png'
-            full = b'\x11\x22\x33\xff' * (1730 * 1009)
-            values[composed] = (1730, 1009, full)
+            full = b'\x11\x22\x33\xff' * (1736 * 1177)
+            values[composed] = (1736, 1177, full)
             values[name] = (890, 797, b'\x11\x22\x33\xff' * (890 * 797))
             regions.append({'name': name, 'composed_name': composed, 'x': 235, 'y': 134,
                             'width': 890, 'height': 797, 'viewport_rect': [230, 86, 1130, 936],
-                            'framebuffer_width': 1730, 'framebuffer_height': 1009,
+                            'framebuffer_width': 1736, 'framebuffer_height': 1177,
                             'panel_widths': {'hierarchy': 230, 'inspector': 600}})
         return values, regions
 

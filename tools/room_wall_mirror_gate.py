@@ -486,7 +486,7 @@ def validate_regions(decoded, regions):
         x, y, width, height = (region[key] for key in ('x', 'y', 'width', 'height'))
         full_width, full_height, full = decoded[composed]
         require(type(region['framebuffer_width']) is int and type(region['framebuffer_height']) is int
-                and (region['framebuffer_width'], region['framebuffer_height']) == (full_width, full_height) == (1730, 1009),
+                and (region['framebuffer_width'], region['framebuffer_height']) == (full_width, full_height) == (1736, 1177),
                 'exact composed framebuffer geometry')
         require(region['panel_widths'] == {'hierarchy': 230, 'inspector': 600},
                 'exact persisted application panel widths')
