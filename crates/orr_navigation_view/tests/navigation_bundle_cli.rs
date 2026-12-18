@@ -118,10 +118,18 @@ fn closed_bundle_arguments_and_direct_call_guards() {
             .output()
             .unwrap(),
     );
-    assert_eq!(
-        actual.stdout,
+    // A terrain-patrol build (directly or through workspace feature
+    // unification) replaces the legacy navigation profile on purpose.
+    let expected: &[u8] = if orr_games::navigation_yard3d_game::TERRAIN_PATROL_ENABLED {
+        if cfg!(feature = "terrain-patrol-bundle") {
+            b"ORR_TERRAIN_PATROL_SCENE_PLAYER_V1\nORR_TERRAIN_PATROL_BUNDLE_V1\n"
+        } else {
+            b"ORR_TERRAIN_PATROL_SCENE_PLAYER_V1\n"
+        }
+    } else {
         b"ORR_NAVIGATION_PLAYER_V1\nORR_NAVIGATION_BUNDLE_V1\n"
-    );
+    };
+    assert_eq!(actual.stdout, expected);
 }
 #[test]
 fn actual_export_relocated_launcher_replays_without_original_sources() {
