@@ -9,9 +9,10 @@
 #   scene report (12 test files). Needs Node and the wasm32-unknown-unknown
 #   target. Fetches the two pinned bootstrap engine commits if missing.
 # room: Room controls attachment/export CPU reopen (builds orr_sample bins).
-# collect: Collect delivery bundle under Unicode paths. Builds the separate
-#   examples/collect-delivery-game workspace with ORR_STATIC_STANDALONE_BUILD_SHA
-#   set to the checkout's HEAD, so the player's --provenance matches.
+# collect: Collect delivery bundle under Unicode paths. Exports the HEAD commit
+#   (git archive) to <work>, builds its examples/collect-delivery-game workspace
+#   with ORR_STATIC_STANDALONE_BUILD_SHA=HEAD and runs the test and scene from
+#   that copy, so uncommitted edits never count as HEAD evidence.
 #
 # Binaries go to <work>/target so the checkout's target/release/orr_pkg is not
 # replaced (tools/build_coop_defense_web.sh rebuilds it with fewer features).
@@ -87,14 +88,22 @@ if lane room; then
 fi
 
 if lane collect; then
-  sha=$(git -C "$REPO" rev-parse HEAD)
+  # Build and test an exported copy of the HEAD commit, not the working tree,
+  # so uncommitted edits can never be recorded under the HEAD SHA (#613).
+  sha=$(git -C "$REPO" rev-parse --verify 'HEAD^{commit}')
+  SRC="$WORK/collect-source-$sha"
+  mkdir -p "$SRC"
+  git -C "$REPO" archive "$sha" | tar -x -C "$SRC"
+  if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=normal)" ]; then
+    echo "note: working tree differs from HEAD; collect lane uses the committed tree $sha only"
+  fi
   ORR_STATIC_STANDALONE_BUILD_SHA=$sha cargo build --locked --release \
-    --manifest-path "$REPO/examples/collect-delivery-game/Cargo.toml" \
+    --manifest-path "$SRC/examples/collect-delivery-game/Cargo.toml" \
     --bin collect-delivery-player --bin collect-delivery-bundle
   run test_collect_delivery_unicode_distribution python3 -B \
-    "$REPO/tools/test_collect_delivery_unicode_distribution.py" \
+    "$SRC/tools/test_collect_delivery_unicode_distribution.py" \
     --bundle "$BIN/collect-delivery-bundle" --player "$BIN/collect-delivery-player" \
-    --source-sha "$sha" --scene "$REPO/examples/collect-delivery-game/scenes/collect-delivery.scene.yaml" \
+    --source-sha "$sha" --scene "$SRC/examples/collect-delivery-game/scenes/collect-delivery.scene.yaml" \
     --evidence "$WORK/collect-evidence"
 fi
 
