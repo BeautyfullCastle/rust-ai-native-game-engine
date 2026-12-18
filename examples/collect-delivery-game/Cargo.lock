@@ -764,6 +764,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_tiles"
+version = "0.17.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87147a0a2f03415a3082a92dba79062912d70d555f2495a54d16a7be2c81ac55"
+dependencies = [
+ "ahash",
+ "egui",
+ "itertools",
+ "log",
+]
+
+[[package]]
 name = "either"
 version = "1.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2307,9 +2319,13 @@ dependencies = [
  "eframe",
  "egui",
  "egui-wgpu",
+ "egui_tiles",
  "orr_bridge",
  "orr_ecs",
  "orr_fp",
+ "orr_fsid",
+ "orr_gfx",
+ "orr_gfx_view",
  "orr_reflect",
  "orr_remote",
  "orr_render",
@@ -2329,16 +2345,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "orr_fsid"
+version = "0.0.1"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "orr_games"
 version = "0.0.1"
 dependencies = [
  "bytemuck",
  "orr_ecs",
  "orr_fp",
+ "orr_gfx",
  "orr_physics",
  "orr_physics3d",
  "orr_reflect",
  "orr_sim",
+]
+
+[[package]]
+name = "orr_gfx"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "orr_ecs",
+ "orr_fp",
+ "orr_reflect",
+]
+
+[[package]]
+name = "orr_gfx_view"
+version = "0.0.1"
+dependencies = [
+ "orr_bridge",
+ "orr_ecs",
+ "orr_fp",
+ "orr_gfx",
+ "orr_physics3d",
+ "orr_render",
+ "serde_json",
 ]
 
 [[package]]
@@ -2461,6 +2508,7 @@ name = "orr_render"
 version = "0.0.1"
 dependencies = [
  "bytemuck",
+ "naga",
  "orr_rhi",
  "orr_view",
 ]
@@ -2483,6 +2531,8 @@ dependencies = [
  "orr_ecs",
  "orr_fp",
  "orr_games",
+ "orr_gfx",
+ "orr_gfx_view",
  "orr_physics",
  "orr_physics3d",
  "orr_reflect",
@@ -2517,6 +2567,7 @@ dependencies = [
  "bytemuck",
  "orr_ecs",
  "orr_fp",
+ "orr_reflect",
 ]
 
 [[package]]
@@ -2553,6 +2604,7 @@ dependencies = [
  "bytemuck",
  "orr_ecs",
  "orr_fp",
+ "orr_gfx",
  "orr_reflect",
  "orr_sim",
 ]
