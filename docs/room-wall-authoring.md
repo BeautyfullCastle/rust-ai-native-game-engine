@@ -110,3 +110,18 @@ or exhausted wall budget must be rejected by that existing path. Generating a
 file neither adopts nor saves it. A new unbound wall uses the existing Room box
 presentation; the helper does not add a textured model or an editor toolbar
 action.
+
+## Acceptance gate
+
+Run the source-bound gate directly from a clean checkout (no ignored files,
+including `tools/__pycache__`) with Python bytecode disabled and an absolute new
+evidence directory outside that checkout:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_ROOM_WALL_GATE_EVIDENCE="$(realpath "$(mktemp -d)")/room-wall-cpu" \
+  python -B tools/room_wall_gate.py cpu
+```
+
+Use `gpu` on Linux with Mesa Lavapipe installed, and `export` on Linux x86-64
+with bubblewrap (as a non-root user). The fixtures alone
+(`python -B tools/test_room_wall_gate.py`) are not acceptance credit.

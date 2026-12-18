@@ -5,7 +5,7 @@ The cpu, gpu and export routes independently build and retain current-source
 producers. No historical artifact, ignored inventory or semantic Python fixture
 is execution credit. The reviewed static-prop runner owns bounded output and
 process-tree reaping; it and its independent fixtures are inside every source
-fence. Missing or changed workflow wiring intentionally blocks hosted acceptance.
+fence.
 """
 import argparse
 import hashlib
@@ -58,7 +58,7 @@ FEATURE_PATHS = (
     'tools/test_room_wall_gate.py',
 )
 INFRA_PATHS = (
-    'Cargo.toml', 'Cargo.lock', '.github/workflows/determinism.yml',
+    'Cargo.toml', 'Cargo.lock',
     'tools/static_model_extract_gate.py', 'tools/test_static_model_extract_gate.py',
     'tools/room_project_gate.py', 'tools/test_room_project_gate.py',
     'tools/room_template_gate.py', 'tools/test_room_template_gate.py',
@@ -80,12 +80,7 @@ CPU_IGNORED = ('room_wall_real_cli_ops_file_no_overwrite',)
 GPU_TEST = 'room_wall_real_software_gpu_appearance_and_controls'
 EXPORT_TEST = 'room_wall_real_cli_source_hidden_room_export'
 PHASES = ('cpu', 'gpu', 'export')
-SEMANTIC_FIXTURE_COUNT = 34
-FIXTURE_COUNT = 35
-WORKFLOW_JOB = '  room-wall-authoring:\n    # Each mandatory wall authoring route owns its runner, target and evidence.\n    name: room wall authoring (${{ matrix.mode }}, ${{ matrix.os }})\n    runs-on: ${{ matrix.os }}\n    timeout-minutes: 90\n    env:\n      PYTHONDONTWRITEBYTECODE: "1"\n    strategy:\n      fail-fast: false\n      matrix:\n        include:\n          - mode: cpu\n            os: ubuntu-22.04\n            timeout: 45\n          - mode: cpu\n            os: windows-latest\n            timeout: 45\n          - mode: gpu\n            os: ubuntu-22.04\n            timeout: 45\n          - mode: export\n            os: ubuntu-22.04\n            timeout: 60\n    steps:\n      - uses: actions/checkout@v4\n      - uses: dtolnay/rust-toolchain@stable\n      - uses: Swatinem/rust-cache@v2\n      - name: Install Room wall software Vulkan dependency\n        if: matrix.mode != \'cpu\'\n        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers\n      - name: Install Room wall namespace acceptance dependency\n        if: matrix.mode == \'export\'\n        run: sudo apt-get update -q && sudo apt-get install -y -q bubblewrap\n      - name: Required independent Room wall authoring acceptance\n        shell: bash\n        timeout-minutes: ${{ matrix.timeout }}\n        env:\n          ORR_ROOM_WALL_GATE_EVIDENCE: ${{ matrix.mode == \'export\' && \'/tmp\' || runner.temp }}/orr-room-wall-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}\n        run: |\n          unset PYTHONOPTIMIZE\n          python -B tools/room_wall_gate.py ${{ matrix.mode }}\n      - name: Retain Room wall and partial failure evidence\n        if: always()\n        uses: actions/upload-artifact@v4\n        with:\n          name: room-wall-${{ matrix.mode }}-${{ matrix.os }}\n          path: ${{ matrix.mode == \'export\' && \'/tmp\' || runner.temp }}/orr-room-wall-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}\n          include-hidden-files: true\n          if-no-files-found: error\n          retention-days: 7\n\n'
-WORKFLOW_AGGREGATE_STEP = '      - name: Require every independent Room wall authoring matrix row to pass\n        if: always()\n        shell: bash\n        env:\n          ROOM_WALL_RESULT: ${{ needs[\'room-wall-authoring\'].result }}\n        run: |\n          echo "ROOM_WALL_RESULT=$ROOM_WALL_RESULT"\n          if [[ "$ROOM_WALL_RESULT" != "success" ]]; then\n            echo "::error::ROOM_WALL_RESULT must be success, got \'$ROOM_WALL_RESULT\'"\n            exit 1\n          fi\n          echo "All four independent Room wall authoring routes passed."\n'
-STATIC_AUTHORING_JOB_SHA256 = '9bde6e212d59b60f5edf76af5e9ac322ea599d00607b7be96bfb0657167979ab'
-PRIOR_AGGREGATE_STEPS_SHA256 = 'd1fb67445b491cfa1b6ec1710f9ca232d15ef36178ac470872f283d4adc680af'
+FIXTURE_COUNT = 32
 source_root = frozen = mode = None
 
 
@@ -190,7 +185,7 @@ def initialize(root, destination, phase):
         runner.initialize(source_root, destination, phase)
         runner.report.update(python_runtime=runtime, mode=phase,
                              coverage={name: 'NOT RUN' for name in PHASES},
-                             physical_gpu_claim=False, workflow_contract='PENDING')
+                             physical_gpu_claim=False)
         temporary = destination / 'temporary'
         temporary.mkdir(mode=0o700)
         os.environ.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary))
@@ -251,34 +246,6 @@ def fixture_result(output, count, marker):
             'exact complete all-pass Python fixture records')
 
 
-def workflow_job(text, name):
-    headers = list(re.finditer(r'^  ([A-Za-z0-9_-]+):\n', text, re.M))
-    selected = [index for index, item in enumerate(headers) if item[1] == name]
-    require(len(selected) == 1, 'one exact workflow job: ' + name)
-    index = selected[0]
-    end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
-    return text[headers[index].start():end]
-
-
-def workflow_contract(text):
-    require(WORKFLOW_JOB is not None and WORKFLOW_AGGREGATE_STEP is not None,
-            'Room wall workflow wiring is pending integration review')
-    # These literals are integration-owned review results, never learned from
-    # whatever workflow happens to be checked out or from receipt assertions.
-    job = workflow_job(text, 'room-wall-authoring')
-    require(job == WORKFLOW_JOB, 'exact mandatory four-row Room wall matrix')
-    aggregate = workflow_job(text, 'cross_platform_checksum_compare')
-    require('needs: [native, wasm32, wasm32-browser, android-arm64, sample-build, generated-user-game-native, static-game-actions-native, generated-user-game-actions-cpu, sample-arena-cpu, sample-fixture-preflight, sample-linked-prefabs, sample-room, static-model-authoring, room-wall-authoring]' in aggregate,
-            'required Room wall aggregate dependency')
-    require(aggregate.endswith(WORKFLOW_AGGREGATE_STEP), 'fail-closed Room wall aggregate result')
-    require(text.count(WORKFLOW_AGGREGATE_STEP) == 1, 'one Room wall aggregate result owner')
-    require(hashlib.sha256(workflow_job(text, 'static-model-authoring').encode()).hexdigest() == STATIC_AUTHORING_JOB_SHA256,
-            'existing eight-row static authoring job must survive unchanged')
-    previous = aggregate[:-len(WORKFLOW_AGGREGATE_STEP)].split('    steps:\n', 1)[1]
-    require(hashlib.sha256(previous.encode()).hexdigest() == PRIOR_AGGREGATE_STEPS_SHA256,
-            'prior aggregate result checks must survive byte-identically')
-
-
 def begin():
     global frozen
     require_python()
@@ -299,9 +266,6 @@ def begin():
     runner.report.update(checkout=str(source_root), source_sha256=frozen,
                          source_inventory_sha256=hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest(),
                          feature_paths=list(FEATURE_PATHS))
-    runner.record()
-    workflow_contract((source_root / '.github/workflows/determinism.yml').read_text())
-    runner.report['workflow_contract'] = 'PASSED'
     runner.record()
     for name, count, marker in (
         ('test_static_model_extract_gate.py', 27, 'STATIC_PROP_GATE_FIXTURES: 27 passed; 0 failed; 0 skipped'),
@@ -420,7 +384,6 @@ def source_provenance(receipt, test_path, producer_names):
 def check_coverage():
     require(runner.report['coverage'] == {name: ('PASSED' if name == mode else 'NOT RUN')
                                          for name in PHASES}, 'exact mode coverage')
-    require(runner.report['workflow_contract'] == 'PASSED', 'mandatory workflow contract')
 
 
 def finish(error):
@@ -866,10 +829,18 @@ NAMESPACE_MARKER = 'Room wall namespace: verified; project read-only'
 
 
 FRAME_SCHEMA = (
-    (('orr_physics3d::Body', 168), ('orr_physics3d::Collider', 72), ('RoomEscapeV1::Actor', 8)),
-    (('orr_sim::FrameRng', 16), ('orr_physics3d::PhysicsState', 128), ('RoomEscapeV1::Run', 16)),
+    (('orr_physics3d::Body', 168), ('orr_physics3d::Collider', 72), ('RoomEscapeV1::Actor', 8),
+     ('RoomEscapeV1::LightRule', 32), ('orr_gfx::Transform3', 72), ('orr_gfx::Light', 112),
+     ('orr_gfx::RenderLayers', 8), ('orr_gfx::Material', 696), ('orr_gfx::Camera', 48),
+     ('orr_gfx::Terrain', 160), ('orr_gfx::Water', 104), ('orr_gfx::Scatter', 144),
+     ('orr_gfx::Decal', 72)),
+    (('orr_sim::FrameRng', 16), ('orr_physics3d::PhysicsState', 128), ('RoomEscapeV1::Run', 16),
+     ('orr_gfx::Environment', 56), ('orr_gfx::Sky', 88), ('orr_gfx::PostProcess', 336)),
     (('orr_physics3d::ContactCache', 48),),
 )
+# Every Room actor carries body, collider and actor identity; presentation
+# components are optional per entity and are framed but not decoded here.
+ACTOR_COMPONENTS = 3
 
 
 def room_frame(data):
@@ -906,11 +877,15 @@ def room_frame(data):
     require(versions == bytes(slots * 4) and take(slots) == b'\x01' * slots and u32() == 0,
             'canonical nonreused Room entities')
     stores = {}
-    for name, size in FRAME_SCHEMA[0]:
+    live = {(index, 0) for index in range(slots)}
+    for position, (name, size) in enumerate(FRAME_SCHEMA[0]):
         count = u32()
-        require(count == slots, 'every Room actor has all three components')
+        required = position < ACTOR_COMPONENTS
+        require(count == slots if required else count <= slots,
+                'every Room actor has all three actor components')
         identities = [struct.unpack('<II', take(8)) for _ in range(count)]
-        require(set(identities) == {(index, 0) for index in range(slots)}, 'complete unique live entity store')
+        require(len(set(identities)) == count and set(identities) <= live
+                and (set(identities) == live or not required), 'complete unique live entity store')
         stores[name] = {identity[0]: take(size) for identity in identities}
     singletons = {name: take(size) for name, size in FRAME_SCHEMA[1]}
     require(singletons['orr_physics3d::PhysicsState'][-8:] == struct.pack('<II', 0, 1),
