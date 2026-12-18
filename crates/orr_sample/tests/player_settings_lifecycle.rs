@@ -275,8 +275,24 @@ mod exported {
         }
     }
 
+    fn permission_bits_reject_writes(root: &Path) -> bool {
+        let probe = root.join("permission-bits-probe");
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+        {
+            Ok(_) => {
+                fs::remove_file(&probe).unwrap();
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
     struct Isolation {
         use_bwrap: bool,
+        probe_read_only: bool,
         scratch: PathBuf,
         bundle: PathBuf,
         hidden_root: PathBuf,
@@ -328,8 +344,10 @@ mod exported {
                 .env(
                     "ORR_PLAYER_SETTINGS_TEST_PROJECT",
                     self.bundle.join("project"),
-                )
-                .env("ORR_PLAYER_SETTINGS_TEST_READ_ONLY_BUNDLE", &self.bundle);
+                );
+            if self.probe_read_only {
+                command.env("ORR_PLAYER_SETTINGS_TEST_READ_ONLY_BUNDLE", &self.bundle);
+            }
             if self.use_bwrap {
                 command
                     .env(
@@ -401,6 +419,11 @@ mod exported {
         assert!(!exported.output.exists());
         let bundle_before = snapshot(&relocated);
         let _read_only = ReadOnly::new(relocated.clone());
+        // Root (CAP_DAC_OVERRIDE) ignores the permission bits set above. bwrap's
+        // `--ro-bind` still enforces read-only for root, so the child's write
+        // probe is only meaningful when either holds; the byte snapshot below
+        // checks the bundle in every environment.
+        let permission_bits_enforced = permission_bits_reject_writes(&relocated);
         let executable = scratch_path.join("relocated lifecycle test harness");
         fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -425,8 +448,13 @@ mod exported {
         if !use_bwrap {
             eprintln!("bwrap unavailable: relocated read-only subprocess checks run without source hiding");
         }
+        let probe_read_only = use_bwrap || permission_bits_enforced;
+        if !probe_read_only {
+            eprintln!("permission bits not enforced (running as root?) and bwrap unavailable: child write-rejection probe skipped; bundle byte snapshot still checked");
+        }
         let isolation = Isolation {
             use_bwrap,
+            probe_read_only,
             scratch: scratch_path.clone(),
             bundle: relocated.clone(),
             hidden_root,
