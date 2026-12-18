@@ -119,7 +119,7 @@ fn malformed_or_external_image_payload_never_passes_cooked_admission() {
     let mut json: serde_json::Value = serde_json::from_slice(&raw[20..20 + json_len]).unwrap();
     json["buffers"][0]["uri"] = serde_json::json!("missing.bin");
     let mut payload = serde_json::to_vec(&json).unwrap();
-    while payload.len() % 4 != 0 {
+    while !payload.len().is_multiple_of(4) {
         payload.push(b' ');
     }
     let rest = &raw[20 + json_len..];

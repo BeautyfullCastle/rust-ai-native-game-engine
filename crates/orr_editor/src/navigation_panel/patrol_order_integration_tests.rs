@@ -3,7 +3,7 @@
 use super::*;
 use egui::accesskit::Role;
 use egui_kittest::{
-    kittest::{NodeT, Queryable},
+    kittest::Queryable,
     Harness,
 };
 use orr_remote::navigation_yard3d::{self as remote, patrol};
@@ -52,10 +52,12 @@ fn fixture() -> (
     terrain.initial_height = "0".into();
     terrain.create_for_editor(&editor).unwrap();
     terrain.save_for_editor(&editor).unwrap();
-    let mut panel = NavigationPanel::default();
-    panel.start = ["-3".into(), "0".into()];
-    panel.goal = ["3".into(), "0".into()];
-    panel.distance_per_tick = "1".into();
+    let mut panel = NavigationPanel {
+        start: ["-3".into(), "0".into()],
+        goal: ["3".into(), "0".into()],
+        distance_per_tick: "1".into(),
+        ..Default::default()
+    };
     panel.build_route(&mut editor, &terrain).unwrap();
     wait(&mut editor);
     assert!(editor.save());

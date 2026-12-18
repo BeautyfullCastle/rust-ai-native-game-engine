@@ -221,7 +221,7 @@ fn facing_saved_axes_source_hidden_native_matrices_match_frame_oracle_and_restar
         std::fs::rename(&root, root.with_extension("hidden")).unwrap();
         std::fs::rename(&runtime, runtime.with_extension("hidden")).unwrap();
         let prepared = PreparedProject::open_with_capabilities(
-            &output.join("project"),
+            output.join("project"),
             crate::room_project::RoomProjectCapabilities {
                 character: true,
             },

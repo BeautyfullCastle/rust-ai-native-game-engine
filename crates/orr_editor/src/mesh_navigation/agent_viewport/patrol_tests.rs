@@ -1,24 +1,14 @@
 //! Actual CPU adapter tests; no OS window, GPU or physical mouse input.
 use super::*;
 use crate::mesh_navigation::{Panel, PatrolPickRequest};
-use egui::accesskit::Role;
 use egui_kittest::{
-    kittest::{NodeT, Queryable},
+    kittest::Queryable,
     Harness,
 };
 use orr_navigation::AgentProfile;
 use orr_remote::mesh_navigation::{authoring, AgentSpec};
 pub(super) fn click(h: &mut Harness<'_, (Panel, Editor)>, label: &str) {
     h.get_by_label(label).click_accesskit();
-    h.run_steps(3);
-}
-pub(super) fn text(h: &mut Harness<'_, (Panel, Editor)>, label: &str, value: &str) {
-    h.get_by_role_and_label(Role::TextInput, label).focus();
-    h.run_steps(2);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, label)
-        .type_text(value);
     h.run_steps(3);
 }
 pub(super) fn camera() -> Camera3D {

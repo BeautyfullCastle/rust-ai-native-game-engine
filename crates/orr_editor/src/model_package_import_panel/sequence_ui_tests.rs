@@ -57,10 +57,12 @@ fn sequence_default_off_feature_gate_exclusive_modes_and_format_reset() {
 #[cfg(feature = "room-animated-models")]
 #[test]
 fn missing_catalog_refuses_workers_and_held_worker_disables_sequence_controls() {
-    let mut p = Panel::default();
-    p.source_format = SourceFormat::CookedAnimated;
-    p.kind = ModelKind::Animated;
-    p.source = "/input.animated.json".into();
+    let mut p = Panel {
+        source_format: SourceFormat::CookedAnimated,
+        kind: ModelKind::Animated,
+        source: "/input.animated.json".into(),
+        ..Default::default()
+    };
     p.sequence.enabled = true;
     p.sequence.first = Some(0);
     p.sequence.second = Some(0);
@@ -95,10 +97,12 @@ fn actual_catalog_two_clip_selection_pins_both_hashes_and_rejects_invalid_ranges
     let source = dir.path().join("courier.animated.json");
     let bytes = include_bytes!("../../../../assets/room_character_demo/courier.orrmodel.json");
     std::fs::write(&source, bytes).unwrap();
-    let mut p = Panel::default();
-    p.source_format = SourceFormat::CookedAnimated;
-    p.kind = ModelKind::Animated;
-    p.source = source.to_string_lossy().into();
+    let p = Panel {
+        source_format: SourceFormat::CookedAnimated,
+        kind: ModelKind::Animated,
+        source: source.to_string_lossy().into(),
+        ..Default::default()
+    };
     let mut h = harness(p);
     click(&mut h, "Create animation clip sequence");
     click(&mut h, "Inspect animated source");

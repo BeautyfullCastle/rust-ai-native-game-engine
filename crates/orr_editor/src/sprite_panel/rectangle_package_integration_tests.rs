@@ -403,7 +403,7 @@ fn preview_and_install(h: &mut Harness<'_, State>, source: &Path) {
         (7, 5, 3, 0)
     );
     assert_eq!(summary.files, ["LICENSE.txt", "atlas.png", "sprites.json"]);
-    assert_eq!(summary.files.iter().count(), 3);
+    assert_eq!(summary.files.len(), 3);
     click(h, "Install previewed sprite package");
     assert!(h.state().panel.package_install.prepared.is_none());
     assert!(h
@@ -448,9 +448,9 @@ fn assert_asset_oracle(asset: &Asset) {
             }
         }
     }
-    let transparent = ((1 * 7 + 4) * 4) as usize;
+    let transparent = ((7 + 4) * 4) as usize;
     assert_eq!(&asset.rgba[transparent..transparent + 4], &[241, 7, 233, 0]);
-    let region42 = &asset.rgba[((1 * 7 + 4) * 4) as usize..((1 * 7 + 4) * 4 + 4) as usize];
+    let region42 = &asset.rgba[((7 + 4) * 4) as usize..((7 + 4) * 4 + 4) as usize];
     let alternate10 = &asset.rgba[0..4];
     assert_ne!(
         region42, alternate10,

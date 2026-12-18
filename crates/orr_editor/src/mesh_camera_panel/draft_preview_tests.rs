@@ -165,8 +165,10 @@ fn source_context_aba_retires_and_busy_guard_does_not_mutate_active_preview() {
             .sample(Some(context()), Ok(document()), (800, 600))
             .is_none());
     }
-    let mut panel = Panel::default();
-    panel.draft_preview = enabled();
+    let mut panel = Panel {
+        draft_preview: enabled(),
+        ..Default::default()
+    };
     panel.set_static_preview_busy(true);
     assert!(panel.static_preview_busy());
     assert!(panel.static_preview_enabled());

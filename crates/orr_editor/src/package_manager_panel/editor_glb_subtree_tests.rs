@@ -44,7 +44,7 @@ fn parts(bytes: &[u8]) -> (Value, Vec<u8>) {
 }
 fn pack(document: &Value, binary: &[u8]) -> Vec<u8> {
     let mut json = serde_json::to_vec(document).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let mut output = b"glTF".to_vec();

@@ -107,12 +107,14 @@ mod captured {
         let pin = *doc
             .frame()
             .singleton::<orr_remote::navigation_yard3d::NavigationScenePin>();
-        let mut config = orr_remote::navigation_yard3d::patrol::TerrainPatrol::default();
-        config.enabled = 1;
-        config.count = 2;
-        config.looped = 1;
-        config.wait_ticks = 1;
-        config.graph_revision = pin.graph_revision;
+        let mut config = orr_remote::navigation_yard3d::patrol::TerrainPatrol {
+            enabled: 1,
+            count: 2,
+            looped: 1,
+            wait_ticks: 1,
+            graph_revision: pin.graph_revision,
+            ..Default::default()
+        };
         config.points[0] = pin.agent.goal;
         config.points[1] = pin.agent.start;
         orr_remote::navigation_yard3d::patrol::set_patrol(&mut doc, &config).unwrap();

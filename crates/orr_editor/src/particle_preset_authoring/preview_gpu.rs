@@ -119,6 +119,9 @@ impl PreviewTarget {
     /// Synchronous diagnostic readback of the actual production render target.
     /// Kept out of the normal frame path; no CPU texture upload is performed.
     #[cfg(test)]
+    // Test-only accessor: this module is also compiled into the bin and into
+    // test binaries that do not call it.
+    #[allow(dead_code)]
     pub(super) fn read_rgba8(&self) -> Vec<u8> {
         self.color.read_rgba8()
     }
@@ -167,6 +170,9 @@ impl PreviewGpu {
     }
 
     #[cfg(test)]
+    // Test-only accessor: this module is also compiled into the bin and into
+    // test binaries that do not call it.
+    #[allow(dead_code)]
     pub fn read_rgba8(&self) -> Vec<u8> {
         self.target.read_rgba8()
     }

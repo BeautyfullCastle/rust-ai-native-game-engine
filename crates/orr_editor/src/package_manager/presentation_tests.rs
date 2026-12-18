@@ -25,7 +25,8 @@ fn edit_profile(f:&Fixture,field:&str,second:bool) {let path=f.root.join(format!
 #[cfg(feature="room-character")]
 #[test]
 fn stale_valid_character_edits_invalidate_remove_update_impact_and_restore() {
-    for field in ["character"] {let f=fixture(true);let added=apply_add(&plan_add(&f.root,&source(&f,"1.0.0")).unwrap()).unwrap();let next=source(&f,"2.0.0");let remove=plan_remove(&f.root,"extra").unwrap();let update=plan_update(&f.root,&next).unwrap();let impact=inspect_update_impact(&f.root,&next).unwrap();edit_profile(&f,field,false);let before=files(&f.root);assert!(apply_remove(&remove).is_err());assert!(apply_update(&update).is_err());assert!(impact.validate_current().is_err());assert_eq!(inspect(&f.root).unwrap(),added);assert_eq!(files(&f.root),before);
+    {
+    let field = "character";let f=fixture(true);let added=apply_add(&plan_add(&f.root,&source(&f,"1.0.0")).unwrap()).unwrap();let next=source(&f,"2.0.0");let remove=plan_remove(&f.root,"extra").unwrap();let update=plan_update(&f.root,&next).unwrap();let impact=inspect_update_impact(&f.root,&next).unwrap();edit_profile(&f,field,false);let before=files(&f.root);assert!(apply_remove(&remove).is_err());assert!(apply_update(&update).is_err());assert!(impact.validate_current().is_err());assert_eq!(inspect(&f.root).unwrap(),added);assert_eq!(files(&f.root),before);
         let (removed,receipt)=apply_remove_with_receipt(&plan_remove(&f.root,"extra").unwrap()).unwrap();edit_profile(&f,field,true);let before=files(&f.root);assert!(plan_restore(&receipt).is_err());assert!(apply_restore(receipt).is_err());assert_eq!(inspect(&f.root).unwrap(),removed);assert_eq!(files(&f.root),before);
     }
 }

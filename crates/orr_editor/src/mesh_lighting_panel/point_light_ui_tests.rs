@@ -41,8 +41,10 @@ fn actual_point_enable_and_reset_controls_stage_only_without_history_or_other_li
 }
 #[test]
 fn parsed_point_document_history_undo_redo_preserves_effects_and_directional_lighting() {
-    let mut panel = Panel::default();
-    panel.point_light = Some(defaults());
+    let mut panel = Panel {
+        point_light: Some(defaults()),
+        ..Default::default()
+    };
     panel.post_process.enabled = true;
     panel.post_process_authored = true;
     let document = panel
@@ -65,8 +67,10 @@ fn parsed_point_document_history_undo_redo_preserves_effects_and_directional_lig
 #[test]
 fn invalid_point_data_rejects_parse_without_mutating_applied_document_or_history() {
     for bad in ["nan", "range", "color"] {
-        let mut panel = Panel::default();
-        panel.point_light = Some(defaults());
+        let mut panel = Panel {
+            point_light: Some(defaults()),
+            ..Default::default()
+        };
         match bad {
             "nan" => panel.point_light.as_mut().unwrap().position[0] = f32::NAN,
             "range" => panel.point_light.as_mut().unwrap().range = 0.0,

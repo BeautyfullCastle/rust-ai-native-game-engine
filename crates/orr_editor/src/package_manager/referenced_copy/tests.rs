@@ -121,9 +121,11 @@ impl Fixture {
                 .get::<RoomActor>(*e)
                 .is_some_and(|a| [PLAYER, KEY].contains(&a.kind))
         }) {
-            let mut transform = LocalTransform::default();
-            transform.translation = [0.5, 0.25, -0.5];
-            transform.scale = [0.75, 1.25, 1.];
+            let transform = LocalTransform {
+                translation: [0.5, 0.25, -0.5],
+                scale: [0.75, 1.25, 1.],
+                ..Default::default()
+            };
             bindings.insert(
                 prepared.index().guid(entity).unwrap().to_string(),
                 Binding::from_asset(TARGET.into(), MODEL.into(), &asset, transform).unwrap(),

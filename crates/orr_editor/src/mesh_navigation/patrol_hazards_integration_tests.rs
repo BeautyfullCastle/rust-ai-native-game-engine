@@ -32,10 +32,12 @@ fn fixture(collision: bool) -> (tempfile::TempDir, Harness<'static, (Panel, Edit
     .unwrap();
     let mut doc = hazards::hazards_doc_from_yaml(&base.save_yaml()).unwrap();
     if collision {
-        let mut config = hazards::MeshHazards::default();
-        config.enabled = 1;
-        config.count = 1;
-        config.graph_revision = graph.revision();
+        let mut config = hazards::MeshHazards {
+            enabled: 1,
+            count: 1,
+            graph_revision: graph.revision(),
+            ..Default::default()
+        };
         config.spheres[0] = hazards::HazardSphere {
             center: p(2),
             radius: FP::from_raw(FP::SCALE / 4),
