@@ -169,6 +169,15 @@ ORR_REQUIRE_PROJECT_ISOLATION=1 ORR_EXPORT_HIDE_ROOT=/absolute/workspace/root \
 Set `ORR_EXPORT_HIDE_ROOT` to the existing workspace root containing the checkout
 and any sibling checkouts/build sources; without it, the test hides only the repository.
 
+The editor-widget acceptance (#279: generate → edit → save → Export tab → relocate
+→ run) runs through its gate on Linux x86-64 as a non-root user with bubblewrap,
+from a clean checkout, into a new evidence folder outside the checkout:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_ARENA_EXPORT_GATE_EVIDENCE="$(realpath "$(mktemp -d)")/native" \
+  python3 -B tools/arena_editor_export_gate.py native
+```
+
 Exact-head independent review and integrator-owned required CI/development-union
 verification are separate gates. Native-window interaction, physical-GPU hardware,
 Windows/macOS export/local execution, system-library bundling, general deployment

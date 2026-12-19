@@ -17,7 +17,7 @@ use std::{
 };
 #[path = "common/arena_export.rs"]
 mod evidence;
-use evidence::{field, digest, recorded, inventory, git, png};
+use evidence::{click, field, digest, recorded, inventory, git, png};
 #[test]
 #[ignore = "requires ORR_ARENA_EXPORT_RUNTIME, bubblewrap source hiding and a working capture adapter"]
 fn actual_widget_generated_edited_project_relocates_and_runs_with_sprites() {
@@ -92,7 +92,7 @@ fn actual_widget_generated_edited_project_relocates_and_runs_with_sprites() {
         })
         .build_eframe(move |_| app);
     h.run_steps(3);
-    h.get_by_label("Arena export").click();
+    click(&mut h, "Arena export");
     h.run_steps(3);
     let output = root.join("exported with spaces");
     let hash = runtime_hash.clone();
@@ -100,8 +100,10 @@ fn actual_widget_generated_edited_project_relocates_and_runs_with_sprites() {
     field(&mut h, "New output path", output.to_str().unwrap());
     field(&mut h, "Runtime path", runtime.to_str().unwrap());
     field(&mut h, "Expected lowercase SHA256", &hash);
-    h.get_by_label("I trust this supplied runtime and allow smoke verification to execute it")
-        .click();
+    click(
+        &mut h,
+        "I trust this supplied runtime and allow smoke verification to execute it",
+    );
     h.run_steps(2);
     let source_scene = fs::read(&scene).unwrap();
     let source_files = inventory(&project);
@@ -111,7 +113,7 @@ fn actual_widget_generated_edited_project_relocates_and_runs_with_sprites() {
     )
     .unwrap();
     stage("actual-widget-dispatch", false);
-    h.get_by_label("Export saved Arena").click();
+    click(&mut h, "Export saved Arena");
     h.run_steps(2);
     let deadline = Instant::now() + Duration::from_secs(30);
     while h

@@ -19,7 +19,7 @@ use std::{
 #[allow(dead_code)]
 #[path = "common/arena_export.rs"]
 mod evidence;
-use evidence::{digest, field, git, inventory, png};
+use evidence::{click, digest, field, git, inventory, png};
 #[path = "common/arena_ui_evidence.rs"]
 mod ui_evidence;
 use ui_evidence::{consumer_command, recorded, recorded_status, ConsumerPaths};
@@ -106,7 +106,7 @@ fn actual_widget_saved_korean_ui_exports_relocates_and_runs() {
         })
         .build_eframe(move |cc| prepared.into_app(editor, None, &cc.egui_ctx).unwrap());
     h.run_steps(3);
-    h.get_by_label("Arena export").click();
+    click(&mut h, "Arena export");
     h.run_steps(3);
     let output = root.join("exported with spaces");
     let hash = runtime_hash.clone();
@@ -114,8 +114,10 @@ fn actual_widget_saved_korean_ui_exports_relocates_and_runs() {
     field(&mut h, "New output path", output.to_str().unwrap());
     field(&mut h, "Runtime path", runtime.to_str().unwrap());
     field(&mut h, "Expected lowercase SHA256", &hash);
-    h.get_by_label("I trust this supplied runtime and allow smoke verification to execute it")
-        .click();
+    click(
+        &mut h,
+        "I trust this supplied runtime and allow smoke verification to execute it",
+    );
     h.run_steps(2);
     let before_rejection = inventory(&project);
     // Real unrelated runtime must independently reject UI and fail exporter smoke.
@@ -175,7 +177,7 @@ fn actual_widget_saved_korean_ui_exports_relocates_and_runs() {
     )
     .unwrap();
     stage("actual-widget-dispatch", false);
-    h.get_by_label("Export saved Arena").click();
+    click(&mut h, "Export saved Arena");
     h.run_steps(2);
     let deadline = Instant::now() + Duration::from_secs(30);
     while h
