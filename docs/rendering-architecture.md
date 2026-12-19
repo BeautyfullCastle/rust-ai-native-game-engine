@@ -327,6 +327,15 @@ Forest Valley 위를 동양식 용이 난다. 비행은 시뮬에서 고정소�
 - 한 변 최대 2048 픽셀이다.
 - 픽셀마다 갈리는 분기 안에서 텍스처를 읽으면 분기 경계에서 밉 단계가 틀릴 수 있다. 분기 밖에서 읽는다.
 - RHI(`orr_rhi`)에 밉 단계가 있는 텍스처(`create_texture_mipmapped`, `write_texture_rgba8_mip`)와 반복·밉 샘플러(`SamplerDesc::MATERIAL`, 비등방 8배)가 추가되었다.
+- 픽셀 업로드(`Rhi::write_texture_rgba8`, `TextureUpload`)는 RGBA8 선형·sRGB 2D 텍스처만 받고, 크기·데이터 길이·행 간격·영역·사용처·샘플 수가 틀리면 GPU 호출 전에 거부한다(CPU 시험 `orr_rhi` lib). 실제 GPU 확인은 기본 실행에서 건너뛰므로 직접 돌린다. 리눅스에서는 Lavapipe(`mesa-vulkan-drivers`)로 된다(#95):
+
+  ```sh
+  export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+  cargo test --release -p orr_rhi --test texture_upload -- --ignored --nocapture
+  ORR_REQUIRE_GPU=1 cargo test --release -p orr_render --features sprites --test sprites -- --nocapture
+  ```
+
+  앞의 것은 업로드→readback과 거부 뒤 픽셀 보존, 밉 단계별 크기를, 뒤의 것은 실제 소비자인 스프라이트 렌더러의 아틀라스 업로드→그리기→readback을 본다(`ORR_REQUIRE_GPU=1`이면 어댑터가 없을 때 건너뛰지 않고 실패).
 - 같은 표면 셰이더가 스키닝(애니메이션) 모델에도 적용된다(`SkinnedModelRenderer::add_surface`, `set_instance_surfaces`). 셰이더 검사는 도형, 정적 모델, 스키닝 모델 세 엔진 모두에 대해 한다. `local`은 바인드 포즈의 정점 위치다.
 - Forest Valley 지형은 풀(`textures/grass.png`)과 바위(`textures/rock.png`) 디테일 이미지를 쓴다. 바위는 세 평면에 투영해 섞으므로 절벽에서 늘어나지 않는다. 생성기가 두 이미지를 반복되게 만든다.
 
