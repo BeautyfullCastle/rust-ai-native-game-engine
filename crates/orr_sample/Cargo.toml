@@ -38,6 +38,8 @@ particle-preset = ["dep:serde", "dep:serde_json", "orr_view/particles"]
 material-demo = ["particle-demo", "dep:orr_model", "dep:sha2", "orr_render/metallic-roughness"]
 # Explicit optional pickup/preset preview; Arena default is unchanged.
 particle-demo = ["orr_games/collect-dodge", "orr_render/imported-scene", "orr_render/particles"]
+collect-audio = ["collect-dodge", "audio", "dep:orr_asset", "dep:sha2"]
+collect-audio-native = ["collect-audio", "orr_audio/native"]
 room-project = ["project", "orr_games/room-escape", "dep:orr_model", "dep:orr_model_bindings", "orr_render/imported-scene"]
 room-playtest = ["room-project", "dep:rustix", "dep:sha2"]
 room-input-actions = ["room-project", "input-actions"]
@@ -73,6 +75,7 @@ sprites = ["dep:orr_sprite", "dep:orr_package", "orr_render/sprites"]
 
 [dependencies]
 orr_tilemap = { path = "../orr_tilemap", optional = true }
+orr_asset = { path = "../orr_asset", optional = true }
 orr_model = { path = "../orr_model", optional = true }
 orr_model_bindings = { path = "../orr_model_bindings", optional = true }
 semver = { version = "1", optional = true }
@@ -232,4 +235,10 @@ required-features = ["room-playtest"]
 name = "stormglass_embedded"
 path = "src/bin/stormglass_embedded.rs"
 required-features = ["coop-defense-embedded-prototype"]
+test = false
+
+[[bin]]
+name = "orr_export_collect_audio"
+path = "src/bin/orr_export_collect_audio.rs"
+required-features = ["collect-audio", "project-export"]
 test = false

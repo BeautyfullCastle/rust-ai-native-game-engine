@@ -249,6 +249,10 @@ pub struct Editor {
     room_camera: Option<orr_sample::room_camera::Document>,
     #[cfg(feature="room-project")]
     room_camera_scene: Option<std::path::PathBuf>,
+    #[cfg(feature="collect-audio")]
+    collect_audio: Option<orr_sample::collect_audio_output::Playback>,
+    #[cfg(feature="collect-audio")]
+    collect_audio_source: std::sync::Arc<std::sync::atomic::AtomicU64>,
     #[cfg(feature="room-ui")]
     room_ui_source: std::sync::Arc<std::sync::atomic::AtomicU64>,
     yard_frame: crate::viewport3d::YardFrame,
@@ -411,6 +415,8 @@ impl Editor {
             #[cfg(feature="mesh-animated-models")] mesh_animation_revision: 0,
             #[cfg(feature="room-project")] room_camera: None,
             #[cfg(feature="room-project")] room_camera_scene: None,
+            #[cfg(feature="collect-audio")] collect_audio: None,
+            #[cfg(feature="collect-audio")] collect_audio_source: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             #[cfg(feature="room-ui")] room_ui_source: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             camera3d: orr_render::OrbitCamera::new([0.0, 2.0, 0.0], 0.55, 0.5, 16.0),
             #[cfg(feature = "mesh-navigation")]
@@ -1450,6 +1456,8 @@ impl Editor {
 
     fn connection_lost(&mut self, err: &str) {
         #[cfg(feature="static-gameplay")] {self.gameplay_lifecycle=None;if let Some(core)=&mut self.gameplay {core.fail(&mut self.input,"control_disconnected");}}
+        #[cfg(feature="collect-audio")]
+        if let Some(audio) = &mut self.collect_audio { audio.stop(); }
         if self.down.is_some() {
             return;
         }
@@ -1528,6 +1536,12 @@ impl Editor {
         // terminal Disconnected notification, which otherwise has no reason.
         if let Some(reason) = failure {
             self.connection_lost(&reason);
+        }
+        #[cfg(feature="collect-audio")]
+        if let Some(audio) = &mut self.collect_audio {
+            if let Err(error) = audio.update(0, &update, |event| matches!(event, crate::game::PresentationEvent::Collect(event) if event.kind == orr_sample::collect_game::EVENT_COLLECTED)) {
+                self.error(error);
+            }
         }
         self.apply_view_update(update);
         if !self.backend.bridge.is_alive() {
@@ -2539,6 +2553,16 @@ impl Editor {
         if self.has_mesh_camera() { self.mesh_camera.as_ref().unwrap().document.zoom(&mut self.camera3d, delta); return; }
         self.camera3d.zoom(delta);
     }
+    #[cfg(feature="collect-audio")]
+    pub fn install_collect_audio(&mut self, prepared: orr_sample::collect_audio::PreparedAudio, mode: orr_sample::collect_audio_output::AudioMode) -> Result<(), String> {
+        if !self.game().is_collect() || !self.spec().is_local() { return Err("Collect audio requires its local authored scene".into()); }
+        self.collect_audio = Some(orr_sample::collect_audio_output::Playback::open(prepared, mode)?);
+        Ok(())
+    }
+    #[cfg(feature="collect-audio")]
+    pub fn collect_audio_mut(&mut self) -> Option<&mut orr_sample::collect_audio_output::Playback> { self.collect_audio.as_mut() }
+    #[cfg(feature="collect-audio")]
+    pub fn collect_audio_source_token(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> { self.collect_audio_source.clone() }
     #[cfg(feature="room-ui")]
     pub(crate) fn room_ui_source_token(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> { self.room_ui_source.clone() }
 
@@ -2550,6 +2574,11 @@ impl Editor {
         self.clear_room_character();
         #[cfg(feature = "mesh-navigation")]
         self.clear_mesh_camera();
+        #[cfg(feature="collect-audio")]
+        {
+            self.collect_audio = None;
+            self.collect_audio_source.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         #[cfg(feature="room-project")]
         if self.room_camera.take().is_some() {
             self.room_camera_scene = None;

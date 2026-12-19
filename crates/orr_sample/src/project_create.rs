@@ -32,6 +32,10 @@ pub const TILEMAP_TEMPLATE: &str = "arena-tilemap-2d-v1";
 mod tests;
 #[cfg(all(test, windows))]
 mod windows_tests;
+#[cfg(feature = "collect-audio")]
+mod audio_template;
+#[cfg(all(test, target_os = "linux"))]
+mod audio_tests;
 #[cfg(any(feature = "collect-ui", feature = "room-ui"))]
 mod ui_template;
 
@@ -47,6 +51,7 @@ use std::{
 
 pub const TEMPLATE: &str = template::ID;
 pub const COLLECT_TEMPLATE: &str = "collect-dodge-2d-v1";
+pub const COLLECT_AUDIO_TEMPLATE: &str = "collect-dodge-audio-2d-v1";
 pub const COLLECT_UI_TEMPLATE: &str = "collect-dodge-ui-2d-v1";
 pub const ROOM_CHARACTER_TEMPLATE: &str = "room-escape-character-3d-v1";
 pub const ROOM_UI_TEMPLATE: &str = "room-escape-ui-3d-v1";
@@ -90,8 +95,8 @@ pub fn create_collect(options: &CreateOptions, game_id: &str) -> Result<CreateRe
         profile: orr_package::ProgressProfile::CollectDodgeHighscoreV1,
     };
     progress.validate()?;
-    if options.template != COLLECT_TEMPLATE && options.template != COLLECT_UI_TEMPLATE {
-        return Err("expected collect-dodge-2d-v1 or collect-dodge-ui-2d-v1 template".into());
+    if options.template != COLLECT_TEMPLATE && options.template != COLLECT_UI_TEMPLATE && options.template != COLLECT_AUDIO_TEMPLATE {
+        return Err("expected collect-dodge-2d-v1, collect-dodge-ui-2d-v1 or collect-dodge-audio-2d-v1 template".into());
     }
     create_transaction(options, Some(&progress), |_, _| Ok(()), publish_no_replace)
 }
@@ -122,6 +127,8 @@ fn create_transaction_finalized(
     finalize: impl FnOnce(&Path, &mut BTreeMap<String, Vec<u8>>) -> Result<(), String>,
 ) -> Result<CreateReport, String> {
     let with_ui = options.template == COLLECT_UI_TEMPLATE || options.template == ROOM_UI_TEMPLATE;
+    let with_audio = options.template == COLLECT_AUDIO_TEMPLATE;
+    if with_audio && !cfg!(feature = "collect-audio") { return Err("Collect audio template requires collect-audio feature".into()); }
     let with_character = options.template == ROOM_CHARACTER_TEMPLATE;
     if with_character && !cfg!(feature = "room-character") { return Err("Room character template requires room-character feature".into()); }
     let with_room = options.template == ROOM_TEMPLATE || options.template == ROOM_UI_TEMPLATE || with_character;
@@ -129,7 +136,7 @@ fn create_transaction_finalized(
     if with_room && !cfg!(feature = "room-project") {
         return Err("Room template requires room-project feature".into());
     }
-    if (progress.is_some() && options.template != COLLECT_TEMPLATE && !with_ui)
+    if (progress.is_some() && options.template != COLLECT_TEMPLATE && !with_ui && !with_audio)
         || (progress.is_none() && options.template != TEMPLATE && !with_room)
     {
         return Err(format!("unsupported template; expected {TEMPLATE}"));
@@ -179,6 +186,8 @@ fn create_transaction_finalized(
             } else {
                 manifest
             };
+            #[cfg(feature="collect-audio")]
+            let manifest = if with_audio { let mut manifest=manifest; manifest["entry"]["audio"]="level.audio.json".into(); manifest } else { manifest };
             let manifest = json_line(&manifest)?;
             (
                 scene,
@@ -233,6 +242,7 @@ fn create_transaction_finalized(
             readme(&options.seed),
         )
     };
+    let readme = if with_audio { format!("{readme}\nPickup audio: build editor with collect-audio (add collect-audio-native for device output). Runtime needs collect-audio,collect-sprites,collect-progress; device output additionally needs collect-audio-native and --audio auto|required (default off). Use --headless --ticks 180 --hold right --audio-render-check for real no-device PCM proof. Export with orr_export_collect_audio, built with collect-audio,collect-sprites,project-export. The original pickup package is CC0; its explicit LICENSE.txt, generator and source documents are included in the installed package.\n") } else { readme };
     let entity_guids = scene.entities.keys().cloned().collect();
     let mut expected = BTreeMap::from([
         ("orr.project.json".into(), manifest),
@@ -251,6 +261,8 @@ fn create_transaction_finalized(
             json_line(&crate::authored_ui::Document::default_collect())?,
         );
     }
+    #[cfg(feature="collect-audio")]
+    if with_audio { expected.insert("level.audio.json".into(),crate::collect_audio::Document::default_collect().to_bytes()?); }
     #[cfg(feature = "room-ui")]
     if with_ui && with_room {
         expected.insert("room.ui.json".into(), crate::authored_ui::Document::default_room().to_bytes_for(crate::authored_ui::Profile::Room)?);
@@ -276,11 +288,14 @@ fn create_transaction_finalized(
     };
     #[cfg(feature = "room-character")]
     let sources = if with_character { let mut sources = sources; sources.push((character_template::PACKAGE, character_template::SOURCE)); sources } else { sources };
+    #[cfg(feature="collect-audio")]
+    let sources = if with_audio { let mut sources=sources; sources.push((audio_template::PACKAGE,audio_template::SOURCE)); sources } else { sources };
     let mut roots = Vec::new();
     for (name, source) in &sources {
         let root = source_root.join(name);
         fs::create_dir(&root).map_err(error)?;
         for (relative, bytes) in *source {
+            if with_audio { fs::create_dir_all(root.join(relative).parent().ok_or("source parent missing")?).map_err(error)?; }
             write_profile_file(&root.join(relative), bytes, with_ui)?;
             checkpoint("source-file-written", transaction.path())?;
         }
@@ -294,6 +309,7 @@ fn create_transaction_finalized(
     } else {
         runtime
     };
+    let runtime = if with_audio { let mut runtime=runtime; runtime.capabilities.insert("collect-audio".into()); runtime } else { runtime };
     let project = orr_package::Project::open(&project_root, runtime).map_err(error)?;
     let lock = project
         .install(&roots)
@@ -355,16 +371,17 @@ fn create_transaction_finalized(
     fs::remove_dir_all(&source_root).map_err(error)?;
     finalize(&project_root, &mut expected)?;
     checkpoint("before-validation", transaction.path())?;
-    verify_profile_stage(&project_root, &expected, with_ui, with_character, with_room_ui)?;
+    verify_profile_stage(&project_root, &expected, with_ui, with_character, with_room_ui, with_audio)?;
     let initial_checksum = if progress.is_some() {
         #[cfg(feature = "collect-dodge")]
         {
             use crate::collect_project::{PreparedProject, ProgressSupport, SpriteSupport};
-            PreparedProject::open_with_ui(
+            PreparedProject::open_with_audio(
                 &project_root,
                 ProgressSupport::MetadataOnly,
                 SpriteSupport::Supported,
                 with_ui,
+                with_audio,
             )?
             .scene()
             .frame()
@@ -392,7 +409,7 @@ fn create_transaction_finalized(
             .checksum()
     };
     checkpoint("before-publish", transaction.path())?;
-    verify_profile_stage(&project_root, &expected, with_ui, with_character, with_room_ui)?;
+    verify_profile_stage(&project_root, &expected, with_ui, with_character, with_room_ui, with_audio)?;
     // Recheck ordinary parent changes. RENAME_NOREPLACE itself closes concurrent
     // destination creation, including an empty directory or dangling symlink.
     if destination(&options.output)? != output {
@@ -451,12 +468,13 @@ fn verify_profile_stage(
     with_ui: bool,
     with_character: bool,
     with_room_ui: bool,
+    with_audio: bool,
 ) -> Result<(), String> {
     let root_metadata = fs::symlink_metadata(root).map_err(error)?;
     if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
         return Err("starter stage root must be a nonsymlink directory".into());
     }
-    if expected.len() > if with_character { 24 } else if with_room_ui { 18 } else if with_ui { 17 } else { MAX_FILES }
+    if expected.len() > if with_audio { 32 } else if with_character { 24 } else if with_room_ui { 18 } else if with_ui { 17 } else { MAX_FILES }
         || expected.values().map(Vec::len).sum::<usize>() > MAX_TOTAL_BYTES
     {
         return Err("starter payload exceeds transaction limits".into());

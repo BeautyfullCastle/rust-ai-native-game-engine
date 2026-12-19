@@ -34,6 +34,8 @@ particle-preset-preview = ["particle-preset-editor", "orr_render/particles"]
 input-map-editor = ["dep:orr_input", "dep:tempfile", "orr_sample/input-actions"]
 # Separate default-off standalone Collect authoring; reuses existing dependencies.
 collect-input-map-editor = ["dep:orr_input", "dep:tempfile", "orr_sample/collect-dodge", "orr_sample/input-actions"]
+collect-audio = ["collect-dodge", "sprites", "orr_sample/collect-audio"]
+collect-audio-native = ["collect-audio", "orr_sample/collect-audio-native"]
 # Optional new-project creator for explicit authoring and acceptance workflows.
 project-create = ["orr_sample/project-create"]
 room-character = ["room-animated-models", "orr_sample/room-character"]
