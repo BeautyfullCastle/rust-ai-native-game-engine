@@ -1366,6 +1366,10 @@ impl EditorApp {
         {
             self.sync_mesh_presentation();
         }
+        #[cfg(feature="terrain")]
+        let terrain_cancelled = self.terrain.observe_sculpt_context(&self.editor, &ctx, self.ui.dialog.is_some());
+        #[cfg(not(feature="terrain"))]
+        let terrain_cancelled = false;
         #[cfg(feature="navigation")]
         {
             self.terrain.sync_for_editor(&self.editor);
@@ -1415,7 +1419,7 @@ impl EditorApp {
         if editor_escape || ctx.input(|i| !i.focused) {
             // Escape cancels an active drag without changing its inspection
             // target. With no gesture, Escape clears the GUID selection.
-            let cancelling_gesture = self.editor.in_gesture();
+            let cancelling_gesture = self.editor.in_gesture() || terrain_cancelled;
             #[cfg(feature="mesh-navigation")]
             let cancelling_gesture = cancelling_gesture || self.mesh_light_pick_owns_input() || self.mesh_camera_preview_owns_input();
             #[cfg(feature="mesh-patrol")]
@@ -1473,6 +1477,8 @@ impl EditorApp {
         // A scrub widget can disappear after selection/navigation changes.
         // Release still closes its gesture even if that widget saw no End.
         if !ctx.input(|i| i.pointer.button_down(PointerButton::Primary)) {
+            #[cfg(feature="terrain")]
+            self.terrain.cancel_sculpt_stroke("Terrain pointer release was not handled; stroke cancelled");
             self.editor.end_edit();
             self.ui.body_drag = None;
             self.ui.anchor_drag = None;
@@ -3339,7 +3345,11 @@ impl EditorApp {
             }, frame_drawn);
             agent_pointer_consumed || consumed
         };
-        if !wall_pointer_consumed && !hazard_pointer_consumed && !mission_pointer_consumed && !mesh_play_pointer_consumed && !agent_pointer_consumed && !prop_pointer_consumed && (frame_drawn || !self.editor.has_room_camera()) && resp.clicked_by(PointerButton::Primary) && self.editor.previewing().is_none() {
+        #[cfg(feature="terrain")]
+        let sculpt_consumed = self.terrain.sculpt_pointer(&self.editor, &resp, &camera, rect, px, frame_drawn || self.render_state.is_none());
+        #[cfg(not(feature="terrain"))]
+        let sculpt_consumed = false;
+        if !sculpt_consumed && !wall_pointer_consumed && !hazard_pointer_consumed && !mission_pointer_consumed && !mesh_play_pointer_consumed && !agent_pointer_consumed && !prop_pointer_consumed && (frame_drawn || !self.editor.has_room_camera()) && resp.clicked_by(PointerButton::Primary) && self.editor.previewing().is_none() {
             if let Some(at) = resp.interact_pointer_pos() {
                 let pixel = [(at.x-rect.min.x)*ppp, (at.y-rect.min.y)*ppp];
                 #[cfg(feature="navigation")]
