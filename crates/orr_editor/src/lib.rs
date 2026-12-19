@@ -280,7 +280,7 @@ pub(crate) use orr_sample::windows_export as arena_exporter;
 #[cfg(feature = "project-ui")]
 pub mod project_ui;
 
-#[cfg(feature="collect-ui")]
+#[cfg(any(feature="collect-ui", feature="room-ui"))]
 pub mod collect_ui_panel;
 #[cfg(feature="collect-ui")]
 pub mod collect_ui_preview;

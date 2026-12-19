@@ -83,7 +83,9 @@ class RoomTemplateGateTests(unittest.TestCase):
         sample = (ROOT / 'crates/orr_sample/tests/new_room_project.rs').read_text()
         self.assertIn('#[cfg(not(feature = "room-project"))]', sample)
         self.assertIn('#[cfg(feature = "room-project")]\nmod room {', sample)
-        sample_names = re.findall(r'^    #\[test\]\n(?:    #\[ignore[^\n]*\]\n)?    fn (\w+)\(', sample, re.M)
+        # Tests behind the opt-in room-ui feature are outside the room-project lanes.
+        sample_names = [name for cfg, name in re.findall(r'^((?:    #\[cfg\([^\n]*\)\]\n)?)    #\[test\]\n(?:    #\[ignore[^\n]*\]\n)?    fn (\w+)\(', sample, re.M)
+                        if 'room-ui' not in cfg]
         self.assertEqual(INVENTORIES['sample-room']['names'], sorted('room::' + name for name in sample_names))
         editor = (ROOT / 'crates/orr_editor/tests/new_room_project.rs').read_text()
         editor_names = re.findall(r'^#\[test\]\n(?:#\[ignore[^\n]*\]\n)?fn (\w+)\(', editor, re.M)
