@@ -176,6 +176,11 @@ impl super::EditorApp {
                 && matches!(self.editor.input_phase(), Phase::Claiming | Phase::Active);
         let routed = ctx.input(|i| self.ui.room_controls.router.route(&i.events, enabled));
         if room {
+            if enabled && !routed.release {
+                for &down in &routed.interact_edges {
+                    self.editor.room_interact_event(true, down);
+                }
+            }
             self.editor
                 .arena_keys(enabled && !routed.release, routed.keys);
             if routed.release {
@@ -225,6 +230,9 @@ struct Routed {
     release: bool,
     missing_identity: bool,
     consumed: Vec<usize>,
+    /// Ordered interact held-state transitions inside this frame, so a press
+    /// and release delivered in one frame still reach the simulation.
+    interact_edges: Vec<bool>,
 }
 
 fn bound_keys(map: &ActionMap) -> BTreeSet<PhysicalKey> {
@@ -239,6 +247,10 @@ fn bound_keys(map: &ActionMap) -> BTreeSet<PhysicalKey> {
 }
 
 impl Router {
+    fn interact_held(&self) -> bool {
+        self.bindings.input_from_held(self.held.iter().copied()).buttons != 0
+    }
+
     fn invalidate(&mut self) {
         self.blocked.extend(self.down.iter().copied());
         self.held.clear();
@@ -260,7 +272,15 @@ impl Router {
         }
         self.enabled = enabled;
         let mut result = Routed::default();
+        let mut interact = self.interact_held();
         for (index, event) in events.iter().enumerate() {
+            if enabled {
+                let now = self.interact_held();
+                if now != interact {
+                    result.interact_edges.push(now);
+                    interact = now;
+                }
+            }
             let Event::Key {
                 physical_key,
                 pressed,
@@ -308,6 +328,9 @@ impl Router {
             } else if self.bound.contains(&code) {
                 self.held.insert(code);
             }
+        }
+        if enabled && self.interact_held() != interact {
+            result.interact_edges.push(!interact);
         }
         if result.release || !enabled {
             self.invalidate();
