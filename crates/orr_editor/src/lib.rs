@@ -333,3 +333,8 @@ pub(crate) mod waypoint_order;
 
 #[cfg(feature = "room-input-map-play")]
 pub mod room_input_map_authoring;
+
+#[cfg(feature = "sprite-clip-editor")]
+pub mod sprite_clip_authoring;
+#[cfg(feature = "sprite-clip-editor")]
+pub mod sprite_clip_panel;
