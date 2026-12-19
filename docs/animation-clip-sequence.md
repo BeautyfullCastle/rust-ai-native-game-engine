@@ -196,3 +196,6 @@ The evidence directory keeps `gate-receipt.json`, logs, and the `render/` and
 On 2026-12-17 these exact commands passed end to end on a clean Linux x86_64
 container with Debian `mesa-vulkan-drivers` Lavapipe (coverage: pure-cpu 4,
 actual-cli 1, renderer 1, editor 1).
+On 2026-12-19 the same commands passed again unchanged on a clean clone of
+`main` `1fd72fa` (root, Ubuntu `mesa-vulkan-drivers` Lavapipe, same coverage).
+Windows and other platforms refuse the CLI by design; native OS input was not run.
