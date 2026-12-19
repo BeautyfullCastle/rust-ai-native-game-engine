@@ -1,4 +1,5 @@
 use super::*;
+use orr_sample::collect_project::PreparedCollectUi;
 
 fn node(id: &str, parent: Option<&str>, kind: Kind) -> Node {
     Node {

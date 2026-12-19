@@ -249,6 +249,8 @@ pub struct Editor {
     room_camera: Option<orr_sample::room_camera::Document>,
     #[cfg(feature="room-project")]
     room_camera_scene: Option<std::path::PathBuf>,
+    #[cfg(feature="room-ui")]
+    room_ui_source: std::sync::Arc<std::sync::atomic::AtomicU64>,
     yard_frame: crate::viewport3d::YardFrame,
     #[cfg(feature = "terrain-physics")]
     terrain_view: crate::terrain_physics::TerrainPhysicsView,
@@ -409,6 +411,7 @@ impl Editor {
             #[cfg(feature="mesh-animated-models")] mesh_animation_revision: 0,
             #[cfg(feature="room-project")] room_camera: None,
             #[cfg(feature="room-project")] room_camera_scene: None,
+            #[cfg(feature="room-ui")] room_ui_source: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             camera3d: orr_render::OrbitCamera::new([0.0, 2.0, 0.0], 0.55, 0.5, 16.0),
             #[cfg(feature = "mesh-navigation")]
             mesh_camera: None,
@@ -2056,6 +2059,8 @@ impl Editor {
                 if self.sim.scene_path.as_deref() != Some(written.as_str()) { self.clear_room_character(); }
                 #[cfg(feature = "tilemap")]
                 { self.tilemap_start_scene = None; }
+                #[cfg(feature="room-ui")]
+                if self.sim.scene_path.as_deref() != Some(written.as_str()) { self.clear_room_camera(); }
                 self.sim.scene_path = Some(written.clone());
                 if !written.is_empty() {
                     self.backend.spec.set_local_scene_path(PathBuf::from(&written));
@@ -2534,7 +2539,13 @@ impl Editor {
         if self.has_mesh_camera() { self.mesh_camera.as_ref().unwrap().document.zoom(&mut self.camera3d, delta); return; }
         self.camera3d.zoom(delta);
     }
+    #[cfg(feature="room-ui")]
+    pub(crate) fn room_ui_source_token(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> { self.room_ui_source.clone() }
+
     fn clear_room_camera(&mut self) {
+        // Reuse the source-retirement hook for camera-free authored Room UI too.
+        #[cfg(feature="room-ui")]
+        { let _ = self.room_ui_source.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |value| Some(value.saturating_add(1))); }
         #[cfg(feature="room-character")]
         self.clear_room_character();
         #[cfg(feature = "mesh-navigation")]

@@ -163,7 +163,7 @@ fn finalize(
     manifest: &orr_package::Manifest,
     document: &orr_tilemap::Document,
 ) -> Result<(), String> {
-    verify_profile_stage(root, expected, false, false)?;
+    verify_profile_stage(root, expected, false, false, false)?;
     // Install captured bytes, never reread the mutable caller source. This private
     // sibling is owned by the base transaction and is never part of the project.
     let source = tempfile::Builder::new()
@@ -215,7 +215,7 @@ fn finalize(
     }
     expected.insert("orr.packages.lock.json".into(), json_line(&lock)?);
     drop(source);
-    verify_profile_stage(root, expected, false, false)?;
+    verify_profile_stage(root, expected, false, false, false)?;
     // Only now declare the tilemap. Existing-project package mutation remains locked.
     let mut project_manifest: orr_package::ProjectManifest =
         serde_json::from_slice(&expected["orr.project.json"]).map_err(error)?;

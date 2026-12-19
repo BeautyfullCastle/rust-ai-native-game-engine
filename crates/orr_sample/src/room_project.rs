@@ -188,10 +188,23 @@ pub struct PreparedRoomCamera {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProgressSupport { Unsupported, MetadataOnly }
 
+#[cfg(feature = "room-ui")]
+#[derive(Clone)]
+pub struct PreparedRoomUi {
+    pub scene_path: PathBuf,
+    pub manifest_path: PathBuf,
+    pub manifest_bytes: Vec<u8>,
+    pub path: PathBuf,
+    pub document: crate::authored_ui::Document,
+    pub font: Vec<u8>,
+}
+
 pub struct PreparedProject {
     progress: Option<orr_package::ProjectProgress>,
     #[cfg(feature = "room-character")]
     character: Option<PreparedRoomCharacter>,
+    #[cfg(feature = "room-ui")]
+    ui: Option<PreparedRoomUi>,
     camera: Option<PreparedRoomCamera>,
     #[cfg(feature = "room-input-actions")]
     controls: Option<PreparedRoomControls>,
@@ -216,20 +229,22 @@ impl PreparedProject {
     }
     /// Metadata admission only; this method never opens or writes a progress store.
     pub fn open_with_progress(root: impl AsRef<Path>, capabilities: RoomProjectCapabilities, progress_support: ProgressSupport) -> Result<Self, String> {
+        Self::open_with_ui(root, capabilities, progress_support, false)
+    }
+    /// Like [`Self::open_with_progress`], and also admits an authored Room HUD
+    /// only when the caller is an explicit `room-ui` consumer.
+    pub fn open_with_ui(root: impl AsRef<Path>, capabilities: RoomProjectCapabilities, progress_support: ProgressSupport, ui_supported: bool) -> Result<Self, String> {
         let project = orr_package::Project::open(root.as_ref(), compiled_runtime())
             .map_err(|e| e.to_string())?;
-        let before = project
-            .verify()
-            .map_err(|e| format!("room active lock: {e}"))?;
         let manifest = project.manifest().ok_or("room project manifest missing")?;
         let entry = manifest.entry.as_ref().ok_or("room entry missing")?;
         if !matches!((manifest.schema, manifest.progress.as_ref()), (2, None) | (3, Some(orr_package::ProjectProgress { profile: orr_package::ProgressProfile::RoomEscapeClearV1, .. })))
             || entry.game != orr_package::ProjectGame::RoomEscapeV1
             || entry.sprites.is_some()
-            || entry.ui.is_some()
+            || (entry.ui.is_some() && (!ui_supported || !cfg!(feature = "room-ui")))
             || (manifest.progress.is_some() && progress_support != ProgressSupport::MetadataOnly)
         {
-            return Err("room requires schema2 or explicitly supported Room progress schema3 without sprites/UI".into());
+            return Err("room requires schema2 or explicitly supported Room progress schema3 without sprites, and UI only with explicit UI consumer support".into());
         }
         let manifest_path = project.root().join("orr.project.json");
         let manifest_bytes = crate::project::read_regular(&manifest_path, 1024 * 1024)?;
@@ -258,6 +273,53 @@ impl PreparedProject {
             Ok::<_, String>(PreparedRoomCharacter { scene_path: crate::project::entry_file(project.root(), &entry.scene)?, path, document, bytes,
                 manifest_bytes: manifest_bytes.clone(), manifest_path: manifest_path.clone() })
         }).transpose()?;
+        let before = project
+            .verify()
+            .map_err(|e| format!("room active lock: {e}"))?;
+        #[cfg(feature = "room-ui")]
+        let ui = entry
+            .ui
+            .as_ref()
+            .map(|descriptor| {
+                if descriptor.profile != orr_package::ProjectUiProfile::RoomAuthoredV1 {
+                    return Err("Room UI profile mismatch".into());
+                }
+                let path = crate::project::entry_file(
+                    project.root(),
+                    descriptor
+                        .document
+                        .as_ref()
+                        .ok_or("Room UI document missing")?,
+                )?;
+                let document = crate::authored_ui::Document::parse_for(
+                    &crate::project::read_regular(&path, crate::authored_ui::MAX_BYTES as u64)?,
+                    crate::authored_ui::Profile::Room,
+                )?;
+                let package = before
+                    .packages
+                    .get(&descriptor.font.package)
+                    .ok_or("Room UI font package absent from active lock")?;
+                if !package.manifest.files.contains(&descriptor.font.asset) {
+                    return Err("Room UI font absent from package manifest".into());
+                }
+                let font = project
+                    .read_asset(&descriptor.font.package, &descriptor.font.asset)
+                    .map_err(|e| e.to_string())?;
+                crate::collect_ui::CollectUi::validate_font_for(
+                    &font,
+                    &document,
+                    crate::authored_ui::Profile::Room,
+                )?;
+                Ok::<_, String>(PreparedRoomUi {
+                    scene_path: crate::project::entry_file(project.root(), &entry.scene)?,
+                    manifest_path: manifest_path.clone(),
+                    manifest_bytes: manifest_bytes.clone(),
+                    path,
+                    document,
+                    font,
+                })
+            })
+            .transpose()?;
         let camera = entry.camera.as_ref().map(|relative| {
             let path = crate::project::entry_file(project.root(), relative)?;
             let bytes = crate::project::read_regular(&path, crate::room_camera::MAX_BYTES as u64)?;
@@ -357,6 +419,8 @@ impl PreparedProject {
             progress: manifest.progress.clone(),
             #[cfg(feature = "room-character")]
             character,
+            #[cfg(feature = "room-ui")]
+            ui,
             camera,
             #[cfg(feature = "room-input-actions")]
             controls,
@@ -370,6 +434,14 @@ impl PreparedProject {
     pub fn character(&self) -> Option<&PreparedRoomCharacter> { self.character.as_ref() }
     #[cfg(feature = "room-character")]
     pub fn take_character(&mut self) -> Option<PreparedRoomCharacter> { self.character.take() }
+    #[cfg(feature = "room-ui")]
+    pub fn ui(&self) -> Option<&PreparedRoomUi> {
+        self.ui.as_ref()
+    }
+    #[cfg(feature = "room-ui")]
+    pub fn take_ui(&mut self) -> Option<PreparedRoomUi> {
+        self.ui.take()
+    }
     pub fn camera(&self) -> Option<&PreparedRoomCamera> {
         self.camera.as_ref()
     }
