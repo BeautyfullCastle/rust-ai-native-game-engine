@@ -13,6 +13,24 @@ pub fn field(h: &mut Harness<'_, EditorApp>, label: &str, value: &str) {
         .type_text(value);
     h.run_steps(2);
 }
+/// Pointer-click a widget only after it is scrolled into view and holds still.
+/// The docked bottom panel is short, so the export tab's lower widgets start
+/// clipped; a click at a clipped or still-animating rect lands elsewhere.
+pub fn click(h: &mut Harness<'_, EditorApp>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    let mut last = h.get_by_label(label).rect();
+    let mut still = 0;
+    for _ in 0..240 {
+        h.run_steps(1);
+        let rect = h.get_by_label(label).rect();
+        still = if rect == last { still + 1 } else { 0 };
+        last = rect;
+        if still >= 4 {
+            break;
+        }
+    }
+    h.get_by_label(label).click();
+}
 pub fn digest(path: &Path) -> String {
     Sha256::digest(fs::read(path).unwrap())
         .iter()
