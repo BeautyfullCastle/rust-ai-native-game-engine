@@ -216,3 +216,7 @@ pub(crate) mod defense_pixel_motion;
 
 #[cfg(all(feature = "room-controls-attach", target_os = "linux", target_arch = "x86_64"))]
 pub mod room_controls_attach;
+#[cfg(feature = "collect-audio")]
+pub mod collect_audio;
+#[cfg(feature = "collect-audio")]
+pub mod collect_audio_output;

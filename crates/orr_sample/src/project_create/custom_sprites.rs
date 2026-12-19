@@ -152,7 +152,7 @@ fn finalize(
     manifest: &orr_package::Manifest,
     binding: &Binding,
 ) -> Result<(), String> {
-    verify_profile_stage(root, expected, false, false)?;
+    verify_profile_stage(root, expected, false, false, false)?;
     // Validate the unchanged closed starter before selecting its camera-follow hero.
     let original = PreparedRuntime::open(root)?;
     let original_checksum = original.initial_frame().checksum();
@@ -216,7 +216,7 @@ fn finalize(
     }
     expected.insert("orr.packages.lock.json".into(), json_line(&lock)?);
     drop(source);
-    verify_profile_stage(root, expected, false, false)?;
+    verify_profile_stage(root, expected, false, false, false)?;
     let bytes = json_line(&document)?;
     replace_owned(root, "arena.sprites.json", &bytes)?;
     expected.insert("arena.sprites.json".into(), bytes);

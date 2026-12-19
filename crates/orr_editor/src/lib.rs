@@ -338,3 +338,5 @@ pub mod room_input_map_authoring;
 pub mod sprite_clip_authoring;
 #[cfg(feature = "sprite-clip-editor")]
 pub mod sprite_clip_panel;
+#[cfg(feature="collect-audio")]
+pub mod collect_audio_panel;
