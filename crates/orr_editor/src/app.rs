@@ -279,6 +279,10 @@ pub struct UiState {
     static_actions: static_actions::Router,
     input_player: u8,
     take_control: bool,
+    /// Room without the input map: an E press that began with Ctrl/Command/Alt
+    /// stays blocked until E is released, so it never becomes an interaction.
+    #[cfg(not(feature = "room-input-map-play"))]
+    room_interact_blocked: bool,
     #[cfg(feature = "room-input-map-play")]
     room_controls: room_controls::Controls,
     #[cfg(all(feature = "collect-ui", feature = "collect-input-map-editor"))]
@@ -2763,18 +2767,27 @@ impl EditorApp {
             #[cfg(not(feature = "room-input-map-play"))]
             {
             let focused=resp.has_focus() && self.ui.dialog.is_none() && ui.input(|i|i.focused && !i.key_pressed(Key::Escape));
+            // Same policy as the input-map router: a fresh E press carrying
+            // Ctrl/Command/Alt is blocked (with its release) until E goes up.
+            let (edges, e_down) = ui.input(|i| (i.events.iter().filter_map(|event| match event {
+                egui::Event::Key { key: Key::E, pressed, repeat: false, modifiers, .. } => Some((*pressed, modifiers.ctrl || modifiers.command || modifiers.alt)),
+                _ => None,
+            }).collect::<Vec<_>>(), i.key_down(Key::E)));
+            for (pressed, modified) in edges {
+                if pressed && modified { self.ui.room_interact_blocked = true; continue; }
+                if self.ui.room_interact_blocked {
+                    if !pressed { self.ui.room_interact_blocked = false; }
+                    continue;
+                }
+                if focused { self.editor.room_interact_event(focused, pressed); }
+            }
+            if !e_down { self.ui.room_interact_blocked = false; }
+            let blocked = self.ui.room_interact_blocked;
             let keys=ui.input(|i|crate::editor::input::Keys {
                 x:i8::from(i.key_down(Key::D)||i.key_down(Key::ArrowRight))-i8::from(i.key_down(Key::A)||i.key_down(Key::ArrowLeft)),
                 y:i8::from(i.key_down(Key::W)||i.key_down(Key::ArrowUp))-i8::from(i.key_down(Key::S)||i.key_down(Key::ArrowDown)),
-                fire:i.key_down(Key::E),
+                fire:i.key_down(Key::E) && !blocked,
             });
-            if focused {
-                let edges = ui.input(|i| i.events.iter().filter_map(|event| match event {
-                    egui::Event::Key { key: Key::E, pressed, repeat: false, .. } => Some(*pressed),
-                    _ => None,
-                }).collect::<Vec<_>>());
-                for pressed in edges { self.editor.room_interact_event(focused, pressed); }
-            }
             self.editor.arena_keys(focused,keys);
             if resp.has_focus() {
                 let controlled=focused && self.editor.input_phase()==crate::editor::input::Phase::Active;

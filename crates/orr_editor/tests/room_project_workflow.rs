@@ -741,3 +741,63 @@ fn room_interact_taps_are_suppressed_by_focus_loss_escape_and_dialog_capture() {
         h.state_mut().editor.stop().unwrap();
     }
 }
+
+fn modified_key(h: &mut Harness<'_, EditorApp>, key: egui::Key, pressed: bool, modifiers: egui::Modifiers) {
+    h.event(egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers });
+}
+
+/// #615: Ctrl/Command/Alt+E never becomes an interaction, whether it is
+/// tapped inside one frame or held across frames; a plain E still is.
+#[test]
+fn room_modified_interact_key_is_not_an_interaction_but_plain_tap_is() {
+    for modifiers in [egui::Modifiers::CTRL, egui::Modifiers::ALT, egui::Modifiers::COMMAND] {
+        let fixture = Fixture::new();
+        let mut h = fixture.app(false);
+        settle(&mut h);
+        move_actor(&mut h, &fixture.guids[&KEY], FPVec3::new(FP::HALF, FP::ONE, FP::ZERO));
+        assert!(h.state_mut().editor.save());
+        settle(&mut h);
+        let authored = PreparedScene::parse(&fs::read_to_string(fixture.root.join("room.scene.yaml")).unwrap()).unwrap();
+        h.get_by_label(orr_editor::app::LBL_PLAY).click();
+        wait(&mut h, "live play", |app| app.editor.can_take_control());
+        h.get_by_label("Take control").click();
+        wait(&mut h, "managed claim", |app| app.editor.input_phase() == Phase::Active);
+        // One-frame modified tap.
+        modified_key(&mut h, egui::Key::E, true, modifiers);
+        modified_key(&mut h, egui::Key::E, false, modifiers);
+        let tick = h.state().editor.timeline().unwrap().tick;
+        wait(&mut h, "ticks after modified tap", |app| app.editor.timeline().unwrap().tick >= tick + 6);
+        assert_eq!(run(h.state()).key_collected, 0, "{modifiers:?}+E tap must not interact");
+        // Modified press held across frames, then released without modifiers.
+        modified_key(&mut h, egui::Key::E, true, modifiers);
+        let tick = h.state().editor.timeline().unwrap().tick;
+        wait(&mut h, "ticks while modified E held", |app| app.editor.timeline().unwrap().tick >= tick + 6);
+        assert_eq!(run(h.state()).key_collected, 0, "held {modifiers:?}+E must not interact");
+        key(&mut h, egui::Key::E, false);
+        let tick = h.state().editor.timeline().unwrap().tick;
+        wait(&mut h, "ticks after release", |app| app.editor.timeline().unwrap().tick >= tick + 4);
+        assert_eq!(run(h.state()).key_collected, 0);
+        // A plain tap still interacts.
+        key(&mut h, egui::Key::E, true);
+        key(&mut h, egui::Key::E, false);
+        wait(&mut h, "plain tap collects key", |app| run(app).key_collected == 1);
+        h.state_mut().editor.pause();
+        settle(&mut h);
+        let stopped = h.state_mut().editor.stop().unwrap().clone();
+        settle(&mut h);
+        let reader = orr_session::ReplayReader::<RoomEscapeV1>::parse(&stopped.replay).unwrap();
+        let mut sim = authored.simulation().unwrap();
+        let (mut presses, mut held) = (0, false);
+        for tick in 1..=reader.last_tick() {
+            let (inputs, _) = reader.tick(tick).unwrap();
+            let down = inputs[0].buttons & INTERACT != 0;
+            presses += u32::from(down && !held);
+            held = down;
+            let mut samples = TickInputs::new(tick, 1);
+            samples.set_input(PlayerSlot(0), inputs[0]);
+            sim.step(&samples);
+        }
+        assert_eq!(presses, 1, "only the plain tap leaves a rising edge in the replay ({modifiers:?})");
+        assert_eq!(sim.frame().checksum(), stopped.checksum);
+    }
+}
