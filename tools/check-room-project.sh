@@ -44,10 +44,18 @@ case "$mode" in
     run_test camera-editor-panel normal cargo test --release --locked -p orr_editor --features room-project --lib room_camera_panel::tests::
     run_test generated-room-camera normal cargo test --release --locked -p orr_sample --features room-project,project-create,project-export --test new_room_project
     run_test editor-model-admission normal cargo test --release --locked -p orr_editor --features room-project --test room_model_admission
+    # Explicit Room HUD consumers; cross-profile/default routes stay closed.
+    run_test room-ui-schema normal cargo test --release --locked -p orr_sample --features room-ui --lib authored_ui::room_profile_tests::
+    run_test room-ui-widgets normal cargo test --release --locked -p orr_sample --features room-ui --lib collect_ui::room_tests::
+    run_test room-ui-input-scale normal cargo test --release --locked -p orr_sample --features room-ui --lib room_app::room_pointer_capture_tests::
+    run_test room-ui-native-app normal cargo test --release --locked -p orr_sample --features room-ui,project-create --lib room_app::room_ui_app_tests::
+    run_test room-ui-admission normal cargo test --release --locked -p orr_sample --features room-ui,project-create --test room_ui_project
+    run_test room-ui-editor-widgets normal cargo test --release --locked -p orr_editor --features room-ui,project-create --lib collect_ui_panel::room_panel_tests::
+    run_test room-ui-editor-source-lifecycle normal cargo test --release --locked -p orr_editor --features room-ui,project-create --test room_ui_lifecycle
     # Exercise unified optional features without changing any default feature or lint.
     run_command optional-features-clippy cargo clippy --release --locked \
       -p orr_games -p orr_package -p orr_model_bindings -p orr_sample -p orr_remote -p orr_editor \
-      --features orr_games/room-escape,orr_sample/room-project,orr_sample/project-export,orr_editor/room-project,orr_editor/animated-models,orr_editor/terrain-physics,orr_editor/navigation,orr_editor/irradiance-probes,orr_editor/collect-ui,orr_editor/linked-prefabs,orr_editor/image-reimport \
+      --features orr_games/room-escape,orr_sample/room-project,orr_sample/project-export,orr_editor/room-project,orr_editor/room-ui,orr_editor/project-create,orr_sample/room-ui,orr_editor/animated-models,orr_editor/terrain-physics,orr_editor/navigation,orr_editor/irradiance-probes,orr_editor/collect-ui,orr_editor/linked-prefabs,orr_editor/image-reimport \
       --all-targets -- -D warnings
     ;;
   gpu)

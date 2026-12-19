@@ -70,7 +70,8 @@ class RoomProjectGateTests(unittest.TestCase):
         # enable are cut out here, so a new test in a slice must be inventoried.
         whole = (None, None)
         sources = [('room-simulation', [('orr_games/src/room_escape_game.rs', 'room_escape_game::tests::', *whole)], ()),
-                   ('runtime-input', [('orr_sample/src/room_app.rs', 'room_app::tests::', *whole)],
+                   ('runtime-input', [('orr_sample/src/room_app.rs', 'room_app::tests::',
+                                       None, '#[cfg(all(test, feature = "room-character"))]\n#[path = "room_character_app_tests.rs"]')],
                     ('#[cfg(feature = "room-input-actions")]',)),
                    ('room-view-contracts', [('orr_sample/src/room_view.rs', 'room_view::tests::',
                                              None, '#[cfg(test)]\nmod scene_lighting_tests {')], ()),
@@ -110,7 +111,9 @@ class RoomProjectGateTests(unittest.TestCase):
             self.assertEqual(INVENTORIES[lane]['names'], sorted(name for name, _ in names), lane)
             self.assertEqual(INVENTORIES[lane]['ignored_names'], sorted(name for name, ignored in names if ignored), lane)
         source = (ROOT / 'crates/orr_sample/tests/new_room_project.rs').read_text()
-        names = ['room::' + name for name in re.findall(r'^    #\[test\]\n(?:    #\[ignore[^\n]*\]\n)?    fn (\w+)\(', source, re.M)]
+        # Tests behind the opt-in room-ui feature are outside the room-project lanes.
+        names = ['room::' + name for cfg, name in re.findall(r'^((?:    #\[cfg\([^\n]*\)\]\n)?)    #\[test\]\n(?:    #\[ignore[^\n]*\]\n)?    fn (\w+)\(', source, re.M)
+                 if 'room-ui' not in cfg]
         inherited = json.loads((ROOT / 'tools/room-template-inventories.json').read_text())
         self.assertEqual(inherited['sample-room']['names'], sorted(names))
         self.assertEqual(inherited['sample-room']['expected_summary_rows'], [[2, 0, 1]])

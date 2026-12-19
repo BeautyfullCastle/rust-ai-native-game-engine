@@ -311,6 +311,8 @@ pub enum ProjectUiProfile {
     ArenaKoreanV1,
     #[serde(rename = "collect-authored-v1")]
     CollectAuthoredV1,
+    #[serde(rename = "room-authored-v1")]
+    RoomAuthoredV1,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -426,9 +428,9 @@ impl ProjectManifest {
                     }
                 }
                 if entry.game == ProjectGame::RoomEscapeV1
-                    && (!matches!(self.schema, 2 | 3) || entry.sprites.is_some() || entry.ui.is_some() || entry.models.is_none())
+                    && (!matches!(self.schema, 2 | 3) || entry.sprites.is_some() || entry.models.is_none())
                 {
-                    return fail("room-escape-v1 requires schema 2 or valid progress schema 3 and models, without sprites/UI");
+                    return fail("room-escape-v1 requires schema 2 or valid progress schema 3 and models, without sprites");
                 }
                 if let Some(audio) = &entry.audio {
                     portable(audio)?;
@@ -450,6 +452,18 @@ impl ProjectManifest {
                 if let Some(ui) = &entry.ui {
                     match (entry.game, ui.profile, &ui.document) {
                         (ProjectGame::Arena, ProjectUiProfile::ArenaKoreanV1, None) => {},
+                        (ProjectGame::RoomEscapeV1, ProjectUiProfile::RoomAuthoredV1, Some(document)) => {
+                            portable(document)?;
+                            if document.contains('/') || document.starts_with('.')
+                                || document.eq_ignore_ascii_case("orr.project.json")
+                                || document.eq_ignore_ascii_case("orr.packages.lock.json")
+                                || document.eq_ignore_ascii_case(&entry.scene)
+                                || entry.models.as_ref().is_some_and(|s| s.eq_ignore_ascii_case(document))
+                                || [&entry.camera, &entry.character, &entry.controls].into_iter()
+                                    .any(|sidecar| sidecar.as_ref().is_some_and(|s| s.eq_ignore_ascii_case(document))) {
+                                return fail("Room UI requires a distinct root-level document");
+                            }
+                        },
                         (ProjectGame::CollectDodgeV1, ProjectUiProfile::CollectAuthoredV1, Some(document)) => {
                             portable(document)?;
                             if document.eq_ignore_ascii_case(&entry.scene) || entry.sprites.as_ref().is_some_and(|s| s.eq_ignore_ascii_case(document)) {
@@ -1309,6 +1323,24 @@ mod tests {
             r#"{"schema":2,"engine":"*","entry":null}"#,
             r#"{"schema":2,"engine":"*","progress":null}"#,
         ] { assert!(serde_json::from_str::<ProjectManifest>(encoded).is_err()); }
+    }
+
+    #[test]
+    fn room_ui_document_is_root_level_and_distinct_from_every_sidecar() {
+        let manifest = |document: &str| -> ProjectManifest {
+            serde_json::from_str(&format!(
+                r#"{{"schema":2,"engine":"*","entry":{{"game":"room-escape-v1","scene":"room.yaml","models":"models.json","camera":"room.camera.json","character":"room.character.json","controls":"room.controls.json","ui":{{"profile":"room-authored-v1","document":"{document}","font":{{"package":"korean-game-ui","asset":"OrreryKoreanUI.otf"}}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        manifest("room.ui.json").validate(&Runtime::content_only()).unwrap();
+        for clash in [
+            "room.yaml", "MODELS.json", "room.camera.json",
+            "room.character.json", "Room.Controls.json", "orr.project.json",
+            "ui/room.ui.json", ".room.ui.json",
+        ] {
+            assert!(manifest(clash).validate(&Runtime::content_only()).is_err(), "{clash}");
+        }
     }
 
     #[test]

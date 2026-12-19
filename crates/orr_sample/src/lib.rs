@@ -133,9 +133,9 @@ pub use orr_games::collect_dodge_game as collect_game;
 pub mod collect_view;
 #[cfg(feature = "collect-dodge")]
 pub mod collect_app;
-#[cfg(feature = "collect-ui")]
+#[cfg(any(feature = "collect-ui", feature = "room-ui"))]
 pub mod authored_ui;
-#[cfg(feature = "collect-ui")]
+#[cfg(any(feature = "collect-ui", feature = "room-ui"))]
 pub mod collect_ui;
 
 #[cfg(all(any(feature = "collect-progress", feature = "room-progress"), any(target_os = "linux", windows)))]

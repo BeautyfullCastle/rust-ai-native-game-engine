@@ -57,6 +57,7 @@ linked-prefabs = ["scene-prefabs", "collect-dodge", "dep:tempfile", "orr_sample/
 scene-prefabs = ["orr_remote/linked-prefabs", "orr_reflect/linked-prefabs"]
 collect-dodge = ["orr_remote/collect-dodge", "orr_sample/collect-dodge"]
 # Explicit saved-project UI admission and read-only preset/font preview.
+room-ui = ["room-project", "project-ui", "orr_sample/room-ui"]
 collect-ui = ["collect-dodge", "project-ui", "orr_sample/collect-ui"]
 project-ui = ["sprites", "orr_sample/game-ui"]
 navigation-export = ["navigation", "dep:orr_navigation_view", "orr_navigation_view/authored-bundle"]
