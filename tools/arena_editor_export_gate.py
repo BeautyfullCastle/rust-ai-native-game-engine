@@ -519,7 +519,8 @@ def ui_structural_proof():
         source = (runner.repo / f"crates/orr_editor/src/{folder}/arena_export_tests.rs").read_text(encoding="utf-8")
         assert '#[cfg(feature = "project-ui")]\n#[test]\nfn ' + name.split("::")[-1] + "(" in source
     source = (runner.repo / "crates/orr_editor/src/project_ui.rs").read_text(encoding="utf-8")
-    assert '#[cfg(all(\n    test,\n    feature = "arena-project-export",\n    target_os = "linux",\n    target_arch = "x86_64"\n))]\nmod tests {' in source
+    # The identity tests also run on Windows since the Windows export port.
+    assert '#[cfg(all(\n    test,\n    feature = "arena-project-export",\n    any(target_os = "linux", windows),\n    target_arch = "x86_64"\n))]\nmod tests {' in source
     suffix = source[source.index("mod tests {"):]
     assert "#[ignore" not in suffix and "#[cfg" not in suffix
     assert sorted(re.findall(r"#\[test\]\s*fn (\w+)", suffix)) == sorted(name.split("::")[-1] for name in UI_IDENTITY)

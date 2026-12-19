@@ -178,6 +178,14 @@ PYTHONDONTWRITEBYTECODE=1 ORR_ARENA_EXPORT_GATE_EVIDENCE="$(realpath "$(mktemp -
   python3 -B tools/arena_editor_export_gate.py native
 ```
 
+The saved Korean UI preset export (#282: fresh producers, source-hidden consumers,
+pixels, App restart) runs the same way through its own gate:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ORR_ARENA_UI_EXPORT_GATE_EVIDENCE="$(realpath "$(mktemp -d)")/native" \
+  python3 -B tools/arena_editor_ui_export_gate.py native
+```
+
 Exact-head independent review and integrator-owned required CI/development-union
 verification are separate gates. Native-window interaction, physical-GPU hardware,
 Windows/macOS export/local execution, system-library bundling, general deployment
