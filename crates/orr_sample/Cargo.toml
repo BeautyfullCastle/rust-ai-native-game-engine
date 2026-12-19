@@ -53,6 +53,8 @@ linked-prefabs = ["collect-dodge", "orr_reflect/linked-prefabs"]
 room-ui = ["room-project", "game-ui"]
 collect-ui = ["collect-dodge", "game-ui"]
 collect-sprites = ["collect-dodge"]
+# Default-off Room key checkpoint (Title/Menu chooser on the authored Room HUD).
+room-checkpoint = ["room-progress", "room-ui"]
 room-progress = ["room-project", "dep:sha2", "dep:tempfile", "dep:rustix", "dep:windows-sys"]
 collect-progress = ["collect-dodge", "dep:sha2", "dep:tempfile", "dep:rustix", "dep:windows-sys"]
 collect-dodge = ["project", "orr_games/collect-dodge"]

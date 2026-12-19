@@ -197,7 +197,9 @@ fn step(sim: &mut Simulation<RoomEscapeV1>, input: RoomInput) {
     sim.step(&inputs);
 }
 pub fn run(options: Options) -> Result<(), String> {
-    let support = if cfg!(all(feature = "room-progress", any(target_os = "linux", windows))) {
+    let support = if cfg!(all(feature = "room-checkpoint", any(target_os = "linux", windows))) {
+        crate::room_project::ProgressSupport::WithCheckpoint
+    } else if cfg!(all(feature = "room-progress", any(target_os = "linux", windows))) {
         crate::room_project::ProgressSupport::MetadataOnly
     } else {
         crate::room_project::ProgressSupport::Unsupported
@@ -522,9 +524,20 @@ struct WindowUi {
     gpu: crate::game_ui_gpu::GpuOverlay,
     pending: crate::game_ui_gpu::PendingOverlay,
 }
+#[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CheckpointAction {
+    Resume,
+    NewGame,
+    Continue,
+    Restart,
+    Quit,
+}
 struct App {
     #[cfg(all(feature = "room-progress", any(target_os = "linux", windows)))]
     progress: crate::room_progress::ProgressSession,
+    #[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+    checkpoint: Option<crate::room_checkpoint::CheckpointSession>,
     #[cfg(feature = "room-ui")]
     ui: Option<crate::collect_ui::CollectUi>,
     #[cfg(feature = "room-ui")]
@@ -588,6 +601,8 @@ impl App {
             ui_pointer: None,
             #[cfg(all(feature = "room-progress", any(target_os = "linux", windows)))]
             progress,
+            #[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+            checkpoint: None,
             project,
             sim,
             #[cfg(feature = "room-character")]
@@ -619,6 +634,10 @@ impl App {
             self.sim.tick(),
             self.sim.frame().singleton::<RoomRun>().won,
         );
+        #[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+        if let Some(checkpoint) = &mut self.checkpoint {
+            checkpoint.observe(*self.sim.frame().singleton::<RoomRun>());
+        }
         #[cfg(feature = "room-character")]
         self.observe_character()?;
         Ok(())
@@ -652,6 +671,17 @@ impl App {
     }
     #[cfg(feature = "room-ui")]
     fn ui_frame(&mut self, input: egui::RawInput) -> Result<Vec<egui::FullOutput>, String> {
+        #[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+        if self.checkpoint.is_some()
+            && self.ui.as_ref().is_some_and(|ui| {
+                matches!(
+                    ui.screen(),
+                    crate::authored_ui::Screen::Title | crate::authored_ui::Screen::Menu
+                )
+            })
+        {
+            return self.checkpoint_ui_frame(input);
+        }
         let run = self.sim.frame().singleton::<RoomRun>();
         let ui = self.ui.as_mut().ok_or("Room UI is not admitted")?;
         let mut fresh_input = input.clone();
@@ -766,6 +796,11 @@ impl App {
         );
         #[cfg(all(feature = "room-progress", any(target_os = "linux", windows)))]
         let title = format!("{title} | {}", self.progress.status());
+        #[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+        let title = match &self.checkpoint {
+            Some(checkpoint) => format!("{title} | {}", checkpoint.status()),
+            None => title,
+        };
         g.window.set_title(&title);
         // The backend reconfigures lost/outdated surfaces and returns Skip.
         if let Acquire::Frame(surface_frame) = g.rhi.acquire_frame(&mut g.surface) {
@@ -803,6 +838,124 @@ impl App {
         Ok(())
     }
 }
+#[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+impl App {
+    fn checkpoint_ui_frame(
+        &mut self,
+        input: egui::RawInput,
+    ) -> Result<Vec<egui::FullOutput>, String> {
+        let checkpoint = self.checkpoint.as_ref().ok_or("checkpoint missing")?;
+        let ui = self
+            .ui
+            .as_mut()
+            .ok_or("checkpoint requires authored Room UI")?;
+        let menu = ui.screen() == crate::authored_ui::Screen::Menu;
+        // The chooser owns pointer input; discard authored hit regions.
+        ui.invalidate_pointer_layout();
+        let context = ui.context.clone();
+        let available = checkpoint.available();
+        let status = checkpoint.status().to_owned();
+        let mut action = None;
+        let mut fresh_input = input.clone();
+        fresh_input.events.clear();
+        let mut output = context.run_ui(input, |root| {
+            let width = root.available_width().min(440.0);
+            root.add_space(12.0);
+            root.horizontal(|row| {
+                row.add_space(((row.available_width() - width) * 0.5).max(0.0));
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgb(16, 22, 32))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(row, |panel| {
+                        let content_width = (width - 24.0).max(1.0);
+                        panel.set_min_width(content_width);
+                        panel.set_max_width(content_width);
+                        panel.visuals_mut().override_text_color = Some(egui::Color32::WHITE);
+                        panel.spacing_mut().button_padding = egui::vec2(14.0, 10.0);
+                        panel.spacing_mut().item_spacing.y = 7.0;
+                        panel.vertical_centered(|root| {
+                            root.heading("Room checkpoint");
+                            root.label(&status);
+                            root.label("Resume restores the key at the authored spawn. New Game clears the saved key.");
+                            if root.add_enabled(available, egui::Button::new("Resume")).clicked() {
+                                action = Some(CheckpointAction::Resume);
+                            }
+                            if root.button("New Game").clicked() {
+                                action = Some(CheckpointAction::NewGame);
+                            }
+                            if menu && root.button("Continue current session").clicked() {
+                                action = Some(CheckpointAction::Continue);
+                            }
+                            if root.button("Restart session (keeps checkpoint)").clicked() {
+                                action = Some(CheckpointAction::Restart);
+                            }
+                            if root.button("Quit").clicked() {
+                                action = Some(CheckpointAction::Quit);
+                            }
+                        });
+                    });
+            });
+        });
+        if let Some(action) = action {
+            self.apply_checkpoint_action(action)?;
+            if !self.quit {
+                output.shapes.clear();
+                let mut outputs = vec![output];
+                outputs.extend(self.ui_frame(fresh_input)?);
+                return Ok(outputs);
+            }
+        }
+        Ok(vec![output])
+    }
+    fn apply_checkpoint_action(&mut self, action: CheckpointAction) -> Result<(), String> {
+        match action {
+            CheckpointAction::Quit => {
+                self.quit = true;
+                return Ok(());
+            }
+            CheckpointAction::NewGame => {
+                let checkpoint = self.checkpoint.as_mut().ok_or("checkpoint missing")?;
+                // Keep the current run when the saved key could not be cleared.
+                if !checkpoint.new_game() {
+                    return Ok(());
+                }
+                self.restart()?;
+            }
+            CheckpointAction::Resume => {
+                if !self.checkpoint.as_ref().is_some_and(|s| s.available()) {
+                    return Ok(());
+                }
+                self.restart()?;
+                self.sim = crate::room_checkpoint::restore(&self.project, true)?;
+                #[cfg(feature = "room-character")]
+                self.observe_character()?;
+            }
+            CheckpointAction::Restart => {
+                self.restart()?;
+                if let Some(checkpoint) = &mut self.checkpoint {
+                    checkpoint.restarted();
+                }
+            }
+            CheckpointAction::Continue => {}
+        }
+        self.keys.clear();
+        self.drag = None;
+        self.cursor = None;
+        self.accumulated = Duration::ZERO;
+        self.last = Instant::now();
+        if let Some(ui) = &mut self.ui {
+            ui.apply(if action == CheckpointAction::Continue {
+                crate::authored_ui::Action::Continue
+            } else {
+                crate::authored_ui::Action::Play
+            });
+            ui.acknowledge_restart();
+        }
+        Ok(())
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.graphics.is_some() {
@@ -1046,7 +1199,12 @@ impl ApplicationHandler for App {
     }
 }
 pub fn run_window(project: PreparedProject) -> Result<(), String> {
+    #[allow(unused_mut)]
     let mut app = App::new(project)?;
+    #[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+    {
+        app.checkpoint = crate::room_checkpoint::CheckpointSession::open(&app.project);
+    }
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::WaitUntil(
         Instant::now() + Duration::from_millis(16),
@@ -1247,6 +1405,10 @@ mod character_tests;
 ))]
 #[path = "room_progress_app_tests.rs"]
 mod progress_tests;
+
+#[cfg(all(test, feature = "room-checkpoint", feature = "project-create", target_os = "linux"))]
+#[path = "room_checkpoint_app_tests.rs"]
+mod checkpoint_tests;
 
 #[cfg(all(test, feature = "room-character", feature = "project-create", target_os = "linux"))]
 #[path = "room_character_pickup_app_tests.rs"]

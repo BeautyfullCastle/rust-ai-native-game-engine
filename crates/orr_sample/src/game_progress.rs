@@ -254,6 +254,9 @@ impl Loaded {
 #[cfg(feature = "room-progress")]
 #[path = "room_progress_store.rs"]
 pub mod room;
+#[cfg(feature = "room-checkpoint")]
+#[path = "room_checkpoint_store.rs"]
+pub mod room_checkpoint;
 
 // Closed policies: filenames, identity and value semantics cannot be selected independently.
 #[derive(Clone, Copy)]
@@ -261,6 +264,8 @@ enum StoreCodec<'a> {
     Collect(&'a ProgressKey),
     #[cfg(feature = "room-progress")]
     Room(&'a room::RoomClearKey),
+    #[cfg(feature = "room-checkpoint")]
+    RoomCheckpoint(&'a room_checkpoint::RoomCheckpointKey),
 }
 #[derive(Clone, Copy)]
 struct StoreNames {
@@ -282,6 +287,12 @@ impl StoreCodec<'_> {
                 backup: "completion.json.bak",
                 lock: "completion.lock",
             },
+            #[cfg(feature = "room-checkpoint")]
+            Self::RoomCheckpoint(_) => StoreNames {
+                primary: "checkpoint.json",
+                backup: "checkpoint.json.bak",
+                lock: "checkpoint.lock",
+            },
         }
     }
     fn profile(self) -> &'static str {
@@ -289,6 +300,8 @@ impl StoreCodec<'_> {
             Self::Collect(_) => PROFILE,
             #[cfg(feature = "room-progress")]
             Self::Room(_) => room::PROFILE,
+            #[cfg(feature = "room-checkpoint")]
+            Self::RoomCheckpoint(_) => room_checkpoint::PROFILE,
         }
     }
     fn game(self) -> String {
@@ -296,6 +309,8 @@ impl StoreCodec<'_> {
             Self::Collect(k) => k.game(),
             #[cfg(feature = "room-progress")]
             Self::Room(k) => k.game(),
+            #[cfg(feature = "room-checkpoint")]
+            Self::RoomCheckpoint(k) => k.game(),
         }
     }
     fn challenge(self) -> [u8; 32] {
@@ -303,6 +318,8 @@ impl StoreCodec<'_> {
             Self::Collect(k) => k.challenge,
             #[cfg(feature = "room-progress")]
             Self::Room(k) => k.challenge,
+            #[cfg(feature = "room-checkpoint")]
+            Self::RoomCheckpoint(k) => k.challenge,
         }
     }
     fn validate(self) -> Result<(), String> {
@@ -310,6 +327,8 @@ impl StoreCodec<'_> {
             Self::Collect(k) => k.validate(),
             #[cfg(feature = "room-progress")]
             Self::Room(k) => k.validate(),
+            #[cfg(feature = "room-checkpoint")]
+            Self::RoomCheckpoint(k) => k.validate(),
         }
     }
     fn merge(self, stored: u32, candidate: u32) -> Result<u32, String> {
@@ -327,6 +346,14 @@ impl StoreCodec<'_> {
                 }
                 Ok(u32::from(stored == 1 || candidate == 1))
             }
+            // Not monotone: New Game replaces a saved key with 0.
+            #[cfg(feature = "room-checkpoint")]
+            Self::RoomCheckpoint(_) => {
+                if stored > 1 || candidate > 1 {
+                    return Err("invalid internal Room checkpoint value".into());
+                }
+                Ok(candidate)
+            }
         }
     }
     fn encode(self, value: u32) -> Result<Vec<u8>, String> {
@@ -338,6 +365,11 @@ impl StoreCodec<'_> {
             #[cfg(feature = "room-progress")]
             Self::Room(k) => serde_json::to_vec(&room::CompletionV1::new(k, value == 1))
                 .map_err(|e| e.to_string()),
+            #[cfg(feature = "room-checkpoint")]
+            Self::RoomCheckpoint(k) => {
+                serde_json::to_vec(&room_checkpoint::CheckpointV1::new(k, value == 1))
+                    .map_err(|e| e.to_string())
+            }
         }
     }
 }
@@ -507,10 +539,36 @@ mod shared {
                 },
             };
         }
+        #[cfg(feature = "room-checkpoint")]
+        if let StoreCodec::RoomCheckpoint(_) = codec {
+            return match serde_json::from_slice::<room_checkpoint::CheckpointV1>(&bytes) {
+                Ok(v)
+                    if v.version == 1
+                        && v.game_id == codec.game()
+                        && v.profile == codec.profile()
+                        && v.challenge == hex(&codec.challenge()) =>
+                {
+                    Snapshot::Valid {
+                        best: u32::from(v.key_collected),
+                        bytes,
+                    }
+                }
+                Ok(_) => Snapshot::Malformed {
+                    reason: "invalid Room checkpoint identity/version".into(),
+                    bytes,
+                },
+                Err(e) => Snapshot::Malformed {
+                    reason: e.to_string(),
+                    bytes,
+                },
+            };
+        }
         let key = match codec {
             StoreCodec::Collect(key) => key,
             #[cfg(feature = "room-progress")]
             StoreCodec::Room(_) => unreachable!("Room codec returned above"),
+            #[cfg(feature = "room-checkpoint")]
+            StoreCodec::RoomCheckpoint(_) => unreachable!("Room checkpoint codec returned above"),
         };
         match serde_json::from_slice::<ProgressV1>(&bytes) {
             Ok(v) if v.version == 1 => {

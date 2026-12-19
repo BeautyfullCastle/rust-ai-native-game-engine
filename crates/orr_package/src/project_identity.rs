@@ -19,6 +19,9 @@ pub enum ProgressProfile {
     CollectDodgeHighscoreV1,
     #[serde(rename = "room-escape-clear-v1")]
     RoomEscapeClearV1,
+    /// One saved key milestone for an authored Room with Room UI.
+    #[serde(rename = "room-key-checkpoint-v1")]
+    RoomKeyCheckpointV1,
 }
 
 impl ProjectProgress {

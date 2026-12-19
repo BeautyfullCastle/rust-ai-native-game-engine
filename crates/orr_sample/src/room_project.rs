@@ -185,8 +185,10 @@ pub struct PreparedRoomCamera {
     pub manifest_bytes: Vec<u8>,
     pub manifest_path: PathBuf,
 }
+/// `MetadataOnly` admits the Room clear record. `WithCheckpoint` also admits the
+/// key checkpoint profile; only the `room-checkpoint` standalone passes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProgressSupport { Unsupported, MetadataOnly }
+pub enum ProgressSupport { Unsupported, MetadataOnly, WithCheckpoint }
 
 #[cfg(feature = "room-ui")]
 #[derive(Clone)]
@@ -238,11 +240,17 @@ impl PreparedProject {
             .map_err(|e| e.to_string())?;
         let manifest = project.manifest().ok_or("room project manifest missing")?;
         let entry = manifest.entry.as_ref().ok_or("room entry missing")?;
-        if !matches!((manifest.schema, manifest.progress.as_ref()), (2, None) | (3, Some(orr_package::ProjectProgress { profile: orr_package::ProgressProfile::RoomEscapeClearV1, .. })))
+        let progress_admitted = match manifest.progress.as_ref().map(|p| p.profile) {
+            None => true,
+            Some(orr_package::ProgressProfile::RoomEscapeClearV1) => progress_support != ProgressSupport::Unsupported,
+            Some(orr_package::ProgressProfile::RoomKeyCheckpointV1) => progress_support == ProgressSupport::WithCheckpoint,
+            Some(_) => false,
+        };
+        if !matches!((manifest.schema, manifest.progress.is_some()), (2, false) | (3, true))
             || entry.game != orr_package::ProjectGame::RoomEscapeV1
             || entry.sprites.is_some()
             || (entry.ui.is_some() && (!ui_supported || !cfg!(feature = "room-ui")))
-            || (manifest.progress.is_some() && progress_support != ProgressSupport::MetadataOnly)
+            || !progress_admitted
         {
             return Err("room requires schema2 or explicitly supported Room progress schema3 without sprites, and UI only with explicit UI consumer support".into());
         }
@@ -451,6 +459,14 @@ impl PreparedProject {
         self.camera.take()
     }
     pub fn progress(&self) -> Option<&orr_package::ProjectProgress> { self.progress.as_ref() }
+    /// The admitted Room clear-record identity, if the project declares one.
+    pub fn clear_record(&self) -> Option<&orr_package::ProjectProgress> {
+        self.progress.as_ref().filter(|p| p.profile == orr_package::ProgressProfile::RoomEscapeClearV1)
+    }
+    /// The admitted key-checkpoint identity, if the project declares one.
+    pub fn checkpoint(&self) -> Option<&orr_package::ProjectProgress> {
+        self.progress.as_ref().filter(|p| p.profile == orr_package::ProgressProfile::RoomKeyCheckpointV1)
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }

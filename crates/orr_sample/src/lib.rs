@@ -144,6 +144,8 @@ pub mod game_progress;
 mod room_progress;
 #[cfg(all(feature = "room-progress", any(target_os = "linux", windows)))]
 mod room_progress_digest;
+#[cfg(all(feature = "room-checkpoint", any(target_os = "linux", windows)))]
+mod room_checkpoint;
 #[cfg(all(feature = "collect-progress", any(target_os = "linux", windows)))]
 mod collect_progress;
 

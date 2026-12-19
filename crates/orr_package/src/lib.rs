@@ -136,7 +136,8 @@ impl Runtime {
     }
 }
 /// Project metadata. Schema 1 remains metadata-only; schema 2 selects one
-/// entry scene; schema 3 adds explicit CollectDodge progress identity. None
+/// entry scene; schema 3 adds explicit progress identity (Collect high score,
+/// Room clear record or Room key checkpoint). None
 /// selects packages: the lock alone controls package activation and versions.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -365,8 +366,15 @@ impl ProjectManifest {
                 }
                 if !matches!((self.entry.as_ref().map(|e| e.game), progress.profile),
                     (Some(ProjectGame::CollectDodgeV1), ProgressProfile::CollectDodgeHighscoreV1) |
-                    (Some(ProjectGame::RoomEscapeV1), ProgressProfile::RoomEscapeClearV1)) {
+                    (Some(ProjectGame::RoomEscapeV1), ProgressProfile::RoomEscapeClearV1 | ProgressProfile::RoomKeyCheckpointV1)) {
                     return fail("schema-3 progress requires the matching game/profile pair");
+                }
+                // The checkpoint chooser lives on the authored Room HUD.
+                if progress.profile == ProgressProfile::RoomKeyCheckpointV1
+                    && !self.entry.as_ref().and_then(|e| e.ui.as_ref())
+                        .is_some_and(|ui| ui.profile == ProjectUiProfile::RoomAuthoredV1)
+                {
+                    return fail("Room key checkpoint requires authored Room UI");
                 }
             }
             _ => return fail("progress metadata requires schema 3 and schema 3 requires progress"),
@@ -2151,6 +2159,38 @@ mod tests {
         }
         let mut aliased = room; aliased["entry"]["camera"] = "room.yaml".into();
         assert!(validate(aliased).is_err());
+    }
+
+    #[test]
+    fn room_key_checkpoint_requires_room_game_and_authored_room_ui() {
+        let valid = serde_json::json!({"schema":3,"engine":"*",
+            "entry":{"game":"room-escape-v1","scene":"room.yaml","models":"models.json",
+                "ui":{"profile":"room-authored-v1","document":"room.ui.json","font":{"package":"font","asset":"font.otf"}}},
+            "progress":{"schema":1,"game_id":"12345678-1234-4234-8234-123456789abc","profile":"room-key-checkpoint-v1"}});
+        let accepted = |v: serde_json::Value| serde_json::from_value::<ProjectManifest>(v)
+            .is_ok_and(|m| m.validate(&Runtime::content_only()).is_ok());
+        assert!(accepted(valid.clone()));
+        let mut no_ui = valid.clone();
+        no_ui["entry"].as_object_mut().unwrap().remove("ui");
+        assert!(!accepted(no_ui));
+        for schema in [1, 2, 4] {
+            let mut bad = valid.clone(); bad["schema"] = schema.into(); assert!(!accepted(bad));
+        }
+        for game in ["arena", "collect-dodge-v1"] {
+            let mut bad = valid.clone(); bad["entry"]["game"] = game.into(); assert!(!accepted(bad));
+        }
+        for (field, value) in [
+            ("profile", serde_json::json!("room-key-checkpoint-v2")),
+            ("schema", serde_json::json!(2)),
+            ("game_id", serde_json::json!("12345678-1234-5234-8234-123456789abc")),
+            ("game_id", serde_json::json!("12345678-1234-4234-8234-123456789ABC")),
+        ] {
+            let mut bad = valid.clone(); bad["progress"][field] = value; assert!(!accepted(bad));
+        }
+        // A Collect project cannot borrow the Room checkpoint profile.
+        let mut collect = valid;
+        collect["entry"] = serde_json::json!({"game":"collect-dodge-v1","scene":"level.yaml"});
+        assert!(!accepted(collect));
     }
 
     #[test]

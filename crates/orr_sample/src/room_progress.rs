@@ -15,7 +15,7 @@ pub(crate) struct ProgressSession {
 impl ProgressSession {
     /// Read-only discovery at native App startup; absent identity does no I/O.
     pub(crate) fn open(project: &PreparedProject) -> Self {
-        let Some(identity) = project.progress() else {
+        let Some(identity) = project.clear_record() else {
             return Self {
                 store: None,
                 attempted: false,
