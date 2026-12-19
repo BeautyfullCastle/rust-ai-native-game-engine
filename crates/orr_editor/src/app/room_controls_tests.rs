@@ -494,3 +494,39 @@ fn fresh_cli_bootstrap_accepts_preadmitted_controls_after_play_ticks_only_once()
     assert!(app.install_room_project_controls(&scene, None).is_err());
     assert!(app.ui.room_controls.hint().contains("J left"));
 }
+
+#[test]
+fn same_frame_interact_taps_report_ordered_edges_only_when_enabled() {
+    let mut router = Router::default();
+    router.route(&[], true);
+    let frame = router.route(
+        &[press(Key::E), release(Key::E), press(Key::W), press(Key::E), release(Key::E)],
+        true,
+    );
+    assert_eq!(frame.interact_edges, vec![true, false, true, false]);
+    assert!(!frame.keys.fire, "the frame ends with interact released");
+    assert_eq!(frame.keys.y, 1);
+    // Held across frames: one rising edge, no repeat edges.
+    let frame = router.route(&[press(Key::E)], true);
+    assert_eq!(frame.interact_edges, vec![true]);
+    assert!(frame.keys.fire);
+    let frame = router.route(&[event(Key::E, Key::E, true, true)], true);
+    assert!(frame.interact_edges.is_empty());
+    let frame = router.route(&[release(Key::E)], true);
+    assert_eq!(frame.interact_edges, vec![false]);
+    // Disabled frames and modifier shortcuts never produce gameplay taps.
+    assert!(router.route(&[press(Key::E), release(Key::E)], false).interact_edges.is_empty());
+    router.route(&[], true);
+    let ctrl = Event::Key {
+        key: Key::E,
+        physical_key: Some(Key::E),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::CTRL,
+    };
+    assert!(router.route(&[ctrl, release(Key::E)], true).interact_edges.is_empty());
+    // A tap under a rebound map follows the admitted physical key only.
+    router.install(&custom()).unwrap();
+    router.route(&[], true);
+    assert!(router.route(&[press(Key::E), release(Key::E)], true).interact_edges.is_empty());
+}
