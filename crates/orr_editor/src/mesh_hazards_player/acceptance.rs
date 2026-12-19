@@ -51,6 +51,19 @@ pub(super) fn settle(h: &mut Harness<'_, PlayerApp>) {
 }
 
 pub(super) fn click(h: &mut Harness<'_, PlayerApp>, label: &str) {
+    // The Player's Pause/Resume label follows the host-published snapshot
+    // timeline, which can lag the local `sim()` state on a busy machine
+    // (#618). Step until the requested button is drawn, bounded.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while h.query_by_role_and_label(Role::Button, label).is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the {label:?} button"
+        );
+        h.step();
+        h.state_mut().inner.editor.sync();
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(
         !h.get_by_role_and_label(Role::Button, label)
             .accesskit_node()
