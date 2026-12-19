@@ -36,6 +36,7 @@ input-map-editor = ["dep:orr_input", "dep:tempfile", "orr_sample/input-actions"]
 collect-input-map-editor = ["dep:orr_input", "dep:tempfile", "orr_sample/collect-dodge", "orr_sample/input-actions"]
 collect-audio = ["collect-dodge", "sprites", "orr_sample/collect-audio"]
 collect-audio-native = ["collect-audio", "orr_sample/collect-audio-native"]
+room-checkpoint = ["room-ui", "orr_sample/room-checkpoint", "dep:rustix", "rustix/process"]
 # Optional new-project creator for explicit authoring and acceptance workflows.
 project-create = ["orr_sample/project-create"]
 room-character = ["room-animated-models", "orr_sample/room-character"]
