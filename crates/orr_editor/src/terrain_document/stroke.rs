@@ -105,6 +105,7 @@ impl TerrainSession {
             if center[0] >= baseline.width() || center[1] >= baseline.depth() {
                 return Err("terrain stroke center is outside the grid".into());
             }
+            let mut grew = false;
             for at in raster_segment(stroke.last, center) {
                 if !center_is_surface(baseline, at) {
                     return Err("terrain stroke crosses a hole or outside surface".into());
@@ -135,6 +136,16 @@ impl TerrainSession {
                     }
                 }
                 stroke.centers.insert(at);
+                grew = true;
+            }
+            if !grew {
+                // Held pointer or revisited path: the live candidate already
+                // holds every accumulated height, so re-admit it instead of
+                // rebuilding the mesh and cooked bytes from the baseline.
+                let admitted = self.admitted.as_ref().ok_or("open a terrain first")?;
+                check_render_admission(&admitted.model, self.render_admission_error.as_deref())?;
+                stroke.last = center;
+                return Ok(());
             }
             let edits: Vec<_> = stroke
                 .heights
@@ -309,6 +320,47 @@ mod tests {
             results.push(edited);
         }
         assert_eq!(results[0], results[1]);
+    }
+    #[test]
+    fn held_and_revisited_centers_reuse_the_admitted_preview() {
+        let (_dir, mut s) = setup(9);
+        let before = s.admitted.as_ref().unwrap().clone();
+        s.begin_stroke(brush([2, 2], 1)).unwrap();
+        s.update_stroke([4, 2]).unwrap();
+        let live = s.admitted.as_ref().unwrap().clone();
+        let model = live.model.clone().unwrap();
+        for center in [[4, 2], [4, 2], [3, 2], [2, 2], [4, 2]] {
+            s.update_stroke(center).unwrap();
+            let now = s.admitted.as_ref().unwrap();
+            assert!(Arc::ptr_eq(now.model.as_ref().unwrap(), &model));
+            assert_eq!(now.bytes, live.bytes);
+            assert_eq!(now.revision, live.revision);
+        }
+        assert_eq!(s.active_stroke_brush().unwrap().center, [4, 2]);
+        // A new center still rebuilds; validation still runs on reused frames.
+        s.update_stroke([5, 2]).unwrap();
+        assert!(!Arc::ptr_eq(
+            s.admitted.as_ref().unwrap().model.as_ref().unwrap(),
+            &model
+        ));
+        s.set_render_admission_error(Some("viewport capacity failure".into()));
+        assert!(s.update_stroke([5, 2]).is_err());
+        assert_restored(&s, &before);
+        s.set_render_admission_error(None);
+        s.begin_stroke(brush([2, 2], 1)).unwrap();
+        s.update_stroke([2, 2]).unwrap();
+        assert!(s.update_stroke([2, 2]).is_ok());
+        assert!(s.cancel_stroke());
+        assert_restored(&s, &before);
+        s.begin_stroke(brush([2, 2], 1)).unwrap();
+        s.update_stroke([4, 2]).unwrap();
+        let edited = s.bytes().unwrap().to_vec();
+        s.update_stroke([4, 2]).unwrap();
+        s.finish_stroke().unwrap();
+        assert_eq!(s.bytes().unwrap(), edited);
+        assert!(s.undo().unwrap());
+        assert_eq!(s.bytes().unwrap(), &before.bytes[..]);
+        assert!(!s.can_undo());
     }
     #[test]
     fn smooth_reads_stroke_start_and_noop_retains_redo() {
