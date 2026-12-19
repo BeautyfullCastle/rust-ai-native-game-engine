@@ -1,6 +1,6 @@
 # Orrery 현재 상태
 
-갱신: 2026-12-16 · [설계 v2](design-v2.md) · [상위 추적 #2](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/2) · [게임 제작 #94](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/94)
+갱신: 2026-12-19 · [설계 v2](design-v2.md) · [상위 추적 #2](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/2) · [게임 제작 #94](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/94)
 
 ## 지금 되는 것
 
@@ -77,6 +77,7 @@
 - 헤드리스 스프라이트 클립 도구 (#563 §5, 2026-12-19): `archive/su/sprite-clip-authoring-validation`을 다시 넣었다. 기본 꺼짐 기능 `orr_editor/sprite-clip-editor`와 `orr_sprite_clip PROJECT PACKAGE DOCUMENT CLIP NEW_VERSION`이 설치된 스프라이트 패키지의 클립 프레임 순서·길이(ms)·Loop/Once를 고치고(Undo/Redo 32개), 더 높은 버전의 새 패키지 폴더로 저장한다(lock은 바꾸지 않음). 저장은 리눅스 전용이고 다른 플랫폼은 실패로 닫힌다. 보관본 시험 중 버튼 이름이 바뀐 곳(`⏮`→`Rewind to the first tick`)만 맞췄다. GPU·내보내기 시험(ignored)과 보관본 게이트 스크립트·워크플로는 가져오지 않았다([sprite-clip-authoring.md](sprite-clip-authoring.md)). 문서는 main에서 돌릴 수 있는 명령·통과 범위와 보관 태그에만 있는 검증 설계를 나눠 적었다(#616). `full`에는 넣지 않았다.
 - 지형 드래그 조각 브러시 (#563 §5, 2026-12-19): `archive/su/terrain-sculpt-authoring`(커밋 `ce35ca5`)을 다시 넣었다. `terrain` 기능의 지형 패널에 Sculpt 선택 모드와 `Terrain sculpt stamp`(Raise/lower·Flatten·Smooth, 반경 0–32 격자, 정수 원 발자국)를 넣고, 뷰포트에서 누른 채 끌면 시작 시점 지형을 기준으로 한 획 전체가 Undo 한 번이 되며 Escape·포커스 잃음·문맥 변경은 획 전의 바이트·기록을 그대로 되돌린다(`terrain_document/brush.rs`, `stroke.rs`). 기존 숫자 입력 `Radial terrain sculpt`는 그대로 둔다. 보관본과 달리 main 뷰포트가 소수점 크기라, 발자국·선택 표시가 잘린 논리 크기로 투영되어 0.4px쯤 어긋나던 것을 렌더러와 같은 물리 픽셀 크기로 투영하게 고쳤다(`paint_selection`). `terrain_brush_ui`의 Play→Stop 직후 Redo 클릭이 가끔 빗나가던 것은 버튼이 활성화될 때까지 기다리게 고쳤다. GPU 시험 2개(`terrain_brush_gpu`, `terrain_stroke_gpu`)는 `#[ignore]`이고 리눅스 Lavapipe에서 `--ignored`로 통과했다. 보관본의 호스티드 워크플로는 가져오지 않았다. 실제 OS 창에서 마우스로 끄는 확인은 하지 않았다. 누른 채 멈춰 있거나 이미 지나간 칸만 다시 지나면 새 중심이 없으므로, 매 프레임 메시·바이트를 다시 만들지 않고 승인된 미리보기를 재사용하며 범위·구멍·렌더 승인 검사는 그대로 한다(#617).
 - Room 게이트 인벤토리 (#563 §5, 2026-12-19): Room 상호작용 탭 시험 3개(`room_project_workflow`)를 넣을 때 `tools/room-project-inventories.json`의 `editor-workflow` 목록을 고치지 않아 `tools/test_room_project_gate.py`가 실패했고 `check-room-project.sh contracts`도 그 단계에서 멈췄다. 목록에 3개를 넣고 기대 요약을 7 통과·2 무시로 맞췄다. 같은 날 `tools/test_*.py` 86개를 다시 돌려 이것 말고 새 실패는 없었다(나머지 실패는 인자·빌드된 바이너리·Python 실행 옵션이 필요한 도구 시험). #563 §4의 경로 순회 후보는 모두 `Component::Prefix`를 건너뛰거나(`arena_export`, `collect_project`, `mesh_art`, `sprite_package_install`, `raw16/export`, `source_authoring_core`, `png16`·`raw16` 입력, `course.rs`) 리눅스 전용(`orr_navigation_view` `player`·`surface_player`)임을 확인했다.
+- 텍스처 픽셀 업로드 API 확인 (#95, 2026-12-19): main의 `Rhi::write_texture_rgba8`를 리눅스 Lavapipe(llvmpipe)에서 확인했다. `orr_rhi` CPU 거부 시험 12개, 무시된 GPU 시험 2개(`--ignored`: 업로드·readback·거부 뒤 보존, 밉 단계), 스프라이트 렌더러 readback 시험(`ORR_REQUIRE_GPU=1`)이 통과한다. 코드는 고치지 않았고 직접 실행 명령을 [rendering-architecture.md](rendering-architecture.md) 1.16절에 넣었다. 물리 GPU·윈도우·브라우저는 확인하지 않았다.
 - TAA와 `motion_blur`의 물체별 움직임 벡터는 절차 도형, 정적 모델 인스턴스, 스키닝 모델에만 있다. 표면 셰이더 인스턴스, 렌더 패스(지형, 식생, 수면), 입자는 카메라 움직임만 재투영한다. 자세한 한계는 [rendering-architecture.md](rendering-architecture.md) 1.14절에 있다.
 
 ## 다음 작업
