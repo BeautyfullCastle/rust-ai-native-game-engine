@@ -40,6 +40,8 @@ material-demo = ["particle-demo", "dep:orr_model", "dep:sha2", "orr_render/metal
 particle-demo = ["orr_games/collect-dodge", "orr_render/imported-scene", "orr_render/particles"]
 collect-audio = ["collect-dodge", "audio", "dep:orr_asset", "dep:sha2"]
 collect-audio-native = ["collect-audio", "orr_audio/native"]
+# Default-off Linux window checkpoint consumer; persistence stays outside simulation.
+room-checkpoint = ["room-ui", "dep:sha2", "dep:tempfile", "dep:rustix"]
 room-project = ["project", "orr_games/room-escape", "dep:orr_model", "dep:orr_model_bindings", "orr_render/imported-scene"]
 room-playtest = ["room-project", "dep:rustix", "dep:sha2"]
 room-input-actions = ["room-project", "input-actions"]

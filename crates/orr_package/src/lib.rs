@@ -136,7 +136,8 @@ impl Runtime {
     }
 }
 /// Project metadata. Schema 1 remains metadata-only; schema 2 selects one
-/// entry scene; schema 3 adds explicit CollectDodge progress identity. None
+/// entry scene; schema 3 adds explicit CollectDodge progress identity; schema 4
+/// adds explicit Room key-checkpoint identity. None
 /// selects packages: the lock alone controls package activation and versions.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -359,21 +360,30 @@ impl ProjectManifest {
     fn validate(&self, runtime: &Runtime) -> Result<()> {
         match (self.schema, &self.progress) {
             (1 | 2, None) => {}
-            (3, Some(progress)) => {
+            (3 | 4, Some(progress)) => {
                 if let Err(message) = progress.validate() {
                     return fail(&message);
                 }
-                if !matches!((self.entry.as_ref().map(|e| e.game), progress.profile),
-                    (Some(ProjectGame::CollectDodgeV1), ProgressProfile::CollectDodgeHighscoreV1) |
-                    (Some(ProjectGame::RoomEscapeV1), ProgressProfile::RoomEscapeClearV1)) {
-                    return fail("schema-3 progress requires the matching game/profile pair");
+                let pair = (self.schema, self.entry.as_ref().map(|e| e.game), progress.profile);
+                if !matches!(pair,
+                    (3, Some(ProjectGame::CollectDodgeV1), ProgressProfile::CollectDodgeHighscoreV1) |
+                    (3, Some(ProjectGame::RoomEscapeV1), ProgressProfile::RoomEscapeClearV1) |
+                    (4, Some(ProjectGame::RoomEscapeV1), ProgressProfile::RoomKeyCheckpointV1)) {
+                    return fail("progress profile/game does not match project schema");
+                }
+                if self.schema == 4
+                    && !self.entry.as_ref().and_then(|e| e.ui.as_ref()).is_some_and(|ui| {
+                        ui.profile == ProjectUiProfile::RoomAuthoredV1
+                    })
+                {
+                    return fail("schema-4 Room checkpoint requires authored Room UI");
                 }
             }
-            _ => return fail("progress metadata requires schema 3 and schema 3 requires progress"),
+            _ => return fail("progress metadata requires schema 3 or 4, each with its matching profile"),
         }
         match (self.schema, &self.entry) {
             (1, None) => {}
-            (2 | 3, Some(entry)) => {
+            (2..=4, Some(entry)) => {
                 portable(&entry.scene)?;
                 if let Some(tilemap) = &entry.tilemap {
                     portable(tilemap)?;
@@ -413,7 +423,7 @@ impl ProjectManifest {
                 }
                 if let Some(camera) = &entry.camera {
                     portable(camera)?;
-                    if entry.game != ProjectGame::RoomEscapeV1 || !matches!(self.schema, 2 | 3)
+                    if entry.game != ProjectGame::RoomEscapeV1 || !matches!(self.schema, 2..=4)
                         || camera.contains('/') || camera.starts_with('.')
                         || camera.eq_ignore_ascii_case("orr.project.json")
                         || camera.eq_ignore_ascii_case("orr.packages.lock.json")
@@ -428,9 +438,9 @@ impl ProjectManifest {
                     }
                 }
                 if entry.game == ProjectGame::RoomEscapeV1
-                    && (!matches!(self.schema, 2 | 3) || entry.sprites.is_some() || entry.models.is_none())
+                    && (!matches!(self.schema, 2..=4) || entry.sprites.is_some() || entry.models.is_none())
                 {
-                    return fail("room-escape-v1 requires schema 2 or valid progress schema 3 and models, without sprites");
+                    return fail("room-escape-v1 requires schema 2, progress schema 3 or checkpoint schema 4 and models, without sprites");
                 }
                 if let Some(audio) = &entry.audio {
                     portable(audio)?;
@@ -477,7 +487,7 @@ impl ProjectManifest {
                 }
             }
             (1, Some(_)) => return fail("schema-1 projects cannot contain entry metadata"),
-            (2 | 3, None) => return fail("schema-2 projects require an entry"),
+            (2..=4, None) => return fail("schema-2/3/4 projects require an entry"),
             _ => return fail("unsupported project schema"),
         }
         compatible(&self.engine, runtime)
@@ -2123,6 +2133,70 @@ mod tests {
         bad["progress"] = serde_json::Value::Null;
         assert!(serde_json::from_value::<ProjectManifest>(bad).is_err());
     }
+    #[test]
+    fn schema_four_room_checkpoint_is_closed_and_preserves_legacy_schemas() {
+        let valid = serde_json::json!({
+            "schema":4,"engine":"*",
+            "entry":{"game":"room-escape-v1","scene":"room.yaml","models":"room.models.json","camera":"room.camera.json","ui":{"profile":"room-authored-v1","document":"room.ui.json","font":{"package":"font","asset":"font.otf"}}},
+            "progress":{"schema":1,"game_id":"12345678-1234-4234-8234-123456789abc","profile":"room-key-checkpoint-v1"}
+        });
+        let runtime = Runtime::content_only();
+        let accepted = |value: serde_json::Value| {
+            serde_json::from_value::<ProjectManifest>(value)
+                .is_ok_and(|manifest| manifest.validate(&runtime).is_ok())
+        };
+        assert!(accepted(valid.clone()));
+        let mut no_ui = valid.clone();
+        no_ui["entry"].as_object_mut().unwrap().remove("ui");
+        assert!(!accepted(no_ui));
+        for schema in [0, 1, 2, 3, 5, u32::MAX] {
+            let mut bad = valid.clone();
+            bad["schema"] = schema.into();
+            assert!(!accepted(bad));
+        }
+        for game in ["arena", "collect-dodge-v1", "RoomEscapeV1", "unknown"] {
+            let mut bad = valid.clone();
+            bad["entry"]["game"] = game.into();
+            assert!(!accepted(bad));
+        }
+        for (field, value) in [
+            ("profile", serde_json::json!("collect-dodge-highscore-v1")),
+            ("profile", serde_json::json!("room-key-checkpoint-v2")),
+            ("schema", serde_json::json!(2)),
+            ("game_id", serde_json::json!("00000000-0000-0000-0000-000000000000")),
+            ("game_id", serde_json::json!("12345678-1234-5234-8234-123456789abc")),
+            ("game_id", serde_json::json!("12345678-1234-4234-c234-123456789abc")),
+            ("game_id", serde_json::json!("12345678-1234-4234-8234-123456789ABC")),
+        ] {
+            let mut bad = valid.clone();
+            bad["progress"][field] = value;
+            assert!(!accepted(bad));
+        }
+        for field in ["entry", "progress"] {
+            let mut bad = valid.clone();
+            bad.as_object_mut().unwrap().remove(field);
+            assert!(!accepted(bad));
+            let mut bad = valid.clone();
+            bad[field] = serde_json::Value::Null;
+            assert!(!accepted(bad));
+            let duplicate = format!("{{\"{field}\":{},{}", valid[field], &valid.to_string()[1..]);
+            assert!(serde_json::from_str::<ProjectManifest>(&duplicate).is_err());
+        }
+        let mut legacy = valid.clone();
+        legacy["schema"] = 2.into();
+        legacy.as_object_mut().unwrap().remove("progress");
+        assert!(accepted(legacy));
+        assert!(accepted(serde_json::json!({"schema":1,"engine":"*"})));
+        let mut collect = valid;
+        collect["schema"] = 3.into();
+        collect["entry"] = serde_json::json!({"game":"collect-dodge-v1","scene":"level.yaml"});
+        // Adding the Room enum variant must not widen schema 3.
+        assert!(!accepted(collect.clone()));
+        collect["progress"]["profile"] = "collect-dodge-highscore-v1".into();
+        assert!(accepted(collect));
+    }
+
+
     #[test]
     fn room_progress_closed_pair_preserves_presentation_and_collect_contract() {
         let room = serde_json::json!({"schema":3,"engine":"*","entry":{"game":"room-escape-v1","scene":"room.yaml","models":"models.json","camera":"camera.json","character":"character.json"},"progress":{"schema":1,"game_id":"12345678-1234-4234-8234-123456789abc","profile":"room-escape-clear-v1"}});

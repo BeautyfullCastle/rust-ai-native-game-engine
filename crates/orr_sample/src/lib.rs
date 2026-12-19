@@ -220,3 +220,7 @@ pub mod room_controls_attach;
 pub mod collect_audio;
 #[cfg(feature = "collect-audio")]
 pub mod collect_audio_output;
+#[cfg(feature = "room-checkpoint")]
+pub mod room_checkpoint;
+#[cfg(all(feature = "room-checkpoint", target_os = "linux"))]
+pub mod room_checkpoint_store;

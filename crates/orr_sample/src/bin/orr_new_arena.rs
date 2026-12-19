@@ -1,6 +1,6 @@
 //! Create one offline, versioned Arena starter with an explicit authoring seed.
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
-const HELP: &str = "Usage: orr_new_arena --output ABSOLUTE_NEW_DIR --template arena-2d-v1 --seed KEY\n\nCreates one sprite-only two-player Arena starter on Linux or Windows. The parent must exist;\nall existing destinations are rejected. KEY is 1..128 ASCII letters, digits,\ndots, underscores or hyphens. Same seed/template/tool reproduces project bytes;\nchoose a different seed for fresh authored GUIDs. Runtime identity and shared\nplayer preferences do not change. No downloads, scripts or builds are executed.\n\nWith collect-dodge enabled: --template collect-dodge-2d-v1 --seed KEY --game-id UUID\nrequires an explicit canonical lowercase UUIDv4 for the new game.\nWith collect-audio enabled, collect-dodge-audio-2d-v1 installs licensed PCM16 pickup cues and the audio sidecar.\nWith collect-ui enabled, collect-dodge-ui-2d-v1 also installs the authored UI and Korean font.\nA reused UUID shares high-score identity; the seed does not create or change game identity.\n\nWith room-project enabled: --template room-escape-3d-v1|room-escape-character-3d-v1 --seed KEY creates a closed static-model RoomEscapeV1 starter. No --game-id or progress/save identity is accepted. Plain room-escape-3d-v1 accepts optional --room-layout FILE.json for schema-1 actor positions and replacement walls.\n\nWith tilemap enabled: --template arena-tilemap-2d-v1 creates a closed installed-atlas Arena background map for tilemap-enabled editor paint/erase/Undo/Save/reopen/Play. Existing-project Attach, export and package changes are unsupported.\n\nWith tilemap enabled: --template arena-custom-tileset-2d-v1 --tileset-package ABS_DIR --tile-width N --tile-height N creates a new empty map from a local four-file sprite package. The package requires orr.package.json, sprites.json, a PNG atlas and LICENSE.txt. Actor art is retained; source files are unchanged.\n\nWith project-create enabled: --template arena-custom-sprites-2d-v1 --sprite-package ABS_DIR --idle-clip ID --walk-clip ID --units-per-pixel N replaces only the camera-follow hero art. The local four-file package requires a PNG atlas, sprites.json, LICENSE.txt and manifest. Clip IDs are explicit and may be equal; scale must be finite in 0.0001..=100. Target art and Arena gameplay are retained.";
+const HELP: &str = "Usage: orr_new_arena --output ABSOLUTE_NEW_DIR --template arena-2d-v1 --seed KEY\n\nCreates one sprite-only two-player Arena starter on Linux or Windows. The parent must exist;\nall existing destinations are rejected. KEY is 1..128 ASCII letters, digits,\ndots, underscores or hyphens. Same seed/template/tool reproduces project bytes;\nchoose a different seed for fresh authored GUIDs. Runtime identity and shared\nplayer preferences do not change. No downloads, scripts or builds are executed.\n\nWith collect-dodge enabled: --template collect-dodge-2d-v1 --seed KEY --game-id UUID\nrequires an explicit canonical lowercase UUIDv4 for the new game.\nWith collect-audio enabled, collect-dodge-audio-2d-v1 installs licensed PCM16 pickup cues and the audio sidecar.\nWith collect-ui enabled, collect-dodge-ui-2d-v1 also installs the authored UI and Korean font.\nA reused UUID shares high-score identity; the seed does not create or change game identity.\n\nWith room-project enabled: --template room-escape-3d-v1|room-escape-character-3d-v1 --seed KEY creates a closed static-model RoomEscapeV1 starter. No --game-id or progress/save identity is accepted. Plain room-escape-3d-v1 accepts optional --room-layout FILE.json for schema-1 actor positions and replacement walls.\n\nWith tilemap enabled: --template arena-tilemap-2d-v1 creates a closed installed-atlas Arena background map for tilemap-enabled editor paint/erase/Undo/Save/reopen/Play. Existing-project Attach, export and package changes are unsupported.\n\nWith tilemap enabled: --template arena-custom-tileset-2d-v1 --tileset-package ABS_DIR --tile-width N --tile-height N creates a new empty map from a local four-file sprite package. The package requires orr.package.json, sprites.json, a PNG atlas and LICENSE.txt. Actor art is retained; source files are unchanged.\n\nWith project-create enabled: --template arena-custom-sprites-2d-v1 --sprite-package ABS_DIR --idle-clip ID --walk-clip ID --units-per-pixel N replaces only the camera-follow hero art. The local four-file package requires a PNG atlas, sprites.json, LICENSE.txt and manifest. Clip IDs are explicit and may be equal; scale must be finite in 0.0001..=100. Target art and Arena gameplay are retained. With room-checkpoint enabled, --template room-escape-ui-3d-v1 --room-checkpoint UUID explicitly enables Room key checkpoints using a canonical lowercase UUIDv4 (Linux). A new UUID gives an independent game; reusing it shares checkpoints.";
 fn main() {
     if let Err((code, error)) = run() {
         eprintln!("error: {error}");
@@ -50,7 +50,26 @@ fn run() -> Result<(), (i32, String)> {
         if !custom && ["--tileset-package", "--tile-width", "--tile-height"].iter().any(|key| args.contains_key(*key)) {
             return Err((2, "custom tileset options require arena-custom-tileset-2d-v1".into()));
         }
-        let report = if custom_sprites {
+        if args.contains_key("--room-checkpoint") && args.contains_key("--game-id") {
+            return Err((
+                2,
+                "--room-checkpoint cannot be combined with --game-id".into(),
+            ));
+        }
+        let report = if let Some(game_id) = args.get("--room-checkpoint") {
+            let game_id = game_id
+                .to_str()
+                .ok_or((2, "checkpoint UUID must be UTF-8".into()))?;
+            #[cfg(feature = "room-checkpoint")]
+            {
+                orr_sample::project_create::create_room_checkpoint(&options, game_id)
+            }
+            #[cfg(not(feature = "room-checkpoint"))]
+            {
+                let _ = game_id;
+                Err("Room checkpoint requires room-checkpoint feature".into())
+            }
+        } else if custom_sprites {
             if args.contains_key("--game-id") {
                 return Err((2, "--game-id is only valid for CollectDodge".into()));
             }
@@ -156,7 +175,7 @@ fn parse(args: Vec<OsString>) -> Result<BTreeMap<String, OsString>, String> {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let option = arg.to_str().ok_or("option names must be UTF-8")?;
-        if !matches!(option, "--output" | "--template" | "--seed" | "--game-id" | "--tileset-package" | "--tile-width" | "--tile-height" | "--sprite-package" | "--idle-clip" | "--walk-clip" | "--units-per-pixel" | "--room-layout") {
+        if !matches!(option, "--output" | "--template" | "--seed" | "--game-id" | "--tileset-package" | "--tile-width" | "--tile-height" | "--sprite-package" | "--idle-clip" | "--walk-clip" | "--units-per-pixel" | "--room-layout" | "--room-checkpoint") {
             return Err(format!("unknown option {option}; use --help for usage"));
         }
         if options.contains_key(option) {
