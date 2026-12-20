@@ -31,6 +31,7 @@ orr_navigation = { path = "../orr_navigation" }
 orr_terrain = { path = "../orr_terrain" }
 orr_terrain_view = { path = "../orr_terrain_view" }
 orr_fp = { path = "../orr_fp", features = ["float-interop"] }
+orr_fsid = { path = "../orr_fsid" }
 orr_model = { path = "../orr_model" }
 orr_package = { path = "../orr_package" }
 orr_render = { path = "../orr_render", features = ["models"], optional = true }

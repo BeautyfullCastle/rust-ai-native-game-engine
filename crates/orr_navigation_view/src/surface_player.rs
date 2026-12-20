@@ -292,12 +292,14 @@ fn capture_path(path: &Path) -> Result<PathBuf, String> {
     let parent = absolute
         .parent()
         .ok_or("capture needs an existing parent directory")?;
-    let mut current = PathBuf::new();
-    for part in parent.components() {
-        current.push(part.as_os_str());
+    // A Windows prefix such as `\\?\C:` is not a folder; `ancestors_to_check`
+    // leaves it out so its metadata is never read (os error 1, #563 §4).
+    for folder in
+        orr_fsid::ancestors_to_check(parent).map_err(|e| format!("capture parent: {e}"))?
+    {
         let metadata =
-            fs::symlink_metadata(&current).map_err(|e| format!("capture parent: {e}"))?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            fs::symlink_metadata(&folder).map_err(|e| format!("capture parent: {e}"))?;
+        if orr_fsid::is_link(&metadata) || !metadata.is_dir() {
             return Err("capture parent must be a non-symlink directory".into());
         }
     }
@@ -458,4 +460,44 @@ fn capture_png(path: &Path, player: &SurfacePlayer) -> Result<serde_json::Value,
     Ok(
         serde_json::json!({"path":path,"width":size.0,"height":size.1,"rgba_bytes":pixels.len(),"png_bytes":encoded.len(),"adapter":gpu.adapter_name(),"software":gpu.is_software(),"offscreen":true}),
     )
+}
+
+#[cfg(test)]
+mod surface_capture_path_tests {
+    use super::capture_path;
+
+    #[test]
+    fn capture_path_accepts_a_real_parent_and_rejects_existing_output() {
+        let temp = tempfile::tempdir().unwrap();
+        let nested = temp.path().join("a").join("b");
+        std::fs::create_dir_all(&nested).unwrap();
+        let output = nested.join("shot.png");
+        assert_eq!(capture_path(&output).unwrap(), output);
+        std::fs::write(&output, b"keep").unwrap();
+        assert!(capture_path(&output).unwrap_err().contains("already exists"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_path_rejects_a_linked_ancestor() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let error = capture_path(&alias.join("shot.png")).unwrap_err();
+        assert!(error.contains("non-symlink directory"), "{error}");
+    }
+
+    // `fs::canonicalize` returns `\\?\C:\...` on Windows. Reading the metadata
+    // of the bare `\\?\C:` prefix fails with os error 1 (#563 §4).
+    #[cfg(windows)]
+    #[test]
+    fn capture_path_accepts_a_verbatim_canonical_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let canonical = std::fs::canonicalize(temp.path()).unwrap();
+        assert!(canonical.to_string_lossy().starts_with(r"\\?\"));
+        let output = canonical.join("shot.png");
+        assert_eq!(capture_path(&output).unwrap(), output);
+    }
 }
