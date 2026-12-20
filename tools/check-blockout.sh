@@ -95,7 +95,7 @@ records=[]
 for name in ('room_escape','orr_export_room'):
  found=[r for r in rows if r.get('reason')=='compiler-artifact' and pathlib.Path(r['manifest_path']).resolve()==manifest and r['target']['name']==name and r['target']['kind']==['bin'] and r['profile']['test'] is False and r.get('executable')]
  assert len(found)==1,(name,found)
- row=found[0];assert set(row['features'])=={'project','project-export','room-project','sprites'}
+ row=found[0];assert set(row['features'])=={'project','project-export','room-project','runtime-export-support','sprites'},(name,sorted(row['features']))
  source=pathlib.Path(row['executable']).resolve(strict=True); copy=root/'built-tools'/name
  shutil.copy2(source,copy)
  sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
