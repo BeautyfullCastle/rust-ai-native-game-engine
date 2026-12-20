@@ -97,6 +97,14 @@ copied-binary/export isolation. Opt-in GPU tests require ORR_REQUIRE_GPU=1 and m
 be explicitly executed; an ignored default test is not success. Exact-head required
 CI and shared development integration are separate from focused local passes.
 
+`tools/check-room-project.sh contracts|gpu` runs the named lanes and checks test
+inventories. Run `gpu` from a clean checkout as a non-root Linux x86-64 account with
+bubblewrap and one Vulkan driver (for Lavapipe,
+`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`). Unlike the blockout and
+linked-prefab gates, evidence (`ORR_ROOM_EVIDENCE`, default
+`/tmp/orr-room-project-evidence`) must be under `/tmp` and outside the checkout's
+parent folder, because the source-hidden export hides that folder.
+
 Full #94 room acceptance still includes a skinned character, material overrides,
 authored HUD/audio, checkpoints/door restoration, wider lighting/probe/post settings
 and richer 3D authoring. This profile does not claim those. It is separate from the
