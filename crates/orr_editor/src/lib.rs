@@ -343,3 +343,13 @@ pub mod sprite_clip_authoring;
 pub mod sprite_clip_panel;
 #[cfg(feature="collect-audio")]
 pub mod collect_audio_panel;
+
+/// The full scene schema a host of this build advertises as `registry.schema`:
+/// with `scene-prefabs`, every prefab link profile the loader accepts
+/// (`generic-v1`, plus `collect-actors-v1` for CollectDodge); otherwise scene/1.
+pub(crate) fn advertised_scene_schema(types: &orr_reflect::TypeRegistry) -> String {
+    #[cfg(feature = "scene-prefabs")]
+    return types.prefab_json_schema();
+    #[cfg(not(feature = "scene-prefabs"))]
+    types.legacy_json_schema()
+}

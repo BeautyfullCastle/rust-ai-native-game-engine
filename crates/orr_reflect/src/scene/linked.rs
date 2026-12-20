@@ -133,7 +133,7 @@ fn decode_linked(root: &Node, text_len: usize, reg: &TypeRegistry) -> Result<Sce
     if baseline_bytes > if generic { MAX_GENERIC_BASELINES } else { MAX_BASELINES } {
         return Err(Diag::new(
             metadata.pos,
-            "aggregate prefab baselines exceed 32 KiB",
+            if generic { "aggregate prefab baselines exceed 2 MiB" } else { "aggregate prefab baselines exceed 32 KiB" },
         ));
     }
     let mut flattened = root.clone();

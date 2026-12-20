@@ -299,6 +299,15 @@ impl TypeRegistry {
         schema::scene_schema(self).pretty()
     }
 
+    /// The JSON Schema of scene files including every prefab link profile the
+    /// loader accepts for this registry (`generic-v1` for any registry, plus
+    /// `collect-actors-v1` for the CollectDodge Actor profile). Editor hosts with
+    /// linked prefabs advertise this as `registry.schema`.
+    #[cfg(feature = "linked-prefabs")]
+    pub fn prefab_json_schema(&self) -> String {
+        schema::prefab_scene_schema(self, linked::supports_profile(self)).pretty()
+    }
+
     /// Legacy scene/1 schema for consumers that have not opted into linked metadata.
     /// This remains available even when another crate enables the optional parser.
     pub fn legacy_json_schema(&self) -> String {

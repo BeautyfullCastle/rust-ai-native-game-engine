@@ -179,11 +179,7 @@ impl StaticGameRegistry {
         let mut entries = Vec::with_capacity(descriptors.len());
         for descriptor in descriptors {
             let types = (descriptor.types)();
-            let schema_text = if cfg!(feature = "scene-prefabs") {
-                types.json_schema()
-            } else {
-                types.legacy_json_schema()
-            };
+            let schema_text = crate::advertised_scene_schema(&types);
             let schema: J = serde_json::from_str(&schema_text).map_err(|e| e.to_string())?;
             bounded_json(&schema, 256 * 1024)?;
             let position = types
