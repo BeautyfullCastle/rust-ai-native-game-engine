@@ -77,7 +77,23 @@ class RoomTemplateGateTests(unittest.TestCase):
         room = nested(room_start, len(source), 'room_template_tests')
         self.assertEqual((len(base), len(collect), len(ui), len(room)), (13, 4, 3, 3))
         disabled = [prefix + name for name in re.findall(r'^#\[test\]\nfn (\w+)\(', source[disabled_room:room_start], re.M)]
-        for lane, names, count in [('creator-default', base + disabled, 14), ('creator-room', base + room, 16), ('creator-joint', base + room + collect + ui, 23)]:
+        # Sibling test modules of project_create that the `project_create` filter also selects.
+        crate = ROOT / 'crates/orr_sample/src/project_create'
+        def top_level(path, module, end_marker=None):
+            text = (crate / path).read_text()
+            if end_marker is not None:
+                text = text[:text.index(end_marker)]
+            return ['project_create::' + module + '::' + name
+                    for name in re.findall(r'^(?:#\[cfg\([^\n]*\)\]\n)?#\[test\]\nfn (\w+)\(', text, re.M)]
+        # `mod enabled` needs collect-audio, which no lane turns on.
+        audio = top_level('audio_tests.rs', 'audio_tests', '#[cfg(feature = "collect-audio")]\nmod enabled {')
+        sprites = top_level('custom_sprites/tests.rs', 'custom_sprites::tests')
+        layout = top_level('room_layout/tests.rs', 'room_layout::tests')
+        self.assertEqual((len(audio), len(sprites), len(layout)), (2, 6, 3))
+        shared = audio + sprites
+        for lane, names, count in [('creator-default', base + disabled + shared, 22),
+                                   ('creator-room', base + room + layout + shared, 27),
+                                   ('creator-joint', base + room + collect + ui + layout + shared, 34)]:
             self.assertEqual(INVENTORIES[lane]['names'], sorted(names))
             self.assertEqual(INVENTORIES[lane]['expected_summary_rows'], [[count, 0, 0]])
         sample = (ROOT / 'crates/orr_sample/tests/new_room_project.rs').read_text()
