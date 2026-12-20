@@ -1,6 +1,7 @@
 #![cfg(feature = "linked-prefabs")]
 
-// Run with `--features linked-prefabs,orr_sample/collect-dodge` so these
+// Run with `--features linked-prefabs,orr_sample/collect-dodge` (Cargo.toml
+// `required-features` skips the test without them) so these
 // integration checks exercise the actual game's closed admission contract.
 use std::sync::Arc;
 

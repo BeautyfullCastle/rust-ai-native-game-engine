@@ -22,3 +22,10 @@ orr_reflect = { path = "../orr_reflect", features = ["scene"] }
 [dev-dependencies]
 orr_sample = { path = "../orr_sample" }
 orr_physics = { path = "../orr_physics" }
+
+# The linked-prefab contracts run against the real Collect game, so the test
+# needs `orr_sample/collect-dodge` too. Without it the test is skipped instead
+# of failing to compile under `--features linked-prefabs` or `--all-features`.
+[[test]]
+name = "linked_prefab"
+required-features = ["linked-prefabs", "orr_sample/collect-dodge"]
