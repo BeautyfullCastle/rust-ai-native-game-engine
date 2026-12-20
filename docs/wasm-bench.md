@@ -33,6 +33,14 @@ fresh state, like `run_fresh`) and compares every value with the table in `check
 Actions workflows were removed this is the only browser determinism check. First run 2026-12-20 on Linux,
 Chromium 158: all 12 equal, with and without `simd128`.
 
+For wasm32-wasip1 run `tools/check_wasip1_golden.sh` (needs `rustup target add wasm32-wasip1` and
+wasmtime on PATH or in `WASMTIME`): it runs `tests/checksums.rs` and the tests of the sim crates
+(`orr_fp`, `orr_ecs`, `orr_sim`, `orr_session`, `orr_games`, which hold their own golden checksums) as wasm
+under wasmtime (exit 0 passed, 1 failed, 2 skipped without wasmtime or the target;
+`ORR_REQUIRE_WASMTIME=1` turns a skip into a failure, `WASI_SIMD=1` builds with `simd128` into
+`target/wasip1-simd`, `ONLY_BENCH=1` runs only the checksums). First run 2026-12-20 on Linux, wasmtime
+25.0.3: everything passed, with and without `simd128`, same number of test binaries as native.
+
 ## 2. Native versus wasm, before and after
 
 ns per operation (ns per entity for ECS, microseconds per tick for physics), best of 3.
