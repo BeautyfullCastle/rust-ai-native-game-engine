@@ -98,10 +98,11 @@ mod enabled {
         assert_eq!(text, reg().json_schema());
         let schema: serde_json::Value = serde_json::from_str(&text).unwrap();
         let guid = json!({"type": "string", "pattern": "^e_[0-9a-f]{8,32}$"});
-        let map = |value| {
-            json!({"type": "object", "minProperties": 1, "maxProperties": 8,
+        let map_of = |max: u64, value| {
+            json!({"type": "object", "minProperties": 1, "maxProperties": max,
             "propertyNames": guid.clone(), "additionalProperties": value})
         };
+        let map = |value| map_of(8, value);
         let expected = json!({
             "type": "object",
             "properties": {
@@ -117,7 +118,24 @@ mod enabled {
             "required": ["profile", "source", "digest", "baseline", "guids", "ordinals", "position_overrides"],
             "additionalProperties": false
         });
-        assert_eq!(schema["properties"]["prefabs"], map(expected));
+        let generic = json!({
+            "type": "object",
+            "properties": {
+                "profile": {"const": "generic-v1"},
+                "source": {"type": "string", "minLength": 1, "maxLength": 240,
+                    "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$"},
+                "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "baseline": {"type": "string", "maxLength": 2097152},
+                "guids": map_of(256, guid.clone())
+            },
+            "required": ["profile", "source", "digest", "baseline", "guids"],
+            "additionalProperties": false
+        });
+        // One profile per scene: an all-Collect map or an all-generic map.
+        assert_eq!(
+            schema["properties"]["prefabs"],
+            json!({"anyOf": [map(expected), map_of(1024, generic.clone())]})
+        );
         assert_eq!(
             schema["properties"]["schema"],
             json!({"enum": ["orr.scene/1", "orr.scene/2"]})
@@ -136,13 +154,20 @@ mod enabled {
             .contains("no filesystem access"));
         assert!(schema["$defs"]["CollectDodgeV1::Actor"].is_object());
 
-        // Neither an unrelated registry nor a lookalike singleton opts in.
+        // Neither an unrelated registry nor a lookalike singleton opts into
+        // the Collect profile; they advertise only the generic-v1 links that
+        // every registry loads, and the legacy schema stays scene/1 only.
         let mut unrelated = TypeRegistry::new();
         unrelated.register_component::<Actor>("Other::Actor");
         let mut singleton = TypeRegistry::new();
         singleton.register_singleton::<Actor>("CollectDodgeV1::Actor");
         for registry in [TypeRegistry::new(), unrelated, singleton] {
-            let legacy: serde_json::Value = serde_json::from_str(&registry.json_schema()).unwrap();
+            let linked: serde_json::Value = serde_json::from_str(&registry.json_schema()).unwrap();
+            assert_eq!(linked["properties"]["schema"], json!({"enum": ["orr.scene/1", "orr.scene/2"]}));
+            assert_eq!(linked["properties"]["prefabs"], map_of(1024, generic.clone()));
+            assert!(!linked.to_string().contains("collect-actors-v1"));
+            assert_eq!(linked["then"], json!({"properties": {"prefabs": false}}));
+            let legacy: serde_json::Value = serde_json::from_str(&registry.legacy_json_schema()).unwrap();
             assert_eq!(
                 legacy["properties"]["schema"],
                 json!({"const": "orr.scene/1"})

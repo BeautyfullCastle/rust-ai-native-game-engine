@@ -291,11 +291,13 @@ impl Scene {
 impl TypeRegistry {
     /// The JSON Schema (draft 2020-12) of scene files for this registry.
     /// Output is deterministic: the same registry gives the same text.
+    /// With `linked-prefabs` it also describes `orr.scene/2` prefab links:
+    /// `generic-v1` for every registry, plus `collect-actors-v1` when the
+    /// registry has the Collect Actor profile.
     pub fn json_schema(&self) -> String {
         #[cfg(feature = "linked-prefabs")]
-        if linked::supports_profile(self) {
-            return schema::linked_scene_schema(self).pretty();
-        }
+        return schema::linked_scene_schema(self, linked::supports_profile(self)).pretty();
+        #[cfg(not(feature = "linked-prefabs"))]
         schema::scene_schema(self).pretty()
     }
 

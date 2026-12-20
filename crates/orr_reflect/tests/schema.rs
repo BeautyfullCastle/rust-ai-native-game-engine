@@ -9,7 +9,11 @@ const GOLDEN_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/sce
 
 #[test]
 fn schema_is_valid_json_with_draft_2020_12_marker() {
-    let text = types().json_schema();
+    // The scene/1 schema; with `linked-prefabs` `json_schema()` adds scene/2
+    // prefab links on top of it (see linked_scene.rs and generic_linked_scene.rs).
+    let text = types().legacy_json_schema();
+    #[cfg(not(feature = "linked-prefabs"))]
+    assert_eq!(text, types().json_schema());
     let json: Json = serde_json::from_str(&text).expect("schema must be valid JSON");
     assert_eq!(json["$schema"], "https://json-schema.org/draft/2020-12/schema");
     assert_eq!(json["properties"]["schema"]["const"], "orr.scene/1");
@@ -110,8 +114,9 @@ fn per_type_schema_is_standalone_json() {
 
 #[test]
 fn schema_text_is_stable_and_matches_the_golden_file() {
-    let text = types().json_schema();
-    assert_eq!(text, types().json_schema(), "same registry, same text");
+    let text = types().legacy_json_schema();
+    assert_eq!(text, types().legacy_json_schema(), "same registry, same text");
+    assert_eq!(types().json_schema(), types().json_schema(), "same registry, same text");
     if std::env::var_os("ORR_UPDATE_GOLDEN").is_some() {
         std::fs::create_dir_all(std::path::Path::new(GOLDEN_PATH).parent().unwrap()).unwrap();
         std::fs::write(GOLDEN_PATH, &text).unwrap();

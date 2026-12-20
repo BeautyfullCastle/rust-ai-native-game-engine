@@ -139,3 +139,30 @@ fn generic_scenes_may_exceed_the_collect_size_limit_but_not_four_mebibytes() {
     let huge = format!("{yaml}{}", "#".repeat(4 * 1024 * 1024));
     assert!(Scene::parse(&huge, &reg()).is_err());
 }
+
+/// The exported JSON Schema describes the generic-v1 links this registry loads:
+/// every field a saved link writes is declared, and every required field is written.
+#[test]
+fn json_schema_describes_the_saved_generic_link_fields() {
+    let schema: serde_json::Value = serde_json::from_str(&reg().json_schema()).unwrap();
+    assert_eq!(schema["properties"]["schema"]["enum"], serde_json::json!(["orr.scene/1", "orr.scene/2"]));
+    let prefabs = &schema["properties"]["prefabs"];
+    assert_eq!(prefabs["maxProperties"], 1024);
+    let link = &prefabs["additionalProperties"];
+    assert_eq!(link["properties"]["profile"]["const"], "generic-v1");
+    assert_eq!(link["properties"]["guids"]["maxProperties"], 256);
+    assert_eq!(link["additionalProperties"], false);
+    let declared: BTreeSet<&str> = link["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+    let required: BTreeSet<&str> = link["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    // Field names as the saver writes them (two-space link indent, four-space fields).
+    let yaml = scene().to_yaml();
+    let written: BTreeSet<&str> = yaml
+        .lines()
+        .skip_while(|l| *l != "prefabs:")
+        .filter_map(|l| l.strip_prefix("    ").filter(|r| !r.starts_with(' ')))
+        .filter_map(|l| l.split(':').next())
+        .collect();
+    assert_eq!(written, declared);
+    assert_eq!(required, declared);
+    assert!(schema["description"].as_str().unwrap().contains("generic-v1"));
+}
