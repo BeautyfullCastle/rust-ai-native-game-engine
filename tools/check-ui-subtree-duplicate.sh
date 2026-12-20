@@ -4,7 +4,7 @@ set -euo pipefail
 mode=${1:-contracts}
 evidence=${ORR_UI_DUPLICATE_EVIDENCE:-target/ui-subtree-duplicate-evidence}
 mkdir -p "$evidence"
-evidence=$(cd "$evidence" && pwd)
+evidence=$(cd "$evidence" && pwd -P)
 export CARGO_TERM_COLOR=never
 sha256sum crates/orr_editor/src/collect_ui_panel.rs crates/orr_editor/tests/ui_subtree_duplicate.rs docs/ui-subtree-duplication.md tools/check-ui-subtree-duplicate.sh > "$evidence/source-$mode.sha256"
 git rev-parse HEAD > "$evidence/commit-$mode.txt"
@@ -53,6 +53,13 @@ case "$mode" in
     test "$(uname -m)" = x86_64
     command -v bwrap
     bwrap --ro-bind / / -- /bin/true
+    # The GPU test requires the frozen producer copies to live inside the
+    # checkout (it hides the checkout from the exported run); reject early.
+    checkout=$(pwd -P)
+    case "$evidence/" in
+      "$checkout"/*) ;;
+      *) echo "ORR_UI_DUPLICATE_EVIDENCE must be inside the checkout ($checkout) for gpu mode: $evidence" >&2; exit 2 ;;
+    esac
     run producers cargo build --release --locked -p orr_sample --no-default-features --features project-create,project-export,collect-ui,collect-sprites,collect-progress --bin orr_new_arena --bin collect_dodge --bin orr_export_collect
     target=$(cd "${CARGO_TARGET_DIR:-target}" && pwd)
     mkdir -p "$evidence/built-tools" "$evidence/captures"

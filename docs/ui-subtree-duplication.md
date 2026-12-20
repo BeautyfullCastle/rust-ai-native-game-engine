@@ -58,6 +58,21 @@ from exported execution. Masks are checked inside the subprocess. Original and
 copied UI runs preserve four complete Frame byte/checksum probes; scene bytes and
 source/bundle trees remain unchanged. Captures and producer hashes are retained.
 
+Linux run of `gpu` (checked 2026-12-20 as root in a container with Mesa
+Lavapipe and bubblewrap, no physical GPU) from the checkout root:
+
+```sh
+sudo apt-get install -y mesa-vulkan-drivers bubblewrap
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  bash tools/check-ui-subtree-duplicate.sh gpu
+```
+
+Leave `ORR_UI_DUPLICATE_EVIDENCE` unset (default
+`target/ui-subtree-duplicate-evidence`) or point it inside the checkout: the
+test only accepts producer copies under the checkout, because it then hides the
+checkout from the exported run. The script rejects an outside path before
+building.
+
 This proves headless software-GPU behavior only. Native windows, physical GPUs,
 Windows/macOS, IME, accessibility interaction beyond the widget harness, and a
 Room duplication workflow are not covered. PR150 generalizes the panel and

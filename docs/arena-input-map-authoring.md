@@ -177,6 +177,19 @@ checks are per-command boundaries. Local execution additionally requires the
 coordinator’s admitted resource budget and continuously monitored owned guard;
 this script is not authorization to take the Cargo lease.
 
+Linux run of `acceptance` (checked 2026-12-20 as root in a container with
+Mesa Lavapipe, no physical GPU) from the checkout root:
+
+```sh
+sudo apt-get install -y mesa-vulkan-drivers   # software Vulkan for ORR_REQUIRE_GPU=1
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  bash tools/check-input-map-authoring.sh acceptance
+```
+
+Evidence goes to a new `target/input-map-authoring-evidence/acceptance.*`
+folder (override the parent with `ORR_INPUT_MAP_EVIDENCE_ROOT`). Both captures
+are 900×760 PNGs and must differ.
+
 Draft preview reports conflicts before Apply without changing the accepted map, history,
 selection, draft, or command status. It uses the same validator and encoded-size contract
 as Apply. An exact-value cache avoids cloning and encoding again on unchanged frames;
