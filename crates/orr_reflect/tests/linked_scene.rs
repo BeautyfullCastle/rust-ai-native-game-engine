@@ -117,7 +117,12 @@ mod enabled {
             "required": ["profile", "source", "digest", "baseline", "guids", "ordinals", "position_overrides"],
             "additionalProperties": false
         });
-        assert_eq!(schema["properties"]["prefabs"], map(expected));
+        // A Collect registry accepts either profile, one per scene.
+        let any_of = schema["properties"]["prefabs"]["anyOf"].as_array().unwrap();
+        assert_eq!(any_of.len(), 2);
+        assert_eq!(any_of[0], map(expected));
+        assert_eq!(any_of[1]["maxProperties"], 1024);
+        assert_eq!(any_of[1]["additionalProperties"]["properties"]["profile"], json!({"const": "generic-v1"}));
         assert_eq!(
             schema["properties"]["schema"],
             json!({"enum": ["orr.scene/1", "orr.scene/2"]})
@@ -136,17 +141,24 @@ mod enabled {
             .contains("no filesystem access"));
         assert!(schema["$defs"]["CollectDodgeV1::Actor"].is_object());
 
-        // Neither an unrelated registry nor a lookalike singleton opts in.
+        // Neither an unrelated registry nor a lookalike singleton opts into
+        // the Collect profile; they describe only generic-v1 links.
         let mut unrelated = TypeRegistry::new();
         unrelated.register_component::<Actor>("Other::Actor");
         let mut singleton = TypeRegistry::new();
         singleton.register_singleton::<Actor>("CollectDodgeV1::Actor");
         for registry in [TypeRegistry::new(), unrelated, singleton] {
-            let legacy: serde_json::Value = serde_json::from_str(&registry.json_schema()).unwrap();
+            let other: serde_json::Value = serde_json::from_str(&registry.json_schema()).unwrap();
             assert_eq!(
-                legacy["properties"]["schema"],
-                json!({"const": "orr.scene/1"})
+                other["properties"]["schema"],
+                json!({"enum": ["orr.scene/1", "orr.scene/2"]})
             );
+            let prefabs = &other["properties"]["prefabs"];
+            assert!(prefabs.get("anyOf").is_none());
+            assert_eq!(prefabs["additionalProperties"]["properties"]["profile"], json!({"const": "generic-v1"}));
+            assert!(!other.to_string().contains("collect-actors-v1"));
+            let legacy: serde_json::Value = serde_json::from_str(&registry.legacy_json_schema()).unwrap();
+            assert_eq!(legacy["properties"]["schema"], json!({"const": "orr.scene/1"}));
             assert!(legacy["properties"].get("prefabs").is_none());
             assert!(legacy.get("if").is_none());
         }

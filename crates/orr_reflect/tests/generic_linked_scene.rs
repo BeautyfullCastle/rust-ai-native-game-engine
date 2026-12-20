@@ -139,3 +139,47 @@ fn generic_scenes_may_exceed_the_collect_size_limit_but_not_four_mebibytes() {
     let huge = format!("{yaml}{}", "#".repeat(4 * 1024 * 1024));
     assert!(Scene::parse(&huge, &reg()).is_err());
 }
+
+/// `world.schema` (the registry JSON Schema) describes the generic-v1 links a
+/// saved scene carries, on a registry without the Collect profile.
+#[test]
+fn the_json_schema_describes_generic_links_on_any_registry() {
+    use serde_json::{json, Value};
+    let schema: Value = serde_json::from_str(&reg().json_schema()).unwrap();
+    assert_eq!(reg().json_schema(), reg().json_schema());
+    assert_eq!(schema["properties"]["schema"], json!({"enum": ["orr.scene/1", "orr.scene/2"]}));
+    assert_eq!(schema["if"], json!({"properties": {"schema": {"const": "orr.scene/1"}}}));
+    assert_eq!(schema["then"], json!({"properties": {"prefabs": false}}));
+    assert_eq!(schema["else"], json!({"required": ["prefabs"]}));
+    let guid = json!({"type": "string", "pattern": "^e_[0-9a-f]{8,32}$"});
+    let map = |max: u32, value: Value| json!({"type": "object", "minProperties": 1, "maxProperties": max,
+        "propertyNames": guid.clone(), "additionalProperties": value});
+    let link = &schema["properties"]["prefabs"]["additionalProperties"];
+    assert_eq!(schema["properties"]["prefabs"], map(1024, link.clone()));
+    assert_eq!(link["properties"], json!({
+        "profile": {"const": "generic-v1"},
+        "source": {"type": "string", "minLength": 1, "maxLength": 240, "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$"},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "baseline": {"type": "string", "maxLength": 2097152},
+        "guids": map(256, guid.clone()),
+    }));
+    assert_eq!(link["required"], json!(["profile", "source", "digest", "baseline", "guids"]));
+    assert_eq!(link["additionalProperties"], false);
+    let description = schema["description"].as_str().unwrap();
+    assert!(description.contains("generic-v1") && description.contains("4 MiB") && !description.contains("collect-actors-v1"));
+
+    // A saved generic scene uses exactly the fields the schema names.
+    let yaml = scene().to_yaml();
+    let mut fields: Vec<&str> = yaml
+        .lines()
+        .filter(|line| line.starts_with("    ") && !line.starts_with("     "))
+        .skip_while(|_| false)
+        .filter_map(|line| line.trim().split(':').next())
+        .filter(|name| !name.starts_with("e_") && !name.contains("::") && *name != "name" && *name != "Thing")
+        .collect();
+    fields.sort_unstable();
+    fields.dedup();
+    let mut named: Vec<&str> = link["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+    named.sort_unstable();
+    assert_eq!(fields, named, "{yaml}");
+}

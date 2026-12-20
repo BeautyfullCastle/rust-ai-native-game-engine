@@ -219,55 +219,87 @@ pub(super) fn scene_schema(reg: &TypeRegistry) -> Json {
 }
 
 /// Optional closed metadata shape. Cross-document facts remain loader checks.
+///
+/// Every registry accepts `generic-v1` links. A registry with the exact
+/// CollectDodge Actor profile (`collect`) also accepts `collect-actors-v1`
+/// links; one scene uses one profile, never both.
 #[cfg(feature = "linked-prefabs")]
-pub(super) fn linked_scene_schema(reg: &TypeRegistry) -> Json {
+pub(super) fn linked_scene_schema(reg: &TypeRegistry, collect: bool) -> Json {
     let mut root = scene_schema(reg);
     let guid = || Json::obj(vec![("type", Json::str("string")), ("pattern", Json::str(GUID_PATTERN))]);
-    let guid_map = |values: Json| Json::obj(vec![
+    let guid_map = |max: u64, values: Json| Json::obj(vec![
         ("type", Json::str("object")),
         ("minProperties", Json::num(1)),
-        ("maxProperties", Json::num(8)),
+        ("maxProperties", Json::num(max)),
         ("propertyNames", guid()),
         ("additionalProperties", values),
     ]);
-    let link = Json::obj(vec![
+    let source = || Json::obj(vec![
+        ("type", Json::str("string")),
+        ("minLength", Json::num(1)),
+        ("maxLength", Json::num(240)),
+        ("pattern", Json::str("^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")),
+    ]);
+    let digest = || Json::obj(vec![("type", Json::str("string")), ("pattern", Json::str("^[0-9a-f]{64}$"))]);
+    let required = |names: &[&str]| Json::Arr(names.iter().map(|s| Json::str(s)).collect());
+    let generic = Json::obj(vec![
         ("type", Json::str("object")),
+        ("description", Json::str("generic-v1 prefab instance keyed by its root live GUID. Overrides are not stored: they are the differences between the live entities and the baseline.")),
         ("properties", Json::obj(vec![
-            ("profile", Json::obj(vec![("const", Json::str("collect-actors-v1"))])),
-            ("source", Json::obj(vec![
-                ("type", Json::str("string")),
-                ("minLength", Json::num(1)),
-                ("maxLength", Json::num(240)),
-                ("pattern", Json::str("^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")),
-            ])),
-            ("digest", Json::obj(vec![("type", Json::str("string")), ("pattern", Json::str("^[0-9a-f]{64}$"))])),
-            ("baseline", Json::obj(vec![("type", Json::str("string")), ("maxLength", Json::num(32768))])),
-            ("guids", guid_map(guid())),
-            ("ordinals", guid_map(Json::obj(vec![
-                ("type", Json::str("integer")),
-                ("minimum", Json::num(0)),
-                ("maximum", Json::num(u32::MAX)),
-            ]))),
-            ("position_overrides", Json::obj(vec![
-                ("type", Json::str("array")),
-                ("items", guid()),
-                ("maxItems", Json::num(8)),
-                ("uniqueItems", Json::Bool(true)),
-            ])),
+            ("profile", Json::obj(vec![("const", Json::str("generic-v1"))])),
+            ("source", source()),
+            ("digest", digest()),
+            ("baseline", Json::obj(vec![("type", Json::str("string")), ("maxLength", Json::num(2 * 1024 * 1024))])),
+            ("guids", guid_map(256, guid())),
         ])),
-        ("required", Json::Arr(["profile", "source", "digest", "baseline", "guids", "ordinals", "position_overrides"].iter().map(|s| Json::str(s)).collect())),
+        ("required", required(&["profile", "source", "digest", "baseline", "guids"])),
         ("additionalProperties", Json::Bool(false)),
     ]);
+    let generic_links = guid_map(1024, generic);
+    let (prefabs, description) = if collect {
+        let link = Json::obj(vec![
+            ("type", Json::str("object")),
+            ("properties", Json::obj(vec![
+                ("profile", Json::obj(vec![("const", Json::str("collect-actors-v1"))])),
+                ("source", source()),
+                ("digest", digest()),
+                ("baseline", Json::obj(vec![("type", Json::str("string")), ("maxLength", Json::num(32768))])),
+                ("guids", guid_map(8, guid())),
+                ("ordinals", guid_map(8, Json::obj(vec![
+                    ("type", Json::str("integer")),
+                    ("minimum", Json::num(0)),
+                    ("maximum", Json::num(u32::MAX)),
+                ]))),
+                ("position_overrides", Json::obj(vec![
+                    ("type", Json::str("array")),
+                    ("items", guid()),
+                    ("maxItems", Json::num(8)),
+                    ("uniqueItems", Json::Bool(true)),
+                ])),
+            ])),
+            ("required", required(&["profile", "source", "digest", "baseline", "guids", "ordinals", "position_overrides"])),
+            ("additionalProperties", Json::Bool(false)),
+        ]);
+        (
+            Json::obj(vec![("anyOf", Json::Arr(vec![guid_map(8, link), generic_links]))]),
+            "Strict YAML scene file. No anchors, aliases or tags. Schema 2 adds linked-prefab metadata: either only collect-actors-v1 links or only generic-v1 links, never both. For collect-actors-v1 the loader additionally enforces the 64 KiB scene and aggregate 32 KiB baseline byte limits, exact Actor profile, ordinal and override key relationships, and flattened-value agreement. For generic-v1 it enforces the 4 MiB scene and aggregate 2 MiB baseline byte limits and that the root key is one of the mapped live targets. For both it enforces quoted canonical comment-free entity-only scene/1 baselines, SHA-256 agreement, complete injective and disjoint GUID mappings and root ownership. Source labels are inert: no filesystem access occurs; normalization and reserved device-name restrictions are checked by the loader. These semantic checks are not expressible by this JSON Schema.",
+        )
+    } else {
+        (
+            generic_links,
+            "Strict YAML scene file. No anchors, aliases or tags. Schema 2 is the optional generic-v1 linked-prefab format. The loader additionally enforces the 4 MiB scene and aggregate 2 MiB baseline byte limits, quoted canonical comment-free entity-only scene/1 baselines, SHA-256 agreement, a baseline whose entity keys equal the guids keys, a root key that is one of the mapped live targets, and injective live targets disjoint across links. A mapped live entity may be missing (the instance deleted it). Source labels are inert: no filesystem access occurs; normalization and reserved device-name restrictions are checked by the loader. These semantic checks are not expressible by this JSON Schema.",
+        )
+    };
     if let Json::Obj(fields) = &mut root {
         if let Some((_, Json::Obj(props))) = fields.iter_mut().find(|(key, _)| key == "properties") {
             if let Some((_, version)) = props.iter_mut().find(|(key, _)| key == "schema") {
                 *version = Json::obj(vec![("enum", Json::Arr(vec![Json::str(SCENE_SCHEMA), Json::str("orr.scene/2")]))]);
             }
-            props.push(("prefabs".into(), guid_map(link)));
+            props.push(("prefabs".into(), prefabs));
         }
     }
     root.with("title", Json::str("Orrery scene (orr.scene/1 or orr.scene/2)"))
-        .with("description", Json::str("Strict YAML scene file. No anchors, aliases or tags. Schema 2 is the optional collect-actors-v1 linked-prefab format. The loader additionally enforces the 64 KiB scene and aggregate 32 KiB baseline byte limits, quoted canonical comment-free entity-only scene/1 baselines, SHA-256 agreement, exact Actor profile, complete injective and disjoint GUID mappings, ordinal and override key relationships, root ownership, and flattened-value agreement. Source labels are inert: no filesystem access occurs; normalization and reserved device-name restrictions are checked by the loader. These semantic checks are not expressible by this JSON Schema."))
+        .with("description", Json::str(description))
         .with("if", Json::obj(vec![("properties", Json::obj(vec![("schema", Json::obj(vec![("const", Json::str(SCENE_SCHEMA))]))]))]))
         .with("then", Json::obj(vec![("properties", Json::obj(vec![("prefabs", Json::Bool(false))]))]))
         .with("else", Json::obj(vec![("required", Json::Arr(vec![Json::str("prefabs")]))]))
