@@ -202,6 +202,13 @@ fn two_thousand_random_and_malformed_messages_never_panic_the_server() {
     assert!(replies > 1000, "{replies} replies");
     assert!(errors > 300, "the fuzz should hit many error paths, hit {errors}");
     assert!(host.is_running(), "the host thread panicked");
+    // The fuzz client may have left its own transaction open (`tx.begin` without a
+    // commit). Only the owner can end it, and other clients' edits — including
+    // `scene.load` below — are refused until then, so roll it back on `c` itself.
+    // (`sim.stop` first: `tx.rollback` needs edit mode.) Both may legitimately fail
+    // when there is no play session or no transaction.
+    let _ = c.call("sim.stop", json!({}));
+    let _ = c.call("tx.rollback", json!({}));
     // Still answering, and not confused: a normal session works.
     let mut fresh = host.client("tok-all");
     assert!(fresh.call("world.query", json!({"limit": 3})).unwrap()["total"].as_u64().unwrap() > 0);
