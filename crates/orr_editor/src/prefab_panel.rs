@@ -3,9 +3,9 @@
 //! A prefab is a `.prefab.yaml` scene fragment beside the open scene. The panel
 //! creates one from the selection, places instances, shows what an instance
 //! overrides (the inspector marks those fields), reverts overrides, writes
-//! overrides back into the prefab file and updates instances when the file
-//! changes. All scene changes go through the host's `prefab_instance.*`
-//! methods, so each one is one undo step. File access is limited to flat
+//! overrides back into the prefab file, updates instances when the file
+//! changes, and detaches or deletes a whole instance. All scene changes go
+//! through the host's `prefab_instance.*` methods, so each one is one undo step. File access is limited to flat
 //! `.prefab.yaml` names in the scene's folder; it is checked local I/O, not a
 //! sandbox against a hostile file system.
 
@@ -363,6 +363,17 @@ impl Panel {
         self.update(editor, &source, &text, "applied")
     }
 
+    /// Deletes the whole instance of the selected member and clears the selection.
+    fn delete_instance(&mut self, editor: &mut Editor, entity: &str, source: &str) -> Result<(), String> {
+        let result = self.call(editor, "prefab_instance.delete", json!({"entity": entity}))?;
+        let deleted = result["deleted"].as_u64().unwrap_or(0);
+        editor.select(None);
+        let message = format!("Deleted an instance of {source}: {deleted} entity(s)");
+        editor.info(message.clone());
+        self.notice = Some(message);
+        Ok(())
+    }
+
     fn update_from_file(&mut self, editor: &mut Editor, source: &str) -> Result<(), String> {
         let text = self.files()?.read(source)?;
         self.update(editor, source, &text, "updated from file")
@@ -416,6 +427,9 @@ impl Panel {
                     }
                     if ui.button("Detach instance").on_hover_text("Keep the entities and values, remove the link to the prefab (one undo step)").clicked() {
                         self.error = self.call(editor, "prefab_instance.detach", json!({"entity": entity})).err();
+                    }
+                    if ui.button("Delete instance").on_hover_text("Delete every entity of this instance and its link (one undo step). Refused while an entity outside the instance refers to one of its members.").clicked() {
+                        self.error = self.delete_instance(editor, &entity, &source).err();
                     }
                 } else if !editor.selected_guids().is_empty() {
                     ui.label("Create a prefab file from the selected entities");

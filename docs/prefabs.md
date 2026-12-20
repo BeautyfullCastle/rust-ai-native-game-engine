@@ -16,6 +16,7 @@ Inspector 위쪽의 `Prefabs` 패널에서 한다. 씬 파일이 열려 있고, 
 | 프리팹에 반영 | `Apply to prefab`. 이 인스턴스의 덮어쓰기를 프리팹 파일에 쓰고 그 프리팹의 모든 인스턴스를 갱신한다. 이 인스턴스의 덮어쓰기는 사라진다 |
 | 파일 변경 따라가기 | 파일이 디스크에서 바뀌면(약 0.4초 안에 감지) 그 프리팹의 인스턴스를 자동으로 갱신한다. `Update from prefab file`은 같은 일을 직접 시킨다 |
 | 연결 끊기 | `Detach instance`. 개체와 값은 그대로 남는다 |
+| 인스턴스 삭제 | `Delete instance`. 멤버 개체 전부와 링크를 Undo 한 번으로 지우고 선택을 비운다. 바깥 개체·싱글턴이 멤버를 가리키면 패널에 거절 사유를 보이고 아무것도 바꾸지 않는다 |
 
 갱신 결과(몇 개 갱신, 몇 개체 추가·삭제, 충돌)는 패널 아래와 상태 줄에 비모달로 나온다. 충돌은 노란 줄로 쌓인다. 창을 띄우지 않는다.
 
@@ -89,7 +90,7 @@ prefabs:
 - **모델 다시 가져오기**: 하지 않았다. 이미지 한 종류의 명시적 reimport는 [#146](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/pull/146)에 별도로 있다.
 - **중첩·변형(variant) 프리팹**: 위 정책대로 거절한다.
 - 3D 뷰포트는 선택이 한 개체뿐이라 화면에서는 한 개체짜리 프리팹만 만든다. 여러 개체 프리팹은 `prefab_instance.create`로 만든다.
-- 인스턴스를 통째로 지우는 명령은 코어와 ERP(`prefab_instance.delete`)에만 있고 에디터 프리팹 패널 단추는 아직 없다. 멤버 하나를 지우면 덮어쓰기(지운 멤버)로 세고, 멤버가 모두 사라진 인스턴스의 링크는 다음 `update`(프리팹 갱신) 때 정리된다.
+- 멤버 하나를 지우면 덮어쓰기(지운 멤버)로 세고, 멤버가 모두 사라진 인스턴스의 링크는 다음 `update`(프리팹 갱신) 때 정리된다.
 - 인스턴스에 새로 만든 개체를 인스턴스에 넣는 기능, 프리팹 변형, 에디터 안의 프리팹 파일 편집기는 없다.
 - `world.schema`의 JSON Schema는 `generic-v1` 링크를 설명하지 않는다(로더는 검증한다). CollectDodge 씬은 자기 프로필만 쓴다. 한 씬에 두 프로필을 섞을 수 없다.
 - 크기 한도: 프리팹 파일 1MiB·개체 256개, 인스턴스 1024개, 씬 파일 4MiB, 파일에 박힌 baseline 합계 2MiB. 같은 프리팹의 인스턴스마다 baseline 텍스트가 들어간다(중복 제거 없음). Collect 프로필의 64KiB 한도는 그대로다.
@@ -107,4 +108,4 @@ cargo test -j 8 -p orr_editor --features scene-prefabs --test prefab_ui
 ORR_PREFAB_SHOTS=<폴더> ORR_REQUIRE_GPU=1 cargo test -p orr_editor --features scene-prefabs --test prefab_ui screenshot_of_the_inspector_with_override_marks -- --ignored
 ```
 
-에디터 테스트는 PhysGame(2D 관절 데모: 허브·프로펠러·핀 3개체와 내부 참조)과 Yard3D에서 만들기, 거절, 인스턴스, 표시와 되돌리기, 적용, 디스크 변경 갱신(충돌 보고 포함), Undo/Redo, 저장·다시 열기, 연결 끊기를 확인한다.
+에디터 테스트는 PhysGame(2D 관절 데모: 허브·프로펠러·핀 3개체와 내부 참조)과 Yard3D에서 만들기, 거절, 인스턴스, 표시와 되돌리기, 적용, 디스크 변경 갱신(충돌 보고 포함), Undo/Redo, 저장·다시 열기, 연결 끊기, 인스턴스 삭제(바깥 참조 거절 포함)를 확인한다.

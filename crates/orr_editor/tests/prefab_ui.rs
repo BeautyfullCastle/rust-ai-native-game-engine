@@ -343,6 +343,58 @@ fn nesting_is_refused_and_a_member_offers_no_create_button() {
 }
 
 #[test]
+fn delete_instance_removes_every_member_in_one_undo_step_and_refuses_outside_references() {
+    let (_root, path) = physics_project();
+    let (mut h, a, b) = two_motors(&path);
+    let rows = h.state().editor.rows().len();
+    let history = h.state().editor.history().entries.len();
+
+    // An entity outside the instances refers to a member of `b`: refused, nothing changes.
+    let original_pin = h.state().editor.rows().iter().find(|r| r.name.as_deref() == Some("motor_pin") && r.guid.as_ref().is_some_and(|g| !a.values().chain(b.values()).any(|m| m == g.as_str()))).and_then(|r| r.guid.clone()).unwrap().to_string();
+    let hub_b = b["e_00000001"].clone();
+    let old_a = read(&mut h, &original_pin, JOINT, "a");
+    set(&mut h, &original_pin, JOINT, "a", Value::EntityGuid(Some(hub_b.clone())));
+    let history = history + 1;
+    select(&mut h, &b["e_00000002"]);
+    click(&mut h, "Delete instance");
+    assert_eq!(h.query_all_by_label_contains("cannot delete the prefab instance").count(), 1, "the refusal is shown in the panel");
+    assert_eq!(h.state().editor.rows().len(), rows);
+    assert_eq!(list(&mut h).len(), 2);
+    assert_eq!(h.state().editor.history().entries.len(), history, "a refusal adds no undo step");
+    set(&mut h, &original_pin, JOINT, "a", old_a);
+    let history = history + 1;
+
+    // Delete instance `a` from one of its members.
+    select(&mut h, &a["e_00000003"]);
+    click(&mut h, "Delete instance");
+    assert_eq!(h.state().editor.rows().len(), rows - 3);
+    assert!(a.values().all(|g| !h.state().editor.rows().iter().any(|r| r.guid.as_ref().is_some_and(|r| r.as_str() == g))));
+    let instances = list(&mut h);
+    assert_eq!(instances.len(), 1);
+    assert_eq!(members(&instances[0]), b);
+    assert!(h.state().editor.selected_guids().is_empty(), "the deleted selection is cleared");
+    assert_eq!(h.state().editor.history().entries.len(), history + 1, "one undo step");
+    assert_eq!(h.query_all_by_label_contains("Deleted an instance of motor.prefab.yaml: 3 entity(s)").count(), 1);
+
+    assert!(h.state_mut().editor.undo());
+    settle(&mut h);
+    assert_eq!(h.state().editor.rows().len(), rows);
+    assert_eq!(list(&mut h).len(), 2);
+    assert_eq!(members(&list(&mut h)[0]), a);
+    assert!(h.state_mut().editor.redo());
+    settle(&mut h);
+    assert_eq!(list(&mut h).len(), 1);
+    assert!(h.state_mut().editor.save());
+    drop(h);
+
+    let mut h = app(open(&path, EditorGame::PhysGame));
+    let instances = list(&mut h);
+    assert_eq!(instances.len(), 1);
+    assert_eq!(members(&instances[0]), b);
+    assert_eq!(h.state().editor.rows().len(), rows - 3);
+}
+
+#[test]
 fn links_and_overrides_survive_save_and_reopen_and_detach_undoes() {
     let (_root, path) = physics_project();
     let (mut h, a, b) = two_motors(&path);
