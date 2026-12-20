@@ -64,7 +64,7 @@ pub(super) fn call<G: Game>(t: &mut ErpTarget<'_, G>, p: &P<'_>, method: &str, o
         "prefab_instance.link" => &["source", "text", "guids", "expected_revision"],
         "prefab_instance.instantiate" | "prefab_instance.update" => &["source", "text", "expected_revision"],
         "prefab_instance.revert" => &["entity", "component", "path", "expected_revision"],
-        "prefab_instance.detach" => &["entity", "expected_revision"],
+        "prefab_instance.detach" | "prefab_instance.delete" => &["entity", "expected_revision"],
         _ => return Err(RpcError::params("unknown prefab_instance method")),
     };
     if p.0.keys().any(|key| !allowed.contains(&key.as_str())) {
@@ -137,6 +137,11 @@ pub(super) fn call<G: Game>(t: &mut ErpTarget<'_, G>, p: &P<'_>, method: &str, o
         "prefab_instance.detach" => {
             let root = t.doc.detach_prefab_instance(&guid(p, "entity")?, origin)?;
             extra["instance"] = json!(root.to_string());
+        }
+        "prefab_instance.delete" => {
+            let (root, deleted) = t.doc.delete_prefab_instance(&guid(p, "entity")?, origin)?;
+            extra["instance"] = json!(root.to_string());
+            extra["deleted"] = json!(deleted);
         }
         _ => unreachable!("checked above"),
     }

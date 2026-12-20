@@ -80,15 +80,16 @@ prefabs:
 | `prefab_instance.apply_text` | 덮어쓰기를 반영한 프리팹 텍스트 계산(변경 없음) |
 | `prefab_instance.update` | 같은 라벨의 모든 인스턴스를 새 텍스트로 갱신, 보고서 반환 |
 | `prefab_instance.detach` | 연결 끊기 |
+| `prefab_instance.delete` | 인스턴스 통째 삭제(멤버 개체와 링크, Undo 한 번). 바깥 개체·싱글턴이 멤버를 가리키면 거절 |
 
-코어 API는 `orr_edit`의 `EditorDoc::{create_prefab_source, link_prefab_instance, instantiate_prefab, prefab_overrides, prefab_instances, revert_prefab_field, revert_prefab_instance, prefab_text_with_overrides, update_prefab_instances, detach_prefab_instance}`(`crates/orr_edit/src/prefab.rs`)이다.
+코어 API는 `orr_edit`의 `EditorDoc::{create_prefab_source, link_prefab_instance, instantiate_prefab, prefab_overrides, prefab_instances, revert_prefab_field, revert_prefab_instance, prefab_text_with_overrides, update_prefab_instances, detach_prefab_instance, delete_prefab_instance}`(`crates/orr_edit/src/prefab.rs`)이다.
 
 ## 한계 (지금 조각에서 하지 않은 것)
 
 - **모델 다시 가져오기**: 하지 않았다. 이미지 한 종류의 명시적 reimport는 [#146](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/pull/146)에 별도로 있다.
 - **중첩·변형(variant) 프리팹**: 위 정책대로 거절한다.
 - 3D 뷰포트는 선택이 한 개체뿐이라 화면에서는 한 개체짜리 프리팹만 만든다. 여러 개체 프리팹은 `prefab_instance.create`로 만든다.
-- 인스턴스를 통째로 지우는 명령은 없다. 멤버를 지우면 덮어쓰기(지운 멤버)로 세고, 멤버가 모두 사라진 인스턴스의 링크는 다음 `update`(프리팹 갱신) 때 정리된다.
+- 인스턴스를 통째로 지우는 명령은 코어와 ERP(`prefab_instance.delete`)에만 있고 에디터 프리팹 패널 단추는 아직 없다. 멤버 하나를 지우면 덮어쓰기(지운 멤버)로 세고, 멤버가 모두 사라진 인스턴스의 링크는 다음 `update`(프리팹 갱신) 때 정리된다.
 - 인스턴스에 새로 만든 개체를 인스턴스에 넣는 기능, 프리팹 변형, 에디터 안의 프리팹 파일 편집기는 없다.
 - `world.schema`의 JSON Schema는 `generic-v1` 링크를 설명하지 않는다(로더는 검증한다). CollectDodge 씬은 자기 프로필만 쓴다. 한 씬에 두 프로필을 섞을 수 없다.
 - 크기 한도: 프리팹 파일 1MiB·개체 256개, 인스턴스 1024개, 씬 파일 4MiB, 파일에 박힌 baseline 합계 2MiB. 같은 프리팹의 인스턴스마다 baseline 텍스트가 들어간다(중복 제거 없음). Collect 프로필의 64KiB 한도는 그대로다.
