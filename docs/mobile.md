@@ -58,6 +58,17 @@ A device test, when one is available: `cargo ndk -t arm64-v8a test --release -p 
 `aarch64-unknown-linux-musl` under qemu also works without any NDK (`CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`,
 runner `qemu-aarch64`), and `orr_fp`'s golden passed there too; it is a quick aarch64 check on a machine without the NDK.
 
+`tools/check_aarch64_golden.sh` runs both checks in one go on an x86-64 Linux machine: the library builds for
+`aarch64-linux-android` and `aarch64-apple-ios` (rlib only, no NDK, no Xcode), then the whole test suites of
+`orr_fp`, `orr_ecs`, `orr_sim`, `orr_session`, `orr_physics`, `orr_physics3d`, `orr_games` and the
+`orr_wasm_bench` pinned checksums on `aarch64-unknown-linux-musl` under `qemu-aarch64`. With `ANDROID_NDK_BIN`
+(the NDK's `toolchains/llvm/prebuilt/linux-x86_64/bin`) it also runs the bionic golden list above. Exit 0 passed,
+1 failed, 2 skipped (no qemu or a missing rustup target; `ORR_REQUIRE_QEMU=1` makes that a failure); `ONLY_BUILD=1`
+does the library builds only. It uses `target/aarch64-check`. On 2026-12-20 (Linux container, qemu 8.2.2, no NDK)
+it passed: 488 tests, 2 ignored, the same counts as the native x86-64 run, and a deliberately changed
+`orr_wasm_bench` golden made it exit 1. The `aarch64-apple-ios` library build is only a compile check; running on
+iOS still needs a Mac (below).
+
 ## iOS (aarch64-apple-ios, aarch64-apple-ios-sim)
 
 **Not possible here** (needs macOS and Xcode). The steps:
