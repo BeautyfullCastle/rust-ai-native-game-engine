@@ -763,9 +763,12 @@ impl<B: Rhi> ModelRenderer<B> {
         depth: &DepthAttachment<'_, B>,
     ) {
         let mut commands = vec![Command::SetPipeline(&self.pipeline)];
-        for (_index, draw) in self.draws.iter().enumerate() {
-            #[cfg(feature = "imported-scene")]
-            if cull.is_some_and(|c| !c.shows(_index)) {
+        #[cfg(feature = "imported-scene")]
+        let shows = |index: usize| cull.is_none_or(|c| c.shows(index));
+        #[cfg(not(feature = "imported-scene"))]
+        let shows = |_: usize| true;
+        for (index, draw) in self.draws.iter().enumerate() {
+            if !shows(index) {
                 continue;
             }
             commands.extend([
