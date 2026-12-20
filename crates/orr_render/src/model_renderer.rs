@@ -764,11 +764,11 @@ impl<B: Rhi> ModelRenderer<B> {
     ) {
         let mut commands = vec![Command::SetPipeline(&self.pipeline)];
         #[cfg(feature = "imported-scene")]
-        let shows = |index: usize| cull.is_none_or(|c| c.shows(index));
+        let hidden = |index: usize| cull.is_some_and(|c| !c.shows(index));
         #[cfg(not(feature = "imported-scene"))]
-        let shows = |_: usize| true;
+        let hidden = |_: usize| false;
         for (index, draw) in self.draws.iter().enumerate() {
-            if !shows(index) {
+            if hidden(index) {
                 continue;
             }
             commands.extend([
