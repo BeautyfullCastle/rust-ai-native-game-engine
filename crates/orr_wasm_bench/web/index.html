@@ -15,6 +15,22 @@ const targetMs = Number(new URLSearchParams(location.search).get("ms") || 300);
 const filter = (new URLSearchParams(location.search).get("only") || "").split(",").filter(Boolean);
 await init();
 const names = case_names();
+// `?golden=name:iters,...` runs each case once from a fresh state for a fixed iteration count
+// (like `run_fresh` in tests/checksums.rs) instead of timing it. tools/wasm_golden.cjs reads
+// window.goldenResults and compares them with the pinned checksums.
+const golden = new URLSearchParams(location.search).get("golden");
+if (golden !== null) {
+  const out = [];
+  for (const item of golden.split(",").filter(Boolean)) {
+    const [name, iters] = item.split(":");
+    const i = names.indexOf(name);
+    if (i < 0) { out.push({ name, iters: Number(iters), checksum: null }); continue; }
+    prepare(i);
+    out.push({ name, iters: Number(iters), checksum: run(Number(iters)) });
+  }
+  window.goldenResults = out;
+  document.getElementById("out").textContent = out.map((r) => `${r.name} ${r.iters} ${r.checksum}`).join("\n");
+} else {
 const results = [];
 for (let i = 0; i < names.length; i++) {
   if (filter.length && !filter.some((f) => names[i].includes(f))) continue;
@@ -38,6 +54,7 @@ for (let i = 0; i < names.length; i++) {
 }
 window.benchResults = results;
 document.getElementById("out").textContent = results.map((r) => `${r.name} ${r.ns_per_unit.toFixed(3)} ns ${r.checksum}`).join("\n");
+}
 </script>
 </body>
 </html>
