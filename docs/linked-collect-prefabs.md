@@ -110,6 +110,22 @@ partially detached scene with its source already absent. Focused results, indepe
 source publication, exact-head required CI and development integration are
 separate checkpoints; this document alone claims none of them passed.
 
+Run both modes from the checkout root (`contracts` needs no GPU). Linux `gpu`
+was checked on 2026-12-20 as root in a container with Mesa Lavapipe and
+bubblewrap, no physical GPU:
+
+```sh
+bash tools/check-linked-prefabs.sh contracts
+sudo apt-get install -y mesa-vulkan-drivers bubblewrap
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  bash tools/check-linked-prefabs.sh gpu
+```
+
+Leave `ORR_LINKED_EVIDENCE` unset (default `target/linked-prefab-evidence`) or
+point it inside the checkout: the GPU test only accepts producer copies under
+the checkout, which it hides from the exported run. The script rejects an
+outside path before building.
+
 Design references: [Godot scene instances](https://docs.godotengine.org/en/stable/getting_started/step_by_step/instancing.html), [Unity 6 unpack](https://docs.unity3d.com/6000.0/Documentation/Manual/UnpackingPrefabInstances.html)
 and [Unity 6 instance overrides](https://docs.unity3d.com/6000.0/Documentation/Manual/PrefabInstanceOverrides.html).
 Their broader functionality is not claimed here.
