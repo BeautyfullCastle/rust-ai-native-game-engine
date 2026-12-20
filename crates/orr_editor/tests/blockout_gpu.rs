@@ -30,7 +30,12 @@ const CAPTURE_SIZE: (u32,u32) = (892,962);
 // viewport. Reserve its expected 21 points without changing the pixel oracle.
 // This source-derived allowance must be confirmed by the retained layout probe.
 const FRAME_SELECTION_ROW_ALLOWANCE: f32 = 21.0;
-const WINDOW_SIZE: [f32; 2] = [1600.0, 1100.0 + FRAME_SELECTION_ROW_ALLOWANCE];
+// The docked layout (840:160 viewport row/Timeline split and dock gaps) took
+// 6 x 159 viewport pixels from the former 1600 x 1121 window. Grow the window
+// instead of changing the six-face pixel oracle size; capture-layout.jsonl
+// keeps the measured geometry.
+const DOCK_LAYOUT_ALLOWANCE: [f32; 2] = [6.0, 190.0];
+const WINDOW_SIZE: [f32; 2] = [1600.0 + DOCK_LAYOUT_ALLOWANCE[0], 1100.0 + FRAME_SELECTION_ROW_ALLOWANCE + DOCK_LAYOUT_ALLOWANCE[1]];
 const VIEWS: [(&str, f32, f32); 6] = [
     ("positive-x", std::f32::consts::FRAC_PI_2, 0.0),
     ("negative-x", -std::f32::consts::FRAC_PI_2, 0.0),
