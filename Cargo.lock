@@ -3494,6 +3494,7 @@ dependencies = [
  "orr_bridge",
  "orr_ecs",
  "orr_fp",
+ "orr_fsid",
  "orr_games",
  "orr_model",
  "orr_navigation",
