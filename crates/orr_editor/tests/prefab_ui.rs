@@ -464,6 +464,57 @@ fn yard3d_prefab_workflow_with_overrides_apply_update_and_reopen() {
     assert_eq!(friction(&mut h, &b), fixed(4));
 }
 
+#[test]
+fn yard3d_delete_instance_button_removes_one_instance_in_one_undo_step_and_survives_reopen() {
+    let (root, editor) = project(YARD, EditorGame::Yard3D);
+    let mut h = app(editor);
+    assert!(h.state_mut().editor.select_named("box_left"));
+    settle(&mut h);
+    name_prefab(&mut h, "box.prefab.yaml");
+    click(&mut h, "Link the selection to the new prefab"); // off: box_left stays a plain entity
+    click(&mut h, "Create prefab from selection");
+    click(&mut h, "Instantiate prefab");
+    click(&mut h, "Instantiate prefab");
+    let instances = list(&mut h);
+    assert_eq!(instances.len(), 2);
+    let (a, b) = (members(&instances[0])["e_00000001"].clone(), members(&instances[1])["e_00000001"].clone());
+    let rows = h.state().editor.rows().len();
+    let history = h.state().editor.history().entries.len();
+
+    // An override on `b` survives deleting `a`.
+    set(&mut h, &b, "orr_physics3d::Collider", "friction", fixed(4));
+    let history = history + 1;
+    select(&mut h, &a);
+    click(&mut h, "Delete instance");
+    assert_eq!(h.state().editor.rows().len(), rows - 1);
+    assert!(!h.state().editor.rows().iter().any(|r| r.guid.as_ref().is_some_and(|g| g.as_str() == a)));
+    let left = list(&mut h);
+    assert_eq!(left.len(), 1);
+    assert_eq!(members(&left[0])["e_00000001"], b);
+    assert!(h.state().editor.selected_guids().is_empty(), "the deleted selection is cleared");
+    assert_eq!(h.state().editor.history().entries.len(), history + 1, "one undo step");
+    assert_eq!(h.query_all_by_label_contains("Deleted an instance of box.prefab.yaml: 1 entity(s)").count(), 1);
+    assert_eq!(override_count(&mut h, &b), 1);
+
+    assert!(h.state_mut().editor.undo());
+    settle(&mut h);
+    assert_eq!(h.state().editor.rows().len(), rows);
+    assert_eq!(list(&mut h).len(), 2);
+    assert!(h.state_mut().editor.redo());
+    settle(&mut h);
+    assert_eq!(list(&mut h).len(), 1);
+    assert!(h.state_mut().editor.save());
+    drop(h);
+
+    let mut h = app(open(root.path(), EditorGame::Yard3D));
+    let left = list(&mut h);
+    assert_eq!(left.len(), 1);
+    assert_eq!(members(&left[0])["e_00000001"], b);
+    assert_eq!(h.state().editor.rows().len(), rows - 1);
+    assert_eq!(override_count(&mut h, &b), 1);
+    assert_eq!(read(&mut h, &b, "orr_physics3d::Collider", "friction"), fixed(4));
+}
+
 /// Renders the real editor on a software GPU and saves the inspector with its
 /// override marks. Needs `ORR_PREFAB_SHOTS` (an output folder).
 #[test]
