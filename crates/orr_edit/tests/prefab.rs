@@ -435,3 +435,70 @@ fn removing_the_root_member_from_the_prefab_re_keys_the_instances() {
     doc.redo().unwrap();
     assert_eq!(members_of(&doc, &prop_b).len(), 1);
 }
+
+#[test]
+fn deleting_a_whole_instance_is_one_undo_step_and_leaves_the_other_instance() {
+    let mut doc = doc();
+    let text = motor_prefab(&doc);
+    let (first, first_map) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    let (second, second_map) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    let before = (state(&doc), doc.save_yaml());
+    let history = doc.history().len();
+    let propeller = first_map[&Guid::from_u32(2)].clone();
+    let (root, deleted) = doc.delete_prefab_instance(&propeller, Origin::User).unwrap();
+    assert_eq!((root, deleted), (first.clone(), 3));
+    assert_eq!(doc.history().len(), history + 1);
+    assert!(first_map.values().all(|g| !doc.scene().entities.contains_key(g)));
+    assert!(second_map.values().all(|g| doc.scene().entities.contains_key(g)));
+    let instances = doc.prefab_instances().unwrap();
+    assert_eq!(instances.len(), 1);
+    assert_eq!(instances[0].root, second);
+    assert_synced(&doc);
+    let after = (state(&doc), doc.save_yaml());
+    let mut reopened = reopen(&mut doc);
+    assert_eq!(reopened.save_yaml(), after.1);
+    doc.undo().unwrap();
+    assert_eq!((state(&doc), doc.save_yaml()), before);
+    doc.redo().unwrap();
+    assert_eq!((state(&doc), doc.save_yaml()), after);
+    // The key is gone: a second delete is refused and changes nothing.
+    assert!(doc.delete_prefab_instance(&first, Origin::User).is_err());
+    assert_eq!((state(&doc), doc.save_yaml()), after);
+}
+
+#[test]
+fn deleting_an_instance_that_an_outside_entity_refers_to_is_refused() {
+    let mut doc = doc();
+    let text = motor_prefab(&doc);
+    let (_, map) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    let propeller = map[&Guid::from_u32(2)].clone();
+    let outside = guid_named(&doc, "motor_pin");
+    set(&mut doc, &outside, JOINT, "b", Value::EntityGuid(Some(propeller.to_string())));
+    let before = (state(&doc), doc.save_yaml(), doc.history().len());
+    let error = doc.delete_prefab_instance(&propeller, Origin::User).unwrap_err().to_string();
+    assert!(error.contains(outside.as_str()) && error.contains(propeller.as_str()), "{error}");
+    assert_eq!((state(&doc), doc.save_yaml(), doc.history().len()), before);
+    // Not a member of any instance: refused too.
+    assert!(doc.delete_prefab_instance(&outside, Origin::User).is_err());
+    assert_eq!((state(&doc), doc.save_yaml(), doc.history().len()), before);
+}
+
+#[test]
+fn deleting_an_instance_with_a_member_reference_cycle_succeeds_and_undoes() {
+    let mut doc = doc();
+    let text = motor_prefab(&doc);
+    let (root, map) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    let (propeller, pin) = (map[&Guid::from_u32(2)].clone(), map[&Guid::from_u32(3)].clone());
+    // The pin refers to the propeller; make the propeller refer back to the pin.
+    let joint = doc.scene().entities[&pin].components.iter().find(|(n, _)| n == JOINT).unwrap().1.clone();
+    doc.apply(Op::AddComponent { guid: propeller.clone(), component: JOINT.into(), value: Some(joint) }, Origin::User).unwrap();
+    set(&mut doc, &propeller, JOINT, "a", Value::EntityGuid(Some(pin.to_string())));
+    let before = (state(&doc), doc.save_yaml());
+    let (deleted_root, deleted) = doc.delete_prefab_instance(&pin, Origin::User).unwrap();
+    assert_eq!((deleted_root, deleted), (root, 3));
+    assert!(map.values().all(|g| !doc.scene().entities.contains_key(g)));
+    assert!(doc.prefab_instances().unwrap().is_empty());
+    assert_synced(&doc);
+    doc.undo().unwrap();
+    assert_eq!((state(&doc), doc.save_yaml()), before);
+}

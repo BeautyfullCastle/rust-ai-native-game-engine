@@ -396,6 +396,66 @@ impl EditorDoc {
         Ok(root)
     }
 
+    /// Deletes one whole instance: every live member and the link, in one undo
+    /// step. An entity or singleton outside the instance that still refers to a
+    /// member is refused with a message that names it, and nothing changes.
+    /// Returns the instance key and the number of deleted entities.
+    pub fn delete_prefab_instance(&mut self, any_member: &Guid, origin: Origin) -> Result<(Guid, usize), EditError> {
+        let root = self.prefab_instance_key(any_member)?;
+        let link = self.generic_link(&root)?;
+        let members: BTreeSet<&Guid> = link.guids.values().filter(|g| self.scene.entities.contains_key(*g)).collect();
+        for (id, entity) in &self.scene.entities {
+            if members.contains(id) {
+                continue;
+            }
+            if let Some(target) = members.iter().find(|m| entity.components.iter().any(|(_, v)| refers_to(v, m.as_str()))) {
+                return Err(invalid(format!("cannot delete the prefab instance: '{id}' refers to its member '{target}'; clear that reference first")));
+            }
+        }
+        for (name, value) in &self.scene.singletons {
+            if let Some(target) = members.iter().find(|m| refers_to(value, m.as_str())) {
+                return Err(invalid(format!("cannot delete the prefab instance: singleton '{name}' refers to its member '{target}'; clear that reference first")));
+            }
+        }
+        // A despawn is refused while another entity refers to the target, so
+        // members that refer to other members go first. In a reference cycle
+        // the referring components of one member are removed first.
+        let mut pending: Vec<&Guid> = members.iter().copied().collect();
+        let mut removed: BTreeSet<(Guid, String)> = BTreeSet::new();
+        let mut ops = Vec::new();
+        let mut count = 0;
+        while !pending.is_empty() {
+            let refs = |o: &Guid, g: &Guid, removed: &BTreeSet<(Guid, String)>| -> Vec<String> {
+                self.scene.entities[o]
+                    .components
+                    .iter()
+                    .filter(|(c, v)| !removed.contains(&(o.clone(), c.clone())) && refers_to(v, g.as_str()))
+                    .map(|(c, _)| c.clone())
+                    .collect()
+            };
+            let referred = |g: &Guid, removed: &BTreeSet<(Guid, String)>| pending.iter().any(|o| *o != g && !refs(o, g, removed).is_empty());
+            let at = match pending.iter().position(|g| !referred(g, &removed)) {
+                Some(at) => at,
+                None => {
+                    let target = pending[0];
+                    for other in pending.iter().filter(|o| **o != target) {
+                        for component in refs(other, target, &removed) {
+                            ops.push(Op::RemoveComponent { guid: (*other).clone(), component: component.clone() });
+                            removed.insert(((*other).clone(), component));
+                        }
+                    }
+                    0
+                }
+            };
+            ops.push(Op::DespawnEntity { guid: pending.remove(at).clone() });
+            count += 1;
+        }
+        let mut links = self.scene.prefab_links.clone();
+        links.remove(&root);
+        self.apply_linked_batch("delete prefab instance", ops, links, origin)?;
+        Ok((root, count))
+    }
+
     fn overrides_of(&self, link: &PrefabLink) -> Result<Vec<PrefabOverride>, EditError> {
         let base = self.baseline_entities(link)?;
         let mut out = Vec::new();

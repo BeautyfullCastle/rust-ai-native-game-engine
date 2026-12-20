@@ -61,6 +61,7 @@ fn every_mutator_needs_scene_edit_the_exact_revision_and_known_parameters() {
         ("prefab_instance.instantiate", json!({"source": SOURCE, "text": text, "expected_revision": revision})),
         ("prefab_instance.update", json!({"source": SOURCE, "text": text, "expected_revision": revision})),
         ("prefab_instance.detach", json!({"entity": "e_00000007", "expected_revision": revision})),
+        ("prefab_instance.delete", json!({"entity": "e_00000007", "expected_revision": revision})),
         ("prefab_instance.revert", json!({"entity": "e_00000007", "expected_revision": revision})),
     ] {
         let error = host.call(read, method, params).unwrap_err();
@@ -119,5 +120,30 @@ fn methods_are_discoverable() {
     let mut host = Host::new();
     let discovered = host.call(Caps::of(&[Cap::Read]), "rpc.discover", json!({})).unwrap();
     let names: Vec<&str> = discovered["methods"].as_array().unwrap().iter().filter_map(|m| m["name"].as_str()).filter(|n| n.starts_with("prefab_instance.")).collect();
-    assert_eq!(names.len(), 9, "{names:?}");
+    assert_eq!(names.len(), 10, "{names:?}");
+}
+
+#[test]
+fn delete_removes_one_whole_instance_through_the_method() {
+    let mut host = Host::new();
+    let text = host.create()["text"].as_str().unwrap().to_string();
+    let first = host.instantiate(&text);
+    host.instantiate(&text);
+    let propeller = first["guids"]["e_00000002"].as_str().unwrap().to_string();
+    let before = (host.doc.save_yaml(), host.doc.revision(), host.doc.history().len());
+    let revision = host.doc.revision();
+    let stale = host.call(Caps::ALL, "prefab_instance.delete", json!({"entity": propeller, "expected_revision": revision + 1}));
+    assert!(format!("{stale:?}").contains("stale_revision"), "{stale:?}");
+    let unknown = host.call(Caps::ALL, "prefab_instance.delete", json!({"entity": propeller, "expected_revision": revision, "all": true}));
+    assert!(format!("{unknown:?}").contains("unknown prefab_instance parameter"), "{unknown:?}");
+    assert_eq!((host.doc.save_yaml(), host.doc.revision(), host.doc.history().len()), before);
+    let deleted = host.call(Caps::ALL, "prefab_instance.delete", json!({"entity": propeller, "expected_revision": revision})).unwrap();
+    assert_eq!(deleted["deleted"], 3);
+    assert_eq!(deleted["instance"], first["instance"]);
+    assert_eq!(deleted["instances"].as_array().unwrap().len(), 1);
+    assert_eq!(host.doc.history().len(), before.2 + 1);
+    let gone = host.call(Caps::of(&[Cap::Read]), "world.get", json!({"entity": propeller}));
+    assert!(gone.is_err(), "{gone:?}");
+    host.doc.undo().unwrap();
+    assert_eq!(host.doc.save_yaml(), before.0);
 }
