@@ -218,59 +218,129 @@ pub(super) fn scene_schema(reg: &TypeRegistry) -> Json {
     ])
 }
 
-/// Optional closed metadata shape. Cross-document facts remain loader checks.
 #[cfg(feature = "linked-prefabs")]
-pub(super) fn linked_scene_schema(reg: &TypeRegistry) -> Json {
-    let mut root = scene_schema(reg);
-    let guid = || Json::obj(vec![("type", Json::str("string")), ("pattern", Json::str(GUID_PATTERN))]);
-    let guid_map = |values: Json| Json::obj(vec![
+fn guid_json() -> Json {
+    Json::obj(vec![("type", Json::str("string")), ("pattern", Json::str(GUID_PATTERN))])
+}
+
+#[cfg(feature = "linked-prefabs")]
+fn guid_map(max: u32, values: Json) -> Json {
+    Json::obj(vec![
         ("type", Json::str("object")),
         ("minProperties", Json::num(1)),
-        ("maxProperties", Json::num(8)),
-        ("propertyNames", guid()),
+        ("maxProperties", Json::num(max)),
+        ("propertyNames", guid_json()),
         ("additionalProperties", values),
-    ]);
-    let link = Json::obj(vec![
+    ])
+}
+
+#[cfg(feature = "linked-prefabs")]
+fn source_json() -> Json {
+    Json::obj(vec![
+        ("type", Json::str("string")),
+        ("minLength", Json::num(1)),
+        ("maxLength", Json::num(240)),
+        ("pattern", Json::str("^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")),
+    ])
+}
+
+#[cfg(feature = "linked-prefabs")]
+fn digest_json() -> Json {
+    Json::obj(vec![("type", Json::str("string")), ("pattern", Json::str("^[0-9a-f]{64}$"))])
+}
+
+/// One `collect-actors-v1` link: fixed Actor topology, ordinals and position overrides.
+#[cfg(feature = "linked-prefabs")]
+fn collect_link() -> Json {
+    Json::obj(vec![
         ("type", Json::str("object")),
         ("properties", Json::obj(vec![
             ("profile", Json::obj(vec![("const", Json::str("collect-actors-v1"))])),
-            ("source", Json::obj(vec![
-                ("type", Json::str("string")),
-                ("minLength", Json::num(1)),
-                ("maxLength", Json::num(240)),
-                ("pattern", Json::str("^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$")),
-            ])),
-            ("digest", Json::obj(vec![("type", Json::str("string")), ("pattern", Json::str("^[0-9a-f]{64}$"))])),
+            ("source", source_json()),
+            ("digest", digest_json()),
             ("baseline", Json::obj(vec![("type", Json::str("string")), ("maxLength", Json::num(32768))])),
-            ("guids", guid_map(guid())),
-            ("ordinals", guid_map(Json::obj(vec![
+            ("guids", guid_map(8, guid_json())),
+            ("ordinals", guid_map(8, Json::obj(vec![
                 ("type", Json::str("integer")),
                 ("minimum", Json::num(0)),
                 ("maximum", Json::num(u32::MAX)),
             ]))),
             ("position_overrides", Json::obj(vec![
                 ("type", Json::str("array")),
-                ("items", guid()),
+                ("items", guid_json()),
                 ("maxItems", Json::num(8)),
                 ("uniqueItems", Json::Bool(true)),
             ])),
         ])),
         ("required", Json::Arr(["profile", "source", "digest", "baseline", "guids", "ordinals", "position_overrides"].iter().map(|s| Json::str(s)).collect())),
         ("additionalProperties", Json::Bool(false)),
-    ]);
+    ])
+}
+
+/// One `generic-v1` link: any registered components. Overrides are not stored;
+/// they are the leaf differences between the live entities and `baseline`.
+#[cfg(feature = "linked-prefabs")]
+fn generic_link() -> Json {
+    Json::obj(vec![
+        ("type", Json::str("object")),
+        ("description", Json::str("Generic prefab instance link. The key is one of the instance's live entities. Instance entities are stored flattened under `entities`; overrides are computed, not stored.")),
+        ("properties", Json::obj(vec![
+            ("profile", Json::obj(vec![("const", Json::str("generic-v1"))])),
+            ("source", source_json().with("description", Json::str("Prefab file label (for example motor.prefab.yaml). Inert: the loader never opens it."))),
+            ("digest", digest_json().with("description", Json::str("Lowercase SHA-256 of the exact baseline text."))),
+            ("baseline", Json::obj(vec![
+                ("type", Json::str("string")),
+                ("maxLength", Json::num(2 * 1024 * 1024)),
+                ("description", Json::str("Canonical, comment-free, entity-only orr.scene/1 prefab fragment (1 to 256 entities) as last synchronized. Write it as a quoted string.")),
+            ])),
+            ("guids", guid_map(256, guid_json()).with("description", Json::str("Prefab local entity ID -> live scene entity ID (complete and injective). A mapped live entity may be missing: the instance deleted that member."))),
+        ])),
+        ("required", Json::Arr(["profile", "source", "digest", "baseline", "guids"].iter().map(|s| Json::str(s)).collect())),
+        ("additionalProperties", Json::Bool(false)),
+    ])
+}
+
+/// The scene schema with an `orr.scene/2` `prefabs:` map whose values follow `links`.
+#[cfg(feature = "linked-prefabs")]
+fn with_prefabs(reg: &TypeRegistry, prefabs: Json, description: &str) -> Json {
+    let mut root = scene_schema(reg);
     if let Json::Obj(fields) = &mut root {
         if let Some((_, Json::Obj(props))) = fields.iter_mut().find(|(key, _)| key == "properties") {
             if let Some((_, version)) = props.iter_mut().find(|(key, _)| key == "schema") {
                 *version = Json::obj(vec![("enum", Json::Arr(vec![Json::str(SCENE_SCHEMA), Json::str("orr.scene/2")]))]);
             }
-            props.push(("prefabs".into(), guid_map(link)));
+            props.push(("prefabs".into(), prefabs));
         }
     }
     root.with("title", Json::str("Orrery scene (orr.scene/1 or orr.scene/2)"))
-        .with("description", Json::str("Strict YAML scene file. No anchors, aliases or tags. Schema 2 is the optional collect-actors-v1 linked-prefab format. The loader additionally enforces the 64 KiB scene and aggregate 32 KiB baseline byte limits, quoted canonical comment-free entity-only scene/1 baselines, SHA-256 agreement, exact Actor profile, complete injective and disjoint GUID mappings, ordinal and override key relationships, root ownership, and flattened-value agreement. Source labels are inert: no filesystem access occurs; normalization and reserved device-name restrictions are checked by the loader. These semantic checks are not expressible by this JSON Schema."))
+        .with("description", Json::str(description))
         .with("if", Json::obj(vec![("properties", Json::obj(vec![("schema", Json::obj(vec![("const", Json::str(SCENE_SCHEMA))]))]))]))
         .with("then", Json::obj(vec![("properties", Json::obj(vec![("prefabs", Json::Bool(false))]))]))
         .with("else", Json::obj(vec![("required", Json::Arr(vec![Json::str("prefabs")]))]))
+}
+
+#[cfg(feature = "linked-prefabs")]
+const COLLECT_DESCRIPTION: &str = "Strict YAML scene file. No anchors, aliases or tags. Schema 2 is the optional collect-actors-v1 linked-prefab format. The loader additionally enforces the 64 KiB scene and aggregate 32 KiB baseline byte limits, quoted canonical comment-free entity-only scene/1 baselines, SHA-256 agreement, exact Actor profile, complete injective and disjoint GUID mappings, ordinal and override key relationships, root ownership, and flattened-value agreement. Source labels are inert: no filesystem access occurs; normalization and reserved device-name restrictions are checked by the loader. These semantic checks are not expressible by this JSON Schema.";
+
+/// Optional closed metadata shape. Cross-document facts remain loader checks.
+#[cfg(feature = "linked-prefabs")]
+pub(super) fn linked_scene_schema(reg: &TypeRegistry) -> Json {
+    with_prefabs(reg, guid_map(8, collect_link()), COLLECT_DESCRIPTION)
+}
+
+/// Every link profile the loader accepts for this registry: `generic-v1`
+/// always, plus `collect-actors-v1` when the registry has the Actor profile.
+/// One scene uses one profile (expressed with `anyOf` over whole maps).
+#[cfg(feature = "linked-prefabs")]
+pub(super) fn prefab_scene_schema(reg: &TypeRegistry, collect: bool) -> Json {
+    let generic = guid_map(1024, generic_link());
+    let (prefabs, profiles) = if collect {
+        (Json::obj(vec![("anyOf", Json::Arr(vec![guid_map(8, collect_link()), generic]))]), "collect-actors-v1 or generic-v1")
+    } else {
+        (generic, "generic-v1")
+    };
+    let description = format!("Strict YAML scene file. No anchors, aliases or tags. Schema 2 adds prefab instance links under `prefabs` ({profiles}); a scene uses one link profile. generic-v1 limits: 4 MiB scene, 1024 links, 256 entities per prefab, aggregate 2 MiB baselines. The loader additionally enforces quoted canonical comment-free entity-only scene/1 baselines, SHA-256 agreement, complete injective and disjoint GUID mappings, that the link key is one of its mapped entities, and the profile-specific limits. Source labels are inert: no filesystem access occurs. These semantic checks are not expressible by this JSON Schema.");
+    with_prefabs(reg, prefabs, &description)
 }
 
 pub(super) fn type_schema(reg: &TypeRegistry, name: &str) -> Option<Json> {

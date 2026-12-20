@@ -409,11 +409,7 @@ impl GameplayContracts {
 }
 
 fn scene_schema(types: &TypeRegistry) -> Result<J, String> {
-    let text = if cfg!(feature = "scene-prefabs") {
-        types.json_schema()
-    } else {
-        types.legacy_json_schema()
-    };
+    let text = crate::advertised_scene_schema(types);
     serde_json::from_str(&text).map_err(|error| error.to_string())
 }
 fn freeze_schema(schema: &GameplaySchema) -> Result<(TypeInfo, J), String> {

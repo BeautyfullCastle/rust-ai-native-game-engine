@@ -139,3 +139,56 @@ fn generic_scenes_may_exceed_the_collect_size_limit_but_not_four_mebibytes() {
     let huge = format!("{yaml}{}", "#".repeat(4 * 1024 * 1024));
     assert!(Scene::parse(&huge, &reg()).is_err());
 }
+
+#[test]
+fn oversized_generic_baselines_report_the_generic_limit() {
+    let yaml = scene().to_yaml();
+    let filler = "x".repeat(2 * 1024 * 1024);
+    let at = yaml.find("    baseline: \"").unwrap() + "    baseline: \"".len();
+    let huge = format!("{}{filler}{}", &yaml[..at], &yaml[at..]);
+    let error = Scene::parse(&huge, &reg()).unwrap_err();
+    assert!(error.first().message.contains("exceed 2 MiB"), "{}", error.first().message);
+}
+
+/// The exported schema describes `generic-v1` links for any registry, while
+/// the plain `json_schema()` (and its golden file) stays scene/1 only.
+#[test]
+fn prefab_json_schema_describes_generic_links_for_any_registry() {
+    use serde_json::{json, Value};
+    assert!(reg().json_schema().find("prefabs").is_none(), "plain schema is unchanged");
+    let text = reg().prefab_json_schema();
+    assert_eq!(text, reg().prefab_json_schema(), "deterministic");
+    let schema: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(schema["properties"]["schema"], json!({"enum": ["orr.scene/1", "orr.scene/2"]}));
+    assert_eq!(schema["then"], json!({"properties": {"prefabs": false}}));
+    assert_eq!(schema["else"], json!({"required": ["prefabs"]}));
+    assert!(schema["$defs"]["Thing"].is_object());
+    let prefabs = &schema["properties"]["prefabs"];
+    assert!(prefabs.get("anyOf").is_none(), "no Actor profile, so generic only");
+    assert_eq!(prefabs["maxProperties"], 1024);
+    let link = &prefabs["additionalProperties"];
+    assert_eq!(link["properties"]["profile"], json!({"const": "generic-v1"}));
+    assert_eq!(link["required"], json!(["profile", "source", "digest", "baseline", "guids"]));
+    assert_eq!(link["additionalProperties"], false);
+    assert_eq!(link["properties"]["guids"]["maxProperties"], 256);
+    assert_eq!(link["properties"]["baseline"]["maxLength"], 2 * 1024 * 1024);
+    let description = schema["description"].as_str().unwrap();
+    assert!(description.contains("generic-v1") && description.contains("no filesystem access"));
+
+    // Every link the writer emits fits the closed shape (keys, required, limits).
+    for (root, l) in &scene().prefab_links {
+        let fields = json!({
+            "profile": "generic-v1", "source": l.source, "digest": l.digest, "baseline": l.baseline,
+            "guids": l.guids.iter().map(|(k, v)| (k.to_string(), json!(v.to_string()))).collect::<serde_json::Map<_, _>>(),
+        });
+        let properties = link["properties"].as_object().unwrap();
+        for key in fields.as_object().unwrap().keys() {
+            assert!(properties.contains_key(key), "{root}: {key} is not described");
+        }
+        for key in link["required"].as_array().unwrap() {
+            assert!(fields.get(key.as_str().unwrap()).is_some());
+        }
+        assert_eq!(l.digest.len(), 64);
+        assert!(l.source.len() <= 240 && l.baseline.len() <= 2 * 1024 * 1024);
+    }
+}

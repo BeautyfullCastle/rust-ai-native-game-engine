@@ -184,8 +184,10 @@ impl<'a> View<'a> {
 
     /// The JSON Schema (draft 2020-12) of scene files for this registry.
     pub fn json_schema(&self) -> String {
-        if cfg!(feature = "linked-prefabs") { self.types.json_schema() }
-        else { self.types.legacy_json_schema() }
+        #[cfg(feature = "linked-prefabs")]
+        return self.types.prefab_json_schema();
+        #[cfg(not(feature = "linked-prefabs"))]
+        self.types.legacy_json_schema()
     }
 
     /// The JSON Schema of one component or singleton.

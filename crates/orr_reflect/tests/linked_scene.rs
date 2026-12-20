@@ -153,6 +153,22 @@ mod enabled {
     }
 
     #[test]
+    fn prefab_json_schema_offers_both_profiles_for_the_actor_registry_without_mixing() {
+        use serde_json::json;
+        let plain: serde_json::Value = serde_json::from_str(&reg().json_schema()).unwrap();
+        let full: serde_json::Value = serde_json::from_str(&reg().prefab_json_schema()).unwrap();
+        // anyOf over whole maps: every link of one scene follows the same profile.
+        let options = full["properties"]["prefabs"]["anyOf"].as_array().unwrap();
+        assert_eq!(options.len(), 2);
+        assert_eq!(options[0], plain["properties"]["prefabs"], "collect shape is the exact plain one");
+        assert_eq!(options[1]["additionalProperties"]["properties"]["profile"], json!({"const": "generic-v1"}));
+        assert_eq!(options[1]["maxProperties"], 1024);
+        assert_eq!(full["properties"]["schema"], plain["properties"]["schema"]);
+        assert_eq!(full["$defs"], plain["$defs"]);
+        assert!(full["description"].as_str().unwrap().contains("collect-actors-v1 or generic-v1"));
+    }
+
+    #[test]
     fn round_trip_and_legacy_are_stable() {
         let scene = scene();
         let yaml = scene.to_yaml();
