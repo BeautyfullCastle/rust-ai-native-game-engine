@@ -4,7 +4,7 @@ set -euo pipefail
 mode=${1:?usage: check-linked-prefabs.sh contracts|gpu}
 evidence=${ORR_LINKED_EVIDENCE:-target/linked-prefab-evidence}
 mkdir -p "$evidence"
-evidence=$(cd "$evidence" && pwd)
+evidence=$(cd "$evidence" && pwd -P)
 # Inventories are configuration-specific: the reflect-only parser opt-in must
 # not accidentally enable either consumer's linked-prefabs feature.
 cat > "$evidence/expected-inventory.json" <<'JSONINVENTORY'
@@ -65,6 +65,13 @@ case "$mode" in
   gpu)
     command -v bwrap
     bwrap --ro-bind / / -- /bin/true
+    # The GPU test hides the checkout from the exported run and requires the
+    # frozen producer copies to live inside it; reject other paths before building.
+    checkout=$(pwd -P)
+    case "$evidence/" in
+      "$checkout"/*) ;;
+      *) echo "ORR_LINKED_EVIDENCE must be inside the checkout ($checkout) for gpu mode: $evidence" >&2; exit 2 ;;
+    esac
     cargo build --release --locked -p orr_sample --features linked-prefabs,project-export --bin collect_dodge --bin orr_export_collect
     target=${CARGO_TARGET_DIR:-target}
     mkdir -p "$evidence/built-tools" "$evidence/captures"
