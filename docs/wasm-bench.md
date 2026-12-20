@@ -24,6 +24,15 @@ checksum. Timing is outside the library (`bench_runner` with `Instant`, or `perf
 `crates/orr_wasm_bench/tests/checksums.rs` pins the checksum of every case at a fixed iteration count. The
 values were recorded **before** the optimizations and every target must reproduce them (see section 4).
 
+The test itself only runs on targets with a test harness (native, wasm32-wasip1, aarch64 under qemu). For the
+browser target (wasm32-unknown-unknown) run `tools/check_wasm_golden.sh`: it runs the native test, builds the
+browser package, opens `web/index.html?golden=name:iters,...` in headless Chromium (each case once from a
+fresh state, like `run_fresh`) and compares every value with the table in `checksums.rs`
+(`tools/wasm_golden.cjs`; exit 0 equal, 1 mismatch, 2 skipped without Playwright or the package,
+`ORR_REQUIRE_BROWSER=1` turns a skip into a failure, `WEB_SIMD=1` builds with `simd128`). Since the GitHub
+Actions workflows were removed this is the only browser determinism check. First run 2026-12-20 on Linux,
+Chromium 158: all 12 equal, with and without `simd128`.
+
 ## 2. Native versus wasm, before and after
 
 ns per operation (ns per entity for ECS, microseconds per tick for physics), best of 3.
