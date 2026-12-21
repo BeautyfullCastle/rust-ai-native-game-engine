@@ -48,6 +48,8 @@ jobs:
           cargo test --locked --release -p orr_terrain_physics3d --test golden
           cargo test --locked --release -p orr_wasm_bench --test checksums
           cargo test --locked --release -p orr_session --test arena
+      - name: Game suite manifest (design v2, frozen)
+        run: python3 -B -m unittest tools.test_game_suite_manifest
 
   workspace:
     runs-on: ubuntu-24.04
