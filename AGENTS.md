@@ -49,7 +49,10 @@ integration-candidate rules and the earlier exclusion of `main`.
   Run `cargo test --workspace --release` before a merge that changes a shared
   crate. State which commands you ran and their results. Linux, macOS, Android
   and browser coverage is unverified unless you ran it.
-- Do not add GitHub Actions workflows. The owner removed them twice.
+- Do not add GitHub Actions workflows. The owner removed them twice. The one
+  exception is `.github/workflows/ci.yml` (owner decision 2026-12-21): Linux
+  golden checksums and `cargo test --workspace --release`. Do not add
+  feature-specific jobs or workflows; put a feature gate in `tools/` instead.
 - A new editor or game feature belongs in the `full` feature of its crate. Add
   a separate default-off Cargo feature only when the feature needs an extra
   dependency or a platform that the default desktop build must not require.
