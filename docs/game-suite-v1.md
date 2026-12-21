@@ -47,8 +47,26 @@
 - **증거·위조 검출**: `--evidence` 파일은 `runs/<task>/s<seed>/evidence/`로 복사하고 SHA-256을 이벤트에 적는다. 이벤트 파일은 이전 이벤트 해시를 잇는 체인이라 줄 수정·삭제·증거 사본 변경을 `summary`/`verify`가 잡는다(같은 계정 사용자의 전체 재작성까지 막지는 않는다. OS 격리가 아님).
 - **북극성 여부**: 승인 전 suite(`frozen-unmeasured`)로 만든 원장은 `counts_toward_success_rate: false`인 리허설이다.
 
+## 러너 (runner 소유 단계)
+
+`python3 tools/game_suite_runner.py --ledger DIR --run RUN_ID --work DIR --author CMD --player CMD [--engine PINNED] [--wall-seconds N]` (exit 0 러너 단계 통과·oracle 대기, 1 실패, 2 시작 전 거절). 시험: `python3 -B -m unittest tools.test_game_suite_runner`(11개, CI `golden`, bootstrap·cargo는 가짜로 바꿔 모델·네트워크·Rust 빌드 없이 돈다).
+
+- **준비(시계 밖, 개입 아님)**: 작업 폴더가 git 안이면 거절. 고정 엔진(`27e53b3`)을 `git archive`로 `WORK/engine`에 꺼내고(`--engine`으로 줄 수 있음), 빈 `WORK/<task>/s<seed>/project`에 bootstrap, `provenance.json` 사본과 프롬프트를 `runner/`에 둔다. 고정 엔진의 `Cargo.lock`을 프로젝트에 씨앗으로 넣고 그 해시를 러너 사본 기준선에 더한다(아래 리허설 참고).
+- **시계(실행당 하나의 마감, 기본 suite 3600초, `--wall-seconds`로 줄이기만 가능)**: ① `--author` 명령(모델 adapter 자리, 프로젝트 폴더에서 `ORR_SUITE_PROJECT/SEED/TASK/PROMPT_FILE/REQUESTS_FILE` 환경 변수와 함께) ② 복사 금지 판정(러너 사본 기준) ③ 새 target 폴더로 `cargo build --release` ④ `--player` 명령(최대 300초, exit 0이어야 함). 각 단계는 자기 프로세스 그룹에서 돌고 마감에 그룹째 죽인다.
+- **분류**: 시간 초과 또는 adapter가 적은 요청 수 > 300 → `budget_exceeded`, adapter 비정상 종료 → `infrastructure_abort`, 복사 → `requirement_or_game_logic`, 빌드 실패 → `authoring_or_compile`, 플레이어 없음·실패 → `input_view_or_delivery`. 실패는 원장에 `failed`로 적는다.
+- **모두 통과해도 성공이 아니다**: 행동 oracle이 없어 `aborted` + `not_started_or_unresolved`(`oracle_pending`)로 남긴다. 단계별 exit·시간·로그 끝 4KB를 담은 `runner-report.json`을 증거로 붙인다. 한 실행은 한 번만 돈다(이벤트가 있으면 거절).
+
+### 첫 리허설 (2026-12-21, 4코어 리눅스 컨테이너)
+
+`delivery/s1101`, `--author true`(아무것도 쓰지 않음), `--player '{target}/release/player delivery scenes/delivery.scene.yaml'`(bootstrap의 headless player).
+
+- **lock 없이**: 깨끗한 bootstrap 프로젝트가 144초 만에 `authoring_or_compile`로 실패했다. lock이 없으니 Cargo가 오늘 최신 `h3`·`h3-webtransport`를 골랐고 고정 엔진의 `orr_net`(`wt.rs`)이 오류 58개로 컴파일되지 않았다. 에이전트가 아무것도 안 해도 실패하는 출발점이라, 고정 엔진 lock을 씨앗으로 넣게 고쳤다.
+- **lock 씨앗 후**: 준비 0.4초, 복사 판정 0.3초(작성 파일 0개, pass), 새 target `cargo build --release` **263초**(user 15분 51초), player 0.003초 exit 0(`tick=60 checksum=5ccac9cb212b21ef outcome=running`). 원장 요약 `0/9`, 이 실행은 `not_started_or_unresolved`(oracle 대기), `counts_toward_success_rate: false`.
+- 뜻: 빈 프로젝트의 깨끗한 release 빌드만으로 실행 예산 3600초의 약 7%를 쓴다. 이 숫자는 모델 작성 시간·반복 빌드를 포함하지 않는다. 기본 기능(`editor`)까지 빌드하므로 player만 빌드하면 줄어들 수 있다.
+
 ## 아직 없는 것 (#620)
 
 - 소유자 승인: provider·모델·버전, token/비용 상한, 외부 업로드 범위
 - 과제별 독립 oracle 구현: JSON의 `check` 문장은 사람이 읽는 판정 기준일 뿐 아직 실행 코드가 없다(복사 금지 판정만 아래처럼 있다)
-- 소스 작성→`cargo build`→player 실행을 runner가 소유하는 protocol 확장, 실제 모델 adapter, 격리, 예산 강제(원장은 기록만 하고 wall·requests를 재지는 않는다)
+- 실제 모델 adapter와 격리(별도 계정/샌드박스). 러너는 wall 마감과 adapter가 스스로 적은 요청 수만 강제하며, 요청 수를 독립적으로 세지 않는다
+- 행동 oracle(이동·상태 전이·입력 해제·재시작·저장·replay 재검증): 러너는 build와 player exit 0까지만 본다. 사용자 게임의 관찰·입력 접점이 프롬프트에 정해져 있지 않아 oracle이 게임을 어떻게 몰지부터 정해야 한다
