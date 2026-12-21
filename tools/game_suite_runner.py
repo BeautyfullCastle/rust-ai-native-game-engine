@@ -15,8 +15,10 @@ The runner, not the authoring agent, owns every step that decides the outcome:
 Every phase's exit code, wall time and log tail go into runner-report.json,
 which is attached as ledger evidence. A phase failure ends the run as `failed`
 with the design-v2 §3 class. When all runner phases pass, the behaviour oracle
-(per-task acceptance in the suite manifest) is still unimplemented, so the run
-is recorded `aborted` with `not_started_or_unresolved` and the note
+(game_suite_oracle.py) judges the per-task acceptance after the clock stops, on
+the built player `{target}/release/player --probe --seed N`: pass -> `succeeded`,
+fail -> `failed` with its class, inconclusive -> `aborted` with
+`not_started_or_unresolved`. Tasks without an oracle stay `aborted` with the note
 `oracle_pending` — never `succeeded` (#620).
 
 Usage:
@@ -24,9 +26,10 @@ Usage:
       --author CMD [--player CMD] [--engine PINNED_ENGINE] [--wall-seconds N]
 
 CMD strings are split with shlex and may use {project}, {target}, {seed},
-{task}, {prompt_file}. The author command also receives ORR_SUITE_* variables;
+{task}, {prompt_file}, {contract_file} (observation contract; empty when the task
+has no oracle yet). The author command also receives ORR_SUITE_* variables;
 it may write the number of model requests it made to $ORR_SUITE_REQUESTS_FILE.
-Exit codes: 0 runner phases passed (oracle pending), 1 run failed, 2 refused/input error.
+Exit codes: 0 oracle passed or pending, 1 run failed, 2 refused/input error, 3 oracle inconclusive.
 """
 from __future__ import annotations
 
@@ -46,15 +49,18 @@ if __package__:
     from tools import game_suite_copy_check as gcc
     from tools import game_suite_ledger as gl
     from tools import game_suite_manifest as gsm
+    from tools import game_suite_oracle as gso
 else:  # run as a script
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import game_suite_copy_check as gcc  # type: ignore
     import game_suite_ledger as gl  # type: ignore
     import game_suite_manifest as gsm  # type: ignore
+    import game_suite_oracle as gso  # type: ignore
 
 REPORT_FORMAT = "orr.game-suite-runner-report/1"
 TAIL_BYTES = 4000
 PLAYER_CAP_SECONDS = 300
+ORACLE_CAP_SECONDS = 600
 PINNED_ENGINE_COMMIT = "27e53b356b25aa505995f3e8b322093948ef9db0"  # bootstrap_user_game.PINNED_COMMIT
 
 
@@ -126,7 +132,7 @@ def _fmt(template: str, values: dict[str, str]) -> list[str]:
 
 def execute(ledger: Path, run_id: str, work: Path, *, author: str, player: str | None,
             engine: Path | None = None, wall_seconds: int | None = None, cargo: str = "cargo",
-            bootstrap: Callable[[Path, Path, str], None] | None = None) -> dict[str, Any]:
+            bootstrap: Callable[[Path, Path, str], None] | None = None, probe: str | None = None) -> dict[str, Any]:
     meta = gl.load_ledger(ledger)
     if run_id not in meta["runs"]:
         raise RunnerError(f"{run_id} is not a planned run of {meta['suite_id']}")
@@ -170,13 +176,18 @@ def execute(ledger: Path, run_id: str, work: Path, *, author: str, player: str |
         provenance.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     prompt_file = runner / "prompt.txt"
     prompt_file.write_text(task["prompt"] + "\n", encoding="utf-8")
+    # The frozen prompt stays byte-identical; the observation contract is a second file.
+    has_oracle = task_id in gso.CONTRACTS
+    contract_file = runner / "probe-contract.txt"
+    contract_file.write_text(gso.load_contract(task_id) if has_oracle else "", encoding="utf-8")
     requests_file = runner / "requests.json"
     prep_seconds = round(time.monotonic() - prep_start, 3)
 
     values = {"project": str(project), "target": str(target), "seed": seed, "task": task_id,
-              "prompt_file": str(prompt_file)}
+              "prompt_file": str(prompt_file), "contract_file": str(contract_file)}
     env = dict(os.environ, ORR_SUITE_PROJECT=str(project), ORR_SUITE_SEED=seed, ORR_SUITE_TASK=task_id,
                ORR_SUITE_PROMPT_FILE=str(prompt_file), ORR_SUITE_REQUESTS_FILE=str(requests_file),
+               ORR_SUITE_CONTRACT_FILE=str(contract_file),
                CARGO_TARGET_DIR=str(target))
     report: dict[str, Any] = {
         "format": REPORT_FORMAT, "run": run_id, "suite_digest": meta["suite_digest"],
@@ -184,7 +195,7 @@ def execute(ledger: Path, run_id: str, work: Path, *, author: str, player: str |
         "wall_seconds": wall, "prep_seconds": prep_seconds, "seeded_lock": seeded_lock, "phases": {},
         "max_requests": budget["max_requests_per_run"],
     }
-    gl.append_event(ledger, run_id, "started", note=f"runner clock {wall}s", evidence=[provenance, prompt_file])
+    gl.append_event(ledger, run_id, "started", note=f"runner clock {wall}s", evidence=[provenance, prompt_file, contract_file])
     clock = time.monotonic()
     deadline = clock + wall
     cause: str | None = None
@@ -244,17 +255,31 @@ def execute(ledger: Path, run_id: str, work: Path, *, author: str, player: str |
 
     report["clock_seconds"] = round(time.monotonic() - clock, 3)
     report["runner_phases"] = "pass" if cause is None else "fail"
+
+    # Behaviour oracle: runner work, so it is off the authoring clock with its own cap.
+    if cause is not None:
+        state, note = "failed", f"runner phase {list(report['phases'])[-1]} failed"
+        report["oracle"] = "not run"
+    elif not has_oracle:
+        state, cause = "aborted", "not_started_or_unresolved"
+        note = "oracle_pending: runner phases passed"
+        report["oracle"] = f"pending (#620: no behaviour oracle for {task_id})"
+    else:
+        verdict = gso.run(task_id, _fmt(probe or "{target}/release/player", values), int(seed), suite=suite,
+                          seconds=ORACLE_CAP_SECONDS, scratch=runner, env=env)
+        report["oracle"] = verdict
+        if verdict["verdict"] == "pass":
+            state, note = "succeeded", "oracle passed every acceptance id"
+        elif verdict["verdict"] == "fail":
+            state, cause = "failed", verdict["failure_class"]
+            note = "oracle failed " + ",".join(i for i, c in verdict["checks"].items() if c["result"] == "fail")
+        else:
+            state, cause, note = "aborted", "not_started_or_unresolved", "oracle_inconclusive"
     report["failure_class"] = cause
-    report["oracle"] = "pending (#620: behaviour oracle not implemented)"
+    report["result"] = state
     report_path = runner / "runner-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if cause is None:
-        gl.append_event(ledger, run_id, "aborted", cause="not_started_or_unresolved",
-                        note="oracle_pending: runner phases passed", evidence=[report_path])
-    else:
-        last_phase = list(report["phases"])[-1]
-        gl.append_event(ledger, run_id, "failed", cause=cause, note=f"runner phase {last_phase} failed",
-                        evidence=[report_path])
+    gl.append_event(ledger, run_id, state, cause=cause, note=note, evidence=[report_path])
     report["report_path"] = str(report_path)
     return report
 
@@ -266,19 +291,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--author", required=True)
     parser.add_argument("--player")
+    parser.add_argument("--probe", help="player command the oracle drives (default: {target}/release/player)")
     parser.add_argument("--engine", type=Path, help="pinned engine tree (default: git archive of the pin into WORK/engine)")
     parser.add_argument("--wall-seconds", type=int, help="lower the clock for rehearsals; never above the suite budget")
     parser.add_argument("--cargo", default="cargo")
     args = parser.parse_args(argv)
     try:
         report = execute(args.ledger.resolve(), args.run, args.work.resolve(), author=args.author,
-                         player=args.player, engine=args.engine, wall_seconds=args.wall_seconds, cargo=args.cargo)
+                         player=args.player, engine=args.engine, wall_seconds=args.wall_seconds, cargo=args.cargo,
+                         probe=args.probe)
     except (RunnerError, gl.LedgerError, gsm.SuiteError, OSError, KeyError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    print(json.dumps({k: report[k] for k in ("run", "runner_phases", "failure_class", "clock_seconds",
+    print(json.dumps({k: report[k] for k in ("run", "result", "runner_phases", "failure_class", "clock_seconds",
                                              "prep_seconds", "report_path")}, ensure_ascii=False))
-    return 0 if report["runner_phases"] == "pass" else 1
+    if report["result"] == "failed":
+        return 1
+    return 3 if isinstance(report["oracle"], dict) and report["result"] == "aborted" else 0
 
 
 if __name__ == "__main__":

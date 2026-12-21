@@ -49,7 +49,7 @@ jobs:
           cargo test --locked --release -p orr_wasm_bench --test checksums
           cargo test --locked --release -p orr_session --test arena
       - name: Game suite manifest (design v2, frozen)
-        run: python3 -B -m unittest tools.test_game_suite_manifest tools.test_game_suite_copy_check tools.test_game_suite_ledger tools.test_game_suite_runner
+        run: python3 -B -m unittest tools.test_game_suite_manifest tools.test_game_suite_copy_check tools.test_game_suite_ledger tools.test_game_suite_oracle tools.test_game_suite_runner
 
   workspace:
     runs-on: ubuntu-24.04
