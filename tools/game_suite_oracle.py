@@ -46,7 +46,7 @@ LINE_LIMIT = 65536
 REPLY_SECONDS = 10.0
 BLOCKED_TICKS = 30   # a held direction with no movement for this long is blocked
 AXIS_TICKS = 20000   # a single held direction must end within this many ticks
-SEARCH_STEPS = 60_000  # per destination; a few seconds of a native player
+SEARCH_STEPS = 200_000  # per destination; a few seconds of a native player
 IDLE = ()
 DIRS = {"Right": (0, 1), "Left": (0, -1), "Up": (1, 1), "Down": (1, -1)}
 OPPOSITE = {"Right": "Left", "Left": "Right", "Up": "Down", "Down": "Up"}
@@ -365,10 +365,14 @@ class Oracle:
             cell = max(1, ticks * max(1, p.speed) // 2)
             queue: list[Any] = [(distance(origin, target), 0, root, keys0, sums0)]
             seen = {(origin[0] // cell, origin[1] // cell)}
-            count = 0
+            count, closest = 0, None
             while queue and budget > 0:
-                _, _, node, keys, sums = heapq.heappop(queue)
-                for first in (0, 1):
+                away, _, node, keys, sums = heapq.heappop(queue)
+                # Straight lines cost hundreds of ticks: retry them only from a new closest
+                # point or right next to the target, not from every searched cell.
+                straight = closest is None or away < closest or away <= 4 * cell
+                closest = away if closest is None else min(closest, away)
+                for first in (0, 1) if straight else ():
                     back(node)
                     p.keys, p.checksums = list(keys), list(sums)
                     if self._steer(p, target, done, abort, first):

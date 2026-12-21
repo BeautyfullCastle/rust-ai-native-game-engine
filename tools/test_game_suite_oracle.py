@@ -20,9 +20,9 @@ FAKE_GAME = r'''
 import hashlib, json, random, sys
 defect, seed = sys.argv[1], int(sys.argv[4])
 ONE = 1 << 16
-SPEED, LIMIT, TOUCH = ONE // 4, 12 * ONE, ONE // 2
+SPEED, LIMIT, TOUCH = ONE // (8 if defect == "slow_walls" else 4), 12 * ONE, ONE // 2
 # A cup that opens to the left stands between the start and the cargo on the right.
-WALLS = [(3, -5, 4, 5), (0, 4, 4, 5), (0, -5, 4, -4)] if defect in ("walls", "sealed") else []
+WALLS = [(3, -5, 4, 5), (0, 4, 4, 5), (0, -5, 4, -4)] if defect in ("walls", "slow_walls", "sealed") else []
 if defect == "sealed":
     WALLS = [(-4, 3, 4, 4), (-4, -4, 4, -3), (-4, -4, -3, 4), (3, -4, 4, 4)]
 
@@ -132,7 +132,10 @@ class GameSuiteOracleTests(unittest.TestCase):
             self.assertEqual(len(report["checks"]), 10)
 
     def test_walls_are_searched_around_with_the_games_own_save_and_load(self):
-        open_map, walled = self.judge("none"), self.judge("walls")
+        # slow_walls: the 2026-12-21 Rust rehearsal game ran out of search budget at 1/8 cell per tick
+        with ThreadPoolExecutor(3) as pool:
+            open_map, walled, slow = pool.map(self.judge, ("none", "walls", "slow_walls"))
+        self.assertEqual(slow["verdict"], "pass", slow)
         self.assertEqual(walled["verdict"], "pass", walled)
         self.assertGreater(walled["saves"], open_map["saves"] + 20)  # straight lines were not enough
 
