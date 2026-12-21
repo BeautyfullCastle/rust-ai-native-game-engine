@@ -278,12 +278,20 @@ impl Endpoint {
     /// `connect_timeout`. Diagnostic errors never contain URL or peer text.
     pub fn connect_wt(url: &str, trust: QuicTrust, cfg: NetConfig) -> Result<Endpoint, NetError> {
         let target = crate::wt_client::target(url)?;
-        let config = crate::wt_client::config(&trust, &cfg)?;
+        use wtransport::config::IpBindConfig;
+        let dual = crate::wt_client::config(&trust, &cfg, IpBindConfig::InAddrAnyDual)?;
         let (mut ep, _) = Endpoint::new(cfg, false)?;
         let handle = ep.handle();
         let _guard = handle.enter();
-        let wt = wtransport::Endpoint::client(config)
-            .map_err(|_| NetError("WT endpoint initialization failed".into()))?;
+        // IPv4-only hosts (kernel IPv6 disabled) cannot open the dual-stack socket.
+        let wt = match wtransport::Endpoint::client(dual) {
+            Ok(wt) => wt,
+            Err(_) => {
+                let v4 = crate::wt_client::config(&trust, &ep.shared.cfg, IpBindConfig::InAddrAnyV4)?;
+                wtransport::Endpoint::client(v4)
+                    .map_err(|_| NetError("WT endpoint initialization failed".into()))?
+            }
+        };
         ep.local_addr = wt.local_addr().map_err(|_| NetError("WT local address unavailable".into()))?;
         let id = ep.shared.alloc_id();
         ep.client_conn = Some(id);
