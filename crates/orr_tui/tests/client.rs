@@ -21,7 +21,15 @@ use orr_server::serve::run_wall_clock;
 use orr_server::RelayServer;
 
 fn profile_dir() -> PathBuf {
-    std::env::current_exe().unwrap().parent().and_then(Path::parent).unwrap().to_path_buf()
+    let exe = std::env::current_exe().unwrap();
+    // Cargo 1.97 puts a test at `target/<profile>/deps/<test>`; newer Cargo (1.100 on the
+    // GitHub runner) puts it under `target/<profile>/build/<pkg>/<hash>/...`. The `orr_ffi`
+    // cdylib lands in `target/<profile>/` with both, so take the nearest profile ancestor.
+    exe.ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "release" || name == "debug"))
+        .or_else(|| exe.parent().and_then(Path::parent))
+        .unwrap()
+        .to_path_buf()
 }
 
 /// `cargo test` does not build the cdylib of `orr_ffi`: build it (same profile and target dir).

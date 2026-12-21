@@ -12,7 +12,14 @@ fn crate_dir() -> PathBuf {
 /// `target/<profile>`, found from this test binary (`target/<profile>/deps/<test>`).
 fn profile_dir() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
-    exe.parent().and_then(Path::parent).unwrap().to_path_buf()
+    // Cargo 1.97 puts a test at `target/<profile>/deps/<test>`; newer Cargo (1.100 on the
+    // GitHub runner) puts it under `target/<profile>/build/<pkg>/<hash>/...`. The `orr_ffi`
+    // cdylib lands in `target/<profile>/` with both, so take the nearest profile ancestor.
+    exe.ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "release" || name == "debug"))
+        .or_else(|| exe.parent().and_then(Path::parent))
+        .unwrap()
+        .to_path_buf()
 }
 
 pub struct Lib {
