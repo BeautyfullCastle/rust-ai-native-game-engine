@@ -90,7 +90,7 @@ prefabs:
 - **모델 다시 가져오기**: 하지 않았다. 이미지 한 종류의 명시적 reimport는 [#146](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/pull/146)에 별도로 있다.
 - **중첩·변형(variant) 프리팹**: 위 정책대로 거절한다.
 - 3D 뷰포트는 선택이 한 개체뿐이라 화면에서는 한 개체짜리 프리팹만 만든다. 여러 개체 프리팹은 `prefab_instance.create`로 만든다.
-- 멤버 하나를 지우면 덮어쓰기(지운 멤버)로 세고, 멤버가 모두 사라진 인스턴스의 링크는 다음 `update`(프리팹 갱신) 때 정리된다.
+- 멤버 하나를 지우면 덮어쓰기(지운 멤버)로 세고, 지운 멤버의 GUID는 새 개체·새 인스턴스에 다시 쓰지 않는다. 멤버가 모두 사라진 인스턴스의 링크는 키로 되돌릴 수 있게 남았다가, 다음 `update`(프리팹 갱신)·`instantiate`·`link` 때 같은 Undo 단계로 정리된다.
 - 인스턴스에 새로 만든 개체를 인스턴스에 넣는 기능, 프리팹 변형, 에디터 안의 프리팹 파일 편집기는 없다.
 - 링크 프리팹을 켠 호스트(`orr_remote/linked-prefabs`, 에디터 `scene-prefabs`)의 `registry.schema`(JSON Schema, `TypeRegistry::prefab_json_schema`)는 `orr.scene/2`의 `prefabs:`에서 `generic-v1` 링크 모양(`profile`·`source`·`digest`·`baseline`·`guids`, 링크 1024개·개체 256개·baseline 2MiB 한도)을 설명한다. CollectDodge 레지스트리는 `collect-actors-v1`과 `generic-v1`을 `anyOf`로 함께 내놓아, 한 씬에 두 프로필을 섞을 수 없다는 것도 스키마로 드러난다. digest 일치, 정규 baseline, GUID 대응 같은 의미 검사는 JSON Schema로 표현하지 못해 로더만 한다. 기능을 끈 빌드와 `TypeRegistry::json_schema()`(골든 파일)는 그대로다.
 - 크기 한도: 프리팹 파일 1MiB·개체 256개, 인스턴스 1024개, 씬 파일 4MiB, 파일에 박힌 baseline 합계 2MiB. 같은 프리팹의 인스턴스마다 baseline 텍스트가 들어간다(중복 제거 없음). Collect 프로필의 64KiB 한도는 그대로다.

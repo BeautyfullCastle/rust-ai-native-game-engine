@@ -502,3 +502,86 @@ fn deleting_an_instance_with_a_member_reference_cycle_succeeds_and_undoes() {
     doc.undo().unwrap();
     assert_eq!((state(&doc), doc.save_yaml()), before);
 }
+
+#[test]
+fn an_instance_with_every_member_deleted_is_dropped_by_the_next_instantiate_in_the_same_undo_step() {
+    let mut doc = doc();
+    let text = motor_prefab(&doc);
+    let (first, first_map) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    let (second, _) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    // Delete every member one by one (the joint first: it refers to the bodies).
+    for local in [3, 1, 2] {
+        doc.apply(Op::DespawnEntity { guid: first_map[&Guid::from_u32(local)].clone() }, Origin::User).unwrap();
+    }
+    // Until the next linked change the empty instance stays and survives a reopen.
+    let instances = doc.prefab_instances().unwrap();
+    assert_eq!(instances.len(), 2);
+    assert!(instances.iter().find(|i| i.root == first).unwrap().members.iter().all(|(_, _, live)| !live));
+    assert_eq!(reopen(&mut doc).prefab_instances().unwrap().len(), 2);
+    let before = (state(&doc), doc.save_yaml());
+
+    let history = doc.history().len();
+    let (third, _) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    assert_eq!(doc.history().len(), history + 1, "one undo step");
+    let roots: Vec<Guid> = doc.prefab_instances().unwrap().into_iter().map(|i| i.root).collect();
+    assert_eq!(roots.len(), 2);
+    assert!(roots.contains(&second) && roots.contains(&third) && !roots.contains(&first), "{roots:?} first={first} second={second} third={third}");
+    assert!(doc.revert_prefab_instance(&first, Origin::User).is_err(), "the empty instance key is gone");
+    assert_synced(&doc);
+    let after = doc.save_yaml();
+    assert_eq!(reopen(&mut doc).save_yaml(), after);
+
+    // Undo brings the empty instance back; reverting it restores its members.
+    doc.undo().unwrap();
+    assert_eq!((state(&doc), doc.save_yaml()), before);
+    assert_eq!(doc.revert_prefab_instance(&first, Origin::User).unwrap(), 3);
+    assert!(first_map.values().all(|g| doc.scene().entities.contains_key(g)));
+    assert_synced(&doc);
+}
+
+#[test]
+fn linking_a_selection_also_drops_an_instance_with_every_member_deleted() {
+    let mut doc = doc();
+    let text = motor_prefab(&doc);
+    let (first, first_map) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    for local in [3, 1, 2] {
+        doc.apply(Op::DespawnEntity { guid: first_map[&Guid::from_u32(local)].clone() }, Origin::User).unwrap();
+    }
+    let source = doc.create_prefab_source(&motor(&doc)).unwrap();
+    let root = doc.link_prefab_instance("motor.prefab.yaml", &source.text, source.guids, Origin::User).unwrap();
+    let roots: Vec<Guid> = doc.prefab_instances().unwrap().into_iter().map(|i| i.root).collect();
+    assert_eq!(roots, [root]);
+    assert_ne!(roots[0], first);
+    doc.undo().unwrap();
+    let roots: Vec<Guid> = doc.prefab_instances().unwrap().into_iter().map(|i| i.root).collect();
+    assert_eq!(roots, [first]);
+}
+
+#[test]
+fn a_new_entity_or_instance_never_reuses_the_guid_of_a_deleted_member() {
+    let mut doc = doc();
+    let text = motor_prefab(&doc);
+    let (first, first_map) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    let pin = first_map[&Guid::from_u32(3)].clone();
+    let hub = first_map[&Guid::from_u32(1)].clone();
+    doc.apply(Op::DespawnEntity { guid: pin.clone() }, Origin::User).unwrap();
+    doc.apply(Op::DespawnEntity { guid: first_map[&Guid::from_u32(2)].clone() }, Origin::User).unwrap();
+    doc.apply(Op::DespawnEntity { guid: hub.clone() }, Origin::User).unwrap();
+
+    // A plain spawn does not take a GUID the instance still maps.
+    let spawned = doc.apply(Op::SpawnEntity { guid: None, name: Some("loose".into()), components: Vec::new() }, Origin::User).unwrap().guid.unwrap();
+    assert!(!first_map.values().any(|g| *g == spawned), "{spawned} reuses a deleted member id");
+    assert!(doc.prefab_member(&spawned).is_none());
+    // Nor does a new instance: its members belong only to it.
+    let (second, second_map) = doc.instantiate_prefab("motor.prefab.yaml", &text, Origin::User).unwrap();
+    assert!(second_map.values().all(|g| !first_map.values().any(|f| f == g)), "{second_map:?} vs {first_map:?}");
+    assert!(second_map.values().all(|g| doc.prefab_member(g).map(|(root, _)| root) == Some(second.clone())));
+    assert_ne!(first, second);
+
+    // Reverting the deleted members brings them back without clashing.
+    doc.undo().unwrap(); // the instantiate (which also dropped the empty instance)
+    assert_eq!(doc.revert_prefab_instance(&first, Origin::User).unwrap(), 3);
+    assert_eq!(field(&doc, &pin, JOINT, "a"), Value::EntityGuid(Some(hub.to_string())));
+    assert!(doc.scene().entities.contains_key(&spawned));
+    assert_synced(&doc);
+}

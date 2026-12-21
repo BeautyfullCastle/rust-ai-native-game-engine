@@ -247,6 +247,16 @@ fn merge3(base: &Value, new: &Value, live: &Value, at: &str, conflicts: &mut Vec
 }
 
 impl EditorDoc {
+    /// The scene's links without generic instances whose members are all
+    /// deleted. Such an instance stays (and can be reverted by its key) until
+    /// the next linked change (instantiate, link or update) drops it in the same
+    /// undo step, so it never holds one of the 1024 instance slots for good.
+    fn links_without_empty_instances(&self) -> BTreeMap<Guid, PrefabLink> {
+        let mut links = self.scene.prefab_links.clone();
+        links.retain(|_, l| l.profile != LinkProfile::GenericV1 || l.guids.values().any(|g| self.scene.entities.contains_key(g)));
+        links
+    }
+
     fn generic_link(&self, root: &Guid) -> Result<&PrefabLink, EditError> {
         let link = self.scene.prefab_links.get(root).ok_or_else(|| invalid("unknown prefab instance"))?;
         if link.profile != LinkProfile::GenericV1 {
@@ -335,7 +345,8 @@ impl EditorDoc {
         if self.scene.prefab_links.values().any(|l| l.profile != LinkProfile::GenericV1) {
             return Err(invalid("this scene uses linked Collect groups; generic prefabs are not available"));
         }
-        if self.scene.prefab_links.len() >= PREFAB_MAX_INSTANCES {
+        let mut links = self.links_without_empty_instances();
+        if links.len() >= PREFAB_MAX_INSTANCES {
             return Err(invalid("at most 1024 prefab instances are supported"));
         }
         let (baseline, entities) = self.parse_prefab_text(text)?;
@@ -351,7 +362,6 @@ impl EditorDoc {
             }
         }
         let root = guids.values().next().expect("nonempty prefab").clone();
-        let mut links = self.scene.prefab_links.clone();
         links.insert(root.clone(), PrefabLink { profile: LinkProfile::GenericV1, source: source.into(), digest: PrefabLink::canonical_digest(&baseline), baseline, guids, ordinals: BTreeMap::new(), position_overrides: BTreeSet::new() });
         self.apply_linked_batch("link prefab instance", Vec::new(), links, origin)?;
         Ok(root)
@@ -363,14 +373,14 @@ impl EditorDoc {
         if self.scene.prefab_links.values().any(|l| l.profile != LinkProfile::GenericV1) {
             return Err(invalid("this scene uses linked Collect groups; generic prefabs are not available"));
         }
-        if self.scene.prefab_links.len() >= PREFAB_MAX_INSTANCES {
+        let mut links = self.links_without_empty_instances();
+        if links.len() >= PREFAB_MAX_INSTANCES {
             return Err(invalid("at most 1024 prefab instances are supported"));
         }
         let (baseline, _) = self.parse_prefab_text(text)?;
         let fragment = SceneFragment::from_yaml(&baseline, &self.types)?;
         let (instance, ops) = self.plan_fragment(&fragment, None)?;
         let root = instance.guids.values().next().expect("nonempty prefab").clone();
-        let mut links = self.scene.prefab_links.clone();
         links.insert(
             root.clone(),
             PrefabLink {
@@ -620,12 +630,9 @@ impl EditorDoc {
     /// step. Conflicts are reported in the result, not raised.
     pub fn update_prefab_instances(&mut self, source: &str, text: &str, origin: Origin) -> Result<PrefabUpdate, EditError> {
         let (new_text, new_entities) = self.parse_prefab_text(text)?;
-        let mut links = self.scene.prefab_links.clone();
+        let mut links = self.links_without_empty_instances();
         let mut report = PrefabUpdate::default();
-        // An instance whose members are all deleted is dropped by the next change.
-        let before = links.len();
-        links.retain(|_, l| l.profile != LinkProfile::GenericV1 || l.guids.values().any(|g| self.scene.entities.contains_key(g)));
-        let pruned = before != links.len();
+        let pruned = self.scene.prefab_links.len() != links.len();
         let mut reserved: BTreeSet<Guid> = self.scene.entities.keys().cloned().collect();
         reserved.extend(links.values().flat_map(|l| l.guids.values().cloned()));
         let mut next = u64::from(self.next_guid);

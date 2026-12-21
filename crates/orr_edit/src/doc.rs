@@ -547,10 +547,13 @@ impl EditorDoc {
                 name,
                 components,
             } => {
+                // A GUID that a prefab link still maps (a deleted member) is
+                // not reused: the new entity would silently join that instance.
+                let linked = linked_guids(&self.scene);
                 let guid = loop {
                     let g = Guid::from_u32(self.next_guid);
                     self.next_guid = self.next_guid.wrapping_add(1);
-                    if !self.scene.entities.contains_key(&g) {
+                    if !self.scene.entities.contains_key(&g) && !linked.contains(&g) {
                         break g;
                     }
                 };
@@ -898,6 +901,20 @@ fn canonicalize(mut scene: Scene, types: &TypeRegistry) -> Result<Scene, EditErr
 }
 
 /// The first GUID counter value at or above `start` that no entity uses.
+/// Every GUID a prefab link maps, including deleted members. New entities do
+/// not take these ids.
+pub(crate) fn linked_guids(scene: &Scene) -> std::collections::BTreeSet<Guid> {
+    #[cfg(feature = "linked-prefabs")]
+    {
+        scene.prefab_links.values().flat_map(|l| l.guids.values().cloned()).collect()
+    }
+    #[cfg(not(feature = "linked-prefabs"))]
+    {
+        let _ = scene;
+        std::collections::BTreeSet::new()
+    }
+}
+
 fn next_free_guid(scene: &Scene, start: u32) -> u32 {
     let mut n = start;
     while scene.entities.contains_key(&Guid::from_u32(n)) {
