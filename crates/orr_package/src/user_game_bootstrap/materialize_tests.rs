@@ -44,6 +44,11 @@ fn legacy_preserves_sources_receipt_order_and_transformation() {
         Some(false)
     );
     assert_eq!(parsed["lib"]["name"].as_str(), Some("orr_static_starter"));
+    // Resolution-only pin: a lockless project must not pick h3-webtransport 0.1.3.
+    assert_eq!(
+        parsed["target"]["cfg(any())"]["dependencies"]["h3-webtransport"].as_str(),
+        Some("=0.1.2")
+    );
     let receipt = std::str::from_utf8(&files["provenance.json"]).unwrap();
     assert!(receipt.starts_with("{\n  \"schema\": 1,\n  \"engine_commit\":"));
     let receipt: serde_json::Value = serde_json::from_str(receipt).unwrap();

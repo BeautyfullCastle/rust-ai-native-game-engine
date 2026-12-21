@@ -78,6 +78,9 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(manifest['lib']['name'], 'orr_static_starter')
         self.assertEqual(manifest['workspace']['resolver'], '2')
         self.assertEqual(manifest['dependencies']['orr_editor']['path'], str(self.engine / 'crates/orr_editor'))
+        # Resolution-only pin: a lockless project must not pick h3-webtransport 0.1.3.
+        self.assertEqual(manifest['target'], {'cfg(any())': {'dependencies': {'h3-webtransport': '=0.1.2'}}})
+        self.assertNotIn('h3-webtransport', manifest['dependencies'])
         self.assertNotIn('standalone-native-acceptance', manifest['features'])
         self.assertNotIn('test', manifest)
         for path, data in self.sources.items():

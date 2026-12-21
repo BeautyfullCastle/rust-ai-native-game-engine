@@ -28,7 +28,11 @@ Generated Cargo/README/source/provenance bytes preserve the original contract:
 engine dependencies point to that absolute immutable engine checkout; repository-only
 native test harnesses are omitted; copied files are mode0644, directories0755 and
 private project root0700 subject to umask. `provenance.json` records initial file
-hashes and a null user commit. No Cargo.lock is generated. You still own and must
+hashes and a null user commit. The generated manifest pins `h3-webtransport`
+`=0.1.2` under `cfg(any())`: never compiled, it only stops a fresh lock from picking
+0.1.3, with which the pinned engine's `orr_net` does not compile. Projects created
+before 2026-12-21 can run `cargo update -p h3-webtransport --precise 0.1.2` instead.
+No Cargo.lock is generated. You still own and must
 review, build, commit and validate the resulting project; materialization is not
 an engine-source-free SDK, GUI test, delivered player or reproducible bundle proof.
 

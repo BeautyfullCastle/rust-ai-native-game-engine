@@ -28,6 +28,16 @@ fn ascii_json<T: Serialize>(value: &T, pretty: bool) -> Result<String, String> {
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("fixed bootstrap pattern")
 }
+// The pinned engines ask for h3-webtransport "0.1.2"; without a lock Cargo picks 0.1.3,
+// whose h3 0.0.9 does not match their h3-quinn 0.0.10, and orr_net does not compile.
+// cfg(any()) is never true: the entry constrains resolution but is never built.
+// Same bytes as RESOLUTION_PINS in tools/bootstrap_user_game.py.
+const RESOLUTION_PINS: &str = "
+# Keeps a fresh Cargo.lock compatible with the pinned engine's orr_net. Never compiled.
+[target.'cfg(any())'.dependencies]
+h3-webtransport = \"=0.1.2\"
+";
+
 fn project_manifest(
     original: &[u8],
     engine: &Path,
@@ -122,6 +132,7 @@ fn project_manifest(
             return Err("preview optional action feature contract changed".into());
         }
     }
+    text.push_str(RESOLUTION_PINS);
     text.push_str("\n[lib]\nname = \"orr_static_starter\"\n\n[workspace]\nresolver = \"2\"\n\n[profile.release]\ndebug = 1\ncodegen-units = 1\nlto = \"thin\"\n");
     let parsed: toml::Value = toml::from_str(&text).map_err(|e| e.to_string())?;
     let package = parsed
