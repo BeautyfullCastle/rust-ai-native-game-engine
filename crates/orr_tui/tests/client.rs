@@ -8,7 +8,7 @@
 //! when no frame arrives for 30 s; the test only has a generous ceiling.
 #![allow(clippy::disallowed_types)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,23 +20,8 @@ use orr_server::presets::{self, Game, PhysicsScene};
 use orr_server::serve::run_wall_clock;
 use orr_server::RelayServer;
 
-fn profile_dir() -> PathBuf {
-    std::env::current_exe().unwrap().parent().and_then(Path::parent).unwrap().to_path_buf()
-}
-
-/// `cargo test` does not build the cdylib of `orr_ffi`: build it (same profile and target dir).
-fn ensure_lib() -> PathBuf {
-    let lib = profile_dir().join(orr_tui::ffi::lib_file_name());
-    // Always build: a no-op when current, and a library left by an earlier run never hides a change.
-    let mut cmd = Command::new(env!("CARGO"));
-    cmd.args(["build", "-p", "orr_ffi", "--lib"]);
-    if profile_dir().file_name().is_some_and(|n| n == "release") {
-        cmd.arg("--release");
-    }
-    assert!(cmd.status().unwrap().success(), "cargo build -p orr_ffi failed");
-    assert!(lib.exists(), "{} was not built", lib.display());
-    lib
-}
+mod ffi_lib;
+use ffi_lib::ensure_lib;
 
 fn field(line: &str, name: &str) -> String {
     line.split_whitespace().find_map(|w| w.strip_prefix(&format!("{name}="))).unwrap_or_else(|| panic!("no {name}= in {line}")).to_string()

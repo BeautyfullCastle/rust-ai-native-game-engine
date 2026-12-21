@@ -9,10 +9,33 @@ fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// `target/<profile>`, found from this test binary (`target/<profile>/deps/<test>`).
-fn profile_dir() -> PathBuf {
+/// Whether this test binary was built with the release profile. Found from its path: the old
+/// layout puts it in `target/release/deps/<test>`, the build-dir layout of newer cargo (1.100)
+/// in `target/release/build/<pkg>/<hash>/out/<test>`; both have a `release` ancestor.
+fn is_release() -> bool {
     let exe = std::env::current_exe().unwrap();
-    exe.parent().and_then(Path::parent).unwrap().to_path_buf()
+    exe.ancestors().skip(1).any(|d| d.file_name().is_some_and(|n| n == "release"))
+}
+
+/// The paths cargo reports for the `orr_ffi` library artifacts in `cargo build --message-format=json`
+/// output (the final artifact directory, wherever the build directory is).
+fn orr_ffi_artifact_files(json_lines: &str) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for line in json_lines.lines() {
+        if !line.contains("\"reason\":\"compiler-artifact\"") || !line.contains("\"name\":\"orr_ffi\"") {
+            continue;
+        }
+        let Some(start) = line.find("\"filenames\":[") else { continue };
+        let rest = &line[start + "\"filenames\":[".len()..];
+        let Some(end) = rest.find(']') else { continue };
+        for quoted in rest[..end].split(',') {
+            let name = quoted.trim().trim_matches('"').replace("\\\\", "\\");
+            if !name.is_empty() {
+                files.push(PathBuf::from(name));
+            }
+        }
+    }
+    files
 }
 
 pub struct Lib {
@@ -42,10 +65,19 @@ fn require_lib(dir: PathBuf) -> Lib {
     Lib { link_arg: dir.join(link), dir }
 }
 
-fn build_lib(cmd: &mut Command, dir: PathBuf) -> Lib {
-    let status = cmd.status().expect("could not run `cargo build -p orr_ffi --lib`");
-    assert!(status.success(), "`cargo build -p orr_ffi --lib` failed: {status}");
-    require_lib(dir)
+/// Runs `cmd` (a `cargo build ... --message-format=json...`) and returns the `orr_ffi` library it
+/// reports. Spawn, build and artifact failures are all fatal.
+fn build_lib(cmd: &mut Command) -> Lib {
+    cmd.stderr(std::process::Stdio::inherit());
+    let out = cmd.output().expect("could not run `cargo build -p orr_ffi --lib`");
+    assert!(out.status.success(), "`cargo build -p orr_ffi --lib` failed: {}", out.status);
+    let (file, _, _) = library_files();
+    let files = orr_ffi_artifact_files(&String::from_utf8_lossy(&out.stdout));
+    let shared = files
+        .iter()
+        .find(|p| p.file_name().is_some_and(|n| n == file))
+        .unwrap_or_else(|| panic!("cargo reported no {file} for orr_ffi (artifacts: {files:?})"));
+    require_lib(shared.parent().unwrap().to_path_buf())
 }
 
 /// `cargo test` does not put the C libraries in the profile directory: build
@@ -56,14 +88,17 @@ fn build_lib(cmd: &mut Command, dir: PathBuf) -> Lib {
 /// Build and artifact failures are fatal on every platform, independently of
 /// the optional C compiler policy. Verify the static library and Windows import
 /// library too, even though these tests run clients against the shared library.
+///
+/// The library directory comes from cargo's JSON artifact messages, not from this test binary's
+/// path: since cargo 1.100 test binaries live in the build directory
+/// (`target/<profile>/build/<pkg>/<hash>/out/`), apart from the final libraries.
 pub fn ensure_lib() -> Lib {
-    let dir = profile_dir();
     let mut cmd = Command::new(env!("CARGO"));
-    cmd.args(["build", "-p", "orr_ffi", "--lib"]);
-    if dir.file_name().is_some_and(|n| n == "release") {
+    cmd.args(["build", "-p", "orr_ffi", "--lib", "--message-format=json-render-diagnostics"]);
+    if is_release() {
         cmd.arg("--release");
     }
-    build_lib(&mut cmd, dir)
+    build_lib(&mut cmd)
 }
 
 pub fn compile_c(out_dir: &Path, lib: &Lib, name: &str) -> Result<PathBuf, String> {
@@ -161,16 +196,30 @@ mod tests {
     #[should_panic(expected = "could not run `cargo build -p orr_ffi --lib`")]
     fn cargo_spawn_failure_is_fatal() {
         let artifacts = Artifacts::new();
-        build_lib(&mut Command::new(artifacts.0.join("missing-cargo")), artifacts.0.clone());
+        build_lib(&mut Command::new(artifacts.0.join("missing-cargo")));
     }
 
     #[test]
     #[should_panic(expected = "`cargo build -p orr_ffi --lib` failed")]
-    fn cargo_build_failure_is_fatal_even_with_existing_artifacts() {
-        let artifacts = Artifacts::new();
+    fn cargo_build_failure_is_fatal() {
         // A portable failing subprocess; an invalid libtest flag exits nonzero.
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.arg("--invalid-orr-ffi-test-option");
-        build_lib(&mut cmd, artifacts.0.clone());
+        build_lib(&mut cmd);
+    }
+
+    #[test]
+    fn artifact_paths_come_from_cargo_json_messages() {
+        let json = concat!(
+            r#"{"reason":"compiler-artifact","target":{"name":"orr_fp"},"filenames":["/t/release/liborr_fp.rlib"]}"#,
+            "\n",
+            r#"{"reason":"compiler-artifact","package_id":"x","target":{"name":"orr_ffi","kind":["cdylib","staticlib","rlib"]},"filenames":["/t/release/liborr_ffi.so","C:\\t\\release\\orr_ffi.dll"],"fresh":true}"#,
+            "\n",
+            r#"{"reason":"build-finished","success":true}"#,
+        );
+        assert_eq!(
+            orr_ffi_artifact_files(json),
+            vec![PathBuf::from("/t/release/liborr_ffi.so"), PathBuf::from(r"C:\t\release\orr_ffi.dll")]
+        );
     }
 }

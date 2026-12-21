@@ -3,6 +3,8 @@
 #![allow(clippy::disallowed_types)]
 
 mod common;
+#[cfg(all(feature = "ffi", target_os = "linux"))]
+mod ffi_lib;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -187,24 +189,7 @@ fn a_refused_call_comes_back_as_an_error_message() {
 mod ffi {
     use super::*;
 
-    /// `target/<profile>`, found from this test binary (`target/<profile>/deps/<test>`).
-    fn profile_dir() -> PathBuf {
-        std::env::current_exe().unwrap().parent().and_then(Path::parent).unwrap().to_path_buf()
-    }
-
-    /// `cargo test` does not build the cdylib of `orr_ffi`: build it (same profile and target dir).
-    fn ensure_lib() -> PathBuf {
-        let lib = profile_dir().join(orr_tui::ffi::lib_file_name());
-        // Always build: a no-op when current, and a library left by an earlier run never hides a change.
-        let mut cmd = Command::new(env!("CARGO"));
-        cmd.args(["build", "-p", "orr_ffi", "--lib"]);
-        if profile_dir().file_name().is_some_and(|n| n == "release") {
-            cmd.arg("--release");
-        }
-        assert!(cmd.status().unwrap().success(), "cargo build -p orr_ffi failed");
-        assert!(lib.exists(), "{} was not built", lib.display());
-        lib
-    }
+    use super::ffi_lib::ensure_lib;
 
     #[test]
     fn ffi_headless_result_equals_the_rust_bridge() {
