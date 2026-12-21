@@ -24,6 +24,14 @@ MAX_FILE = 32 * 1024 * 1024
 ACTION_PREVIEW_COMMIT = "6f97ac85a80aabda26679b482d182c9365bff92e"
 ACTION_PREVIEW_TREE = "cd7cc2a03990a8778a99e60a82c3cfbb425c4d87"
 PROFILES = ("legacy", "multi-action-preview")
+# The pinned engines ask for h3-webtransport "0.1.2"; without a lock Cargo picks 0.1.3,
+# whose h3 0.0.9 does not match their h3-quinn 0.0.10, and orr_net does not compile.
+# cfg(any()) is never true: the entry constrains resolution but is never built.
+RESOLUTION_PINS = """
+# Keeps a fresh Cargo.lock compatible with the pinned engine's orr_net. Never compiled.
+[target.'cfg(any())'.dependencies]
+h3-webtransport = "=0.1.2"
+"""
 ACTION_NATIVE_OMITTED = {
     "tests/multi_action_standalone_x11.rs", "tests/multi_action_editor_x11.rs",
     "tests/support/multi_action_fixture_player.rs", "tests/support/multi_action_fixture.rs",
@@ -177,6 +185,7 @@ def project_manifest(original: bytes, engine: Path, name: str, *, profile: str =
         if (parsed_preview["features"].get("static-game-actions") != ["dep:orr_input", "orr_editor?/static-game-actions"]
                 or "static-game-actions" in parsed_preview["features"].get("default", [])):
             raise ValueError("preview optional action feature contract changed")
+    text += RESOLUTION_PINS
     text += '\n[lib]\nname = "orr_static_starter"\n\n[workspace]\nresolver = "2"\n\n[profile.release]\ndebug = 1\ncodegen-units = 1\nlto = "thin"\n'
     parsed = tomllib.loads(text)
     if any(isinstance(v, dict) and v.get("workspace") for v in parsed["package"].values()):
