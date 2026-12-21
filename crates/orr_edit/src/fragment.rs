@@ -250,7 +250,9 @@ impl EditorDoc {
             .entities
             .keys()
             .chain(fragment.scene.entities.keys())
+            // Deleted prefab members keep their GUIDs mapped in the link.
             .cloned()
+            .chain(crate::doc::linked_guids(&self.scene))
             .collect();
         let mut guids = BTreeMap::new();
         let mut candidate = u64::from(self.next_guid);
