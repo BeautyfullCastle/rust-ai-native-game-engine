@@ -18,8 +18,10 @@ import unittest
 from tools import game_suite_ledger as gl
 from tools import game_suite_manifest as gsm
 from tools import game_suite_runner as gr
+from tools.test_game_suite_oracle import FAKE_GAME
 
 RUN = "game-suite-v1/delivery/s1101"
+PENDING_RUN = "game-suite-v1/switch_puzzle/s1101"  # no behaviour oracle yet
 PY = shlex.quote(sys.executable)
 DELIVERY = gsm.ROOT / "examples" / "static-game-starter" / "src" / "delivery.rs"
 
@@ -60,33 +62,52 @@ class GameSuiteRunnerTests(unittest.TestCase):
         path.write_text(body)
         return f"{PY} {shlex.quote(str(path))}"
 
-    def run_suite(self, author: str, player: str | None = "test -s {target}/release/player", **kw):
-        return gr.execute(self.ledger, RUN, self.work, author=author, player=player, engine=self.base,
+    def run_suite(self, author: str, player: str | None = "test -s {target}/release/player", run: str = RUN, **kw):
+        return gr.execute(self.ledger, run, self.work, author=author, player=player, engine=self.base,
                           cargo=str(self.cargo), bootstrap=fake_bootstrap, **kw)
 
-    def outcome(self):
-        return gl.outcome(gl.read_events(self.ledger, RUN))
+    def outcome(self, run: str = RUN):
+        return gl.outcome(gl.read_events(self.ledger, run))
 
-    def test_passing_runner_phases_stay_unresolved_until_the_oracle_exists(self):
+    def probe(self, defect: str) -> str:
+        game = self.base / "game.py"
+        game.write_text(FAKE_GAME)
+        return f"{PY} -B {shlex.quote(str(game))} {defect}"
+
+    def test_oracle_pass_is_the_only_way_to_succeed(self):
         author = self.script("import os, pathlib\n"
                              "p = pathlib.Path(os.environ['ORR_SUITE_PROJECT'])\n"
                              "assert os.environ['ORR_SUITE_SEED'] == '1101'\n"
                              "assert '배달' in pathlib.Path(os.environ['ORR_SUITE_PROMPT_FILE']).read_text()\n"
+                             "assert '--probe' in pathlib.Path(os.environ['ORR_SUITE_CONTRACT_FILE']).read_text()\n"
                              "(p / 'src' / 'game.rs').write_text('pub struct Courier { pub x: i64 }\\n')\n"
                              "pathlib.Path(os.environ['ORR_SUITE_REQUESTS_FILE']).write_text('12')\n")
-        report = self.run_suite(author)
-        self.assertEqual(report["runner_phases"], "pass", report)
+        report = self.run_suite(author, probe=self.probe("none"))
+        self.assertEqual((report["runner_phases"], report["result"]), ("pass", "succeeded"), report)
         self.assertEqual(report["requests"], 12)
         self.assertEqual(report["phases"]["copy"]["authored_files"], ["src/game.rs"])
-        out = self.outcome()
-        self.assertEqual(out["last_state"], "aborted")
-        self.assertEqual(out["class"], "not_started_or_unresolved")
-        self.assertEqual(out["result"], "failure")  # never counted as a success
+        self.assertEqual(self.outcome()["result"], "success")
+        self.assertFalse(report["counts_toward_success_rate"])  # rehearsal ledger
         events = gl.read_events(self.ledger, RUN)
-        self.assertEqual([e["state"] for e in events], ["started", "aborted"])
-        self.assertIn("oracle_pending", events[-1]["note"])
-        self.assertEqual(len(events[0]["evidence"]), 2)  # provenance copy + prompt
+        self.assertEqual([e["state"] for e in events], ["started", "succeeded"])
+        self.assertEqual(len(events[0]["evidence"]), 3)  # provenance copy + prompt + probe contract
         self.assertEqual(len(events[-1]["evidence"]), 1)  # runner-report.json
+
+    def test_oracle_failure_keeps_its_class(self):
+        self.run_suite("true", probe=self.probe("bad_restart"))
+        self.assertEqual(self.outcome()["class"], "determinism_or_replay")
+        self.assertIn("restart", gl.read_events(self.ledger, RUN)[-1]["note"])
+
+    def test_player_without_the_probe_contract_fails(self):
+        self.run_suite("true")  # the fake cargo's "player" is not executable
+        self.assertEqual(self.outcome()["class"], "input_view_or_delivery")
+
+    def test_task_without_an_oracle_stays_unresolved(self):
+        report = self.run_suite("true", run=PENDING_RUN)
+        self.assertEqual((report["runner_phases"], report["result"]), ("pass", "aborted"), report)
+        out = self.outcome(PENDING_RUN)
+        self.assertEqual((out["class"], out["result"]), ("not_started_or_unresolved", "failure"))
+        self.assertIn("oracle_pending", gl.read_events(self.ledger, PENDING_RUN)[-1]["note"])
 
     def test_author_timeout_is_budget_exceeded_and_kills_the_group(self):
         marker = self.base / "survivor"
