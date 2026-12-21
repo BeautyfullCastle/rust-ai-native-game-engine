@@ -43,13 +43,16 @@ pub(crate) fn target(url: &str) -> Result<String, NetError> {
     Ok(url.into())
 }
 
-pub(crate) fn config(trust: &QuicTrust, cfg: &NetConfig) -> Result<wtransport::ClientConfig, NetError> {
+/// Builds the client config bound to `bind`. `connect_wt` tries dual-stack
+/// `[::]:0` first and falls back to `0.0.0.0:0`, because hosts without
+/// kernel IPv6 reject an `AF_INET6` socket (`EAFNOSUPPORT`).
+pub(crate) fn config(trust: &QuicTrust, cfg: &NetConfig, bind: wtransport::config::IpBindConfig) -> Result<wtransport::ClientConfig, NetError> {
     let error = || NetError("WT TLS configuration failed (use WebPki or a valid certificate CA)".into());
     // The verified-only WSS builder already rejects fingerprint/bypass trust.
     let mut tls = crate::tls::build_client_rustls(trust, true).map_err(|_| error())?;
     tls.alpn_protocols = vec![crate::tls::ALPN_H3.to_vec()];
     let transport = crate::tls::transport_config(cfg, false, true).map_err(|_| error())?;
-    Ok(wtransport::ClientConfig::builder().with_bind_default()
+    Ok(wtransport::ClientConfig::builder().with_bind_config(bind)
         .with_custom_tls_and_transport(tls, transport).build())
 }
 

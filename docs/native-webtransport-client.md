@@ -34,6 +34,9 @@ initializing the WebTransport stream; `hello_write` is the Orrery HELLO write.
 This diagnostic does not retry, extend a deadline or change connection events.
 The client uses pinned `wtransport 0.7.2` with only `ring` and QUIC-access support;
 no new transport feature gate is needed in the existing native-only net crate.
+The client socket binds dual-stack `[::]:0` and falls back to `0.0.0.0:0` when the
+host has no kernel IPv6 (`EAFNOSUPPORT`); an IPv6-only target then fails in
+`session_connect`.
 
 Focused verification: `cargo test -p orr_net --test wt_client`, existing QUIC/WS/WSS
 transport tests, and `cargo test -p orr_server --test net_e2e two_clients_over_native_wt`.
