@@ -153,3 +153,9 @@ cargo clippy --workspace --all-targets
 - `crates/orr_scenery`: 야외 장면 렌더러와 Forest Valley 시연
 - `crates/orr_remote`, `orr_cli`, `orr_mcp`: 에이전트 연결
 - `examples/`: 사용자 게임 예제
+
+## 라이선스
+
+[PolyForm Noncommercial License 1.0.0](LICENSE.md)입니다. 개인 학습·연구·취미 같은 비상업 목적과 비영리·교육·공공 기관의 사용은 허용하고, 상업적 사용은 허용하지 않습니다. 상업적 사용 허가는 저장소 소유자에게 문의하세요.
+
+이 저장소는 이전에 `Cargo.toml`에 `MIT OR Apache-2.0`을 적어 두었습니다. 2026-12-21부터의 버전은 위 라이선스를 따릅니다. 서드파티 의존성과 `assets/` 안의 개별 에셋은 각자의 라이선스를 따릅니다.
