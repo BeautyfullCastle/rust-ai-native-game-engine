@@ -1,0 +1,74 @@
+# Orrery의 유일한 CI 워크플로 (2026-12-21 소유자 결정, AGENTS.md "Delivery rules").
+# 기능별 워크플로는 더하지 않는다. 리눅스에서 골든 체크섬과 워크스페이스 시험만 돈다.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # 시험 실행 파일 크기와 캐시를 줄인다(orr_editor 시험 바이너리가 수백 MB가 됨).
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  # 결정론 골든 체크섬. 실패하면 시뮬 결과가 바뀐 것이다(CLAUDE.md 절대 규칙).
+  golden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: golden
+      - name: Golden checksum tests
+        run: |
+          cargo test --locked --release \
+            -p orr_fp --test determinism_golden --test rng_golden
+          cargo test --locked --release -p orr_games --test golden
+          cargo test --locked --release -p orr_physics3d --test golden
+          cargo test --locked --release -p orr_terrain_physics3d --test golden
+          cargo test --locked --release -p orr_wasm_bench --test checksums
+          cargo test --locked --release -p orr_session --test arena
+
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: System packages
+        # mesa-vulkan-drivers: GPU 없는 러너에서 Lavapipe로 wgpu 시험을 돌린다.
+        # fonts-nanum: 에디터 한글 표시 시험(flow_clarity)이 시스템 CJK 글꼴을 찾는다.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers fonts-nanum
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace
+      - name: cargo test --workspace --release
+        # 2026-12-21 리눅스 4코어(위 패키지 설치)에서 3552 통과·0 실패, 캐시 없이 77분.
+        # 제외하는 시험은 없다.
+        run: cargo test --locked --workspace --release --no-fail-fast
