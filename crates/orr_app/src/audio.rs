@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use orr_audio::{Clip, Listener, OfflineAudio, SoundId};
+use orr_audio::{Bus, Clip, Listener, OfflineAudio, SoundId};
 #[cfg(feature = "audio-native")]
 use orr_audio::AudioConfig;
 
@@ -31,6 +31,10 @@ pub trait SoundOut {
     /// Sets the linear volume (0..=1) of everything this output plays. Does nothing by default.
     fn set_master_volume(&mut self, volume: f32) {
         let _ = volume;
+    }
+    /// Sets the linear volume (0..=1) of the sounds in `bus`. Does nothing by default.
+    fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
+        let _ = (bus, volume);
     }
     /// Where placed clips ([`Clip::at`]) are heard from.
     fn set_listener(&mut self, listener: Listener);
@@ -56,6 +60,9 @@ impl SoundOut for OfflineAudio {
     fn set_master_volume(&mut self, volume: f32) {
         let _ = OfflineAudio::set_gain(self, volume.clamp(0.0, 1.0));
     }
+    fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
+        OfflineAudio::set_bus_volume(self, bus, volume);
+    }
     fn set_listener(&mut self, listener: Listener) {
         OfflineAudio::set_listener(self, listener);
     }
@@ -77,6 +84,9 @@ impl SoundOut for orr_audio::NativeAudio {
     }
     fn set_master_volume(&mut self, volume: f32) {
         let _ = orr_audio::NativeAudio::set_gain(self, volume.clamp(0.0, 1.0));
+    }
+    fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
+        orr_audio::NativeAudio::set_bus_volume(self, bus, volume);
     }
     fn set_listener(&mut self, listener: Listener) {
         orr_audio::NativeAudio::set_listener(self, listener);
@@ -102,6 +112,9 @@ impl<S: SoundOut> SoundOut for Rc<RefCell<S>> {
     }
     fn set_master_volume(&mut self, volume: f32) {
         self.borrow_mut().set_master_volume(volume);
+    }
+    fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
+        self.borrow_mut().set_bus_volume(bus, volume);
     }
     fn set_listener(&mut self, listener: Listener) {
         self.borrow_mut().set_listener(listener);
@@ -130,11 +143,27 @@ pub struct Audio {
     listener: Listener,
     /// The master volume (0..=1): applied to an output when it opens and when it changes.
     master: f32,
+    /// The volume and the mute of each bus, in the order of `Bus::ALL`, applied like `master`.
+    buses: [BusLevel; Bus::ALL.len()],
+    /// The bus of a registered name ([`crate::App::sound_bus`]), over the bus of its clip.
+    named_bus: BTreeMap<String, Bus>,
+}
+
+#[derive(Clone, Copy)]
+struct BusLevel {
+    volume: f32,
+    muted: bool,
+}
+
+impl BusLevel {
+    fn heard(self) -> f32 {
+        if self.muted { 0.0 } else { self.volume }
+    }
 }
 
 impl Default for Audio {
     fn default() -> Self {
-        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), master: 1.0 }
+        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()], named_bus: BTreeMap::new() }
     }
 }
 
@@ -150,10 +179,34 @@ impl Audio {
     }
 
     pub(crate) fn set_out(&mut self, mut out: Box<dyn SoundOut>) {
+        self.apply_levels(out.as_mut());
+        self.port = Port::Out(out);
+    }
+
+    /// Gives an output that was just opened the volumes that were set before.
+    fn apply_levels(&self, out: &mut dyn SoundOut) {
         if self.master < 1.0 {
             out.set_master_volume(self.master);
         }
-        self.port = Port::Out(out);
+        for bus in Bus::ALL {
+            let heard = self.buses[bus as usize].heard();
+            if heard < 1.0 {
+                out.set_bus_volume(bus, heard);
+            }
+        }
+    }
+
+    pub(crate) fn set_named_bus(&mut self, name: &str, bus: Bus) {
+        self.named_bus.insert(name.to_string(), bus);
+    }
+
+    /// The clip registered under `name`, in the bus that was named for it.
+    fn named(&self, name: &str) -> Option<Clip> {
+        let clip = self.clips.get(name)?.clone();
+        Some(match self.named_bus.get(name) {
+            Some(bus) => clip.bus(*bus),
+            None => clip,
+        })
     }
 
     pub(crate) fn add(&mut self, name: &str, clip: Clip) {
@@ -164,18 +217,16 @@ impl Audio {
     fn out(&mut self) -> Option<&mut dyn SoundOut> {
         if matches!(self.port, Port::Device) {
             self.port = match open_device() {
-                Ok(out) => Port::Out(out),
+                Ok(mut out) => {
+                    out.set_listener(self.listener);
+                    self.apply_levels(out.as_mut());
+                    Port::Out(out)
+                }
                 Err(reason) => {
                     eprintln!("no sound: {reason}");
                     Port::Silent
                 }
             };
-            if let Port::Out(out) = &mut self.port {
-                out.set_listener(self.listener);
-                if self.master < 1.0 {
-                    out.set_master_volume(self.master);
-                }
-            }
         }
         match &mut self.port {
             Port::Out(out) => Some(out.as_mut()),
@@ -202,7 +253,7 @@ impl Audio {
     /// Plays the clip registered with [`crate::App::sound`] under `name`. `None` when there is no
     /// such clip (nothing is said) or nothing was played.
     pub fn play_named(&mut self, name: &str) -> Option<SoundHandle> {
-        let clip = self.clips.get(name)?.clone();
+        let clip = self.named(name)?;
         self.play(&clip)
     }
 
@@ -221,7 +272,7 @@ impl Audio {
     /// Plays the clip registered under `name` at the linear `volume` (0..=1, 1 as recorded), in a
     /// loop when `looped`. `None` when there is no such clip or nothing was played.
     pub fn play_named_with(&mut self, name: &str, volume: f32, looped: bool) -> Option<SoundHandle> {
-        let mut clip = self.clips.get(name)?.clone().volume(volume);
+        let mut clip = self.named(name)?.volume(volume);
         if looped {
             clip = clip.looped();
         }
@@ -247,6 +298,36 @@ impl Audio {
     /// The master volume that [`Audio::set_master_volume`] set.
     pub fn master_volume(&self) -> f32 {
         self.master
+    }
+
+    /// Sets the linear volume (0..=1, default 1) of the sounds in `bus`: the playing ones over 20 ms and
+    /// the ones that start later, also on an output that opens later. It multiplies with the volume of
+    /// a sound and the master volume. A muted bus stays silent and keeps the value for the unmute.
+    /// A value outside 0..=1 is clamped.
+    pub fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
+        self.buses[bus as usize].volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
+        self.send_bus(bus);
+    }
+
+    /// The volume that [`Audio::set_bus_volume`] set, also while the bus is muted.
+    pub fn bus_volume(&self, bus: Bus) -> f32 {
+        self.buses[bus as usize].volume
+    }
+
+    /// Silences `bus`, or brings it back at its volume. A muted loop goes on silently.
+    pub fn set_bus_muted(&mut self, bus: Bus, muted: bool) {
+        self.buses[bus as usize].muted = muted;
+        self.send_bus(bus);
+    }
+
+    pub fn is_bus_muted(&self, bus: Bus) -> bool {
+        self.buses[bus as usize].muted
+    }
+
+    fn send_bus(&mut self, bus: Bus) {
+        if let Port::Out(out) = &mut self.port {
+            out.set_bus_volume(bus, self.buses[bus as usize].heard());
+        }
     }
 
     /// Fades the sound out. Use it when a rollback canceled the event that started it.

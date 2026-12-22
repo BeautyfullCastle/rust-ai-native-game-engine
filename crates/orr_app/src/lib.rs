@@ -36,7 +36,7 @@ pub use app::{App, Error};
 pub use audio::{Audio, SoundHandle, SoundOut};
 pub use save::{LoadedSave, SaveEntry, SaveError, SaveInfo, SaveNotice, SaveStore, MAX_SAVE_BYTES, NOTICE_FRAMES, SAVE_VERSION};
 pub use wav::{clip_from_wav, WavError, MAX_WAV_BYTES};
-pub use orr_audio::{AudioConfig, Clip, Listener, OfflineAudio};
+pub use orr_audio::{AudioConfig, Bus, Clip, Listener, OfflineAudio};
 pub use font::{system_font, system_font_candidates, Font, FontError, FontHandle};
 pub use typeset::{Align, Anchor, ScreenRect};
 pub use overlay::{text_size, LineItem, Overlay, RectItem, TextItem};

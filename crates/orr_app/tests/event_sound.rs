@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
-use orr_app::{clip_from_wav, AudioConfig, Clip, EventState, Listener, OfflineAudio, SceneView, SoundHandle, SoundOut, ViewContext, Views};
+use orr_app::{clip_from_wav, AudioConfig, Bus, Clip, EventState, Listener, OfflineAudio, SceneView, SoundHandle, SoundOut, ViewContext, Views};
 use orr_bridge::{
     Bridge, BridgeConfig, BridgeEvent, EventKey, EventStatus, InProc, LoopbackPair, PlayConfig, PlayHost, PlaySession, PlayerSlot, ViewResync,
 };
@@ -116,6 +116,9 @@ impl SoundOut for Recorder {
     }
     fn set_master_volume(&mut self, volume: f32) {
         self.mixer().set_gain(volume).unwrap();
+    }
+    fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
+        self.mixer().set_bus_volume(bus, volume);
     }
     fn set_listener(&mut self, listener: Listener) {
         self.mixer().set_listener(listener);
@@ -429,6 +432,53 @@ fn the_audio_of_a_view_plays_loops_changes_volume_and_has_a_master_volume() {
     });
     send(&mut probe_views, &mut bridge, vec![]);
     assert!((level(&recorder) - 0.125).abs() < 0.01, "0.5 x 0.5 x 0.5");
+}
+
+#[test]
+fn a_view_turns_the_music_down_and_mutes_it_without_touching_the_effects() {
+    let recorder = Recorder::new();
+    let mut views = Views::<Burst>::new();
+    // The bus is named before the clip, and the volume is set before the output is there.
+    views.sound_bus("theme", Bus::Music);
+    views.sound("theme", flat_clip(2205));
+    views.sound("hum", flat_clip(2205));
+    let step = Rc::new(RefCell::new(0));
+    let now = step.clone();
+    views.scene_view(Probe {
+        run: Box::new(move |ctx| {
+            let audio = ctx.audio();
+            match *now.borrow() {
+                0 => audio.set_bus_volume(Bus::Music, 0.5),
+                1 => {
+                    audio.play_named_with("theme", 1.0, true).unwrap();
+                }
+                2 => {
+                    audio.set_bus_muted(Bus::Music, true);
+                    assert!(audio.is_bus_muted(Bus::Music) && !audio.is_bus_muted(Bus::Effects));
+                    audio.set_bus_volume(Bus::Music, 0.2); // changed while muted: still silent
+                    assert_eq!(audio.bus_volume(Bus::Music), 0.2);
+                }
+                3 => {
+                    audio.play_named_with("hum", 1.0, true).unwrap();
+                }
+                4 => {
+                    audio.set_bus_volume(Bus::Effects, f32::NAN);
+                    audio.set_bus_muted(Bus::Music, false);
+                }
+                _ => {}
+            }
+        }),
+    });
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![]);
+    views.set_sound_out(recorder.clone());
+    for (at, level) in [(1, 0.25), (2, 0.0), (3, 0.5), (4, 0.1)] {
+        *step.borrow_mut() = at;
+        send(&mut views, &mut bridge, vec![]);
+        let samples = render(&recorder, 4410);
+        let heard = peak(&samples[samples.len() - 2000..]);
+        assert!((heard - level).abs() < 0.01, "step {at}: heard {heard}, expected {level}");
+    }
 }
 
 // ---- WAV files as clips ----

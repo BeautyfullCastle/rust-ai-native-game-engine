@@ -64,6 +64,14 @@ the listener set by `EventAudio::set_listener(Listener { position, right, veloci
   rate changes the clip's length too: a clip closing in at a fifth of the speed of
   sound plays 20 percent shorter.
 
+## Buses
+
+`Clip::bus(Bus::Music)` puts a clip in a volume group: `Effects` (the default),
+`Music` or `Speech`. `EventAudio::set_bus_volume(bus, 0..=1)` scales the playing
+sounds of the bus over 20 ms, their reverb send with them, and the ones that
+start later. It multiplies with the clip volume, the distance and `set_gain`.
+At 0 a loop goes on silently.
+
 ## Reverb
 
 One reverb bus is shared by every voice (a send/return setup): each voice has a

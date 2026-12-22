@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orr_audio::Clip;
+use orr_audio::{Bus, Clip};
 use orr_bridge::{Bridge, BridgeConfig, BridgeError, BridgeEvent, FrameView, InProc, PlayHost, PlayerSlot, Snapshot, Threaded, ViewUpdate};
 use orr_ecs::Component;
 use orr_reflect::{Scene, TypeRegistry};
@@ -444,6 +444,14 @@ impl<G: Game> App<G> {
     /// `include_bytes!`: the run needs no file next to the program.
     pub fn sound_wav(mut self, name: &str, bytes: impl Into<Vec<u8>>) -> Self {
         self.wavs.push((name.to_string(), WavSource::Bytes(bytes.into())));
+        self
+    }
+
+    /// Puts the sound registered under `name` in the volume group `bus`, however it is played
+    /// ([`Bus::Effects`] without this). The views set the volume of a bus with
+    /// `ctx.audio().set_bus_volume(Bus::Music, 0.4)` and mute it with `set_bus_muted`.
+    pub fn sound_bus(mut self, name: &str, bus: Bus) -> Self {
+        self.views.sound_bus(name, bus);
         self
     }
 

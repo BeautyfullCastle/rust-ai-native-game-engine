@@ -184,7 +184,7 @@ App::<StarPick>::new()
 - **장치는 앱이 연다.** 첫 `play`에서 시스템 오디오 장치(`orr_audio`의 `NativeAudio`, 기능 `audio-native`, 기본으로 켜져 있다)를 연다. 장치가 없거나 열지 못하면 소리 없이 계속 돌고 stderr에 한 번 알린다. 도중에 장치 오류가 나면 매 프레임 확인해서 출력을 버리고 한 번 알린다. `--screenshot` 실행은 장치를 열지 않는다. `audio-native`를 끄고 빌드하면 소리는 항상 조용하다.
 - **소리는 시뮬레이션에 닿지 않는다.** 게임 규칙, 체크섬, 리플레이와 상관없다. 소리 클립은 `Clip`(`orr_audio`, 다시 내보냄)이고 한 번 만든 것을 여러 번 켠다(데이터는 공유된다). 10초까지다.
 - **창 없이도 쓴다.** `Views::overlay()`로 마지막 `dispatch`가 그린 것을 읽는다. `Views::set_sound_out(출력)`에 `SoundOut`을 주면 그 출력으로 소리를 낸다. `Rc<RefCell<OfflineAudio>>`를 주면 소리가 PCM으로 렌더링되어 테스트가 들을 수 있다(`OfflineAudio::render`). 테스트는 `tests/draw_audio.rs`(그리기 목록이 채워지고 다음 프레임에 비워진다. 소리가 나고 `stop` 뒤에 조용하다. 롤백이 낸 `Canceled`가 소리를 멈춘다. 출력이 없으면 아무 일도 없다)와 `src/overlay.rs`의 단위 테스트(글꼴 폭, 글자 사각형, 상자 모서리)다.
-- **음량, 반복, WAV, 이벤트 소리, 저장.** `Audio`의 `play_named_with`, `play_looped`, `set_volume`, `set_master_volume`, `App::sound_file`/`sound_wav`(WAV 읽기), `App::on_event_sound`(롤백과 리싱크를 한 곳에서 처리하는 이벤트 소리), 저장 슬롯과 체크포인트(`App::saves`, `save_key`, `load_key`, `checkpoint_on`, `ctx.save_game`/`load_game`)는 [docs/app-saves-audio.md](../../docs/app-saves-audio.md)에 있다.
+- **음량, 반복, WAV, 이벤트 소리, 저장.** `Audio`의 `play_named_with`, `play_looped`, `set_volume`, `set_master_volume`, `set_bus_volume`(음악·효과음·음성 버스), `App::sound_file`/`sound_wav`(WAV 읽기), `App::on_event_sound`(롤백과 리싱크를 한 곳에서 처리하는 이벤트 소리), 저장 슬롯과 체크포인트(`App::saves`, `save_key`, `load_key`, `checkpoint_on`, `ctx.save_game`/`load_game`)는 [docs/app-saves-audio.md](../../docs/app-saves-audio.md)에 있다.
 - **튜토리얼.** [2~5단계](../../docs/tutorial/step2-solo.md)가 점수와 안내를 한글로 그린다. 2단계는 WAV 파일 소리와 이벤트 소리와 저장(F5, F9)을 쓰고, 3~5단계는 생성한 "딩" 소리(`tutorial/star_pick/src/sound.rs`)를 뷰 안에서 켜고 끈다.
 
 ## 글꼴과 글자 상자
