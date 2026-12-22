@@ -45,7 +45,7 @@ class GameSuiteManifestTests(unittest.TestCase):
 
     def test_unregistered_suite_is_rejected(self):
         value = copy.deepcopy(self.value)
-        value["suite_id"] = "game-suite-v2"
+        value["suite_id"] = "game-suite-unregistered"
         with self.assertRaisesRegex(gs.SuiteError, "not registered"):
             gs.validate(value)
 

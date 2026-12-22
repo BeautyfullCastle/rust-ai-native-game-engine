@@ -28,7 +28,8 @@ Usage:
 CMD strings are split with shlex and may use {project}, {target}, {seed},
 {task}, {prompt_file}, {contract_file} (observation contract; empty when the task
 has no oracle). The author command also receives ORR_SUITE_* variables;
-it may write the number of model requests it made to $ORR_SUITE_REQUESTS_FILE.
+it may write the number of model requests it made to $ORR_SUITE_REQUESTS_FILE,
+put evidence files in $ORR_SUITE_AUTHOR_DIR, and exit 75 when its own budget ran out.
 Exit codes: 0 oracle passed or pending, 1 run failed, 2 refused/input error, 3 oracle inconclusive.
 """
 from __future__ import annotations
@@ -61,6 +62,7 @@ REPORT_FORMAT = "orr.game-suite-runner-report/1"
 TAIL_BYTES = 4000
 PLAYER_CAP_SECONDS = 300
 ORACLE_CAP_SECONDS = 600
+AUTHOR_BUDGET_EXIT = 75  # the author command stopped on its own request, token or cost budget
 PINNED_ENGINE_COMMIT = "27e53b356b25aa505995f3e8b322093948ef9db0"  # bootstrap_user_game.PINNED_COMMIT
 
 
@@ -185,9 +187,12 @@ def execute(ledger: Path, run_id: str, work: Path, *, author: str, player: str |
 
     values = {"project": str(project), "target": str(target), "seed": seed, "task": task_id,
               "prompt_file": str(prompt_file), "contract_file": str(contract_file)}
+    author_dir = runner / "author"
+    author_dir.mkdir()
     env = dict(os.environ, ORR_SUITE_PROJECT=str(project), ORR_SUITE_SEED=seed, ORR_SUITE_TASK=task_id,
                ORR_SUITE_PROMPT_FILE=str(prompt_file), ORR_SUITE_REQUESTS_FILE=str(requests_file),
-               ORR_SUITE_CONTRACT_FILE=str(contract_file),
+               ORR_SUITE_CONTRACT_FILE=str(contract_file), ORR_SUITE_AUTHOR_DIR=str(author_dir),
+               ORR_SUITE_WALL_SECONDS=str(wall),
                CARGO_TARGET_DIR=str(target))
     report: dict[str, Any] = {
         "format": REPORT_FORMAT, "run": run_id, "suite_digest": meta["suite_digest"],
@@ -210,7 +215,7 @@ def execute(ledger: Path, run_id: str, work: Path, *, author: str, player: str |
         except (ValueError, TypeError):
             requests = "unreadable"
     report["requests"] = requests
-    if rec["timed_out"]:
+    if rec["timed_out"] or rec["exit"] == AUTHOR_BUDGET_EXIT:
         cause = "budget_exceeded"
     elif rec["exit"] != 0:
         cause = "infrastructure_abort"
@@ -279,7 +284,7 @@ def execute(ledger: Path, run_id: str, work: Path, *, author: str, player: str |
     report["result"] = state
     report_path = runner / "runner-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    gl.append_event(ledger, run_id, state, cause=cause, note=note, evidence=[report_path])
+    gl.append_event(ledger, run_id, state, cause=cause, note=note, evidence=[report_path, *sorted(p for p in author_dir.iterdir() if p.is_file())])
     report["report_path"] = str(report_path)
     return report
 

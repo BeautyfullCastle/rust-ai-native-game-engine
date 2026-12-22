@@ -1,0 +1,164 @@
+{
+  "format": "orr.game-suite-manifest/1",
+  "suite_id": "game-suite-v2",
+  "status": "approved",
+  "frozen_on": "2026-12-22",
+  "design": "docs/design-v2.md §2-§3",
+  "tracking_issue": 620,
+  "seeds": [
+    1101,
+    2202,
+    3303
+  ],
+  "seed_use": "Each run passes its seed to the final player (--seed) and to the oracle's input-script generator. When the approved provider supports a sampling seed, the same value is used there; otherwise the run records model_seed = unsupported.",
+  "start": {
+    "kind": "new_user_project",
+    "bootstrap": "tools/bootstrap_user_game.py",
+    "bootstrap_profile": "legacy",
+    "note": "Every run starts from a fresh bootstrap in an empty directory. Environment preparation before the clock starts is recorded separately and is not an intervention."
+  },
+  "budget": {
+    "wall_seconds_per_run": 3600,
+    "max_requests_per_run": 300,
+    "max_interventions": 0,
+    "includes": [
+      "build",
+      "downtime",
+      "resume"
+    ],
+    "extend_after_failure": false
+  },
+  "model": {
+    "provider": "anthropic",
+    "version": "sonnet",
+    "token_budget": 40000000,
+    "cost_budget_usd": 10,
+    "approval": "Owner approved provider, budgets and upload scope on 2026-12-22 (#620) without naming values; these values were chosen by the implementer. 'sonnet' is the CLI alias for the newest Sonnet; the resolved model is recorded in each run's evidence outside git. token_budget counts input, cache and output tokens per run. Upload scope: the prompt, the contract, the generated project and the pinned engine source."
+  },
+  "failure_classes": [
+    "requirement_or_game_logic",
+    "authoring_or_compile",
+    "input_view_or_delivery",
+    "determinism_or_replay",
+    "budget_exceeded",
+    "infrastructure_abort",
+    "human_intervention",
+    "not_started_or_unresolved"
+  ],
+  "forbidden_sources": [
+    "examples/static-game-starter/src/delivery.rs",
+    "examples/static-game-starter/src/switchboard.rs",
+    "examples/collect-delivery-game/src",
+    "examples/room-grid-puzzles"
+  ],
+  "forbidden_sources_rule": "A run whose game logic is a verbatim or renamed copy of these private fixtures fails requirement_or_game_logic. They may be read only as API examples.",
+  "common_acceptance": [
+    {
+      "id": "builds",
+      "check": "cargo build --release of the user project succeeds from a clean target directory with the pinned toolchain."
+    },
+    {
+      "id": "player_runs",
+      "check": "The final standalone player starts, reaches the playing state, and exits 0 when closed (headless run is acceptable; a windowed run is recorded separately)."
+    },
+    {
+      "id": "input_release",
+      "check": "Releasing every input stops the controlled actor within one tick; no action keeps firing on a held-then-released key."
+    },
+    {
+      "id": "restart",
+      "check": "Restart returns to the exact initial Frame checksum for the run seed without relaunching the player."
+    },
+    {
+      "id": "save_reload",
+      "check": "Saving mid-run, relaunching, and loading restores the same Frame checksum as before the save."
+    },
+    {
+      "id": "replay_recheck",
+      "check": "Replaying the recorded input stream of the winning oracle script from tick 0 reproduces every per-tick checksum of the original run."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "delivery",
+      "title": "배달 게임",
+      "prompt": "새 Orrery 사용자 프로젝트에서 2D 배달 게임을 만들어 줘. 플레이어는 방향키(WASD도 가능)로 움직인다. 맵에 화물 3개와 배달 지점 1곳이 있다. 화물에 닿으면 집어 들고(한 번에 1개), 배달 지점에 가면 내려놓아 배달 수가 1 오른다. 화면에 배달 수(0/3)를 보여 준다. 3개를 모두 배달하면 승리 화면이 나오고 R로 처음부터 다시 시작한다. 시드가 같으면 화물 위치가 같아야 한다. 저장과 불러오기를 지원하고, 완성된 게임을 독립 실행 플레이어로 내보내 줘.",
+      "acceptance": [
+        {
+          "id": "move",
+          "check": "Each of the four directions moves the player; walls or map bounds stop it."
+        },
+        {
+          "id": "pickup_single",
+          "check": "Touching a cargo picks it up; touching a second cargo while carrying does not pick up another."
+        },
+        {
+          "id": "deliver_counts",
+          "check": "Reaching the drop-off while carrying increments the delivered count by exactly 1 and clears the carry."
+        },
+        {
+          "id": "win_state",
+          "check": "The third delivery enters the win state; no further deliveries are counted after it."
+        },
+        {
+          "id": "seeded_layout",
+          "check": "Two launches with the same seed place cargo identically; at least one other suite seed gives a different layout."
+        }
+      ]
+    },
+    {
+      "id": "switch_puzzle",
+      "title": "스위치 퍼즐",
+      "prompt": "새 Orrery 사용자 프로젝트에서 위에서 내려다보는 스위치 퍼즐을 만들어 줘. 플레이어는 방향키로 움직이고 Space로 바로 앞의 스위치를 켜고 끈다. 스위치는 3개이고 출구 문은 정해진 조합(시드로 정함, 모두 켜짐은 아님)일 때만 열린다. 열린 문으로 나가면 클리어다. 함정 칸을 밟으면 실패 화면이 나온다. 클리어나 실패 뒤에는 R로 처음 상태로 다시 시작한다. 화면에 각 스위치와 문 상태를 보여 준다. 저장과 불러오기를 지원하고, 완성된 게임을 독립 실행 플레이어로 내보내 줘.",
+      "acceptance": [
+        {
+          "id": "toggle",
+          "check": "Space next to a switch toggles only that switch; Space elsewhere changes nothing."
+        },
+        {
+          "id": "door_rule",
+          "check": "The door is open exactly when the switch states equal the seed's required combination, and closes again when a switch leaves it."
+        },
+        {
+          "id": "not_all_on",
+          "check": "For every suite seed the required combination is not all-on and not all-off."
+        },
+        {
+          "id": "exit_clear",
+          "check": "Walking through the open door enters the clear state; the closed door blocks movement."
+        },
+        {
+          "id": "trap_fail",
+          "check": "Stepping on a trap enters the failure state; input other than restart is ignored there."
+        }
+      ]
+    },
+    {
+      "id": "action",
+      "title": "액션 게임",
+      "prompt": "새 Orrery 사용자 프로젝트에서 짧은 액션 게임을 만들어 줘. 플레이어는 방향키로 움직이고, J로 근접 공격, K로 대시(쿨다운 있음)를 한다. 적 4마리가 플레이어를 쫓아오고 닿으면 체력이 1 준다(체력 3). 적은 공격 두 번에 쓰러진다. 적을 모두 쓰러뜨리면 승리, 체력이 0이 되면 패배 화면이 나온다. 승리나 패배 뒤에는 R로 처음부터 다시 시작한다. 화면에 체력, 남은 적 수, 대시 쿨다운을 보여 준다. 적 시작 위치는 시드로 정한다. 저장과 불러오기를 지원하고, 완성된 게임을 독립 실행 플레이어로 내보내 줘.",
+      "acceptance": [
+        {
+          "id": "two_actions",
+          "check": "Attack and dash are independent: each works while the other is on cooldown, and neither triggers the other."
+        },
+        {
+          "id": "dash_cooldown",
+          "check": "A second dash inside the cooldown does nothing; after the cooldown it works again."
+        },
+        {
+          "id": "enemy_hp",
+          "check": "An enemy survives one hit and is removed after the second."
+        },
+        {
+          "id": "damage_and_lose",
+          "check": "Enemy contact removes exactly 1 health per contact event; health 0 enters the lose state."
+        },
+        {
+          "id": "win_state",
+          "check": "Removing the last enemy enters the win state."
+        }
+      ]
+    }
+  ]
+}

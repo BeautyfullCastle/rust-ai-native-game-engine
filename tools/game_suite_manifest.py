@@ -26,6 +26,8 @@ FORMAT = "orr.game-suite-manifest/1"
 # suite_id -> sha256 of the canonical JSON. Never edit an entry; add a new suite.
 FROZEN = {
     "game-suite-v1": "eb6b9a27526e1fbd6c80f97d31fef99874e12ae94c45edcb37333e06125cd0a6",
+    # Same tasks, seeds, budgets and acceptance as v1; adds the approved model (#620).
+    "game-suite-v2": "6579a5a83c81d066204061ef61a1818106193c2a441d636e08841993569910de",
 }
 
 TASK_IDS = ("delivery", "switch_puzzle", "action")

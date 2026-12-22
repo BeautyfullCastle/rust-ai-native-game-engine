@@ -146,6 +146,14 @@ class GameSuiteRunnerTests(unittest.TestCase):
         self.assertEqual(report["phases"]["copy"]["verdict"], "fail")
         self.assertEqual(self.outcome()["class"], "requirement_or_game_logic")
 
+    def test_author_budget_exit_and_evidence(self):
+        author = self.script("import os, pathlib, sys\n"
+                             "(pathlib.Path(os.environ['ORR_SUITE_AUTHOR_DIR']) / 'usage.json').write_text('{}')\n"
+                             "sys.exit(75)\n")
+        self.run_suite(author)
+        self.assertEqual(self.outcome()["class"], "budget_exceeded")
+        self.assertTrue(list(self.ledger.rglob("*-usage.json")))
+
     def test_compile_error_is_authoring_or_compile(self):
         author = self.script("import os, pathlib\n"
                              "(pathlib.Path(os.environ['ORR_SUITE_PROJECT']) / 'BROKEN').write_text('x')\n")
