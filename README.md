@@ -136,6 +136,8 @@ cargo clippy --workspace --all-targets
 
 전체 테스트는 통합 테스트 실행 파일이 500개가 넘어서 한 시간 안팎이 걸립니다. 한 부분만 고쳤을 때는 `cargo test --release -p <크레이트> --test <테스트 파일>`로 좁혀서 실행합니다.
 
+게임 로직을 고치며 되풀이해 실행할 때는 `--release` 대신 `--profile iterate`를 씁니다. 최적화는 하지만 LTO를 빼서 다시 빌드하는 시간이 짧습니다. 배포와 성능 측정에는 `--release`를 씁니다. 측정값은 [docs/logic-iteration-speed.md](docs/logic-iteration-speed.md)에 있습니다.
+
 ## 윈도우에서 아직 안 되는 것
 
 아래 기능은 코드가 리눅스 전용으로 막혀 있습니다. 윈도우에서 실행하면 지원하지 않는다는 안내가 나옵니다.
