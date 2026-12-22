@@ -13,7 +13,7 @@ use orr_bridge::{
 };
 use orr_ecs::{Component, Entity};
 use orr_sim::Game;
-use orr_audio::Clip;
+use orr_audio::{Bus, Clip};
 use orr_view::{RenderItem, RenderItem3, Transform2, Transform3};
 
 use crate::audio::{Audio, SoundHandle, SoundOut};
@@ -491,6 +491,11 @@ impl<G: Game> Views<G> {
     /// Registers a clip under `name` for `ctx.audio().play_named(name)`. Replaces a clip of the same name.
     pub fn sound(&mut self, name: &str, clip: Clip) {
         self.audio.add(name, clip);
+    }
+
+    /// Puts the clip registered under `name`, now or later, in the volume group `bus`.
+    pub fn sound_bus(&mut self, name: &str, bus: Bus) {
+        self.audio.set_named_bus(name, bus);
     }
 
     /// The output that the sounds of the views play on. Without one (the default for a window-free

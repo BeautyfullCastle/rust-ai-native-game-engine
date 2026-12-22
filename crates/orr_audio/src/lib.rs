@@ -115,6 +115,21 @@ impl Emitter {
     }
 }
 
+/// The volume group a clip belongs to, so a settings screen can turn the music down and keep
+/// the effects ([`Clip::bus`], [`EventAudio::set_bus_volume`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Bus {
+    /// Every clip that names no other bus.
+    #[default]
+    Effects,
+    Music,
+    /// Spoken lines.
+    Speech,
+}
+impl Bus {
+    pub const ALL: [Bus; 3] = [Bus::Effects, Bus::Music, Bus::Speech];
+}
+
 /// Validated, owned PCM shared cheaply by every instance. No decoder or asset IO.
 #[derive(Clone)]
 pub struct Clip {
@@ -123,9 +138,18 @@ pub struct Clip {
     send: Option<f32>,
     /// Linear amplitude of this clip, 0..=1 (1: as recorded).
     gain: f32,
+    /// Decibels of [`Clip::with_gain_milli`].
+    authored_db: f32,
     looped: bool,
+    bus: Bus,
 }
 impl Clip {
+    /// This clip in the volume group `bus`. Without it a clip is in [`Bus::Effects`].
+    pub fn bus(mut self, bus: Bus) -> Self {
+        self.bus = bus;
+        self
+    }
+
     /// This clip played from `position`, heard through [`EventAudio::set_listener`]:
     /// full volume within `near` meters, silent from `far` meters on.
     pub fn at(mut self, position: [f32; 3], near: f32, far: f32) -> Self {
@@ -202,7 +226,9 @@ impl Clip {
             emitter: None,
             send: None,
             gain: 1.0,
+            authored_db: 0.0,
             looped: false,
+            bus: Bus::Effects,
         })
     }
 
@@ -224,7 +250,7 @@ impl Clip {
             let minimum = f32::from_bits(Decibels::SILENCE.0.to_bits() - 1);
             Decibels(decibels.max(minimum))
         };
-        self.data.settings = self.data.settings.volume(volume);
+        self.authored_db = volume.0;
         Ok(self)
     }
 }
@@ -300,6 +326,7 @@ struct Voice {
     send: Option<f32>,
     /// The amplitude of the clip (and of [`EventAudio::set_volume`]) in decibels, added to what a placed voice hears.
     gain_db: f32,
+    bus: Bus,
 }
 
 /// The reverb send track and the parameters its effect reads.
@@ -336,6 +363,8 @@ pub struct EventAudio<B: Backend> {
     /// What the bus is set to now, from the zones at the listener.
     current: ReverbParams,
     bus: Option<ReverbBus>,
+    /// Decibels of each [`Bus`], indexed by `Bus as usize`.
+    bus_db: [f32; Bus::ALL.len()],
 }
 pub type OfflineAudio = EventAudio<OfflineBackend>;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -343,10 +372,10 @@ pub type NativeAudio = EventAudio<kira::backend::cpal::CpalBackend>;
 
 /// Turns a playing voice toward how `emitter` sounds to `listener`, over a few
 /// milliseconds so the change does not click.
-fn follow(voice: &mut Voice, emitter: &Emitter, listener: &Listener, doppler: f32) {
+fn follow(voice: &mut Voice, emitter: &Emitter, listener: &Listener, doppler: f32, bus_db: f32) {
     let tween = Tween { duration: Duration::from_millis(20), ..Tween::default() };
     let (volume, pan) = emitter.heard_by(listener);
-    voice.handle.set_volume(Decibels(volume + voice.gain_db), tween);
+    voice.handle.set_volume(Decibels(volume + voice.gain_db + bus_db), tween);
     voice.handle.set_panning(Panning(pan), tween);
     voice.handle.set_playback_rate(PlaybackRate(f64::from(emitter.doppler(listener, doppler))), tween);
 }
@@ -470,6 +499,7 @@ impl<B: Backend> EventAudio<B> {
             ambient: ReverbParams::OUTDOOR,
             current: ReverbParams::OUTDOOR,
             bus: None,
+            bus_db: [0.0; Bus::ALL.len()],
             history: BTreeMap::new(),
             retired_through: None,
             source: None,
@@ -666,10 +696,10 @@ impl<B: Backend> EventAudio<B> {
             return;
         }
         self.listener = listener;
-        let (listener, doppler) = (self.listener, self.config.doppler);
+        let (listener, doppler, bus_db) = (self.listener, self.config.doppler, self.bus_db);
         for voice in self.voices.iter_mut().filter(|v| v.key.is_some() || v.sound.is_some()) {
             if let Some(emitter) = voice.emitter {
-                follow(voice, &emitter, &listener, doppler);
+                follow(voice, &emitter, &listener, doppler, bus_db[voice.bus as usize]);
             }
         }
         self.refresh_reverb();
@@ -767,13 +797,13 @@ impl<B: Backend> EventAudio<B> {
         if !position.iter().chain(&velocity).all(|v| v.is_finite()) {
             return;
         }
-        let (listener, doppler) = (self.listener, self.config.doppler);
+        let (listener, doppler, bus_db) = (self.listener, self.config.doppler, self.bus_db);
         for voice in self.voices.iter_mut().filter(|v| v.key == Some(key)) {
             if let Some(emitter) = &mut voice.emitter {
                 emitter.position = position;
                 emitter.velocity = velocity;
                 let emitter = *emitter;
-                follow(voice, &emitter, &listener, doppler);
+                follow(voice, &emitter, &listener, doppler, bus_db[voice.bus as usize]);
             }
         }
     }
@@ -874,12 +904,34 @@ impl<B: Backend> EventAudio<B> {
     /// Does nothing when the sound ended or was stopped.
     pub fn set_volume(&mut self, id: SoundId, gain: f32) {
         let gain = if gain.is_finite() { gain.clamp(0.0, 1.0) } else { 0.0 };
-        let (listener, gain_db) = (self.listener, gain_decibels(gain));
-        let tween = Tween { duration: Duration::from_millis(20), ..Tween::default() };
+        let gain_db = gain_decibels(gain);
         for voice in self.voices.iter_mut().filter(|v| v.sound == Some(id)) {
             voice.gain_db = gain_db;
+        }
+        self.refresh_volumes(|voice| voice.sound == Some(id));
+    }
+
+    /// Sets the linear amplitude (0..=1, default 1) of every sound in `bus`: the playing ones over
+    /// 20 ms, their reverb send with them, and the ones that start later. At 0 a playing sound goes
+    /// on silently, so a loop is heard from where it is when the volume returns. It multiplies
+    /// with the volume of the clip, its distance and [`EventAudio::set_gain`]. [`EventAudio::reset`]
+    /// keeps it. A value outside 0..=1 is clamped and one that is not a number is read as 0.
+    pub fn set_bus_volume(&mut self, bus: Bus, gain: f32) {
+        let gain = if gain.is_finite() { gain.clamp(0.0, 1.0) } else { 0.0 };
+        let gain_db = gain_decibels(gain);
+        if self.bus_db[bus as usize] != gain_db {
+            self.bus_db[bus as usize] = gain_db;
+            self.refresh_volumes(|voice| voice.bus == bus);
+        }
+    }
+
+    /// Turns the voices that `which` picks toward the volume that their clip, distance and bus give, over 20 ms.
+    fn refresh_volumes(&mut self, which: impl Fn(&Voice) -> bool) {
+        let (listener, bus_db) = (self.listener, self.bus_db);
+        let tween = Tween { duration: Duration::from_millis(20), ..Tween::default() };
+        for voice in self.voices.iter_mut().filter(|v| which(v)) {
             let heard = voice.emitter.map_or(0.0, |emitter| emitter.heard_by(&listener).0);
-            voice.handle.set_volume(Decibels(heard + gain_db), tween);
+            voice.handle.set_volume(Decibels(heard + voice.gain_db + bus_db[voice.bus as usize]), tween);
         }
     }
 
@@ -896,17 +948,16 @@ impl<B: Backend> EventAudio<B> {
         }
         let wants_send = clip.send.map_or(clip.emitter.is_some() && self.reverb_in_use(), |send| send > 0.0);
         let mut data = clip.data;
-        let gain_db = gain_decibels(clip.gain);
-        if clip.gain < 1.0 {
-            data = data.volume(Decibels(gain_db));
-        }
+        let gain_db = if clip.gain < 1.0 { gain_decibels(clip.gain) } else { clip.authored_db };
+        let level = gain_db + self.bus_db[clip.bus as usize];
+        data = data.volume(Decibels(level));
         if clip.looped {
             data = data.loop_region(..);
         }
         if let Some(emitter) = clip.emitter {
             let (volume, pan) = emitter.heard_by(&self.listener);
             let rate = emitter.doppler(&self.listener, self.config.doppler);
-            data = data.volume(Decibels(volume + gain_db)).panning(Panning(pan)).playback_rate(PlaybackRate(f64::from(rate)));
+            data = data.volume(Decibels(volume + level)).panning(Panning(pan)).playback_rate(PlaybackRate(f64::from(rate)));
         }
         let send = clip.send;
         let sub_track = wants_send.then(|| self.ensure_bus()).flatten().and_then(|bus| {
@@ -924,7 +975,7 @@ impl<B: Backend> EventAudio<B> {
         };
         match played {
             Ok((handle, track)) => {
-                self.voices.push(Voice { key, sound, handle, emitter: clip.emitter, track, send, gain_db });
+                self.voices.push(Voice { key, sound, handle, emitter: clip.emitter, track, send, gain_db, bus: clip.bus });
                 self.stats.started = self.stats.started.saturating_add(1);
                 true
             }

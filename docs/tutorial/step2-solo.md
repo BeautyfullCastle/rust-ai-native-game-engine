@@ -258,6 +258,7 @@ impl SceneView<StarPick> for Juice {
 | `play_named("pickup")` | 등록한 소리를 켭니다. |
 | `play_named_with("pickup", 음량, 반복)` | 음량(0~1)으로, 되풀이하며 켭니다. `play_looped(&clip)`은 멈출 때까지 되풀이합니다. |
 | `set_volume(손잡이, 음량)`, `set_master_volume(음량)` | 재생 중인 소리 하나와 모든 소리의 음량입니다. |
+| `set_bus_volume(Bus::Music, 음량)`, `set_bus_muted(Bus::Music, 참/거짓)` | 음악·효과음·음성 묶음별 음량과 음소거입니다. 묶음은 `App::sound_bus("이름", Bus::Music)`로 정합니다. |
 | `play_at(&clip, 위치, near, far)` | 세계의 한 점에서 나는 소리입니다. `near` 안에서는 크고 `far`부터는 들리지 않으며, 그쪽 스피커로 치우칩니다. |
 | `stop(손잡이)` | 소리를 줄이며 끕니다. 이미 끝난 소리면 아무 일도 없습니다. |
 
