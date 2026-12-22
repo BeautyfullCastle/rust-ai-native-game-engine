@@ -134,6 +134,8 @@ fn project_manifest(
     }
     text.push_str(RESOLUTION_PINS);
     text.push_str("\n[lib]\nname = \"orr_static_starter\"\n\n[workspace]\nresolver = \"2\"\n\n[profile.release]\ndebug = 1\ncodegen-units = 1\nlto = \"thin\"\n");
+    // Same as the engine's own `iterate` profile (docs/logic-iteration-speed.md); profiles are not inherited across workspaces.
+    text.push_str("\n# Fast rebuilds at optimized speed while you edit; build deliveries with --release.\n[profile.iterate]\ninherits = \"release\"\ndebug = 0\nlto = \"off\"\ncodegen-units = 16\nincremental = true\n");
     let parsed: toml::Value = toml::from_str(&text).map_err(|e| e.to_string())?;
     let package = parsed
         .get("package")
