@@ -20,6 +20,15 @@ lto = "thin"
 [profile.bench]
 inherits = "release"
 
+# Edit -> rebuild -> run loop at optimized speed (`cargo run --profile iterate ...`): no LTO and
+# incremental, so one changed game file does not re-optimize the whole editor. Never ship it; exports,
+# benches and golden runs use `release`. Timings: docs/logic-iteration-speed.md.
+[profile.iterate]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+
 # Browser build (tools/build_web.sh): speed first, no debug info, one codegen unit and fat LTO
 # so the sim's i64 hot paths inline across crates, `panic = "abort"` (wasm cannot unwind anyway;
 # this drops the unwind tables of the std glue).

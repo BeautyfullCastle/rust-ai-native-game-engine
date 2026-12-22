@@ -15,6 +15,11 @@ From THIS folder, with a supported installed Rust toolchain and cached dependenc
     cargo run --offline --locked --bin editor -- delivery scenes/delivery.scene.yaml
     cargo run --offline --locked --bin player -- delivery scenes/delivery.scene.yaml
 
+If the default unoptimized build runs your game too slowly while you edit, use
+`cargo run --offline --locked --profile iterate --bin editor -- ...`: optimized,
+but without the release link-time optimization that makes each rebuild slow.
+Build what you deliver with --release.
+
 The bootstrap never invokes Cargo. Lock generation can fail if dependencies are
 not cached; there is no claim of offline build readiness until that separate gate
 succeeds. Review and commit your generated Cargo.lock with your project sources.

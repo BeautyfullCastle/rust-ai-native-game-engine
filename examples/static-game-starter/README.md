@@ -17,6 +17,10 @@ cargo run -p orr_static_starter --bin player -- delivery examples/static-game-st
 cargo test -p orr_static_starter --test acceptance
 ```
 
+If the unoptimized build runs too slowly, add `--profile iterate`: optimized, but a
+one-line logic change rebuilds the editor in seconds instead of a minute or more
+([timings](../../docs/logic-iteration-speed.md)). Deliver with `--release`.
+
 The editor starts in edit mode. Inspect/drag the courier or change Delivery.goal;
 Save As preserves this registration. Enter Play and use the editor's focused
 keyboard-control mode: WASD/arrows moves one unit per tick. Space at the yellow

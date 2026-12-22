@@ -9,7 +9,7 @@ is always restored on exit. Output is one JSON object on stdout.
 
 Example:
     python3 tools/logic_iteration_bench.py --profile dev --bin player --no-default-features --reps 3
-    python3 tools/logic_iteration_bench.py --profile release --bin editor --reps 3 --no-run
+    python3 tools/logic_iteration_bench.py --profile iterate --bin editor --reps 3 --no-run
 """
 from __future__ import annotations
 
@@ -40,8 +40,8 @@ def edited(text: str, rep: int) -> str:
 
 def cargo_build(args, env) -> tuple[float, int, str]:
     cmd = ["cargo", "build", "-p", "orr_static_starter", "--bin", args.bin]
-    if args.profile == "release":
-        cmd.append("--release")
+    if args.profile != "dev":
+        cmd += ["--profile", args.profile]
     if args.no_default_features:
         cmd.append("--no-default-features")
     if args.features:
@@ -58,7 +58,7 @@ def cargo_build(args, env) -> tuple[float, int, str]:
 
 def run_player(args, env, trace_path: Path) -> tuple[float, str]:
     target_dir = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
-    exe = target_dir / ("release" if args.profile == "release" else "debug") / args.bin
+    exe = target_dir / ("debug" if args.profile == "dev" else args.profile) / args.bin
     t0 = time.monotonic()
     p = subprocess.run([str(exe), "delivery", str(SCENE), str(trace_path)], cwd=ROOT,
                        env=env, capture_output=True, text=True)
@@ -70,7 +70,7 @@ def run_player(args, env, trace_path: Path) -> tuple[float, str]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--profile", choices=["dev", "release"], default="dev")
+    ap.add_argument("--profile", choices=["dev", "iterate", "release"], default="dev")
     ap.add_argument("--bin", default="player")
     ap.add_argument("--features", default="")
     ap.add_argument("--no-default-features", action="store_true")

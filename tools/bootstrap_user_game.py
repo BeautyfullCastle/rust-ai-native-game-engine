@@ -187,6 +187,8 @@ def project_manifest(original: bytes, engine: Path, name: str, *, profile: str =
             raise ValueError("preview optional action feature contract changed")
     text += RESOLUTION_PINS
     text += '\n[lib]\nname = "orr_static_starter"\n\n[workspace]\nresolver = "2"\n\n[profile.release]\ndebug = 1\ncodegen-units = 1\nlto = "thin"\n'
+    # Same as the engine's own `iterate` profile (docs/logic-iteration-speed.md); profiles are not inherited across workspaces.
+    text += '\n# Fast rebuilds at optimized speed while you edit; build deliveries with --release.\n[profile.iterate]\ninherits = "release"\ndebug = 0\nlto = "off"\ncodegen-units = 16\nincremental = true\n'
     parsed = tomllib.loads(text)
     if any(isinstance(v, dict) and v.get("workspace") for v in parsed["package"].values()):
         raise ValueError("remaining package workspace inheritance")
@@ -210,6 +212,11 @@ From THIS folder, with a supported installed Rust toolchain and cached dependenc
     cargo test --offline --locked --test acceptance
     cargo run --offline --locked --bin editor -- delivery scenes/delivery.scene.yaml
     cargo run --offline --locked --bin player -- delivery scenes/delivery.scene.yaml
+
+If the default unoptimized build runs your game too slowly while you edit, use
+`cargo run --offline --locked --profile iterate --bin editor -- ...`: optimized,
+but without the release link-time optimization that makes each rebuild slow.
+Build what you deliver with --release.
 
 The bootstrap never invokes Cargo. Lock generation can fail if dependencies are
 not cached; there is no claim of offline build readiness until that separate gate
