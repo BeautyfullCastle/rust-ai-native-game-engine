@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Behaviour oracle for the frozen design-v2 game suite (delivery task).
+"""Behaviour oracle for the frozen design-v2 game suite (delivery and switch puzzle).
 
 Drives the finished player through the observation contract in
 tools/game_suite/probe-contract-<task>-v1.txt (one JSON request per line, one
@@ -40,7 +40,10 @@ else:  # run as a script
 
 FORMAT = "orr.game-suite-oracle/1"
 # Contract text is part of what a run is given, so its bytes are frozen like the suite.
-CONTRACTS = {"delivery": "99e538c429e9b0fddc9b20bf4e02765e2222dbd11fca66f220a6396edf7d9797"}
+CONTRACTS = {
+    "delivery": "99e538c429e9b0fddc9b20bf4e02765e2222dbd11fca66f220a6396edf7d9797",
+    "switch_puzzle": "25079d27617da578b96983daac70ca44aa6bb53ff7e454b34b37e0d61f6e4932",
+}
 RUNNER_IDS = ("builds",)  # judged by the runner, not here
 LINE_LIMIT = 65536
 REPLY_SECONDS = 10.0
@@ -90,8 +93,8 @@ def _vec(value: Any) -> bool:
     return isinstance(value, list) and len(value) == 2 and all(map(_int, value))
 
 
-def check_observation(value: Any) -> str | None:
-    """Return why `value` is not a delivery observation, or None."""
+def check_observation(value: Any, check_state: Callable[[dict[str, Any]], str | None]) -> str | None:
+    """Return why `value` is not an observation of the task, or None."""
     if not isinstance(value, dict):
         return "not a JSON object"
     if "error" in value:
@@ -103,6 +106,10 @@ def check_observation(value: Any) -> str | None:
     state = value.get("state")
     if not isinstance(state, dict):
         return "state is missing"
+    return check_state(state)
+
+
+def delivery_state(state: dict[str, Any]) -> str | None:
     if state.get("screen") not in ("playing", "won"):
         return "state.screen must be playing or won"
     if not _vec(state.get("player")) or not _vec(state.get("dropoff")):
@@ -119,14 +126,34 @@ def check_observation(value: Any) -> str | None:
     return None
 
 
+def switch_state(state: dict[str, Any]) -> str | None:
+    if state.get("screen") not in ("playing", "cleared", "failed"):
+        return "state.screen must be playing, cleared or failed"
+    if not _int(state.get("cell")) or state["cell"] <= 0:
+        return "state.cell must be a positive integer"
+    if not _vec(state.get("player")):
+        return "state.player must be [int, int]"
+    switches, door, traps = state.get("switches"), state.get("door"), state.get("traps")
+    if not isinstance(switches, list) or len(switches) != 3:
+        return "state.switches must have 3 entries"
+    if any(not isinstance(s, dict) or not _vec(s.get("pos")) or not isinstance(s.get("on"), bool) for s in switches):
+        return "each switch needs pos [int, int] and on true|false"
+    if not isinstance(door, dict) or not _vec(door.get("pos")) or not isinstance(door.get("open"), bool):
+        return "state.door needs pos [int, int] and open true|false"
+    if not isinstance(traps, list) or not traps or not all(map(_vec, traps)):
+        return "state.traps must be a non-empty list of [int, int]"
+    return None
+
+
 class Player:
     """One player process plus the invariants that every observation must keep."""
+
+    check_state: Callable[[dict[str, Any]], str | None]
 
     def __init__(self, oracle: "Oracle", seed: int):
         self.oracle, self.seed = oracle, seed
         self.keys: list[tuple[str, ...]] = []
         self.checksums: list[str] = []
-        self.contact = 0    # distance to a cargo when it was picked up
         self.still = 0      # ticks in a row that a key was held without moving
         self._buffer = b""
         self._stderr = tempfile.TemporaryFile()
@@ -144,8 +171,7 @@ class Player:
         self.obs = self._read("start")
         if self.obs["tick"] != 0 or self.screen != "playing":
             raise Fail("player_runs", "the first observation must be tick 0 on the playing screen")
-        if self.delivered != 0 or any(c["state"] != "ground" for c in self.cargo):
-            raise Fail("deliver_counts", "a new game must start with 0 delivered and 3 cargo on the ground")
+        self._check_start()
         self._remember(self.obs)
         self.initial = self.obs
 
@@ -163,19 +189,15 @@ class Player:
         return tuple(self.state["player"])  # type: ignore[return-value]
 
     @property
-    def cargo(self) -> list[dict[str, Any]]:
-        return self.state["cargo"]
-
-    @property
-    def delivered(self) -> int:
-        return self.state["delivered"]
-
-    @property
     def screen(self) -> str:
         return self.state["screen"]
 
-    def held(self) -> list[int]:
-        return [i for i, c in enumerate(self.cargo) if c["state"] == "held"]
+    # --- task rules
+    def _check_start(self) -> None:
+        """Rules for the first observation of a process."""
+
+    def _check_task(self, old: dict[str, Any], new: dict[str, Any]) -> None:
+        """Rules between the states before and after one step."""
 
     # --- protocol
     def _stderr_tail(self) -> str:
@@ -203,7 +225,7 @@ class Player:
             value = json.loads(line)
         except (ValueError, RecursionError):
             raise Fail("player_runs", f"reply to {what} is not JSON: {line[:120]!r}") from None
-        problem = check_observation(value)
+        problem = check_observation(value, type(self).check_state)
         if problem:
             check = {"save": "save_reload", "load": "save_reload"}.get(what, "player_runs")
             raise Fail(check, f"bad reply to {what}: {problem}")
@@ -229,7 +251,10 @@ class Player:
         self.checksums.append(now["checksum"])
         self.obs = now
         moved = now["state"]["player"] != before["state"]["player"]
-        self.still = self.still + 1 if keys and not moved else 0
+        held = len(self.keys) > 1 and self.keys[-2] == keys
+        if moved and held:
+            self.oracle.gap = max(self.oracle.gap, min(self.still, BLOCKED_TICKS - 1))
+        self.still = 0 if moved or not keys else self.still + 1 if held else 1
         self._remember(now)
         self._check_step(before, now)
         return now
@@ -239,24 +264,7 @@ class Player:
             raise Fail("player_runs", f"step moved tick {before['tick']} to {now['tick']}, expected +1")
         old, new = before["state"], now["state"]
         self.oracle.speed = max(self.speed, *(abs(a - b) for a, b in zip(old["player"], new["player"])))
-        if len(self.held()) > 1:
-            raise Fail("pickup_single", f"{len(self.held())} cargo held at tick {now['tick']}")
-        for i, (was, is_) in enumerate(zip(old["cargo"], new["cargo"])):
-            if was["state"] == "ground" and is_["state"] == "held":
-                self.contact = max(self.contact, distance(new["player"], was["pos"]))
-            if was["state"] == "delivered" and is_["state"] != "delivered":
-                raise Fail("deliver_counts", f"cargo {i} was taken back after delivery")
-            if was["state"] == "ground" and is_["state"] == "delivered":
-                raise Fail("deliver_counts", f"cargo {i} was delivered without being carried")
-        done = sum(c["state"] == "delivered" for c in new["cargo"])
-        if new["delivered"] != done:
-            raise Fail("deliver_counts", f"delivered count {new['delivered']} but {done} cargo delivered")
-        if new["delivered"] - old["delivered"] not in (0, 1):
-            raise Fail("deliver_counts", f"delivered jumped {old['delivered']} -> {new['delivered']}")
-        if new["screen"] == "won" and new["delivered"] < 3:
-            raise Fail("win_state", f"won with {new['delivered']} delivered")
-        if old["screen"] == "won" and new["screen"] != "won":
-            raise Fail("win_state", "the win state ended without a restart")
+        self._check_task(old, new)
 
     def save(self, path: Path) -> None:
         reply = self._ask({"op": "save", "path": str(path)})
@@ -297,11 +305,108 @@ class Player:
                 pass
 
 
+class DeliveryPlayer(Player):
+    check_state = staticmethod(delivery_state)
+    contact = 0  # distance to a cargo when it was picked up
+
+    @property
+    def cargo(self) -> list[dict[str, Any]]:
+        return self.state["cargo"]
+
+    @property
+    def delivered(self) -> int:
+        return self.state["delivered"]
+
+    def held(self) -> list[int]:
+        return [i for i, c in enumerate(self.cargo) if c["state"] == "held"]
+
+    def _check_start(self) -> None:
+        if self.delivered != 0 or any(c["state"] != "ground" for c in self.cargo):
+            raise Fail("deliver_counts", "a new game must start with 0 delivered and 3 cargo on the ground")
+
+    def _check_task(self, old: dict[str, Any], new: dict[str, Any]) -> None:
+        if len(self.held()) > 1:
+            raise Fail("pickup_single", f"{len(self.held())} cargo held at tick {self.obs['tick']}")
+        for i, (was, is_) in enumerate(zip(old["cargo"], new["cargo"])):
+            if was["state"] == "ground" and is_["state"] == "held":
+                self.contact = max(self.contact, distance(new["player"], was["pos"]))
+            if was["state"] == "delivered" and is_["state"] != "delivered":
+                raise Fail("deliver_counts", f"cargo {i} was taken back after delivery")
+            if was["state"] == "ground" and is_["state"] == "delivered":
+                raise Fail("deliver_counts", f"cargo {i} was delivered without being carried")
+        done = sum(c["state"] == "delivered" for c in new["cargo"])
+        if new["delivered"] != done:
+            raise Fail("deliver_counts", f"delivered count {new['delivered']} but {done} cargo delivered")
+        if new["delivered"] - old["delivered"] not in (0, 1):
+            raise Fail("deliver_counts", f"delivered jumped {old['delivered']} -> {new['delivered']}")
+        if new["screen"] == "won" and new["delivered"] < 3:
+            raise Fail("win_state", f"won with {new['delivered']} delivered")
+        if old["screen"] == "won" and new["screen"] != "won":
+            raise Fail("win_state", "the win state ended without a restart")
+
+
+class SwitchPlayer(Player):
+    check_state = staticmethod(switch_state)
+    flips = 0  # switch changes seen in this process
+
+    @property
+    def cell(self) -> int:
+        return self.state["cell"]
+
+    def on(self) -> tuple[bool, ...]:
+        return tuple(s["on"] for s in self.state["switches"])
+
+    def in_front(self, target: Any) -> bool:
+        """The last direction key points at `target`, which is the next cell (or closer)."""
+        key = next((k for keys in reversed(self.keys) for k in keys if k in DIRS), None)
+        if key is None:
+            return False
+        axis, sign = DIRS[key]
+        ahead = (target[axis] - self.pos[axis]) * sign
+        return 0 < ahead * 4 <= self.cell * 5 and abs(target[1 - axis] - self.pos[1 - axis]) * 4 <= self.cell
+
+    def _check_task(self, old: dict[str, Any], new: dict[str, Any]) -> None:
+        tick = self.obs["tick"]
+        for name in ("cell", "traps"):
+            if old[name] != new[name]:
+                raise Fail("player_runs", f"{name} changed at tick {tick}")
+        if [s["pos"] for s in old["switches"]] != [s["pos"] for s in new["switches"]]:
+            raise Fail("player_runs", f"a switch moved at tick {tick}")
+        changed = [i for i, (a, b) in enumerate(zip(old["switches"], new["switches"])) if a["on"] != b["on"]]
+        self.flips += len(changed)
+        if len(changed) > 1:
+            raise Fail("toggle", f"switches {changed} changed together at tick {tick}")
+        if changed:
+            if not any("Space" in keys for keys in self.keys[-2:]):
+                raise Fail("toggle", f"switch {changed[0]} changed at tick {tick} without Space")
+            if distance(old["player"], new["switches"][changed[0]]["pos"]) >= 2 * new["cell"]:
+                raise Fail("toggle", f"Space changed switch {changed[0]} from 2 or more cells away at tick {tick}")
+        elif old["screen"] == new["screen"] == "playing":  # one tick after a change the door must have followed
+            is_open = new["door"]["open"]
+            if self.oracle.rules.setdefault((self.seed, self.on()), is_open) != is_open:
+                raise Fail("door_rule", f"the door is {'open' if is_open else 'closed'} at tick {tick}, "
+                                        f"but it was not with the same switches {self.on()} before")
+        shut = not old["door"]["open"] and not new["door"]["open"]
+        if old["screen"] == "playing" and shut:
+            door = new["door"]["pos"]
+            if new["screen"] == "cleared":
+                raise Fail("exit_clear", f"cleared at tick {tick} with the door closed")
+            if distance(new["player"], door) * 4 < new["cell"] <= distance(old["player"], door) * 4:
+                raise Fail("exit_clear", f"the player walked into the closed door at tick {tick}")
+        if old["screen"] != "playing" and new["screen"] != old["screen"]:
+            raise Fail("exit_clear" if old["screen"] == "cleared" else "trap_fail",
+                       f"the {old['screen']} state ended without a restart")
+
+
 def distance(a: Any, b: Any) -> int:
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
 
 class Oracle:
+    """Launching, steering and the checks every task shares."""
+
+    player_class: type[Player]
+
     def __init__(self, argv: list[str], seed: int, seeds: list[int], scratch: Path, seconds: float,
                  env: dict[str, str] | None = None):
         self.argv, self.seed, self.seeds, self.scratch, self.env = argv, seed, seeds, scratch, env
@@ -310,6 +415,7 @@ class Oracle:
         self.seen: dict[tuple[int, str], Any] = {}
         self.saves = 0
         self.speed = 0  # largest one-tick displacement seen in any process (known after check_move)
+        self.gap = 0  # longest pause between moves under one held key (cell-by-cell games)
         self.plan: list[tuple[str, ...]] = []
 
     def check_time(self) -> None:
@@ -317,7 +423,7 @@ class Oracle:
             raise Stuck("oracle time limit reached")
 
     def launch(self, seed: int | None = None) -> Player:
-        return Player(self, self.seed if seed is None else seed)
+        return self.player_class(self, self.seed if seed is None else seed)
 
     def save_path(self) -> Path:
         self.saves += 1
@@ -347,7 +453,8 @@ class Oracle:
                 break
         return done()
 
-    def goto(self, p: Player, target: Any, done: Callable[[], bool], abort: Callable[[], bool], what: str) -> None:
+    def goto(self, p: Player, target: Any, done: Callable[[], bool], abort: Callable[[], bool], what: str,
+             stride: int = 0) -> None:
         """Reach `done` near `target`: straight lines first, then a best-first search over save/load."""
         if done():
             return
@@ -360,7 +467,7 @@ class Oracle:
         origin, keys0, sums0 = p.pos, list(p.keys), list(p.checksums)
         p.save(root[0])
         # stride: about 1/24 of the way, in ticks of the fastest movement seen so far
-        ticks = max(1, distance(origin, target) // (24 * max(1, p.speed)))
+        ticks = stride or max(1, distance(origin, target) // (24 * max(1, p.speed)))
         while True:
             cell = max(1, ticks * max(1, p.speed) // 2)
             queue: list[Any] = [(distance(origin, target), 0, root, keys0, sums0)]
@@ -381,8 +488,8 @@ class Oracle:
                 for key in DIRS:
                     back(node)
                     p.keys, p.checksums = list(keys), list(sums)
-                    ok = True
-                    for _ in range(ticks):
+                    ok, p.still, reach = True, 0, ticks * max(1, p.speed)
+                    while p.still <= self.gap and distance(p.pos, node[1]["state"]["player"]) < reach:
                         p.step(key)
                         budget -= 1
                         if done():
@@ -402,7 +509,44 @@ class Oracle:
                 raise Stuck(f"could not reach {what} (searched {SEARCH_STEPS - max(0, budget)} ticks)")
             ticks = max(1, ticks // 3)
 
-    # --- checks ------------------------------------------------------------------
+    # --- shared checks -----------------------------------------------------------
+    def _reload(self, p: Player, then: list[tuple[str, ...]]) -> None:
+        """Save `p`, load it in a new process and compare the same future."""
+        path, saved = self.save_path(), p.obs
+        p.save(path)
+        fresh = self.launch()
+        fresh.load(path, saved)
+        fresh.keys, fresh.checksums = list(p.keys), list(p.checksums)
+        for i, keys in enumerate(then):
+            p.step(*keys)
+            fresh.step(*keys)
+            if fresh.obs != p.obs:
+                raise Fail("save_reload", f"the loaded game diverges {i + 1} ticks after the load")
+        fresh.close()
+
+    def check_replay(self, original: Player) -> str:
+        p = self.launch()
+        for i, keys in enumerate(original.keys):
+            p.step(*keys)
+            if p.checksums[i] != original.checksums[i]:
+                raise Fail("replay_recheck", f"replay diverges at tick {i + 1}")
+        p.close()
+        return f"{len(original.keys)} per-tick checksums match in a new process"
+
+    def check_restart(self, p: Player) -> str:
+        ended = p.screen
+        p.restart()
+        if p.obs != p.initial:
+            raise Fail("restart", f"after R: tick {p.obs['tick']} checksum {p.obs['checksum']}, "
+                                  f"initial tick 0 checksum {p.initial['checksum']}")
+        for keys in self.plan[:60]:
+            p.step(*keys)
+        return f"R after the {ended} state returns to checksum {p.initial['checksum']}"
+
+
+class DeliveryOracle(Oracle):
+    player_class = DeliveryPlayer
+
     def check_seeded_layout(self) -> str:
         first, again = self.launch(), self.launch()
         if first.obs != again.obs:
@@ -459,19 +603,6 @@ class Oracle:
                     raise Fail("input_release", f"the player still moves after {key} was released")
             p.close()
         return "stopped within 1 tick after releasing each direction"
-
-    def _reload(self, p: Player, then: list[tuple[str, ...]]) -> None:
-        """Save `p`, load it in a new process and compare the same future."""
-        path, saved = self.save_path(), p.obs
-        p.save(path)
-        fresh = self.launch()
-        fresh.load(path, saved)
-        for i, keys in enumerate(then):
-            p.step(*keys)
-            fresh.step(*keys)
-            if fresh.obs != p.obs:
-                raise Fail("save_reload", f"the loaded game diverges {i + 1} ticks after the load")
-        fresh.close()
 
     def check_first_reload(self) -> None:
         p = self._moving("Right")
@@ -574,23 +705,306 @@ class Oracle:
             raise Fail("win_state", "the count changed after the win")
         return p, f"won at tick {len(self.plan)}; still 3 delivered 80 ticks later"
 
-    def check_replay(self, original: Player) -> str:
-        p = self.launch()
-        for i, keys in enumerate(original.keys):
-            p.step(*keys)
-            if p.checksums[i] != original.checksums[i]:
-                raise Fail("replay_recheck", f"replay diverges at tick {i + 1}")
-        p.close()
-        return f"{len(original.keys)} per-tick checksums match in a new process"
+    def judge(self, ok: Callable[[str, str], None], attempt: Callable[..., Any]) -> None:
+        ok("seeded_layout", self.check_seeded_layout())
+        ok("move", self.check_move())
+        ok("input_release", self.check_input_release())
+        self.check_first_reload()  # the map search below relies on save/load
+        attempt("pickup_single", self.check_pickup_single)
+        self.make_plan()
+        ok("deliver_counts", "3 deliveries, +1 each, carry cleared, waiting there adds nothing")
+        winner, detail = self.check_win()
+        ok("win_state", detail)
+        ok("save_reload", "a new process restored the checksum early and halfway through the winning script")
+        ok("replay_recheck", self.check_replay(winner))
+        ok("restart", self.check_restart(winner))
+        winner.quit()
+        ok("player_runs", "started playing and exited 0 on quit (headless)")
 
-    def check_restart(self, p: Player) -> str:
-        p.restart()
-        if p.obs != p.initial:
-            raise Fail("restart", f"after R: tick {p.obs['tick']} checksum {p.obs['checksum']}, "
-                                  f"initial tick 0 checksum {p.initial['checksum']}")
-        for keys in self.plan[:60]:
+
+class SwitchOracle(Oracle):
+    """Finds the opening combination by trying all 8, so the game never has to report it."""
+
+    player_class = SwitchPlayer
+
+    def __init__(self, *args: Any):
+        super().__init__(*args)
+        self.rules: dict[tuple[int, tuple[bool, ...]], bool] = {}  # (seed, switches) -> door open
+        self.solution: dict[int, tuple[bool, ...]] = {}
+
+    def _walk(self, p: SwitchPlayer, target: Any, done: Callable[[], bool], what: str) -> None:
+        # Whole-cell strides keep a player that is one cell wide lined up with one-cell corridors.
+        self.goto(p, target, done, lambda: p.screen != "playing", what, max(1, p.cell // max(1, p.speed)))
+
+    def _try_space(self, p: SwitchPlayer, want: int) -> bool:
+        """Press and release Space; keep it only if switch `want` changed, otherwise rewind."""
+        path, obs, before, still, n = self.save_path(), p.obs, p.on(), p.still, len(p.keys)
+        p.save(path)
+        p.step("Space")
+        p.step(*IDLE)
+        if p.on()[want] != before[want]:
+            p.still = 0
+            return True
+        p.load(path, obs)
+        del p.keys[n:], p.checksums[n:]
+        p.still = still
+        return False
+
+    def toggle(self, p: SwitchPlayer, want: int) -> None:
+        """Walk to switch `want` and change it once."""
+        target = p.state["switches"][want]["pos"]
+        tried: set[Any] = set()
+        refused = False
+
+        def pressed() -> bool:
+            nonlocal refused
+            if p.screen != "playing" or distance(p.pos, target) * 2 > p.cell * 3:
+                return False
+            spot = (p.pos, p.keys[-1] if p.keys else IDLE)
+            if spot in tried:
+                return False
+            tried.add(spot)
+            if self._try_space(p, want):
+                return True
+            refused = refused or p.in_front(target)
+            return False
+
+        try:
+            self._walk(p, target, pressed, f"switch {want}")
+        except Stuck:
+            self.check_time()
+            if refused:
+                raise Fail("toggle", f"Space right in front of switch {want} does not change it") from None
+            raise
+
+    # --- checks ------------------------------------------------------------------
+    def check_start(self) -> None:
+        first, again = self.launch(), self.launch()
+        if first.obs != again.obs:
+            raise Fail("replay_recheck", "two launches with the same seed start differently")
+        # The map search relies on save/load; this also learns the walking speed.
+        self._reload(first, [(key,) for key in DIRS for _ in range(BLOCKED_TICKS)])
+        for key, back in OPPOSITE.items():  # a key that moves the player must be undone by its opposite
+            p = self.launch()
+            start = p.pos
+            for _ in range(BLOCKED_TICKS):
+                p.step(key)
+                if p.pos != start:
+                    break
+            else:
+                p.close()
+                continue
+            self._check_way(p, key, start)
+            before = p.pos
+            for _ in range(BLOCKED_TICKS):
+                p.step(back)
+                if p.pos != before or p.screen != "playing":
+                    break
+            if p.screen == "playing":
+                self._check_way(p, back, before)
+            p.close()
+        if not self.speed:
+            raise Fail("player_runs", "no direction key moves the player from the start")
+        first.close()
+        again.close()
+
+    @staticmethod
+    def _check_way(p: SwitchPlayer, key: str, before: tuple[int, int]) -> None:
+        axis, sign = DIRS[key]
+        if (p.pos[axis] - before[axis]) * sign <= 0 or p.pos[1 - axis] != before[1 - axis]:
+            raise Fail("player_runs", f"{key} moved the player from {before} to {p.pos}")
+
+    def check_combinations(self, seed: int) -> None:
+        """Visit all 8 switch combinations and come back; exactly one may open the door."""
+        p = self.launch(seed)
+        p.step(*IDLE)
+        for n, want in enumerate((0, 1, 0, 2, 0, 1, 0, 2)):
+            self.toggle(p, want)
+            p.step(*IDLE)
+            if n == 0:  # holding Space is one press
+                path, obs, flips, keys = self.save_path(), p.obs, p.flips, len(p.keys)
+                p.save(path)
+                for held in [("Space",)] * 10 + [IDLE] * 10:
+                    p.step(*held)
+                if p.flips != flips + 1:
+                    raise Fail("toggle", f"holding Space for 10 ticks changed a switch {p.flips - flips} times")
+                p.load(path, obs)
+                del p.keys[keys:], p.checksums[keys:]
+        p.close()
+        opening = [combo for (s, combo), is_open in self.rules.items() if s == seed and is_open]
+        if len(opening) != 1:
+            raise Fail("door_rule", f"{len(opening)} of the 8 switch combinations open the door for seed {seed}")
+        self.solution[seed] = opening[0]
+        if len(set(opening[0])) == 1:
+            raise Fail("not_all_on", f"seed {seed} opens with all switches {'on' if opening[0][0] else 'off'}")
+
+    def check_other_seeds(self) -> str:
+        for seed in self.seeds:
+            if seed not in self.solution:
+                self.check_combinations(seed)
+        return "opening combinations: " + ", ".join(
+            f"{s}={''.join('1' if on else '0' for on in self.solution[s])}" for s in self.seeds)
+
+    def make_plan(self) -> str:
+        """Solve and leave through the door; then the same walk with the door closed must not clear."""
+        p = self.launch()
+        solution = self.solution[self.seed]
+        todo = [i for i in range(3) if p.on()[i] != solution[i]] or [0, 0]
+        todo.sort(key=lambda i: distance(p.pos, p.state["switches"][i]["pos"]))
+        for want in todo:
+            self.toggle(p, want)
+        solved, obs, start = self.save_path(), p.obs, len(p.keys)
+        p.save(solved)
+        door, blocked = obs["state"]["door"]["pos"], False
+
+        def through() -> bool:
+            nonlocal blocked
+            blocked = blocked or (p.still >= BLOCKED_TICKS and p.in_front(door))
+            return p.screen == "cleared" or distance(p.pos, door) * 2 <= p.speed
+
+        try:
+            self._walk(p, door, through, "the open door")
+        except Stuck:
+            self.check_time()
+            if blocked:
+                raise Fail("exit_clear", "the open door blocks the player") from None
+            raise
+        if p.screen != "cleared":
+            self._walk_out(p)
+        self.plan = list(p.keys)
+        walk = self.plan[start:]
+        p.load(solved, obs)
+        del p.keys[start:], p.checksums[start:]
+        if not self._try_space(p, todo[-1]):
+            raise Fail("toggle", f"a second Space at switch {todo[-1]} does not change it back")
+        for keys in walk + [walk[-1]] * BLOCKED_TICKS:
+            p.step(*keys)  # the step rules reject entering or clearing through the closed door
+        p.close()
+        return "the open door clears; the same walk with the door closed does not"
+
+    def _walk_out(self, p: SwitchPlayer) -> None:
+        """From the middle of the door cell, one straight direction must lead out."""
+        path, obs, n = self.save_path(), p.obs, len(p.keys)
+        p.save(path)
+        for key in DIRS:
+            p.still = 0
+            while p.still < BLOCKED_TICKS and p.screen == "playing" \
+                    and distance(p.pos, obs["state"]["player"]) <= 3 * p.cell:
+                p.step(key)
+            if p.screen == "cleared":
+                return
+            p.load(path, obs)
+            del p.keys[n:], p.checksums[n:]
+        raise Fail("exit_clear", "walking through the open door does not clear")
+
+    def check_win(self) -> tuple[SwitchPlayer, list[tuple[int, int]]]:
+        """Play the plan from tick 0 without any load, saving halfway on the way."""
+        p, trace = self.launch(), []
+        for i, keys in enumerate(self.plan):
+            if i == len(self.plan) // 2:
+                self._reload(p, [])
+            trace.append(p.pos)
             p.step(*keys)
-        return f"R after the win returns to checksum {p.initial['checksum']}"
+        if p.screen != "cleared":
+            raise Fail("replay_recheck", "the winning script does not clear when replayed from tick 0")
+        return p, trace
+
+    def _after(self, ticks: int) -> SwitchPlayer:
+        p = self.launch()
+        for keys in self.plan[:ticks]:
+            p.step(*keys)
+        return p
+
+    def check_input_release(self, trace: list[tuple[int, int]]) -> str:
+        for key, (axis, sign) in DIRS.items():
+            # A place on the winning walk where `key` moved the player, or its opposite just did.
+            for i in range(len(trace) - 1):
+                delta = (trace[i + 1][axis] - trace[i][axis]) * sign
+                if delta and self.plan[i] == ((key,) if delta > 0 else (OPPOSITE[key],)):
+                    p = self._after(i if delta > 0 else i + 1)
+                    break
+            else:
+                raise Stuck(f"the winning walk has no place to try {key}")
+            before = p.pos
+            for _ in range(BLOCKED_TICKS):
+                p.step(key)
+                if p.pos != before:
+                    break
+            self._check_way(p, key, before)
+            p.step(*IDLE)
+            stopped = p.pos
+            for _ in range(30):
+                p.step(*IDLE)
+                if p.pos != stopped:
+                    raise Fail("input_release", f"the player still moves after {key} was released")
+            p.close()
+        return "stopped within 1 tick after releasing each direction"
+
+    def check_space_elsewhere(self, trace: list[tuple[int, int]]) -> str:
+        switches = [s["pos"] for s in self.players[0].initial["state"]["switches"]]
+        cell = self.players[0].initial["state"]["cell"]
+        away, at = max((min(distance(pos, s) for s in switches), -i) for i, pos in enumerate(trace))
+        if away < 2 * cell:
+            raise Stuck("the winning walk never gets 2 cells away from every switch")
+        p = self._after(-at)
+        before = p.state
+        for keys in (("Space",), IDLE, IDLE):
+            p.step(*keys)
+        if p.state["switches"] != before["switches"] or p.state["door"] != before["door"]:
+            raise Fail("toggle", "Space away from every switch changed something")
+        p.close()
+        return "each switch changes alone, once per press; Space away from them changes nothing"
+
+    def check_trap(self) -> str:
+        reason = "no trap could be reached"
+        first = self.launch()
+        traps = sorted(first.state["traps"], key=lambda t: distance(first.pos, t))
+        first.close()
+        for trap in traps:
+            p = self.launch()
+            try:
+                self.goto(p, trap, lambda: p.screen == "failed" or distance(p.pos, trap) * 2 <= p.speed,
+                          lambda: p.screen != "playing", f"the trap at {trap}", max(1, p.cell // max(1, p.speed)))
+            except Stuck as stuck:
+                reason = str(stuck)
+                self.check_time()
+                continue
+            for _ in range(2):
+                if p.screen == "playing":
+                    p.step(*IDLE)
+            if p.screen != "failed":
+                raise Fail("trap_fail", f"standing on the trap at {trap} does not fail")
+            if min(distance(p.pos, t) for t in traps) > 2 * p.cell:
+                raise Fail("trap_fail", "failed 2 cells away from every trap")
+            frozen = p.state
+            for key in (*DIRS, "Space"):
+                for keys in [(key,)] * 10 + [IDLE]:
+                    p.step(*keys)
+                    if p.state != frozen:
+                        raise Fail("trap_fail", f"{key} still changes the game in the failure state")
+            self.check_restart(p)
+            p.close()
+            return "a trap enters the failure state, which ignores movement and Space until R"
+        raise Stuck(reason)
+
+    def judge(self, ok: Callable[[str, str], None], attempt: Callable[..., Any]) -> None:
+        self.check_start()
+        self.check_combinations(self.seed)
+        ok("door_rule", "exactly one of 8 combinations opens the door, and leaving it closes the door")
+        attempt("not_all_on", self.check_other_seeds)
+        ok("exit_clear", self.make_plan())
+        winner, trace = self.check_win()
+        ok("save_reload", "a new process restored the checksum early and halfway through the winning script")
+        ok("replay_recheck", self.check_replay(winner))
+        attempt("input_release", lambda: self.check_input_release(trace))
+        attempt("toggle", lambda: self.check_space_elsewhere(trace))
+        attempt("trap_fail", self.check_trap)
+        ok("restart", self.check_restart(winner))
+        winner.quit()
+        ok("player_runs", "started playing and exited 0 on quit (headless)")
+
+
+ORACLES: dict[str, type[Oracle]] = {"delivery": DeliveryOracle, "switch_puzzle": SwitchOracle}
 
 
 def run(task: str, argv: list[str], seed: int, *, suite: dict[str, Any] | None = None, seconds: float = 600.0,
@@ -604,31 +1018,24 @@ def run(task: str, argv: list[str], seed: int, *, suite: dict[str, Any] | None =
     checks: dict[str, dict[str, str]] = {i: {"result": "not_judged", "detail": ""} for i in ids}
     started = time.monotonic()
     with tempfile.TemporaryDirectory(dir=scratch) as tmp:
-        oracle = Oracle(argv, seed, suite["seeds"], Path(tmp).resolve(), seconds, env)
+        oracle = ORACLES[task](argv, seed, suite["seeds"], Path(tmp).resolve(), seconds, env)
 
         def ok(check: str, detail: str) -> None:
             checks[check] = {"result": "pass", "detail": detail}
 
         stuck: list[str] = []
-        try:
-            ok("seeded_layout", oracle.check_seeded_layout())
-            ok("move", oracle.check_move())
-            ok("input_release", oracle.check_input_release())
-            oracle.check_first_reload()  # the map search below relies on save/load
+
+        def attempt(check: str, judge: Callable[[], str]) -> None:
+            """Judge one id; when the oracle cannot reach it, go on with the others."""
             try:
-                ok("pickup_single", oracle.check_pickup_single())
+                ok(check, judge())
             except Stuck as reason:
                 stuck.append(str(reason))
-                checks["pickup_single"]["detail"] = str(reason)
-            oracle.make_plan()
-            ok("deliver_counts", "3 deliveries, +1 each, carry cleared, waiting there adds nothing")
-            winner, detail = oracle.check_win()
-            ok("win_state", detail)
-            ok("save_reload", "a new process restored the checksum early and halfway through the winning script")
-            ok("replay_recheck", oracle.check_replay(winner))
-            ok("restart", oracle.check_restart(winner))
-            winner.quit()
-            ok("player_runs", "started playing and exited 0 on quit (headless)")
+                checks[check]["detail"] = str(reason)
+                oracle.check_time()
+
+        try:
+            oracle.judge(ok, attempt)
         except Fail as fail:
             checks[fail.check] = {"result": "fail", "detail": str(fail)}
         except Stuck as reason:
