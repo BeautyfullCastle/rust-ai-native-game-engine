@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from tools import game_suite_ledger as gl
 from tools import game_suite_manifest as gsm
@@ -21,7 +22,7 @@ from tools import game_suite_runner as gr
 from tools.test_game_suite_oracle import FAKE_GAME
 
 RUN = "game-suite-v1/delivery/s1101"
-PENDING_RUN = "game-suite-v1/action/s1101"  # no behaviour oracle yet
+PENDING_RUN = "game-suite-v1/action/s1101"
 PY = shlex.quote(sys.executable)
 DELIVERY = gsm.ROOT / "examples" / "static-game-starter" / "src" / "delivery.rs"
 
@@ -103,7 +104,9 @@ class GameSuiteRunnerTests(unittest.TestCase):
         self.assertEqual(self.outcome()["class"], "input_view_or_delivery")
 
     def test_task_without_an_oracle_stays_unresolved(self):
-        report = self.run_suite("true", run=PENDING_RUN)
+        contracts = {task: sha for task, sha in gr.gso.CONTRACTS.items() if task != "action"}
+        with mock.patch.object(gr.gso, "CONTRACTS", contracts):
+            report = self.run_suite("true", run=PENDING_RUN)
         self.assertEqual((report["runner_phases"], report["result"]), ("pass", "aborted"), report)
         out = self.outcome(PENDING_RUN)
         self.assertEqual((out["class"], out["result"]), ("not_started_or_unresolved", "failure"))

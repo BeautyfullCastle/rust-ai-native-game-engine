@@ -248,6 +248,144 @@ for line in sys.stdin:
         sys.exit(4 if defect == "bad_exit" else 0)
 '''
 
+# Same argv. Enemies chase in an open arena; the attack reaches 1.5 cells ahead.
+FAKE_ACTION = r'''
+import hashlib, json, random, sys
+defect, seed = sys.argv[1], int(sys.argv[4])
+ONE = 1 << 16
+SPEED, CHASE, TOUCH, LIMIT = ONE // 8, ONE // 14, ONE * 3 // 4, 8 * ONE
+SWING, REST = 8, 0 if defect == "free_attack" else 24
+RUSH, COOL = 6, {"short_cooldown": 30, "long_cooldown": 180}.get(defect, 60)
+DIRS = {"Right": (1, 0), "Left": (-1, 0), "Up": (0, 1), "Down": (0, -1)}
+WALLS = [(-3, 2, 3, 3), (-3, -3, 3, -2)] if defect == "walls" else []
+
+def fresh():
+    r = random.Random(seed)
+    spots = [(sx * r.randrange(4, 8) * ONE, sy * r.randrange(4, 8) * ONE) for sx in (-1, 1) for sy in (-1, 1)]
+    return {"tick": 0, "player": [0, 0], "face": [1, 0], "health": 3, "safe": 0, "screen": "playing",
+            "foes": [[x, y, 2, 0] for x, y in spots], "attack": [0, 0], "dash": [0, 0], "way": [1, 0],
+            "keys": [], "slide": [0, 0], "queued": 0}
+
+g = fresh()
+extra = 0
+
+def observe():
+    skill = lambda s: {"active": s[0] > 0, "cooldown": s[1]}
+    dash = skill(g["dash"])
+    if defect == "no_cooldown":
+        dash["cooldown"] = 0
+    state = {"screen": g["screen"], "touch": TOUCH, "player": g["player"], "health": g["health"],
+             "enemies": [{"pos": f[:2], "hp": f[2]} for f in g["foes"]], "attack": skill(g["attack"]), "dash": dash}
+    body = {"tick": 1} if defect == "constant_checksum" else [g, extra]
+    sums = hashlib.sha256(json.dumps(body).encode()).hexdigest()[:16]
+    print(json.dumps({"tick": g["tick"], "checksum": sums, "state": state}), flush=True)
+
+def move(body, dx, dy):
+    x, y = (max(-LIMIT, min(LIMIT, body[i] + d)) for i, d in enumerate((dx, dy)))
+    if not any(a * ONE < x < c * ONE and b * ONE < y < d * ONE for a, b, c, d in WALLS):
+        body[:2] = [x, y]
+
+def start_dash():
+    g["dash"], g["way"] = [0 if defect == "dead_dash" else RUSH, COOL], list(g["face"])
+
+def step(keys):
+    global g, extra
+    if g["screen"] != "playing":
+        if "R" in keys:
+            g = fresh()
+            g["health"] -= defect == "bad_restart"
+            return
+        g["tick"] += 1
+        if defect == "undead" and g["screen"] == "lost":
+            g["screen"] = "playing"
+        if defect == "late_hurt" and g["screen"] == "won":
+            g["health"] -= 1
+        return
+    g["tick"] += 1
+    if defect == "wall_clock":
+        extra = random.SystemRandom().random()
+    pressed = [k for k in keys if k not in g["keys"]]
+    if defect == "auto_attack" and "J" in g["keys"]:
+        g["queued"] = 1
+    g["keys"] = list(keys)
+    for s in ("attack", "dash"):
+        if defect != "stuck_cooldown" or s == "attack" or g["dash"][0]:
+            g[s] = [max(0, n - 1) for n in g[s]]
+    way = next((DIRS[k] for k in DIRS if k in keys and (defect, k) != ("no_left", "Left")), None)
+    if way:
+        g["face"] = list(way)
+    if defect == "slide":
+        g["slide"] = list(way) if way else g["slide"]
+        way = g["slide"]
+    j = "J" in pressed or defect == "auto_attack" and g["queued"] and not g["attack"][1]
+    k = "K" in pressed
+    dash_ok = not g["dash"][1] or defect == "spam_dash" or defect == "short_lock" and g["dash"][1] < COOL // 2
+    if k and defect == "attack_locks_dash" and g["attack"][1]:
+        dash_ok = False
+    if j and not g["attack"][1] and not g["attack"][0] and not (defect == "dash_locks_attack" and g["dash"][1]):
+        g["attack"], g["queued"] = [SWING, SWING + REST if REST else 0], 0
+        for f in g["foes"]:
+            f[3] = 0
+        if defect == "attack_dashes":
+            start_dash()
+        if defect == "shared_cooldown":
+            g["dash"][1] = max(g["dash"][1], 20)
+    if k and dash_ok:
+        start_dash()
+        if defect == "dash_attacks":
+            g["attack"] = [SWING, SWING + REST]
+    if g["dash"][0]:
+        way = g["way"]
+    rate = SPEED * (3 if g["dash"][0] and defect != "slow_dash" else 1)
+    if way:
+        move(g["player"], way[0] * rate, way[1] * rate)
+    p, face = g["player"], g["face"]
+    for f in g["foes"]:
+        if not f[2]:
+            continue
+        d = [p[0] - f[0], p[1] - f[1]]
+        move(f, *(max(-CHASE, min(CHASE, n)) for n in d))
+        d = [f[0] - p[0], f[1] - p[1]]
+        ahead, side = d[0] * face[0] + d[1] * face[1], abs(d[0] * face[1]) + abs(d[1] * face[0])
+        # the blow lands in the middle of the swing
+        if g["attack"][0] == SWING // 2 and 0 <= ahead <= 3 * ONE // 2 and side <= ONE and not f[3]:
+            f[2] = max(0, f[2] - {"one_hit": 2, "no_damage": 0}.get(defect, 1))
+            f[3] = defect != "double_hit"
+        if g["attack"][0] == SWING // 2 - 1 and defect == "double_hit" and f[2] == 1 and ahead >= 0:
+            f[2] = 0
+    g["safe"] = max(0, g["safe"] - 1)
+    for f in g["foes"]:
+        near = max(abs(f[0] - p[0]), abs(f[1] - p[1])) <= TOUCH and (f[2] or defect == "ghost")
+        if near and not g["safe"] and defect != "harmless":
+            g["health"] = max(0, g["health"] - (2 if defect == "double_damage" else 1))
+            g["safe"] = 0 if defect == "drain" else 45
+            if defect == "drain":
+                break
+    if defect == "far_hurt" and g["tick"] == 10:
+        g["health"] -= 1
+    if not any(f[2] for f in g["foes"]) and defect != "no_win":
+        g["screen"] = "won"
+    if defect == "early_win" and sum(f[2] > 0 for f in g["foes"]) == 1:
+        g["screen"] = "won"
+    if not g["health"] and defect != "immortal":
+        g["screen"] = "lost"
+
+observe()
+for line in sys.stdin:
+    q = json.loads(line)
+    if q["op"] == "step":
+        step(q["keys"])
+    elif q["op"] == "save":
+        json.dump([g, extra], open(q["path"], "w"))
+    elif q["op"] == "load":
+        g, extra = json.load(open(q["path"]))
+        if defect == "bad_load":
+            g["dash"] = [0, 0]
+    observe()
+    if q["op"] == "quit":
+        sys.exit(4 if defect == "bad_exit" else 0)
+'''
+
 
 class GameSuiteOracleTests(unittest.TestCase):
     @classmethod
@@ -322,7 +460,7 @@ class GameSuiteOracleTests(unittest.TestCase):
     def test_contract_is_frozen_and_only_known_tasks_are_judged(self):
         self.assertIn("--probe", gso.load_contract("delivery"))
         with self.assertRaisesRegex(ValueError, "no behaviour oracle"):
-            gso.load_contract("action")
+            gso.load_contract("racing")
         with self.assertRaisesRegex(ValueError, "not in the suite"):
             gso.run("delivery", ["true"], 7)
 
@@ -379,6 +517,83 @@ class SwitchPuzzleOracleTests(unittest.TestCase):
 
         with mock.patch.object(gso, "SEARCH_STEPS", 6000), ThreadPoolExecutor(4) as pool:
             reports = list(pool.map(judge, cases))
+        for (defect, check, cause), report in zip(cases, reports):
+            with self.subTest(defect):
+                failed = [i for i, c in report["checks"].items() if c["result"] == "fail"]
+                self.assertEqual(failed, [check], report)
+                self.assertEqual((report["verdict"], report["failure_class"]), ("fail", cause))
+
+
+class ActionOracleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.game = Path(cls._tmp.name) / "action.py"
+        cls.game.write_text(FAKE_ACTION)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def judge(self, defect: str, seed: int = 1101, **kw):
+        return gso.run("action", [sys.executable, "-B", str(self.game), defect], seed, **kw)
+
+    def test_correct_games_pass_every_id(self):
+        cases = [("none", 1101), ("none", 2202), ("none", 3303), ("walls", 1101), ("free_attack", 1101),
+                 ("short_cooldown", 1101), ("long_cooldown", 1101)]
+        with ThreadPoolExecutor(4) as pool:
+            reports = list(pool.map(lambda case: self.judge(*case), cases))
+        for case, report in zip(cases, reports):
+            with self.subTest(case):
+                self.assertEqual(report["verdict"], "pass", report)
+                self.assertEqual({c["result"] for c in report["checks"].values()}, {"pass"})
+                self.assertEqual(len(report["checks"]), 10)
+
+    def test_a_search_that_finds_no_win_is_inconclusive(self):
+        with mock.patch.object(gso, "SEARCH_STEPS", 300):
+            report = self.judge("none")
+        self.assertEqual((report["verdict"], report["failure_class"]), ("inconclusive", None), report)
+        self.assertIn("could not defeat all 4 enemies", report["stuck"][0])
+
+    def test_touching_again_after_coming_apart_is_a_new_contact(self):
+        # 2026-12-22 Rust rehearsal: the player walked back into an enemy that a touch had thrown off
+        def moment(gap: int, health: int):
+            foes = [{"pos": [x, 0], "hp": 2} for x in (gap, 10**6, 10**6, 10**6)]
+            return {"touch": 100, "player": [0, 0], "health": health, "enemies": foes}
+
+        def play(gaps_and_health):
+            p = object.__new__(gso.ActionPlayer)
+            p.hurts, p.apart = [], [0] * 4
+            states = [moment(*m) for m in gaps_and_health]
+            for tick, (old, new) in enumerate(zip(states, states[1:]), 1):
+                p._check_damage(old, new, tick)
+
+        play([(120, 3), (90, 2), (150, 2), (90, 1)])
+        with self.assertRaises(gso.Fail) as caught:
+            play([(120, 3), (90, 2), (90, 2), (90, 1)])
+        self.assertEqual(caught.exception.check, "damage_and_lose")
+
+    def test_each_defect_is_blamed_on_its_id(self):
+        logic, view, replay = "requirement_or_game_logic", "input_view_or_delivery", "determinism_or_replay"
+        cases = [
+            ("attack_dashes", "two_actions", logic), ("dash_attacks", "two_actions", logic),
+            ("shared_cooldown", "two_actions", logic), ("attack_locks_dash", "two_actions", logic),
+            ("dash_locks_attack", "two_actions", logic),
+            ("no_cooldown", "dash_cooldown", logic), ("spam_dash", "dash_cooldown", logic),
+            ("short_lock", "dash_cooldown", logic), ("stuck_cooldown", "dash_cooldown", logic),
+            ("slow_dash", "dash_cooldown", logic), ("dead_dash", "dash_cooldown", logic),
+            ("one_hit", "enemy_hp", logic), ("double_hit", "enemy_hp", logic), ("no_damage", "enemy_hp", logic),
+            ("double_damage", "damage_and_lose", logic), ("drain", "damage_and_lose", logic),
+            ("harmless", "damage_and_lose", logic), ("far_hurt", "damage_and_lose", logic),
+            ("immortal", "damage_and_lose", logic), ("undead", "damage_and_lose", logic),
+            ("no_win", "win_state", logic), ("early_win", "win_state", logic), ("late_hurt", "win_state", logic),
+            ("slide", "input_release", view), ("auto_attack", "input_release", view),
+            ("no_left", "player_runs", view), ("bad_exit", "player_runs", view),
+            ("bad_load", "save_reload", replay), ("wall_clock", "save_reload", replay),
+            ("bad_restart", "restart", replay), ("constant_checksum", "replay_recheck", replay),
+        ]
+        with mock.patch.object(gso, "SEARCH_STEPS", 20000), ThreadPoolExecutor(4) as pool:
+            reports = list(pool.map(lambda case: self.judge(case[0]), cases))
         for (defect, check, cause), report in zip(cases, reports):
             with self.subTest(defect):
                 failed = [i for i, c in report["checks"].items() if c["result"] == "fail"]

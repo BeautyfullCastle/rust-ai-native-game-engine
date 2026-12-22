@@ -27,7 +27,7 @@ Usage:
 
 CMD strings are split with shlex and may use {project}, {target}, {seed},
 {task}, {prompt_file}, {contract_file} (observation contract; empty when the task
-has no oracle yet). The author command also receives ORR_SUITE_* variables;
+has no oracle). The author command also receives ORR_SUITE_* variables;
 it may write the number of model requests it made to $ORR_SUITE_REQUESTS_FILE.
 Exit codes: 0 oracle passed or pending, 1 run failed, 2 refused/input error, 3 oracle inconclusive.
 """
