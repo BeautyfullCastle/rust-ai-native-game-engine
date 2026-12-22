@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Behaviour oracle for the frozen design-v2 game suite (delivery and switch puzzle).
+"""Behaviour oracle for the frozen design-v2 game suite (delivery, switch puzzle, action).
 
 Drives the finished player through the observation contract in
 tools/game_suite/probe-contract-<task>-v1.txt (one JSON request per line, one
 observation per line) and judges the suite manifest's acceptance ids. The oracle
 knows nothing about the map: it steers by observed positions, and when a wall is
-in the way it searches with the game's own save/load.
+in the way it searches with the game's own save/load. It fights the action game's enemies
+by the same kind of search.
 
 Verdicts: `fail` when a check is violated, `inconclusive` when the oracle could
 not drive the game far enough to judge every id, `pass` only when every id passed.
@@ -41,6 +42,7 @@ else:  # run as a script
 FORMAT = "orr.game-suite-oracle/1"
 # Contract text is part of what a run is given, so its bytes are frozen like the suite.
 CONTRACTS = {
+    "action": "2293471a2e163abba2c2bed193ad0c9496d10556980e45eabb688b38bad4d4d1",
     "delivery": "99e538c429e9b0fddc9b20bf4e02765e2222dbd11fca66f220a6396edf7d9797",
     "switch_puzzle": "25079d27617da578b96983daac70ca44aa6bb53ff7e454b34b37e0d61f6e4932",
 }
@@ -49,6 +51,8 @@ LINE_LIMIT = 65536
 REPLY_SECONDS = 10.0
 BLOCKED_TICKS = 30   # a held direction with no movement for this long is blocked
 AXIS_TICKS = 20000   # a single held direction must end within this many ticks
+CONTACT_TICKS = 10   # health lost twice within this long to an enemy that stayed is one contact counted twice
+WAIT_TICKS = 3600    # one minute: enemies must arrive, and cooldowns end, within this long
 SEARCH_STEPS = 200_000  # per destination; a few seconds of a native player
 IDLE = ()
 DIRS = {"Right": (0, 1), "Left": (0, -1), "Up": (1, 1), "Down": (1, -1)}
@@ -142,6 +146,26 @@ def switch_state(state: dict[str, Any]) -> str | None:
         return "state.door needs pos [int, int] and open true|false"
     if not isinstance(traps, list) or not traps or not all(map(_vec, traps)):
         return "state.traps must be a non-empty list of [int, int]"
+    return None
+
+
+def action_state(state: dict[str, Any]) -> str | None:
+    if state.get("screen") not in ("playing", "won", "lost"):
+        return "state.screen must be playing, won or lost"
+    if not _int(state.get("touch")) or state["touch"] <= 0:
+        return "state.touch must be a positive integer"
+    if not _vec(state.get("player")) or not _int(state.get("health")):
+        return "state.player must be [int, int] and state.health an integer"
+    enemies = state.get("enemies")
+    if not isinstance(enemies, list) or len(enemies) != 4:
+        return "state.enemies must have 4 entries"
+    if any(not isinstance(e, dict) or not _vec(e.get("pos")) or not _int(e.get("hp")) for e in enemies):
+        return "each enemy needs pos [int, int] and an integer hp"
+    for name in ("attack", "dash"):
+        skill = state.get(name)
+        if not isinstance(skill, dict) or not isinstance(skill.get("active"), bool) \
+                or not _int(skill.get("cooldown")) or skill["cooldown"] < 0:
+            return f"state.{name} needs active true|false and a non-negative integer cooldown"
     return None
 
 
@@ -398,6 +422,119 @@ class SwitchPlayer(Player):
                        f"the {old['screen']} state ended without a restart")
 
 
+class ActionPlayer(Player):
+    check_state = staticmethod(action_state)
+    alone = False  # exactly one enemy was left at some point
+
+    def __init__(self, oracle: "Oracle", seed: int):
+        # (tick, health lost, enemies close enough as (index, last tick it was seen apart))
+        self.hurts: list[tuple[int, int, frozenset[tuple[int, int]]]] = []
+        self.apart = [0] * 4
+        super().__init__(oracle, seed)
+
+    @property
+    def health(self) -> int:
+        return self.state["health"]
+
+    def hp(self) -> list[int]:
+        return [e["hp"] for e in self.state["enemies"]]
+
+    def cooldown(self, skill: str) -> int:
+        return self.state[skill]["cooldown"]
+
+    def active(self, skill: str) -> bool:
+        return self.state[skill]["active"]
+
+    def nearest(self) -> int:
+        return min((distance(self.pos, e["pos"]) for e in self.state["enemies"] if e["hp"] > 0), default=0)
+
+    def presses(self, key: str) -> int:
+        return sum(key in now and key not in was for was, now in zip([IDLE, *self.keys], self.keys))
+
+    def restart(self) -> None:
+        super().restart()
+        # the step rules count from tick 0
+        self.keys, self.checksums, self.hurts, self.apart, self.alone = [], [], [], [0] * 4, False
+
+    def _check_start(self) -> None:
+        if self.health != 3:
+            raise Fail("damage_and_lose", f"a new game starts with health {self.health}, expected 3")
+        if self.hp() != [2] * 4:
+            raise Fail("enemy_hp", f"a new game starts with enemy hp {self.hp()}, expected 2 each")
+
+    def _check_task(self, old: dict[str, Any], new: dict[str, Any]) -> None:
+        tick = self.obs["tick"]
+        if old["touch"] != new["touch"]:
+            raise Fail("player_runs", f"touch changed at tick {tick}")
+        hp_was, hp_is = ([e["hp"] for e in s["enemies"]] for s in (old, new))
+        if old["screen"] != "playing":
+            check = "win_state" if old["screen"] == "won" else "damage_and_lose"
+            if new["screen"] != old["screen"]:
+                raise Fail(check, f"the {old['screen']} state ended without a restart")
+            if new["health"] != old["health"] or hp_was != hp_is:
+                raise Fail(check, f"health or enemies changed after the {old['screen']} state began")
+            return
+        self._check_skills(old, new, tick)
+        self._check_hits(hp_was, hp_is, tick)
+        self._check_damage(old, new, tick)
+        self.alone = self.alone or sum(hp > 0 for hp in hp_is) == 1
+        if new["screen"] == "won" and any(hp_is):
+            raise Fail("win_state", f"won at tick {tick} with enemies left: hp {hp_is}")
+        if new["screen"] == "lost" and new["health"] > 0:
+            raise Fail("damage_and_lose", f"lost at tick {tick} with health {new['health']}")
+        if new["screen"] == "playing":  # the end screen may follow one tick later
+            if old["health"] <= 0:
+                raise Fail("damage_and_lose", "health 0 does not enter the lose state")
+            if not any(hp_was):
+                raise Fail("win_state", "removing the last enemy does not enter the win state")
+
+    def _check_skills(self, old: dict[str, Any], new: dict[str, Any], tick: int) -> None:
+        for skill, key, other in (("attack", "J", "K"), ("dash", "K", "J")):
+            was, is_ = old[skill], new[skill]
+            if (is_["active"] and not was["active"] or is_["cooldown"] > was["cooldown"]) \
+                    and not any(key in keys for keys in self.keys[-2:]):
+                crossed = any(other in keys for keys in self.keys[-2:])
+                raise Fail("two_actions" if crossed else "input_release",
+                           f"{skill} started at tick {tick} without {key}" + f", on {other}" * crossed)
+
+    def _check_hits(self, was: list[int], is_: list[int], tick: int) -> None:
+        if was == is_:
+            return
+        presses = self.presses("J")
+        for i, (a, b) in enumerate(zip(was, is_)):
+            if b > a or b < 0:
+                raise Fail("enemy_hp", f"enemy {i} went from hp {a} to {b} at tick {tick}")
+            if a - b > 1:
+                raise Fail("enemy_hp", f"enemy {i} lost {a - b} hp in one tick at tick {tick}")
+            if a != b and not any("J" in keys for keys in self.keys[-60:]):
+                raise Fail("enemy_hp", f"enemy {i} was hurt at tick {tick} without an attack")
+            if 2 - b > presses:
+                raise Fail("enemy_hp", f"enemy {i} lost {2 - b} hp to {presses} attack(s) by tick {tick}")
+
+    def _check_damage(self, old: dict[str, Any], new: dict[str, Any], tick: int) -> None:
+        lost = old["health"] - new["health"]
+        if lost < 0 or new["health"] < 0:
+            raise Fail("damage_and_lose", f"health went from {old['health']} to {new['health']} at tick {tick}")
+        if not lost:
+            for i, enemy in enumerate(new["enemies"]):
+                if distance(new["player"], enemy["pos"]) > new["touch"]:
+                    self.apart[i] = tick
+            return
+        moved, close = distance(old["player"], new["player"]), set()
+        for i, (a, b) in enumerate(zip(old["enemies"], new["enemies"])):
+            gap = min(distance(old["player"], a["pos"]), distance(new["player"], b["pos"]))
+            # twice `touch` also covers round bodies; the rest is what both moved in this tick
+            if a["hp"] > 0 and gap <= 2 * new["touch"] + moved + distance(a["pos"], b["pos"]):
+                close.add((i, self.apart[i]))  # touching again after coming apart is a new contact
+        if not close:
+            raise Fail("damage_and_lose", f"health dropped at tick {tick} with no living enemy near")
+        self.hurts.append((tick, lost, frozenset(close)))
+        recent = [h for h in self.hurts if h[0] > tick - CONTACT_TICKS]
+        total, contacts = sum(h[1] for h in recent), len(frozenset().union(*(h[2] for h in recent)))
+        if total > contacts:
+            raise Fail("damage_and_lose", f"{contacts} enemy contact(s) removed {total} health by tick {tick}")
+
+
 def distance(a: Any, b: Any) -> int:
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
@@ -510,6 +647,12 @@ class Oracle:
             ticks = max(1, ticks // 3)
 
     # --- shared checks -----------------------------------------------------------
+    @staticmethod
+    def _check_way(p: Player, key: str, before: tuple[int, int]) -> None:
+        axis, sign = DIRS[key]
+        if (p.pos[axis] - before[axis]) * sign <= 0 or p.pos[1 - axis] != before[1 - axis]:
+            raise Fail("player_runs", f"{key} moved the player from {before} to {p.pos}")
+
     def _reload(self, p: Player, then: list[tuple[str, ...]]) -> None:
         """Save `p`, load it in a new process and compare the same future."""
         path, saved = self.save_path(), p.obs
@@ -523,6 +666,13 @@ class Oracle:
             if fresh.obs != p.obs:
                 raise Fail("save_reload", f"the loaded game diverges {i + 1} ticks after the load")
         fresh.close()
+
+    def _after(self, ticks: int) -> Any:
+        """A new process that has played the first `ticks` of the plan."""
+        p = self.launch()
+        for keys in self.plan[:ticks]:
+            p.step(*keys)
+        return p
 
     def check_replay(self, original: Player) -> str:
         p = self.launch()
@@ -808,12 +958,6 @@ class SwitchOracle(Oracle):
         first.close()
         again.close()
 
-    @staticmethod
-    def _check_way(p: SwitchPlayer, key: str, before: tuple[int, int]) -> None:
-        axis, sign = DIRS[key]
-        if (p.pos[axis] - before[axis]) * sign <= 0 or p.pos[1 - axis] != before[1 - axis]:
-            raise Fail("player_runs", f"{key} moved the player from {before} to {p.pos}")
-
     def check_combinations(self, seed: int) -> None:
         """Visit all 8 switch combinations and come back; exactly one may open the door."""
         p = self.launch(seed)
@@ -909,12 +1053,6 @@ class SwitchOracle(Oracle):
             raise Fail("replay_recheck", "the winning script does not clear when replayed from tick 0")
         return p, trace
 
-    def _after(self, ticks: int) -> SwitchPlayer:
-        p = self.launch()
-        for keys in self.plan[:ticks]:
-            p.step(*keys)
-        return p
-
     def check_input_release(self, trace: list[tuple[int, int]]) -> str:
         for key, (axis, sign) in DIRS.items():
             # A place on the winning walk where `key` moved the player, or its opposite just did.
@@ -1004,7 +1142,381 @@ class SwitchOracle(Oracle):
         ok("player_runs", "started playing and exited 0 on quit (headless)")
 
 
-ORACLES: dict[str, type[Oracle]] = {"delivery": DeliveryOracle, "switch_puzzle": SwitchOracle}
+class ActionOracle(Oracle):
+    """Wins by searching over short moves and attacks; judges the two skills by comparing twins.
+
+    A twin is the same saved moment played twice, once with the key and once without.
+    """
+
+    player_class = ActionPlayer
+    point_blank = 0  # attacks pressed with a living enemy right in front
+
+    # --- rewinding ---------------------------------------------------------------
+    def _mark(self, p: ActionPlayer) -> tuple[Any, ...]:
+        path = self.save_path()
+        p.save(path)
+        return path, p.obs, list(p.keys), list(p.checksums), list(p.hurts), p.alone, list(p.apart)
+
+    def _back(self, p: ActionPlayer, mark: tuple[Any, ...]) -> None:
+        p.load(mark[0], mark[1])
+        p.keys, p.checksums, p.hurts, p.still = list(mark[2]), list(mark[3]), list(mark[4]), 0
+        p.alone, p.apart = mark[5], list(mark[6])
+
+    @staticmethod
+    def _play(p: ActionPlayer, script: list[tuple[str, ...]]) -> list[dict[str, Any]]:
+        """Step through `script` while the game goes on; returns the states."""
+        states = []
+        for keys in script:
+            if p.screen != "playing":
+                break
+            states.append(p.step(*keys)["state"])
+        return states
+
+    # --- fighting ----------------------------------------------------------------
+    def _strike(self, p: ActionPlayer, face: str) -> bool:
+        """Turn, attack once and wait for the swing to end; True when an enemy was hurt."""
+        self._play(p, [(face,)])
+        before, touch, (axis, sign) = p.hp(), p.state["touch"], DIRS[face]
+        self.point_blank += any(
+            e["hp"] > 0 and 0 < (e["pos"][axis] - p.pos[axis]) * sign <= 2 * touch
+            and abs(e["pos"][1 - axis] - p.pos[1 - axis]) * 2 <= touch for e in p.state["enemies"])
+        self._play(p, [("J",)])
+        for _ in range(60):
+            if p.screen != "playing" or not p.active("attack"):
+                break
+            p.step(*IDLE)
+        if any(was - now > 1 for was, now in zip(before, p.hp())):
+            raise Fail("enemy_hp", f"one attack hurt an enemy twice by tick {p.obs['tick']}")
+        return p.hp() != before
+
+    def _fight(self, p: ActionPlayer, goal: Callable[[bool, bool], bool], what: str, *,
+               dashes: bool = False, flee: bool = False, enough: Callable[[], bool] = lambda: False) -> None:
+        """Best-first search until goal(hurt an enemy, dash was cooling when attacking) holds.
+
+        Once enough() holds only a tenth of the budget is left for a better goal.
+        """
+        stride = max(1, min(30, 2 * p.state["touch"] // max(1, self.speed)))
+        moves: list[tuple[str, list[tuple[str, ...]]]] = [("", [IDLE] * 8)]
+        moves += [("", [(d,)] * stride) for d in DIRS]
+        if dashes:
+            moves += [("", [(d, "K"), IDLE]) for d in DIRS]
+        if not flee:
+            moves += [(d, []) for d in DIRS]
+        count, budget = 0, SEARCH_STEPS
+        seen: set[Any] = set()
+        first = self._mark(p)
+        queue: list[Any] = [(0, 0, first)]
+        while queue and budget > 0:
+            _, _, mark = heapq.heappop(queue)
+            self._back(p, mark)
+            can_strike = p.nearest() <= 8 * p.state["touch"] and not p.cooldown("attack")
+            for face, script in moves:
+                if face and not can_strike:
+                    continue
+                self._back(p, mark)
+                budget -= 1  # a move that takes no tick still costs a load
+                cooling = p.cooldown("dash") > 2 and not p.active("dash")
+                self._play(p, script)
+                hurt = bool(face) and self._strike(p, face)
+                budget -= len(p.keys) - len(mark[2])
+                if goal(hurt, cooling):
+                    return
+                if enough():
+                    budget = min(budget, SEARCH_STEPS // 10)
+                if p.screen != "playing":
+                    continue
+                # Coarse positions: without this, thousands of near-equal walks hide the way on.
+                touch = p.state["touch"]
+                rough = (tuple(v // touch for v in p.pos), p.health, p.cooldown("attack") > 0, p.cooldown("dash") // 8,
+                         tuple((e["hp"], *(v // touch for v in e["pos"])) for e in p.state["enemies"] if e["hp"]))
+                if rough in seen:
+                    continue
+                seen.add(rough)
+                count += 1
+                # Enemies that merge into one spot die together; finishing one first keeps them apart.
+                foes = [e for e in p.state["enemies"] if e["hp"] > 0]
+                merged = sum(a["hp"] == b["hp"] and distance(a["pos"], b["pos"]) <= touch // 2
+                             for i, a in enumerate(foes) for b in foes[:i])
+                lost, near = 3 - p.health, p.nearest() // touch
+                if flee:
+                    score = 300 * lost - 4 * min(8, near) - (len(p.keys) - len(first[2])) // 4
+                else:
+                    score = 100 * sum(p.hp()) + 50 * len(foes) + 60 * merged + 60 * lost + min(40, near)
+                heapq.heappush(queue, (score, -count, self._mark(p)))  # ties: the latest moment first
+            mark[0].unlink()
+        raise Stuck(f"could not {what} (searched {SEARCH_STEPS - max(0, budget)} ticks)")
+
+    # --- checks ------------------------------------------------------------------
+    def check_start(self) -> None:
+        first, again = self.launch(), self.launch()
+        if first.obs != again.obs:
+            raise Fail("replay_recheck", "two launches with the same seed start differently")
+        # Every search and twin below relies on save/load, also in the middle of a dash and a swing.
+        self._reload(first, [(key,) for key in DIRS for _ in range(5)])
+        self._play(first, [("Right", "K"), IDLE, ("J",)])
+        self._reload(first, [IDLE] * 10 + [("Up",)] * 10)
+        first.close()
+        again.close()
+        self.speed = 0  # that dash must not count as walking speed
+
+    def check_input_release(self) -> str:
+        for key in DIRS:
+            for prefix in ((), *((k,) * 10 for k in DIRS if k != key)):  # back off a wall first
+                p = self.launch()
+                self._play(p, [(k,) for k in prefix])
+                before = p.pos
+                for _ in range(BLOCKED_TICKS):
+                    p.step(key)
+                    if p.pos != before:
+                        break
+                if p.pos != before:
+                    break
+                p.close()
+            else:
+                raise Fail("player_runs", f"holding {key} never moves the player")
+            self._check_way(p, key, before)
+            self._play(p, [(key,)] * 5 + [IDLE])
+            stopped, health = p.pos, p.health
+            for _ in range(20):
+                p.step(*IDLE)
+                if p.health != health:
+                    break  # being hit may push the player
+                if p.pos != stopped:
+                    raise Fail("input_release", f"the player still moves after {key} was released")
+            p.close()
+        for key in "JK":  # the step rules reject a skill that starts again after the release
+            p = self.launch()
+            self._play(p, [(key,)] * 5 + [IDLE] * 90)
+            p.close()
+        return "stopped within 1 tick after releasing each direction; held-then-released J and K stay quiet"
+
+    def check_lose(self) -> str:
+        p, touching = self.launch(), 0
+        wander = [(key,) for key in DIRS for _ in range(60)]
+        for i in range(3 * WAIT_TICKS):
+            touching = touching + 1 if p.nearest() <= p.state["touch"] and p.health == 3 else 0
+            if touching >= 120:
+                raise Fail("damage_and_lose", "touching an enemy for 120 ticks never costs health")
+            p.step(*(IDLE if i < WAIT_TICKS else wander[i % len(wander)]))
+            if p.screen != "playing":
+                break
+        if p.screen != "lost":
+            raise Stuck(f"no loss within {3 * WAIT_TICKS} ticks without attacking (health {p.health})")
+        ticks = p.obs["tick"]
+        for key in (*DIRS, "J", "K"):
+            for keys in [(key,)] * 10 + [IDLE]:
+                p.step(*keys)
+        self.check_restart(p)
+        p.close()
+        return f"without attacking, lost after 3 single contacts at tick {ticks}"
+
+    def make_plan(self) -> None:
+        """Find a winning input script; leaves it in self.plan.
+
+        A script that at some point leaves exactly one enemy is preferred: an early win
+        shows there, and check_lone_contact needs it. Merged enemies can make it impossible.
+        """
+        p = self.launch()
+        wins: list[list[tuple[str, ...]]] = []
+
+        def won(hurt: bool, cooling: bool) -> bool:
+            if any(p.hp()) or p.screen == "lost":
+                return False
+            if p.screen == "playing":
+                p.step(*IDLE)
+            wins.append(list(p.keys))
+            return p.alone
+
+        try:
+            self._fight(p, won, "defeat all 4 enemies", enough=lambda: bool(wins))
+        except Stuck:
+            self.check_time()
+            if not wins:
+                if self.point_blank >= 12 and all(hp == [2] * 4 for hp in self._hp_seen()):
+                    raise Fail("enemy_hp", f"{self.point_blank} attacks right in front of an enemy never hurt "
+                                           "one") from None
+                raise
+        self.plan = wins[-1]
+        p.close()
+
+    def _hp_seen(self) -> list[list[int]]:
+        return [[e["hp"] for e in state["enemies"]] for (seed, _), state in self.seen.items() if seed == self.seed]
+
+    def check_win(self) -> tuple[ActionPlayer, list[int]]:
+        """Play the plan from tick 0 without any load, saving halfway; also returns the enemies left per tick."""
+        p, left = self.launch(), []
+        for i, keys in enumerate(self.plan):
+            if i == len(self.plan) // 2:
+                self._reload(p, [])
+            left.append(sum(hp > 0 for hp in p.hp()))
+            p.step(*keys)
+        if p.screen != "won":
+            raise Fail("replay_recheck", "the winning script does not win when replayed from tick 0")
+        for key in (*DIRS, "J", "K"):  # the step rules hold the win state, health and enemies still
+            for keys in [(key,)] * 10 + [IDLE]:
+                p.step(*keys)
+        return p, left
+
+    def check_lone_contact(self, last: int) -> str:
+        """With one enemy left nobody else can explain a second loss of health."""
+        p = self._after(last)
+        health = p.health
+        while p.screen == "playing" and p.obs["tick"] < last + 1200:
+            p.step(*IDLE)
+        p.close()
+        return f"the last enemy alone took {health - p.health} of {health} health, 1 per contact"
+
+    def _ready(self, start: int) -> ActionPlayer | None:
+        """The plan's position after `start` ticks, once both skills are ready and their keys are up."""
+        p = self._after(start)
+        p.step(*IDLE)
+        for _ in range(WAIT_TICKS):
+            if p.screen != "playing" or not any(p.active(s) or p.cooldown(s) for s in ("attack", "dash")):
+                break
+            p.step(*IDLE)
+        return p if p.screen == "playing" else None
+
+    def _dash(self, p: ActionPlayer, check: str, when: str) -> tuple[str, tuple[Any, ...]]:
+        """Dash from here; returns the direction that beat walking and the moment after the K tick."""
+        here, reason = self._mark(p), ""
+        for key, (axis, sign) in DIRS.items():
+            self._back(p, here)
+            walk = [s["player"][axis] * sign for s in self._play(p, [(key,)] * 40)]
+            self._back(p, here)
+            p.step(key, "K")
+            if p.screen != "playing":
+                continue
+            if not p.active("dash"):
+                raise Fail(check, f"K {when} does not dash")
+            if not p.cooldown("dash"):
+                raise Fail("dash_cooldown", "a dash starts no cooldown")
+            after = self._mark(p)
+            dash = [p.pos[axis] * sign] + [s["player"][axis] * sign for s in self._play(p, [(key,)] * 39)]
+            if any(d > w for d, w in zip(dash, walk)):
+                return key, after
+            reason = f"a dash {when} moves no farther than walking"
+        if reason:
+            raise Fail(check, reason)
+        raise Stuck(f"the player loses before a dash {when} can be measured")
+
+    def _somewhere(self, starts: list[int], judge: Callable[[ActionPlayer], str], what: str) -> str:
+        """Judge from the first of the plan's moments where the player survives long enough."""
+        reason = f"the player never survives long enough to judge {what}"
+        for start in starts:
+            p = self._ready(start)
+            if p is None:
+                continue
+            try:
+                return judge(p)
+            except Stuck as stuck:
+                self.check_time()
+                reason = str(stuck)
+            finally:
+                p.close()
+        raise Stuck(reason)
+
+    def _dash_cooldown(self, p: ActionPlayer) -> str:
+        _, dashed = self._dash(p, "dash_cooldown", "with cooldown 0")
+        self._back(p, dashed)
+        full, start = p.cooldown("dash"), len(p.keys)
+
+        def over(hurt: bool, cooling: bool) -> bool:
+            if p.cooldown("dash"):
+                return p.screen == "playing" and len(p.keys) - start > full + 5
+            return p.screen == "playing" and not p.cooldown("attack")
+
+        self._fight(p, over, "survive a whole dash cooldown", flee=True)
+        if p.cooldown("dash"):
+            raise Fail("dash_cooldown", f"a dash cooldown of {full} is not over {full + 5} ticks later")
+        script, marks, ready = p.keys[start:], {}, 0
+        self._back(p, dashed)
+        for i, keys in enumerate(script):
+            left = p.cooldown("dash")
+            if not left:
+                break
+            ready = i + 1
+            for part, at in (("early", full - 2), ("halfway", full // 2)):
+                if part not in marks and 2 < left <= at:  # the last ticks are left out: off-by-one is no defect
+                    marks[part] = i, self._mark(p)
+            p.step(*keys)
+        if not marks:
+            raise Stuck(f"a dash cooldown of {full} ticks is too short to judge")
+        for part, (i, mark) in marks.items():
+            rest = script[i:ready] + [IDLE] * 5
+            self._back(p, mark)
+            without = self._play(p, rest)
+            self._back(p, mark)
+            if self._play(p, [(*rest[0], "K"), *rest[1:]]) != without:
+                raise Fail("dash_cooldown", f"K {part} in the cooldown is not ignored")
+        self._back(p, dashed)
+        self._play(p, script)
+        self._dash(p, "dash_cooldown", "after the cooldown")
+        return f"K is ignored {' and '.join(marks)} in the {full}-tick cooldown and dashes again after it"
+
+    def _two_actions(self, p: ActionPlayer) -> str:
+        here = self._mark(p)
+        for key, skill, other in (("J", "attack", "dash"), ("K", "dash", "attack")):
+            self._back(p, here)
+            alone = [s[other] for s in self._play(p, [IDLE] * 30)]
+            self._back(p, here)
+            pressed = [s[other] for s in self._play(p, [(key,)] + [IDLE] * 29)]
+            if any(a != b for a, b in zip(alone, pressed)):
+                raise Fail("two_actions", f"{key} also changes the {other}")
+        self._back(p, here)
+        p.step("J")
+        if p.screen == "playing" and not p.active("attack"):
+            raise Fail("two_actions", "J with cooldown 0 does not attack")
+        self._play_out(p, "attack")
+        note = "the attack has no cooldown of its own"
+        if p.cooldown("attack") > 1:
+            self._dash(p, "two_actions", "while the attack cools down")
+            note = "K dashes while the attack cools down"
+        self._back(p, here)
+        _, dashed = self._dash(p, "two_actions", "with cooldown 0")
+        self._back(p, dashed)
+        self._play_out(p, "dash")
+        if p.screen == "playing" and p.cooldown("dash") > 1:
+            p.step("J")
+            if p.screen == "playing" and not p.active("attack"):
+                raise Fail("two_actions", "J does not attack while the dash cools down")
+        self._back(p, here)
+        self._fight(p, lambda hurt, cooling: hurt and cooling, "hurt an enemy while the dash cools down", dashes=True)
+        return f"J hurts an enemy while the dash cools down; {note}; neither key starts the other"
+
+    @staticmethod
+    def _play_out(p: ActionPlayer, skill: str) -> None:
+        """Release everything until the skill's own motion is over."""
+        p.step(*IDLE)
+        while p.screen == "playing" and p.active(skill) and p.cooldown(skill):
+            p.step(*IDLE)
+
+    def judge(self, ok: Callable[[str, str], None], attempt: Callable[..., Any]) -> None:
+        self.check_start()
+        ok("input_release", self.check_input_release())
+        lost: list[str] = []
+        attempt("damage_and_lose", lambda: lost.append(self.check_lose()) or lost[0])
+        self.make_plan()
+        winner, left = self.check_win()
+        ok("win_state", f"won at tick {len(self.plan)} with health {winner.health}, and it stays won")
+        ok("enemy_hp", "each of the 4 enemies survived one hit and was removed by the second")
+        ok("save_reload", "a new process restored the checksum early, in a dash and halfway through the winning script")
+        ok("replay_recheck", self.check_replay(winner))
+        fewest = min(n for n in left if n)
+        first = left.index(fewest)
+        last = len(left) - 1 - left[::-1].index(fewest)
+        if lost:
+            attempt("damage_and_lose", lambda: f"{lost[0]}; " + (
+                self.check_lone_contact(first) if fewest == 1 else "no moment with one enemy left was found"))
+        starts = [first, (first + last) // 2, 0]
+        attempt("dash_cooldown", lambda: self._somewhere(starts, self._dash_cooldown, "the dash cooldown"))
+        attempt("two_actions", lambda: self._somewhere(starts, self._two_actions, "the two actions"))
+        ok("restart", self.check_restart(winner))
+        winner.quit()
+        ok("player_runs", "started playing and exited 0 on quit (headless)")
+
+
+ORACLES: dict[str, type[Oracle]] = {"action": ActionOracle, "delivery": DeliveryOracle,
+                                  "switch_puzzle": SwitchOracle}
 
 
 def run(task: str, argv: list[str], seed: int, *, suite: dict[str, Any] | None = None, seconds: float = 600.0,
