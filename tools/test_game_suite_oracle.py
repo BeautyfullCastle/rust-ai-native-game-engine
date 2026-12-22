@@ -1,6 +1,6 @@
 """Tests for game_suite_oracle.py; run `python3 -B -m unittest tools.test_game_suite_oracle`.
 
-A small Python game speaks the observation contract. One correct build must pass,
+Small Python games speak the observation contracts. One correct build must pass,
 also with walls that straight lines cannot cross; each deliberate defect must be
 blamed on its own acceptance id.
 """
@@ -20,9 +20,9 @@ FAKE_GAME = r'''
 import hashlib, json, random, sys
 defect, seed = sys.argv[1], int(sys.argv[4])
 ONE = 1 << 16
-SPEED, LIMIT, TOUCH = ONE // (8 if defect == "slow_walls" else 4), 12 * ONE, ONE // 2
+SPEED, LIMIT, TOUCH = ONE // {"slow_walls": 8, "hop_walls": 1}.get(defect, 4), 12 * ONE, ONE // 2
 # A cup that opens to the left stands between the start and the cargo on the right.
-WALLS = [(3, -5, 4, 5), (0, 4, 4, 5), (0, -5, 4, -4)] if defect in ("walls", "slow_walls", "sealed") else []
+WALLS = [(3, -5, 4, 5), (0, 4, 4, 5), (0, -5, 4, -4)] if defect in ("walls", "slow_walls", "hop_walls", "sealed") else []
 if defect == "sealed":
     WALLS = [(-4, 3, 4, 4), (-4, -4, 4, -3), (-4, -4, -3, 4), (3, -4, 4, 4)]
 
@@ -68,6 +68,12 @@ def step(keys):
         if dx or dy:
             g["slide"] = [dx, dy]
         dx, dy = g["slide"]
+    if defect == "hop_walls":  # one cell, then a pause of 4 ticks
+        g["wait"] = max(0, g.get("wait", 0) - 1)
+        if g["wait"]:
+            dx = dy = 0
+        elif dx or dy:
+            g["wait"] = 5
     if defect != "slide" or dx or dy:
         p = g["player"]
         x, y = p[0] + dx * SPEED, p[1] + dy * SPEED
@@ -107,6 +113,141 @@ for line in sys.stdin:
         sys.exit(4 if defect == "bad_exit" else 0)
 '''
 
+# Same argv. A one-cell-wide player in a walled map; `grid` jumps a whole cell every 4 ticks.
+FAKE_PUZZLE = r'''
+import hashlib, json, random, sys
+defect, seed = sys.argv[1], int(sys.argv[4])
+ONE = 1 << 16
+MAP = ["###########",
+       "#...#..0..#",
+       "#.P.#.....#",
+       "#...#.###.#",
+       "#.......#.D",
+       "#.1.T.#.#.#",
+       "#.....#...#",
+       "###.###.T.#",
+       "#....2....#",
+       "###########"]
+if defect == "open_floor":  # no solid switches: they are walked over
+    MAP = [row.replace("#.", "..") if 0 < i < 9 else row for i, row in enumerate(MAP)]
+    MAP = [row if i in (0, 9) else "#" + row[1:] for i, row in enumerate(MAP)]
+if defect == "sealed":
+    MAP[4] = "#.......#.#"
+    MAP[1] = "#...#..0.#D"
+CELLS = {(x, -y): c for y, row in enumerate(MAP) for x, c in enumerate(row)}
+def find(ch):
+    return [list(k) for k, c in sorted(CELLS.items()) if c == ch]
+SWITCHES = [find(str(i))[0] for i in range(3)]
+DOOR, TRAPS = find("D")[0], find("T")
+r = random.Random(seed)
+CODE = [True] * 3 if defect == "all_on" else [bool(int(b)) for b in format(r.randrange(1, 7), "03b")]
+if defect == "other_seed_all_off" and seed == 2202:
+    CODE = [False] * 3
+SPEED = ONE if defect == "grid" else ONE // 8
+SOLID = defect not in ("open_floor", "floor_no_space")
+DIRS = {"Right": (1, 0), "Left": (-1, 0), "Up": (0, 1), "Down": (0, -1)}
+
+def fresh():
+    x, y = find("P")[0]
+    return {"tick": 0, "player": [x * ONE, y * ONE], "face": [0, -1], "on": [False] * 3, "open": False,
+            "space": False, "screen": "playing", "wait": 0, "slide": [0, 0]}
+
+g = fresh()
+extra = 0
+
+def observe():
+    state = {"screen": g["screen"], "cell": ONE, "player": g["player"],
+             "switches": [{"pos": [c * ONE for c in p], "on": on} for p, on in zip(SWITCHES, g["on"])],
+             "door": {"pos": [c * ONE for c in DOOR], "open": g["open"]}, "traps": [[c * ONE for c in t] for t in TRAPS]}
+    body = {"tick": 1} if defect == "constant_checksum" else [g, extra]
+    sums = hashlib.sha256(json.dumps(body).encode()).hexdigest()[:16]
+    print(json.dumps({"tick": g["tick"], "checksum": sums, "state": state}), flush=True)
+
+def solid(c):
+    if c == "#" or c == "D" and not g["open"] and defect not in ("ghost_door", "clear_when_closed"):
+        return True
+    return c == "D" and defect == "stuck_door" or SOLID and c in "012"
+
+def blocked(x, y):
+    near = {(a, b) for a in (x // ONE, -(-x // ONE)) for b in (y // ONE, -(-y // ONE))}
+    return any(solid(CELLS.get(cell, ".")) for cell in near)
+
+def touches(cell, reach):
+    return max(abs(g["player"][i] - cell[i] * ONE) for i in (0, 1)) * 4 <= reach
+
+def space():
+    ahead = [g["player"][i] + g["face"][i] * ONE for i in (0, 1)]
+    for i, s in enumerate(SWITCHES):
+        gap = max(abs(ahead[k] - s[k] * ONE) for k in (0, 1))
+        if gap * 2 <= ONE or defect == "remote" or defect == "any_place" and i == 0:
+            if defect == "remote" and i != 1:
+                continue
+            g["on"][i] = not g["on"][i]
+            if defect == "two_switches":
+                g["on"][i - 1] = not g["on"][i - 1]
+            return
+
+def step(keys):
+    global g, extra
+    if g["screen"] != "playing" and "R" in keys:
+        g = fresh()
+        if defect == "bad_restart":
+            g["on"][0] = True
+        return
+    g["tick"] += 1
+    if defect == "wall_clock":
+        extra = random.SystemRandom().random()
+    if g["screen"] == "cleared" or g["screen"] == "failed" and defect != "walking_dead":
+        if defect == "revive" and g["screen"] == "failed" and "Space" in keys:
+            g["screen"] = "playing"
+        return
+    way = next((DIRS[k] for k in ("Left", "Right", "Up", "Down") if k in keys), None)
+    if defect == "no_left" and way == (-1, 0):
+        way = None
+    if defect == "slide":
+        if way:
+            g["slide"] = list(way)
+        way = g["slide"] if any(g["slide"]) else None
+    if way:
+        g["face"] = list(way)
+    g["wait"] = max(0, g["wait"] - 1)
+    if way and not g["wait"]:
+        x, y = (g["player"][i] + way[i] * SPEED for i in (0, 1))
+        if not blocked(x, y):
+            g["player"] = [x, y]
+            if defect == "grid":
+                g["wait"] = 4
+    if "Space" in keys and (not g["space"] or defect == "auto_repeat") and defect not in ("no_space", "floor_no_space"):
+        space()
+    g["space"] = "Space" in keys
+    right = g["on"] == CODE
+    if defect == "two_codes":
+        right = right or g["on"] == [not c for c in CODE]
+    g["open"] = right or defect == "latched" and g["open"]
+    if defect == "never_opens":
+        g["open"] = False
+    if any(touches(t, ONE) for t in TRAPS) and defect != "no_trap":
+        g["screen"] = "failed"
+    if touches(DOOR, ONE) and (g["open"] or defect == "clear_when_closed") and defect != "no_clear":
+        g["screen"] = "cleared"
+
+observe()
+for line in sys.stdin:
+    q = json.loads(line)
+    if q["op"] == "step":
+        step(q["keys"])
+    elif q["op"] == "save":
+        json.dump([g, extra], open(q["path"], "w"))
+    elif q["op"] == "load":
+        g, extra = json.load(open(q["path"]))
+        if defect == "bad_load":
+            g["on"] = [False] * 3
+            g["tick"] = 0
+    observe()
+    if q["op"] == "quit":
+        sys.exit(4 if defect == "bad_exit" else 0)
+'''
+
 
 class GameSuiteOracleTests(unittest.TestCase):
     @classmethod
@@ -133,8 +274,10 @@ class GameSuiteOracleTests(unittest.TestCase):
 
     def test_walls_are_searched_around_with_the_games_own_save_and_load(self):
         # slow_walls: the 2026-12-21 Rust rehearsal game ran out of search budget at 1/8 cell per tick
-        with ThreadPoolExecutor(3) as pool:
-            open_map, walled, slow = pool.map(self.judge, ("none", "walls", "slow_walls"))
+        # hop_walls: one whole cell per move with a pause in between
+        with ThreadPoolExecutor(4) as pool:
+            open_map, walled, slow, hop = pool.map(self.judge, ("none", "walls", "slow_walls", "hop_walls"))
+        self.assertEqual(hop["verdict"], "pass", hop)
         self.assertEqual(slow["verdict"], "pass", slow)
         self.assertEqual(walled["verdict"], "pass", walled)
         self.assertGreater(walled["saves"], open_map["saves"] + 20)  # straight lines were not enough
@@ -182,6 +325,65 @@ class GameSuiteOracleTests(unittest.TestCase):
             gso.load_contract("action")
         with self.assertRaisesRegex(ValueError, "not in the suite"):
             gso.run("delivery", ["true"], 7)
+
+
+class SwitchPuzzleOracleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.game = Path(cls._tmp.name) / "puzzle.py"
+        cls.game.write_text(FAKE_PUZZLE)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def judge(self, defect: str, seed: int = 1101, **kw):
+        return gso.run("switch_puzzle", [sys.executable, "-B", str(self.game), defect], seed, **kw)
+
+    def test_correct_games_pass_every_id(self):
+        cases = [("none", 1101), ("none", 2202), ("none", 3303), ("grid", 1101), ("open_floor", 1101)]
+        with ThreadPoolExecutor(4) as pool:
+            reports = list(pool.map(lambda case: self.judge(*case), cases))
+        for case, report in zip(cases, reports):
+            with self.subTest(case):
+                self.assertEqual(report["verdict"], "pass", report)
+                self.assertEqual({c["result"] for c in report["checks"].values()}, {"pass"})
+                self.assertEqual(len(report["checks"]), 10)
+
+    def test_unreachable_door_is_inconclusive_not_a_game_failure(self):
+        with mock.patch.object(gso, "SEARCH_STEPS", 3000):
+            report = self.judge("sealed")
+        self.assertEqual((report["verdict"], report["failure_class"]), ("inconclusive", None), report)
+        self.assertIn("the open door", report["stuck"][0])
+
+    def test_each_defect_is_blamed_on_its_id(self):
+        logic, view, replay = "requirement_or_game_logic", "input_view_or_delivery", "determinism_or_replay"
+        cases = [
+            ("no_space", "toggle", logic), ("floor_no_space", "toggle", logic), ("two_switches", "toggle", logic),
+            ("auto_repeat", "toggle", logic), ("remote", "toggle", logic), ("any_place", "toggle", logic),
+            ("two_codes", "door_rule", logic), ("latched", "door_rule", logic), ("never_opens", "door_rule", logic),
+            ("all_on", "not_all_on", logic), ("other_seed_all_off", "not_all_on", logic),
+            ("ghost_door", "exit_clear", logic), ("clear_when_closed", "exit_clear", logic),
+            ("stuck_door", "exit_clear", logic), ("no_clear", "exit_clear", logic),
+            ("no_trap", "trap_fail", logic), ("walking_dead", "trap_fail", logic), ("revive", "trap_fail", logic),
+            ("slide", "input_release", view), ("no_left", "player_runs", view), ("bad_exit", "player_runs", view),
+            ("bad_load", "save_reload", replay), ("wall_clock", "save_reload", replay),
+            ("bad_restart", "restart", replay), ("constant_checksum", "replay_recheck", replay),
+        ]
+        suite = gso.gsm.validate(gso.gsm.load(gso.gsm.DEFAULT))
+        one_seed = {**suite, "seeds": [1101]}  # the other seeds' maps cost 2/3 of the time
+
+        def judge(case):
+            return self.judge(case[0], suite=suite if case[0].startswith("other_seed") else one_seed)
+
+        with mock.patch.object(gso, "SEARCH_STEPS", 6000), ThreadPoolExecutor(4) as pool:
+            reports = list(pool.map(judge, cases))
+        for (defect, check, cause), report in zip(cases, reports):
+            with self.subTest(defect):
+                failed = [i for i, c in report["checks"].items() if c["result"] == "fail"]
+                self.assertEqual(failed, [check], report)
+                self.assertEqual((report["verdict"], report["failure_class"]), ("fail", cause))
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ from tools import game_suite_runner as gr
 from tools.test_game_suite_oracle import FAKE_GAME
 
 RUN = "game-suite-v1/delivery/s1101"
-PENDING_RUN = "game-suite-v1/switch_puzzle/s1101"  # no behaviour oracle yet
+PENDING_RUN = "game-suite-v1/action/s1101"  # no behaviour oracle yet
 PY = shlex.quote(sys.executable)
 DELIVERY = gsm.ROOT / "examples" / "static-game-starter" / "src" / "delivery.rs"
 
