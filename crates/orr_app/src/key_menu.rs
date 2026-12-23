@@ -14,8 +14,11 @@
 //! PadSouth PadWest
 //! ```
 
+use std::cell::Cell;
+
 use winit::keyboard::KeyCode;
 
+use crate::clicks::scroll;
 use crate::gamepad::PadButton;
 use crate::input::InputContext;
 use crate::player_file::{Place, PlayerFile};
@@ -234,6 +237,8 @@ pub(crate) struct KeyMenu {
     chosen: Vec<Bind>,
     pub(crate) words: KeyWords,
     cursor: usize,
+    /// The first row that is shown.
+    first: Cell<usize>,
     question: Option<Question>,
     /// Keys that do something else in the app.
     taken: Vec<KeyCode>,
@@ -247,7 +252,7 @@ impl KeyMenu {
             assert!(!chosen[..i].contains(bind), "two rows of the key screen have {bind:?}");
             assert!(Bind::of(&bind.word()).is_some(), "a row of the key screen has {bind:?}, which a player cannot choose");
         }
-        Self { rows: rows.to_vec(), chosen, words, cursor: 0, question: None, taken: Vec::new(), file: None }
+        Self { rows: rows.to_vec(), chosen, words, cursor: 0, first: Cell::new(0), question: None, taken: Vec::new(), file: None }
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -256,6 +261,7 @@ impl KeyMenu {
 
     pub(crate) fn open(&mut self) {
         self.cursor = 0;
+        self.first.set(0);
         self.question = None;
     }
 
@@ -293,6 +299,18 @@ impl KeyMenu {
             }
             _ => return false,
         }
+        true
+    }
+
+    /// A click on row `at`: moves the cursor there, or asks for the new key of the row that has it. `true` when it did something.
+    pub(crate) fn point(&mut self, at: usize) -> bool {
+        if self.asking() || at >= self.rows.len() {
+            return false;
+        }
+        if at == self.cursor {
+            return self.act(Action::Confirm);
+        }
+        self.cursor = at;
         true
     }
 
@@ -408,10 +426,10 @@ impl KeyMenu {
         }))
     }
 
-    /// At most `max` rows around the cursor: the name, the key, and whether the cursor is on it.
+    /// At most `max` rows with the cursor among them, from row [`KeyMenu::first`]: the name, the key, and whether the cursor is on it.
     pub(crate) fn visible(&self, max: usize) -> impl Iterator<Item = (&str, String, bool)> {
         let max = max.max(1);
-        let first = self.cursor.saturating_sub(max / 2).min(self.rows.len().saturating_sub(max));
+        let first = scroll(&self.first, self.cursor, self.rows.len(), max);
         self.rows.iter().zip(&self.chosen).enumerate().skip(first).take(max).map(|(i, (row, bind))| {
             let on = i == self.cursor;
             let shown = match (bind, on && self.asking()) {
@@ -424,13 +442,18 @@ impl KeyMenu {
         })
     }
 
-    /// The line below the rows, and whether it is about a waiting row.
-    pub(crate) fn hint(&self) -> (&str, bool) {
+    /// The first row of the last [`KeyMenu::visible`].
+    pub(crate) fn first(&self) -> usize {
+        self.first.get()
+    }
+
+    /// The line below the rows, what its last parts do on a click, and whether it is about a waiting row.
+    pub(crate) fn hint(&self) -> (&str, &'static [Action], bool) {
         match &self.question {
-            None => (&self.words.menu_hint, false),
-            Some(question) if question.refused => (&self.words.refused, true),
-            Some(_) if self.on_button() => (&self.words.press_button_hint, true),
-            Some(_) => (&self.words.press_hint, true),
+            None => (&self.words.menu_hint, &[Action::Confirm, Action::Erase, Action::Back], false),
+            Some(question) if question.refused => (&self.words.refused, &[], true),
+            Some(_) if self.on_button() => (&self.words.press_button_hint, &[Action::Back], true),
+            Some(_) => (&self.words.press_hint, &[Action::Back], true),
         }
     }
 
@@ -548,7 +571,7 @@ mod tests {
         menu.taken = vec![KeyCode::KeyK];
         for key in [KeyCode::KeyP, KeyCode::KeyK, KeyCode::F5] {
             assert_eq!(choose(&mut menu, key), None, "{key:?}");
-            assert_eq!(menu.hint(), (menu.words.refused.as_str(), true));
+            assert_eq!(menu.hint(), (menu.words.refused.as_str(), &[][..], true));
             assert_eq!(menu.answer(&keys(&[key]), &[], &[KeyCode::KeyP]), None, "still held");
             assert!(menu.cancel());
         }
@@ -642,7 +665,7 @@ mod tests {
         assert_eq!(choose_button(&mut menu, PadButton::Start), Some(Bind::Button(PadButton::Start)));
         assert!(!menu.asking());
         menu.act(Action::Confirm);
-        assert_eq!(menu.hint(), (menu.words.press_button_hint.as_str(), true));
+        assert_eq!(menu.hint(), (menu.words.press_button_hint.as_str(), &[Action::Back][..], true));
         let ask = |menu: &mut KeyMenu, input: &InputContext| menu.answer_button(input, &[KeyCode::Backspace], &[PadButton::Start]);
         // South asked the question: held, it is no answer.
         assert_eq!((ask(&mut menu, &pads(&[(0, PadButton::South)])), ask(&mut menu, &pads(&[(0, PadButton::South)]))), (None, None));

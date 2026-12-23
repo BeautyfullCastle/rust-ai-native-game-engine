@@ -4,9 +4,11 @@
 //! overwrite or an erase needs, and the request that `Screens::serve_saves` carries out with the
 //! files. `screens.rs` owns when the menu is shown.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::clicks::scroll;
 use crate::save::{SaveEntry, SaveNotice};
 use crate::screens::Action;
 
@@ -92,6 +94,8 @@ pub(crate) struct SaveMenu {
     pub(crate) enabled: bool,
     rows: Vec<Row>,
     cursor: usize,
+    /// The first row that is shown.
+    first: Cell<usize>,
     /// The first press of an overwrite or an erase.
     armed: Option<Request>,
     pub(crate) request: Option<Request>,
@@ -110,6 +114,7 @@ impl SaveMenu {
             enabled: false,
             rows: Vec::new(),
             cursor: 0,
+            first: Cell::new(0),
             armed: None,
             request: None,
             stale: false,
@@ -121,6 +126,7 @@ impl SaveMenu {
     pub(crate) fn open(&mut self) {
         self.rows.clear();
         self.cursor = 0;
+        self.first.set(0);
         self.armed = None;
         self.request = None;
         self.error = None;
@@ -219,11 +225,29 @@ impl SaveMenu {
         Row { slot: slot.to_string(), used: entry.is_some(), text }
     }
 
-    /// At most `max` rows around the cursor: the text, and whether the cursor is on it.
+    /// A click on row `at`: moves the cursor there, or chooses the row that has it. `true` when it did something.
+    pub(crate) fn point(&mut self, mode: Mode, at: usize) -> bool {
+        if at == self.cursor {
+            return self.act(mode, Action::Confirm);
+        }
+        let there = at < self.rows.len();
+        if there {
+            self.cursor = at;
+            self.armed = None;
+        }
+        there
+    }
+
+    /// At most `max` rows with the cursor among them, from row [`SaveMenu::first`]: the text, and whether the cursor is on it.
     pub(crate) fn visible(&self, max: usize) -> impl Iterator<Item = (&str, bool)> {
         let max = max.max(1);
-        let first = self.cursor.saturating_sub(max / 2).min(self.rows.len().saturating_sub(max));
+        let first = scroll(&self.first, self.cursor, self.rows.len(), max);
         self.rows.iter().enumerate().skip(first).take(max).map(|(i, row)| (row.text.as_str(), i == self.cursor))
+    }
+
+    /// The first row of the last [`SaveMenu::visible`].
+    pub(crate) fn first(&self) -> usize {
+        self.first.get()
     }
 
     /// What stands in place of the rows when there are none.
@@ -234,12 +258,12 @@ impl SaveMenu {
         }
     }
 
-    /// The line below the rows, and whether it asks for a second press.
-    pub(crate) fn hint(&self) -> (&str, bool) {
+    /// The line below the rows, what its last parts do on a click, and whether it asks for a second press.
+    pub(crate) fn hint(&self) -> (&str, &'static [Action], bool) {
         match self.armed {
-            Some(Request::Erase(_)) => (&self.words.erase, true),
-            Some(_) => (&self.words.overwrite, true),
-            None => (&self.words.menu_hint, false),
+            Some(Request::Erase(_)) => (&self.words.erase, &[Action::Erase], true),
+            Some(_) => (&self.words.overwrite, &[Action::Confirm], true),
+            None => (&self.words.menu_hint, &[Action::Confirm, Action::Erase, Action::Back], false),
         }
     }
 }
@@ -288,7 +312,7 @@ mod tests {
 
         menu.act(Mode::Save, Action::Down);
         menu.act(Mode::Save, Action::Confirm);
-        assert_eq!((menu.request.clone(), menu.hint().1), (None, true), "a used slot asks first");
+        assert_eq!((menu.request.clone(), menu.hint().2), (None, true), "a used slot asks first");
         menu.act(Mode::Save, Action::Erase);
         assert_eq!(menu.request, None, "another key does not confirm the first question, it asks its own");
         menu.act(Mode::Save, Action::Confirm);

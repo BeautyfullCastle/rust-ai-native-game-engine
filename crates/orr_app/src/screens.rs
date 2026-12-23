@@ -44,6 +44,22 @@
 //! game, opened with `C` from every screen but the game itself. The input function of the game does not
 //! change: [`Screens::input`] shows it the chosen key as the one it was written with.
 //!
+//! **Mouse.** A left click does what the words under the pointer say. The hints are the buttons: two or more
+//! spaces divide a hint into parts, and its **last** parts are, in this order,
+//!
+//! | hint | parts |
+//! |---|---|
+//! | [`Labels::title_hint`], [`Labels::end_hint`] | start or play again |
+//! | [`Labels::paused_hint`] | resume, restart |
+//! | [`SaveWords::save_hint`] | open the list that saves, open the one that loads |
+//! | [`SaveWords::load_hint`], [`SoundWords::open_hint`], [`KeyWords::open_hint`] | open that screen |
+//! | [`SaveWords::menu_hint`], [`KeyWords::menu_hint`] | Enter, X, back |
+//! | [`SoundWords::menu_hint`] | Enter, back |
+//!
+//! A hint with fewer parts or with a line break is only text. In a list, a click on a row moves the cursor to
+//! it and a click on the row with the cursor is Enter. A click on the bar of a volume sets it. The right button
+//! goes back in a list. The game never sees these clicks.
+//!
 //! The words are centered on the window and wrap to its width. They are drawn with the overlay
 //! font: any text the font has glyphs for (Korean with the default system font). Without a font
 //! the 5x7 bitmap font draws ASCII capitals, digits and a few signs.
@@ -55,6 +71,7 @@ use orr_sim::Game;
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+use crate::clicks::{draw_hint, Clicks, Hit, HOVER};
 use crate::gamepad::{PadAxis, PadButton, MAX_PADS, PRESS};
 use crate::input::InputContext;
 use crate::key_menu::{Bind, KeyMenu, KeyRow, KeyWords};
@@ -397,6 +414,15 @@ impl Machine {
         true
     }
 
+    /// A click on row `at` of the list that is shown.
+    fn point(&mut self, at: usize) -> bool {
+        match self.screen {
+            Screen::Sound => self.sound.as_mut().is_some_and(|menu| menu.point(at)),
+            Screen::Keys => self.keys.as_mut().is_some_and(|menu| menu.point(at)),
+            _ => self.list().is_some_and(|(mode, menu)| menu.point(mode, at)),
+        }
+    }
+
     fn translate(&self, keys: &InputContext) -> Option<InputContext> {
         self.keys.as_ref()?.translate(keys)
     }
@@ -428,6 +454,7 @@ struct State {
     masked_buttons: Vec<PadButton>,
     /// Mouse buttons that were down on a screen and are still held: hidden from the game.
     masked_mouse: Vec<MouseButton>,
+    clicks: Clicks,
 }
 
 /// The title, pause, win, lose and restart screens of a game. Cloning gives another handle to
@@ -455,6 +482,7 @@ impl Screens {
             masked_keys: Vec::new(),
             masked_buttons: Vec::new(),
             masked_mouse: Vec::new(),
+            clicks: Clicks::default(),
         })))
     }
 
@@ -611,7 +639,7 @@ impl Screens {
         std::mem::take(&mut self.0.borrow_mut().machine.restart)
     }
 
-    /// The input of one local player for this frame. Polls the action keys and buttons first
+    /// The input of one local player for this frame. Polls the action keys, the buttons and the mouse first
     /// (one action per press). Then, while the game is playing, it returns what `read` makes
     /// of the keys, without the keys that just closed a screen, without the mouse buttons that are
     /// held since a screen was shown, and with the keys and buttons of
@@ -620,6 +648,7 @@ impl Screens {
     pub fn input<I: Default>(&self, keys: &InputContext, read: impl FnOnce(&InputContext) -> I) -> I {
         let mut state = self.0.borrow_mut();
         state.mask_mouse(keys);
+        state.click(keys);
         state.poll(keys);
         if state.machine.screen != Screen::Playing {
             return I::default();
@@ -634,31 +663,35 @@ impl Screens {
     /// Draws the words of the screen that is shown (nothing while playing): the heading centered
     /// in the upper middle of the window, the hint below it. Both wrap to the window width. A
     /// window-free overlay (see [`Overlay::screen_size`]) has no size, so the text starts at
-    /// the left edge there.
+    /// the left edge there. A click acts on the words that were drawn last (see the module docs).
     pub fn draw(&self, overlay: &mut Overlay) {
-        let state = self.0.borrow();
-        let labels = &state.labels;
-        let (head, hint, color) = match state.machine.screen {
+        let State { machine, labels, clicks, .. } = &mut *self.0.borrow_mut();
+        clicks.begin(machine.screen);
+        let mut does: &[Action] = &[Action::Confirm];
+        let (head, hint, color) = match machine.screen {
             Screen::Playing => return,
             Screen::Title => (&labels.title, &labels.title_hint, WHITE),
-            Screen::Paused => (&labels.paused, &labels.paused_hint, WHITE),
+            Screen::Paused => {
+                does = &[Action::Confirm, Action::Restart];
+                (&labels.paused, &labels.paused_hint, WHITE)
+            }
             Screen::Win => (&labels.win, &labels.end_hint, GOLD),
             Screen::Lose => (&labels.lose, &labels.end_hint, [0.95, 0.4, 0.35, 1.0]),
             Screen::Save | Screen::Load => {
-                if let Some(menu) = &state.machine.saves {
-                    draw_list(overlay, menu, state.machine.screen == Screen::Save);
+                if let Some(menu) = &machine.saves {
+                    draw_list(overlay, clicks, menu, machine.screen == Screen::Save);
                 }
                 return;
             }
             Screen::Sound => {
-                if let Some(menu) = &state.machine.sound {
-                    draw_sound(overlay, menu);
+                if let Some(menu) = &machine.sound {
+                    draw_sound(overlay, clicks, menu);
                 }
                 return;
             }
             Screen::Keys => {
-                if let Some(menu) = &state.machine.keys {
-                    draw_keys(overlay, menu);
+                if let Some(menu) = &machine.keys {
+                    draw_keys(overlay, clicks, menu);
                 }
                 return;
             }
@@ -669,18 +702,22 @@ impl Screens {
         let area = ScreenRect::new(MARGIN, top, (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
         let [_, used] = overlay.text_box(area, HEAD, color, head, Align::Center);
         let below = top + used + HEAD * 0.4;
-        let mut y = below + overlay.text_box(ScreenRect { y: below, ..area }, HINT, SOFT, hint, Align::Center)[1];
-        if let Some(menu) = state.machine.saves.as_ref().filter(|menu| menu.enabled) {
-            let hint = if state.machine.screen == Screen::Paused { &menu.words.save_hint } else { &menu.words.load_hint };
-            y += HINT * 0.5;
-            y += overlay.text_box(ScreenRect { y, ..area }, HINT, SOFT, hint, Align::Center)[1];
+        let mut hints: Vec<(&str, &[Action])> = vec![(hint, does)];
+        if let Some(menu) = machine.saves.as_ref().filter(|menu| menu.enabled) {
+            hints.push(match machine.screen {
+                Screen::Paused => (&menu.words.save_hint, &[Action::Save, Action::Load]),
+                _ => (&menu.words.load_hint, &[Action::Load]),
+            });
         }
-        if let Some(menu) = state.machine.sound.as_ref().filter(|menu| menu.enabled()) {
-            y += HINT * 0.5;
-            y += overlay.text_box(ScreenRect { y, ..area }, HINT, SOFT, &menu.words.open_hint, Align::Center)[1];
+        if let Some(menu) = machine.sound.as_ref().filter(|menu| menu.enabled()) {
+            hints.push((&menu.words.open_hint, &[Action::Sound]));
         }
-        if let Some(menu) = state.machine.keys.as_ref().filter(|menu| menu.enabled()) {
-            overlay.text_box(ScreenRect { y: y + HINT * 0.5, ..area }, HINT, SOFT, &menu.words.open_hint, Align::Center);
+        if let Some(menu) = machine.keys.as_ref().filter(|menu| menu.enabled()) {
+            hints.push((&menu.words.open_hint, &[Action::Keys]));
+        }
+        let mut y = below;
+        for (hint, does) in hints {
+            y += draw_hint(overlay, clicks, ScreenRect { y, ..area }, HINT, SOFT, hint, does) + HINT * 0.5;
         }
     }
 }
@@ -693,7 +730,7 @@ const MARGIN: f32 = 48.0;
 const HINT: f32 = 21.0;
 
 /// The heading, one line per row, and the keys below the last row. As many rows as fit the window.
-fn draw_list(overlay: &mut Overlay, menu: &SaveMenu, save: bool) {
+fn draw_list(overlay: &mut Overlay, clicks: &mut Clicks, menu: &SaveMenu, save: bool) {
     const HEAD: f32 = 40.0;
     const PITCH: f32 = 36.0;
     /// Room below the rows: the hint, and the notice a game draws at the bottom edge.
@@ -707,17 +744,27 @@ fn draw_list(overlay: &mut Overlay, menu: &SaveMenu, save: bool) {
         y += overlay.text_box(ScreenRect { y, ..area }, HINT, SOFT, text, Align::Center)[1];
     }
     let fit = if screen.h > 0.0 { ((screen.h - FOOT - y) / PITCH).max(1.0) as usize } else { 8 };
-    for (text, on) in menu.visible(fit) {
+    let rows = menu.visible(fit);
+    for (at, (text, on)) in (menu.first()..).zip(rows) {
+        let hover = clicks.add(ScreenRect { y, h: PITCH, ..area }, Hit::Row(at));
         let line = one_line(overlay, if on { format!("- {text} -") } else { text.to_string() }, area.w);
-        overlay.text_box(ScreenRect { y, ..area }, HINT, if on { GOLD } else { SOFT }, &line, Align::Center);
+        overlay.text_box(ScreenRect { y, ..area }, HINT, row_color(on, hover), &line, Align::Center);
         y += PITCH;
     }
-    let (hint, asks) = menu.hint();
-    overlay.text_box(ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, Align::Center);
+    let (hint, does, asks) = menu.hint();
+    draw_hint(overlay, clicks, ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, does);
+}
+
+fn row_color(on: bool, hover: bool) -> [f32; 4] {
+    match (on, hover) {
+        (true, _) => GOLD,
+        (false, true) => HOVER,
+        (false, false) => SOFT,
+    }
 }
 
 /// The heading, then a name, a bar and a percentage per row, and the keys below the last row.
-fn draw_sound(overlay: &mut Overlay, menu: &SoundMenu) {
+fn draw_sound(overlay: &mut Overlay, clicks: &mut Clicks, menu: &SoundMenu) {
     const HEAD: f32 = 40.0;
     const PITCH: f32 = 36.0;
     const GAP: f32 = 14.0;
@@ -737,8 +784,11 @@ fn draw_sound(overlay: &mut Overlay, menu: &SoundMenu) {
     let bar = ((wide - mark - value - 2.0 * GAP) * 0.5).max(0.0);
     let name = (wide - mark - value - 2.0 * GAP - bar).max(1.0);
     let bar_at = left + mark + name + GAP;
-    for (text, level, on) in menu.rows() {
-        let color = if on { GOLD } else { SOFT };
+    for (at, (text, level, on)) in menu.rows().enumerate() {
+        let row = ScreenRect::new(left, y - (PITCH - HINT) * 0.5, wide, PITCH);
+        let hover = clicks.add(row, Hit::Row(at));
+        clicks.add(ScreenRect { x: bar_at, w: bar, ..row }, Hit::Bar(at));
+        let color = row_color(on, hover);
         if on {
             overlay.text([left, y], HINT, color, "-");
         }
@@ -754,11 +804,11 @@ fn draw_sound(overlay: &mut Overlay, menu: &SoundMenu) {
         overlay.text([at, y], HINT, color, &text);
         y += PITCH;
     }
-    overlay.text_box(ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, SOFT, &menu.words.menu_hint, Align::Center);
+    draw_hint(overlay, clicks, ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, SOFT, &menu.words.menu_hint, &[Action::Confirm, Action::Back]);
 }
 
 /// The heading, then a name and its key per row, and the keys below the last row. As many rows as fit the window.
-fn draw_keys(overlay: &mut Overlay, menu: &KeyMenu) {
+fn draw_keys(overlay: &mut Overlay, clicks: &mut Clicks, menu: &KeyMenu) {
     const HEAD: f32 = 40.0;
     const PITCH: f32 = 36.0;
     const FOOT: f32 = 110.0;
@@ -774,8 +824,10 @@ fn draw_keys(overlay: &mut Overlay, menu: &KeyMenu) {
     let left = area.x + (area.w - wide).max(0.0) / 2.0;
     let mark = overlay.measure("- ", HINT)[0];
     let fit = if screen.h > 0.0 { ((screen.h - FOOT - y) / PITCH).max(1.0) as usize } else { 8 };
-    for (name, key, on) in menu.visible(fit) {
-        let color = if on { GOLD } else { SOFT };
+    let rows = menu.visible(fit);
+    for (at, (name, key, on)) in (menu.first()..).zip(rows) {
+        let hover = clicks.add(ScreenRect::new(left, y - (PITCH - HINT) * 0.5, wide, PITCH), Hit::Row(at));
+        let color = row_color(on, hover);
         if on {
             overlay.text([left, y], HINT, color, "-");
         }
@@ -787,8 +839,8 @@ fn draw_keys(overlay: &mut Overlay, menu: &KeyMenu) {
         overlay.text([key_at, y], HINT, color, &key);
         y += PITCH;
     }
-    let (hint, asks) = menu.hint();
-    overlay.text_box(ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, Align::Center);
+    let (hint, does, asks) = menu.hint();
+    draw_hint(overlay, clicks, ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, does);
 }
 
 /// `text` cut to one line of `width` pixels. A window without a size cuts nothing.
@@ -838,8 +890,24 @@ impl State {
         self.unmask(input);
     }
 
-    /// The screens do nothing with a click, and the game must not see one that began on a screen.
-    /// Runs before [`State::poll`], so that the frame that closes a screen still counts as shown.
+    /// Does what the last picture shows under a new click.
+    fn click(&mut self, input: &InputContext) {
+        let [left, right] = self.clicks.look(input);
+        let machine = &mut self.machine;
+        if left {
+            match self.clicks.take(machine.screen) {
+                Some((Hit::Do(action), _)) => machine.act(action),
+                Some((Hit::Row(at), _)) => machine.point(at),
+                Some((Hit::Bar(at), along)) => machine.sound.as_mut().is_some_and(|menu| menu.point_bar(at, along)),
+                None => false,
+            };
+        } else if right {
+            machine.act(Action::Back);
+        }
+    }
+
+    /// The game must not see a click that began on a screen.
+    /// Runs before [`State::click`] and [`State::poll`], so that the frame that closes a screen still counts as shown.
     fn mask_mouse(&mut self, input: &InputContext) {
         if self.machine.screen == Screen::Playing {
             self.masked_mouse.retain(|b| input.mouse_held(*b));
@@ -1462,5 +1530,176 @@ mod tests {
         // Without rows there is nothing to open and no hint.
         let none = Screens::from_screen(Screen::Paused, Labels::default());
         assert!(!none.act(Action::Keys));
+    }
+
+    const WINDOW: [f32; 2] = [1280.0, 720.0];
+
+    fn picture(screens: &Screens) -> Overlay {
+        let mut overlay = Overlay::default();
+        overlay.set_screen_size(WINDOW);
+        screens.draw(&mut overlay);
+        overlay
+    }
+
+    /// The middle of `part` in the picture of `screens`.
+    fn place(screens: &Screens, part: &str) -> [f32; 2] {
+        let overlay = picture(screens);
+        let item = overlay.texts().iter().find(|item| item.text.contains(part)).unwrap_or_else(|| panic!("no {part:?} in {:?}", overlay.texts()));
+        let before = &item.text[..item.text.find(part).unwrap()];
+        let [skip, wide] = [before, part].map(|text| overlay.measure(text, item.size)[0]);
+        [item.pos[0] + skip + wide / 2.0, item.pos[1] + item.size / 2.0]
+    }
+
+    /// A press and a release of `button` at `at`, one tick each.
+    fn press(screens: &Screens, at: [f32; 2], button: MouseButton) {
+        let mut input = InputContext::default();
+        input.move_pointer(Some(at));
+        input.set_mouse(button, true);
+        let seen = screens.input(&input, |input| u8::from(input.mouse_held(button)));
+        assert_eq!(seen, 0, "the game must not see the click");
+        input.ticked();
+        input.set_mouse(button, false);
+        screens.input(&input, |_| 0);
+    }
+
+    fn click(screens: &Screens, part: &str) {
+        press(screens, place(screens, part), MouseButton::Left);
+    }
+
+    #[test]
+    fn a_click_on_a_hint_does_what_it_says() {
+        let screens = Screens::default();
+        press(&screens, place(&screens, "ORRERY"), MouseButton::Left);
+        assert_eq!(screens.screen(), Screen::Title, "the heading is no button");
+        click(&screens, "START");
+        assert!(screens.is_playing() && screens.take_restart());
+        screens.act(Action::Pause);
+        click(&screens, "RESUME");
+        assert!(screens.is_playing() && !screens.take_restart());
+        screens.act(Action::Pause);
+        click(&screens, "RESTART");
+        assert!(screens.is_playing() && screens.take_restart());
+        screens.win();
+        click(&screens, "PLAY AGAIN");
+        assert!(screens.is_playing() && screens.take_restart());
+    }
+
+    #[test]
+    fn a_button_held_since_the_game_or_a_picture_of_another_screen_is_no_click() {
+        let screens = Screens::playing(Labels::default());
+        screens.lose();
+        let at = place(&screens, "PLAY AGAIN");
+        screens.resume();
+        let mut input = InputContext::default();
+        input.move_pointer(Some(at));
+        input.set_mouse(MouseButton::Left, true);
+        assert!(screens.input(&input, |input| input.mouse_held(MouseButton::Left)), "firing in the game");
+        screens.lose();
+        picture(&screens);
+        screens.input(&input, |_| 0);
+        assert_eq!(screens.screen(), Screen::Lose, "still the shot of the game");
+
+        // The end screen is up, but the player has not seen it yet: the last picture was the pause.
+        screens.resume();
+        screens.act(Action::Pause);
+        let at = place(&screens, "RESTART");
+        screens.resume();
+        screens.lose();
+        press(&screens, at, MouseButton::Left);
+        assert_eq!(screens.screen(), Screen::Lose);
+    }
+
+    #[test]
+    fn a_click_chooses_a_slot_and_the_question_needs_a_second_one() {
+        let screens = with_saves(Screen::Paused);
+        let request = |screens: &Screens| screens.0.borrow_mut().machine.saves.as_mut().unwrap().request.take();
+        click(&screens, "S: SAVE");
+        assert_eq!(screens.screen(), Screen::Save);
+        fill(&screens);
+        click(&screens, "SLOT 2");
+        assert_eq!(request(&screens), None, "the first click only moves the cursor");
+        assert!(picture(&screens).texts().iter().any(|t| t.text.starts_with("- SLOT 2")));
+        click(&screens, "SLOT 2");
+        assert_eq!(request(&screens), None, "the slot is used");
+        click(&screens, "REPLACE");
+        assert!(matches!(request(&screens), Some(Request::Save(_))));
+        click(&screens, "X: ERASE");
+        assert_eq!(request(&screens), None);
+        click(&screens, "X AGAIN");
+        assert!(matches!(request(&screens), Some(Request::Erase(_))));
+        click(&screens, "X: ERASE");
+        click(&screens, "SLOT 1");
+        assert!(picture(&screens).texts().last().unwrap().text.starts_with("UP DOWN"), "another row takes the question back");
+        click(&screens, "BACK");
+        assert_eq!(screens.screen(), Screen::Paused);
+        click(&screens, "L: LOAD");
+        assert_eq!(screens.screen(), Screen::Load);
+        press(&screens, [1.0, 1.0], MouseButton::Right);
+        assert_eq!(screens.screen(), Screen::Paused, "the right button goes back");
+        press(&screens, [1.0, 1.0], MouseButton::Right);
+        assert_eq!(screens.screen(), Screen::Paused, "but does not close the pause");
+    }
+
+    #[test]
+    fn a_click_on_the_bar_sets_the_volume() {
+        let (screens, mut audio) = with_sound(Screen::Paused);
+        serve(&screens, &mut audio);
+        click(&screens, "V: SOUND");
+        assert_eq!(screens.screen(), Screen::Sound);
+        let bar = picture(&screens).panels()[1].0;
+        for (along, volume) in [(0.01, 0.0), (0.52, 0.5), (0.3, 0.3), (0.99, 1.0)] {
+            picture(&screens);
+            press(&screens, [bar.x + bar.w * along, bar.y + 1.0], MouseButton::Left);
+            serve(&screens, &mut audio);
+            assert_eq!(audio.master_volume(), volume);
+        }
+        // The name of the row with the cursor mutes it.
+        click(&screens, "ALL");
+        serve(&screens, &mut audio);
+        assert_eq!(audio.master_volume(), 0.0);
+        click(&screens, "BACK");
+        assert_eq!(screens.screen(), Screen::Paused);
+    }
+
+    #[test]
+    fn a_click_asks_for_a_key_and_takes_the_question_back() {
+        let screens = with_keys(Screen::Paused);
+        click(&screens, "C: KEYS");
+        let asks = || screens.0.borrow_mut().machine.asking().is_some();
+        click(&screens, "JUMP");
+        assert!(!asks());
+        click(&screens, "JUMP");
+        assert!(asks());
+        click(&screens, "UP");
+        assert!(asks(), "a row is no answer");
+        click(&screens, "KEEP THE OLD KEY");
+        assert!(!asks() && screens.screen() == Screen::Keys);
+        click(&screens, "ENTER: CHANGE");
+        assert!(asks());
+        press(&screens, [1.0, 1.0], MouseButton::Right);
+        assert!(!asks() && screens.screen() == Screen::Keys);
+        click(&screens, "JUMP");
+        screens.input(&keys(&[KeyCode::KeyJ]), |_| 0);
+        assert_eq!(screens.key(KeyCode::Space), KeyCode::KeyJ);
+        screens.input(&keys(&[]), |_| 0);
+        click(&screens, "ALL DEFAULTS");
+        assert_eq!(screens.key(KeyCode::Space), KeyCode::Space);
+    }
+
+    #[test]
+    fn the_words_under_the_pointer_light_up() {
+        let screens = Screens::playing(Labels::default());
+        screens.act(Action::Pause);
+        let bright = |screens: &Screens| picture(screens).texts().iter().skip(1).filter(|t| t.color == HOVER).cloned().collect::<Vec<_>>();
+        assert!(bright(&screens).is_empty());
+        let at = place(&screens, "R: RESTART");
+        let mut input = InputContext::default();
+        input.move_pointer(Some(at));
+        screens.input(&input, |_| 0);
+        let lit = bright(&screens);
+        assert_eq!(lit.len(), 1);
+        assert_eq!(lit[0].text, "R: RESTART");
+        let middle = lit[0].pos[0] + Overlay::default().measure(&lit[0].text, lit[0].size)[0] / 2.0;
+        assert!((middle - at[0]).abs() < 0.01 && (lit[0].pos[1] + lit[0].size / 2.0 - at[1]).abs() < 0.01, "exactly over the hint: {lit:?}");
     }
 }
