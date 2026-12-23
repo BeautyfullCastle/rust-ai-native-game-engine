@@ -349,6 +349,10 @@ impl EntityView<StarPick> for TrailView {
 
 화면 글자는 창 가운데에 놓이고 창 너비에 맞춰 줄바꿈합니다. 제목, 안내, 승리 같은 말은 `Labels`로 정하고, 이 게임은 한글로 줍니다(`screens()`는 "별 줍기", "일시정지", "승리!").
 
+**저장 화면.** `Screens::with_saves(&MENU_SLOTS, save_words())`를 붙이면 일시정지에서 `S`(저장하기)와 `L`(불러오기), 제목과 승리 화면에서 `L`이 저장 칸 목록을 엽니다. 파일은 뷰만 만질 수 있으므로 `Juice::on_update`가 `screens.draw(..)` 앞에서 `screens.serve_saves(ctx, "별 3개")`를 부릅니다. 이 글이 목록에 보이는 라벨입니다. 위아래로 고르고 Enter로 확인하며, 덮어쓰기와 지우기(`X`)는 두 번 눌러야 합니다. 자세한 것은 [저장 문서](../app-saves-audio.md)에 있습니다.
+
+아래 그림은 저장 화면을 넣기 전에 찍어서, 지금은 안내 글 아래에 `L: 불러오기` 같은 줄이 하나 더 있습니다.
+
 ![제목 화면](img/step2-title.png)
 ![일시정지 화면](img/step2-pause.png)
 ![승리 화면](img/step2-win.png)
@@ -383,7 +387,7 @@ pub fn app() -> App<StarPick> {
 cargo run -p star_pick --release --bin step2
 ```
 
-Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기입니다. Esc로 끝냅니다.
+Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을 고릅니다. Esc로 끝냅니다.
 
 ## 보이는 것
 
@@ -406,6 +410,7 @@ Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿�
 | `the_app_stops_the_sound_of_a_pickup_that_a_rollback_or_a_resync_took_back` | 예측된 줍기의 소리가 켜지고, `Canceled`가 오면 소리가 자연히 끝나기 전에 멈추며 고리도 지워진다. `ViewResync`가 와도 `Canceled` 없이 소리와 고리가 지워진다 |
 | `a_saved_game_comes_back_with_its_score_and_goes_on_like_the_game_that_was_never_saved` | 300틱에 저장하고 400틱을 더 달린 뒤 불러온다. 불러온 직후의 체크섬은 저장한 체크섬이고 화면 점수도 저장한 점수다. 400틱을 더 달리면 쭉 700틱을 달린 게임과 체크섬이 같다 |
 | `the_screens_start_pause_win_and_restart_a_game_that_only_sees_neutral_input` | 제목에서는 네모가 가운데에 서 있고, 시작하면 화면 글자가 사라지며, 일시정지 중에는 시계가 가지만 네모가 서 있다. 확정된 5번째 별에서 승리 화면이 뜨고, 다시 시작하면 점수가 0이 된다 |
+| `the_save_menu_saves_loads_and_erases_from_the_pause_screen` | 일시정지에서 2번 칸에 저장하고 새 판을 한 뒤 메뉴로 불러오면 저장한 체크섬과 점수로 돌아온다. 깨진 파일은 이유와 함께 거절되고 두 번 눌러 지운다. 저장 슬롯이 없는 실행에는 메뉴가 없다 |
 
 ```powershell
 cargo test --release -p star_pick --test step2

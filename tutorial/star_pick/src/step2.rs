@@ -16,7 +16,7 @@ use orr_app::{
     fp_to_f32, solid_quad, App, Camera, EntityView, EventState, Extracted, Extractor, FrameView, InterpMode, KeyCode, RenderItem, SceneView,
     Shape, Style, Transform2, Vec2, View2D, ViewContext,
 };
-use orr_app::{Anchor, Labels, SaveNotice, Screen, Screens};
+use orr_app::{Anchor, Labels, SaveNotice, SaveWords, Screen, Screens};
 use orr_sim::{decode_pod, encode_pod, fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimCommand, SimContext, System, FP};
 
 use crate::sound;
@@ -190,6 +190,8 @@ pub const GAME_ID: &str = "star_pick";
 pub const SAVE_VERSION: u32 = 1;
 /// The slot that F5 writes and F9 reads.
 pub const QUICK_SLOT: &str = "quick";
+/// The slots of the save menu and their names on the screen. The menu also loads the quick save.
+pub const MENU_SLOTS: [(&str, &str); 4] = [("slot1", "1번 칸"), ("slot2", "2번 칸"), ("slot3", "3번 칸"), (QUICK_SLOT, "빠른 저장")];
 
 /// Which sound a `Picked` event makes. `App::on_event_sound` calls it for every event: it starts the sound
 /// on `Predicted` (or `Verified` offline) and stops it when a rollback cancels the event.
@@ -386,6 +388,8 @@ impl SceneView<StarPick> for Juice {
             if screens.take_restart() {
                 let _ = ctx.send_command(Restart::default());
             }
+            // Saves, loads or erases what the player chose in the save menu. The label is what the list shows.
+            screens.serve_saves(ctx, &format!("별 {}개", fx.score));
             screens.draw(ctx.draw());
         }
         let now = fx.now;
@@ -413,6 +417,29 @@ pub fn screens() -> Screens {
         lose: "패배".to_string(),
         end_hint: "Enter 또는 R: 다시 하기".to_string(),
     })
+    .with_saves(&MENU_SLOTS, save_words())
+}
+
+/// The words of the save menu: S and L on the pause screen, L on the title.
+fn save_words() -> SaveWords {
+    SaveWords {
+        save: "저장하기".to_string(),
+        load: "불러오기".to_string(),
+        load_hint: "L: 불러오기".to_string(),
+        save_hint: "S: 저장하기   L: 불러오기".to_string(),
+        menu_hint: "위아래: 고르기   Enter: 확인   X: 지우기   Backspace: 뒤로".to_string(),
+        empty: "비어 있음".to_string(),
+        no_saves: "저장한 게임이 없습니다".to_string(),
+        damaged: "쓸 수 없는 파일".to_string(),
+        overwrite: "Enter를 한 번 더 누르면 덮어씁니다".to_string(),
+        erase: "X를 한 번 더 누르면 지웁니다".to_string(),
+        age: |seconds| match seconds {
+            0..=59 => "방금".to_string(),
+            60..=3599 => format!("{}분 전", seconds / 60),
+            3600..=86_399 => format!("{}시간 전", seconds / 3600),
+            _ => format!("{}일 전", seconds / 86_400),
+        },
+    }
 }
 
 pub fn app() -> App<StarPick> {
