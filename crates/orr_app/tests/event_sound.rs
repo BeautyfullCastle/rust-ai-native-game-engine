@@ -577,3 +577,21 @@ fn a_stereo_wav_keeps_its_two_sides() {
     let (left, right) = (out[2 * 1500], out[2 * 1500 + 1]);
     assert!((left - 0.5).abs() < 0.01 && (right + 0.25).abs() < 0.01, "left {left} right {right}");
 }
+
+#[test]
+fn a_wav_of_music_length_plays_past_ten_seconds() {
+    // 12 seconds of stereo at 8000 Hz; only the last second is loud, left 0.5 and right -0.25.
+    let samples: Vec<i16> = (0..96_000).flat_map(|i| if i < 88_000 { [0, 0] } else { [16_384i16, -8_192] }).collect();
+    let clip = clip_from_wav(&wav(8_000, 2, &samples)).unwrap();
+    let mut mixer = OfflineAudio::new_offline(AudioConfig::default(), 8_000).unwrap();
+    let id = mixer.play(&clip).unwrap();
+    let mut out = vec![0.0; 2 * 8_000 * 13];
+    for block in out.chunks_mut(256) {
+        mixer.render(block).unwrap();
+    }
+    let at = |tenths: usize| (out[2 * 800 * tenths], out[2 * 800 * tenths + 1]);
+    assert_eq!(at(105), (0.0, 0.0));
+    let (left, right) = at(115);
+    assert!((left - 0.5).abs() < 0.01 && (right + 0.25).abs() < 0.01, "left {left} right {right}");
+    assert!(!mixer.is_playing(id), "over after 12 seconds");
+}

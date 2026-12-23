@@ -7,6 +7,8 @@
 //! sounds get from the listener's position, and [`Clip::reverb`] sends any clip
 //! into the same reverb bus.
 //!
+//! A sound effect is [`Clip::from_stereo`] and music is [`Clip::from_stereo_long`].
+//!
 //! The default build has no device or codec dependencies. [`OfflineAudio`] renders
 //! PCM into a caller-owned buffer; `native` enables CPAL output. Nothing feeds back
 //! into simulation, checksums or replay files. Feed each ordered [`ViewUpdate`]
@@ -130,6 +132,10 @@ impl Bus {
     pub const ALL: [Bus; 3] = [Bus::Effects, Bus::Music, Bus::Speech];
 }
 
+/// The most frames of a clip made with [`Clip::from_stereo_long`]: 10 minutes at 48000 Hz. A frame
+/// takes 8 bytes, so the longest clip holds 230 MB.
+pub const MAX_LONG_FRAMES: usize = 48_000 * 60 * 10;
+
 /// Validated, owned PCM shared cheaply by every instance. No decoder or asset IO.
 #[derive(Clone)]
 pub struct Clip {
@@ -192,30 +198,49 @@ impl Clip {
         self.emitter
     }
 
+    /// A sound effect of at most 10 seconds. Music takes [`Clip::from_stereo_long`].
     pub fn from_stereo(sample_rate: u32, frames: Vec<[f32; 2]>) -> Result<Self, AudioError> {
-        if !(8_000..=192_000).contains(&sample_rate) || frames.is_empty() {
-            return Err(AudioError(
-                "clip needs nonempty PCM at 8000..=192000 Hz".into(),
-            ));
-        }
         if frames.len() > sample_rate as usize * 10 {
             return Err(AudioError(
                 "one-shot clips are limited to 10 seconds".into(),
             ));
         }
-        if frames
-            .iter()
-            .flatten()
-            .any(|v| !v.is_finite() || v.abs() > 1.0)
-        {
+        Self::from_stereo_long(sample_rate, frames)
+    }
+
+    /// A clip of at most [`MAX_LONG_FRAMES`] frames, for music and ambience. The whole clip stays in
+    /// memory (8 bytes per frame, 23 MB per minute at 48000 Hz), shared by everything that plays it.
+    /// The frames are taken from an iterator so that a loader needs no second copy of them, and a
+    /// clip that is too long is refused before the first frame is read.
+    pub fn from_stereo_long<I>(sample_rate: u32, frames: I) -> Result<Self, AudioError>
+    where
+        I: IntoIterator<Item = [f32; 2]>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        let frames = frames.into_iter();
+        if !(8_000..=192_000).contains(&sample_rate) || frames.len() == 0 {
+            return Err(AudioError(
+                "clip needs nonempty PCM at 8000..=192000 Hz".into(),
+            ));
+        }
+        if frames.len() > MAX_LONG_FRAMES {
+            return Err(AudioError(format!(
+                "a clip holds at most {MAX_LONG_FRAMES} frames (10 minutes at 48000 Hz), this one has {}",
+                frames.len()
+            )));
+        }
+        let mut valid = true;
+        let frames: Arc<[Frame]> = frames
+            .map(|[left, right]| {
+                valid &= [left, right].iter().all(|v| v.is_finite() && v.abs() <= 1.0);
+                Frame::new(left, right)
+            })
+            .collect();
+        if !valid {
             return Err(AudioError(
                 "PCM samples must be finite and within [-1, 1]".into(),
             ));
         }
-        let frames: Arc<[Frame]> = frames
-            .into_iter()
-            .map(|[left, right]| Frame::new(left, right))
-            .collect();
         Ok(Self {
             data: StaticSoundData {
                 sample_rate,

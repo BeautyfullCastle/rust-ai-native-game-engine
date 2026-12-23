@@ -145,7 +145,9 @@ and tone sequence dry and in the hall to `reverb_dry.wav` and `reverb_hall.wav`.
 - Normal snapshot epochs do **not** rebind the event batch: a snapshot may be
   newer than its event tail. Ordered lifecycle notifications define changes.
 - Default bounds are 32 voices (including fading/draining voices), 4096 event
-  history entries, and 10 seconds per clip. At voice capacity, newest sounds are
+  history entries, and 10 seconds per effect clip (`Clip::from_stereo`). Music uses
+  `Clip::from_stereo_long`: 28,800,000 frames (10 minutes at 48 kHz), all in memory
+  at 8 bytes per frame. At voice capacity, newest sounds are
   dropped and tombstoned. At history capacity, the oldest whole tick is retired
   behind a monotone stale floor and its voices fade. This deliberately favors
   silence under overload over duplicate playback. Statistics expose starts,

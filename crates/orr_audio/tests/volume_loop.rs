@@ -99,3 +99,37 @@ fn a_placed_clip_keeps_its_volume_when_the_listener_moves() {
     let level = peak(&moved[moved.len() - 1000..]);
     assert!((level - 0.25).abs() < 0.02, "the follow keeps the clip volume: {level}");
 }
+
+/// `seconds` at 8000 Hz: the level is 0.1 for the first 12 seconds and 0.5 after them.
+fn music(seconds: usize) -> Clip {
+    let frames = (0..8_000 * seconds).map(|i| if i < 8_000 * 12 { [0.1, 0.1] } else { [0.5, 0.5] });
+    Clip::from_stereo_long(8_000, frames).unwrap()
+}
+
+#[test]
+fn a_long_clip_is_heard_to_its_end_and_loops_from_the_start() {
+    let mut audio = OfflineAudio::new_offline(AudioConfig::default(), 8_000).unwrap();
+    let once = audio.play(&music(14)).unwrap();
+    let samples = render(&mut audio, 8_000 * 15);
+    let second = |samples: &[f32], s: usize| peak(&samples[16_000 * s + 4_000..16_000 * s + 12_000]);
+    assert!((second(&samples, 11) - 0.1).abs() < 0.01 && (second(&samples, 13) - 0.5).abs() < 0.01, "past the 10 seconds of an effect");
+    assert!(second(&samples, 14) < 0.001 && !audio.is_playing(once), "it ends after 14 seconds");
+
+    let looped = audio.play(&music(14).looped()).unwrap();
+    let samples = render(&mut audio, 8_000 * 28);
+    assert!((second(&samples, 14) - 0.1).abs() < 0.01, "the quiet start again");
+    assert!((second(&samples, 27) - 0.5).abs() < 0.01 && audio.is_playing(looped));
+}
+
+#[test]
+fn a_long_clip_has_a_limit_and_an_effect_keeps_its_own() {
+    // The refusal comes before the first frame is read.
+    let endless = (0..orr_audio::MAX_LONG_FRAMES + 1).map(|_| -> [f32; 2] { panic!("read a frame") });
+    assert!(Clip::from_stereo_long(RATE, endless).err().unwrap().0.contains("10 minutes"));
+    assert!(Clip::from_stereo(8_000, vec![[0.0; 2]; 80_001]).err().unwrap().0.contains("10 seconds"));
+    for bad in [f32::NAN, 1.5, f32::NEG_INFINITY] {
+        assert!(Clip::from_stereo_long(RATE, [[0.0, 0.0], [0.0, bad]]).is_err(), "{bad}");
+    }
+    assert!(Clip::from_stereo_long(RATE, []).is_err());
+    assert!(Clip::from_stereo_long(7_999, [[0.0; 2]]).is_err());
+}
