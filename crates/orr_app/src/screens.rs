@@ -37,6 +37,9 @@
 //! before [`Screens::draw`], because only a view reaches the files. A run without save slots (a
 //! networked one) never shows the menu or its hints.
 //!
+//! **Sound.** [`Screens::with_sound`] adds a screen with the volumes, opened with `V` from every screen
+//! but the game itself. The view calls [`Screens::serve_sound`] before [`Screens::draw`].
+//!
 //! The words are centered on the window and wrap to its width. They are drawn with the overlay
 //! font: any text the font has glyphs for (Korean with the default system font). Without a font
 //! the 5x7 bitmap font draws ASCII capitals, digits and a few signs.
@@ -51,6 +54,7 @@ use crate::gamepad::{PadAxis, PadButton, MAX_PADS, PRESS};
 use crate::input::InputContext;
 use crate::overlay::Overlay;
 use crate::save_menu::{Mode, Request, SaveMenu, SaveWords};
+use crate::sound_menu::{SoundMenu, SoundRow, SoundWords};
 use crate::typeset::{Align, ScreenRect};
 use crate::views::ViewContext;
 
@@ -67,6 +71,8 @@ pub enum Screen {
     Save,
     /// The list of saves to load.
     Load,
+    /// The volumes (see [`Screens::with_sound`]).
+    Sound,
 }
 
 /// What a player asks of the screens.
@@ -90,9 +96,15 @@ pub enum Action {
     Erase,
     /// Leave a list.
     Back,
+    /// Open the volumes, from any screen but the game itself.
+    Sound,
+    /// Turn a volume down.
+    Left,
+    /// Turn a volume up.
+    Right,
 }
 
-const ACTIONS: [Action; 9] = [
+const ACTIONS: [Action; 12] = [
     Action::Confirm,
     Action::Pause,
     Action::Restart,
@@ -102,6 +114,9 @@ const ACTIONS: [Action; 9] = [
     Action::Down,
     Action::Erase,
     Action::Back,
+    Action::Sound,
+    Action::Left,
+    Action::Right,
 ];
 
 impl Action {
@@ -132,13 +147,21 @@ pub struct ActionMap {
     pub down_buttons: Vec<PadButton>,
     pub erase_buttons: Vec<PadButton>,
     pub back_buttons: Vec<PadButton>,
+    pub sound_keys: Vec<KeyCode>,
+    pub left_keys: Vec<KeyCode>,
+    pub right_keys: Vec<KeyCode>,
+    pub sound_buttons: Vec<PadButton>,
+    /// The left stick of a pad turns a volume too.
+    pub left_buttons: Vec<PadButton>,
+    pub right_buttons: Vec<PadButton>,
 }
 
 impl Default for ActionMap {
     /// Enter and Space or the south button confirm; P or Start pauses; R or Select restarts.
     /// S or the west button opens the list that saves, L or the north button the one that loads. In
     /// a list: the arrow keys, W and S, the D-pad or the left stick move; X, Delete or the west
-    /// button erase; Backspace or the east button go back. A key may serve two actions that belong
+    /// button erase; Backspace or the east button go back. V or the right bumper opens the volumes, where
+    /// the left and right arrow keys, A and D, the D-pad or the left stick turn one down and up. A key may serve two actions that belong
     /// to different screens: one press does one of them.
     fn default() -> Self {
         Self {
@@ -160,6 +183,12 @@ impl Default for ActionMap {
             down_buttons: vec![PadButton::DPadDown],
             erase_buttons: vec![PadButton::West],
             back_buttons: vec![PadButton::East],
+            sound_keys: vec![KeyCode::KeyV],
+            left_keys: vec![KeyCode::ArrowLeft, KeyCode::KeyA],
+            right_keys: vec![KeyCode::ArrowRight, KeyCode::KeyD],
+            sound_buttons: vec![PadButton::RightBumper],
+            left_buttons: vec![PadButton::DPadLeft],
+            right_buttons: vec![PadButton::DPadRight],
         }
     }
 }
@@ -176,6 +205,9 @@ impl ActionMap {
             Action::Down => &self.down_keys,
             Action::Erase => &self.erase_keys,
             Action::Back => &self.back_keys,
+            Action::Sound => &self.sound_keys,
+            Action::Left => &self.left_keys,
+            Action::Right => &self.right_keys,
         }
     }
 
@@ -190,6 +222,9 @@ impl ActionMap {
             Action::Down => &self.down_buttons,
             Action::Erase => &self.erase_buttons,
             Action::Back => &self.back_buttons,
+            Action::Sound => &self.sound_buttons,
+            Action::Left => &self.left_buttons,
+            Action::Right => &self.right_buttons,
         }
     }
 
@@ -197,14 +232,16 @@ impl ActionMap {
         input.any_held(self.keys(action)) || self.buttons(action).iter().any(|b| input.any_pad_button(*b)) || Self::stick_is(action, input)
     }
 
-    /// The left stick of any pad as the up and down of a list.
+    /// The left stick of any pad as the four directions of a list.
     fn stick_is(action: Action, input: &InputContext) -> bool {
-        let want = match action {
-            Action::Up => 1,
-            Action::Down => -1,
+        let (axis, want) = match action {
+            Action::Up => (PadAxis::LeftY, 1.0),
+            Action::Down => (PadAxis::LeftY, -1.0),
+            Action::Left => (PadAxis::LeftX, -1.0),
+            Action::Right => (PadAxis::LeftX, 1.0),
             _ => return false,
         };
-        (0..MAX_PADS as u8).any(|pad| input.pad_axis(pad, PadAxis::LeftY) * want as f32 >= PRESS)
+        (0..MAX_PADS as u8).any(|pad| input.pad_axis(pad, axis) * want >= PRESS)
     }
 }
 
@@ -240,9 +277,10 @@ impl Default for Labels {
 struct Machine {
     screen: Screen,
     restart: bool,
-    /// The screen that a list of saves goes back to.
+    /// The screen that a list of saves or the volumes go back to.
     from: Screen,
     saves: Option<SaveMenu>,
+    sound: Option<SoundMenu>,
 }
 
 impl Machine {
@@ -265,8 +303,24 @@ impl Machine {
         true
     }
 
+    /// Opens the volumes, when a view serves them.
+    fn open_sound(&mut self) -> bool {
+        let Some(menu) = self.sound.as_mut().filter(|menu| menu.enabled()) else { return false };
+        menu.open();
+        self.from = self.screen;
+        self.screen = Screen::Sound;
+        true
+    }
+
     /// `true` when the action did something.
     fn act(&mut self, action: Action) -> bool {
+        if self.screen == Screen::Sound {
+            if matches!(action, Action::Back | Action::Pause) {
+                self.screen = self.from;
+                return true;
+            }
+            return self.sound.as_mut().is_some_and(|menu| menu.act(action));
+        }
         if let Some((mode, menu)) = self.list() {
             if !matches!(action, Action::Back | Action::Pause) {
                 return menu.act(mode, action);
@@ -280,6 +334,7 @@ impl Machine {
         match (self.screen, action) {
             (Screen::Paused, Action::Save) => return self.open(Screen::Save),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Load) => return self.open(Screen::Load),
+            (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Sound) => return self.open_sound(),
             _ => {}
         }
         let (next, restart) = match (self.screen, action) {
@@ -340,7 +395,7 @@ impl Screens {
 
     fn from_screen(screen: Screen, labels: Labels) -> Self {
         Self(Rc::new(RefCell::new(State {
-            machine: Machine { screen, restart: false, from: screen, saves: None },
+            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None },
             map: ActionMap::default(),
             labels,
             down: [false; ACTIONS.len()],
@@ -388,6 +443,22 @@ impl Screens {
             if menu.stale {
                 menu.fill(mode, ctx.list_saves().map_err(|error| error.to_string()));
             }
+        }
+    }
+
+    /// Adds a screen where the player sets the volumes of `rows`, from top to bottom, in steps of a tenth
+    /// (left and right) or on and off (Enter). Needs a [`Screens::serve_sound`] call per frame. The
+    /// volumes last for the run; [`crate::App::remember_audio`] keeps them for the next one.
+    pub fn with_sound(self, rows: &[SoundRow], words: SoundWords) -> Self {
+        self.0.borrow_mut().machine.sound = Some(SoundMenu::new(rows, words));
+        self
+    }
+
+    /// Gives what the player changed on the sound screen to [`ViewContext::audio`]. Call it once per
+    /// frame from a view, before [`Screens::draw`]. The screen does not open without it.
+    pub fn serve_sound<G: Game>(&self, ctx: &mut ViewContext<'_, G>) {
+        if let Some(menu) = &mut self.0.borrow_mut().machine.sound {
+            menu.serve(ctx.audio());
         }
     }
 
@@ -463,6 +534,12 @@ impl Screens {
                 }
                 return;
             }
+            Screen::Sound => {
+                if let Some(menu) = &state.machine.sound {
+                    draw_sound(overlay, menu);
+                }
+                return;
+            }
         };
         const HEAD: f32 = 56.0;
         let screen = overlay.screen_rect();
@@ -470,10 +547,14 @@ impl Screens {
         let area = ScreenRect::new(MARGIN, top, (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
         let [_, used] = overlay.text_box(area, HEAD, color, head, Align::Center);
         let below = top + used + HEAD * 0.4;
-        let [_, used] = overlay.text_box(ScreenRect { y: below, ..area }, HINT, SOFT, hint, Align::Center);
+        let mut y = below + overlay.text_box(ScreenRect { y: below, ..area }, HINT, SOFT, hint, Align::Center)[1];
         if let Some(menu) = state.machine.saves.as_ref().filter(|menu| menu.enabled) {
             let hint = if state.machine.screen == Screen::Paused { &menu.words.save_hint } else { &menu.words.load_hint };
-            overlay.text_box(ScreenRect { y: below + used + HINT * 0.5, ..area }, HINT, SOFT, hint, Align::Center);
+            y += HINT * 0.5;
+            y += overlay.text_box(ScreenRect { y, ..area }, HINT, SOFT, hint, Align::Center)[1];
+        }
+        if let Some(menu) = state.machine.sound.as_ref().filter(|menu| menu.enabled()) {
+            overlay.text_box(ScreenRect { y: y + HINT * 0.5, ..area }, HINT, SOFT, &menu.words.open_hint, Align::Center);
         }
     }
 }
@@ -507,6 +588,47 @@ fn draw_list(overlay: &mut Overlay, menu: &SaveMenu, save: bool) {
     }
     let (hint, asks) = menu.hint();
     overlay.text_box(ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, Align::Center);
+}
+
+/// The heading, then a name, a bar and a percentage per row, and the keys below the last row.
+fn draw_sound(overlay: &mut Overlay, menu: &SoundMenu) {
+    const HEAD: f32 = 40.0;
+    const PITCH: f32 = 36.0;
+    const GAP: f32 = 14.0;
+    const WIDEST: f32 = 620.0;
+    let screen = overlay.screen_rect();
+    let area = ScreenRect::new(MARGIN, (screen.h * 0.2).max(48.0), (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
+    let [_, used] = overlay.text_box(area, HEAD, WHITE, &menu.words.heading, Align::Center);
+    let mut y = area.y + used + PITCH * 0.75;
+    // The game goes on behind the screen: dimmed, so that nothing in it is taken for a row or a bar.
+    overlay.panel(screen, [0.0, 0.0, 0.0, 0.6]);
+
+    // Three columns in the middle of the window: the mark and the name, the bar, the value.
+    let wide = if area.w > 0.0 { area.w.min(WIDEST) } else { WIDEST };
+    let left = area.x + (area.w - wide).max(0.0) / 2.0;
+    let mark = overlay.measure("- ", HINT)[0];
+    let value = ["100%", &menu.words.muted].map(|text| overlay.measure(text, HINT)[0]).into_iter().fold(0.0, f32::max);
+    let bar = ((wide - mark - value - 2.0 * GAP) * 0.5).max(0.0);
+    let name = (wide - mark - value - 2.0 * GAP - bar).max(1.0);
+    let bar_at = left + mark + name + GAP;
+    for (text, level, on) in menu.rows() {
+        let color = if on { GOLD } else { SOFT };
+        if on {
+            overlay.text([left, y], HINT, color, "-");
+        }
+        let text = one_line(overlay, text.to_string(), name);
+        overlay.text([left + mark, y], HINT, color, &text);
+        overlay.panel(ScreenRect::new(bar_at, y, bar, HINT), [1.0, 1.0, 1.0, 0.15]);
+        if level.volume > 0.0 {
+            let fill = if level.muted { [color[0], color[1], color[2], 0.3] } else { color };
+            overlay.panel(ScreenRect::new(bar_at, y, bar * level.volume, HINT), fill);
+        }
+        let text = if level.muted { menu.words.muted.clone() } else { format!("{:.0}%", level.volume * 100.0) };
+        let at = left + wide - overlay.measure(&text, HINT)[0];
+        overlay.text([at, y], HINT, color, &text);
+        y += PITCH;
+    }
+    overlay.text_box(ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, SOFT, &menu.words.menu_hint, Align::Center);
 }
 
 /// `text` cut to one line of `width` pixels. A window without a size cuts nothing.
@@ -559,6 +681,8 @@ impl State {
 mod tests {
     use super::*;
     use crate::gamepad::PadEvent;
+    use crate::sound_menu::Volume;
+    use orr_audio::Bus;
 
     fn keys(down: &[KeyCode]) -> InputContext {
         let mut input = InputContext::default();
@@ -865,6 +989,100 @@ mod tests {
         assert_eq!(words(&title, [1280.0, 720.0]).last().unwrap(), "L: LOAD");
         title.0.borrow_mut().machine.saves.as_mut().unwrap().enabled = false;
         assert_eq!(words(&title, [1280.0, 720.0]).last().unwrap(), "ENTER OR A: START");
+    }
+
+    fn with_sound(start: Screen) -> (Screens, crate::Audio) {
+        let rows = [SoundRow::new(Volume::Master, "ALL"), SoundRow::new(Volume::Bus(Bus::Music), "MUSIC")];
+        let screens = Screens::from_screen(start, Labels::default()).with_sound(&rows, SoundWords::default());
+        let mut audio = crate::Audio::default();
+        assert!(!screens.act(Action::Sound), "no view serves the screen yet");
+        serve(&screens, &mut audio);
+        (screens, audio)
+    }
+
+    fn serve(screens: &Screens, audio: &mut crate::Audio) {
+        screens.0.borrow_mut().machine.sound.as_mut().unwrap().serve(audio);
+    }
+
+    #[test]
+    fn the_volumes_open_from_every_screen_but_the_game_and_go_back_there() {
+        for start in [Screen::Title, Screen::Paused, Screen::Win, Screen::Lose] {
+            for leave in [Action::Back, Action::Pause] {
+                let (screens, _) = with_sound(start);
+                assert!(screens.act(Action::Sound));
+                assert_eq!(screens.screen(), Screen::Sound);
+                assert!(!screens.is_playing() && !screens.win() && !screens.act(Action::Restart) && !screens.act(Action::Load), "{start:?}");
+                assert!(screens.act(Action::Confirm) && screens.screen() == Screen::Sound, "Enter mutes, it does not start the game");
+                assert!(screens.act(leave));
+                assert_eq!((screens.screen(), screens.take_restart()), (start, false));
+            }
+        }
+        assert!(!with_sound(Screen::Playing).0.act(Action::Sound), "V is a free key in the game");
+        assert!(!Screens::from_screen(Screen::Paused, Labels::default()).act(Action::Sound), "no screen was asked for");
+    }
+
+    #[test]
+    fn keys_and_a_pad_turn_a_volume_one_step_per_press() {
+        let (screens, mut audio) = with_sound(Screen::Paused);
+        for key in [KeyCode::KeyV, KeyCode::KeyA, KeyCode::ArrowLeft, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::Enter] {
+            screens.input(&keys(&[key]), |_| ());
+            screens.input(&keys(&[key]), |_| ());
+            screens.input(&keys(&[]), |_| ());
+        }
+        serve(&screens, &mut audio);
+        assert_eq!((audio.master_volume(), audio.bus_volume(Bus::Music), audio.is_bus_muted(Bus::Music)), (0.8, 0.9, true));
+        screens.act(Action::Back);
+
+        let mut input = InputContext::default();
+        let mut tap = |button| {
+            for down in [true, false] {
+                input.apply_pad(PadEvent::Button { pad: 0, button, down });
+                screens.input(&input, |_| ());
+            }
+        };
+        tap(PadButton::RightBumper);
+        assert_eq!(screens.screen(), Screen::Sound);
+        tap(PadButton::DPadRight);
+        tap(PadButton::DPadRight);
+        for value in [-1.0, -1.0, 0.0] {
+            input.apply_pad(PadEvent::Axis { pad: 0, axis: PadAxis::LeftX, value });
+            screens.input(&input, |_| ());
+        }
+        serve(&screens, &mut audio);
+        assert_eq!(audio.master_volume(), 0.9, "two up, one down with the stick");
+        input.apply_pad(PadEvent::Button { pad: 0, button: PadButton::East, down: true });
+        screens.input(&input, |_| ());
+        assert_eq!(screens.screen(), Screen::Paused);
+    }
+
+    #[test]
+    fn the_volumes_are_drawn_inside_the_window_and_the_hint_where_they_open() {
+        let (screens, mut audio) = with_sound(Screen::Paused);
+        audio.set_master_volume(0.4);
+        audio.set_bus_muted(Bus::Music, true);
+        serve(&screens, &mut audio);
+        let mut overlay = Overlay::default();
+        overlay.set_screen_size([1280.0, 720.0]);
+        screens.draw(&mut overlay);
+        assert_eq!(overlay.texts().last().unwrap().text, "V: SOUND");
+        screens.act(Action::Sound);
+        for size in [[1280.0, 720.0], [360.0, 480.0]] {
+            let mut overlay = Overlay::default();
+            overlay.set_screen_size(size);
+            screens.draw(&mut overlay);
+            assert!(overlay.missing_glyphs().is_empty(), "{:?}", overlay.missing_glyphs());
+            let texts: Vec<_> = overlay.texts().iter().map(|t| t.text.as_str()).collect();
+            assert_eq!(texts[..4], ["SOUND", "-", "ALL", "40%"]);
+            assert!(texts.contains(&"OFF"), "{texts:?}");
+            for item in overlay.texts() {
+                let [w, h] = overlay.measure(&item.text, item.size);
+                assert!(item.pos[0] >= 0.0 && item.pos[0] + w <= size[0] && item.pos[1] + h <= size[1], "{item:?} in {size:?}");
+            }
+            // The name, the bar and the value of a row do not overlap.
+            let (name, value, back, fill) = (&overlay.texts()[2], &overlay.texts()[3], overlay.panels()[1].0, overlay.panels()[2].0);
+            assert!(name.pos[0] + overlay.measure(&name.text, name.size)[0] < back.x && back.x + back.w < value.pos[0], "{size:?}");
+            assert!(back.x == fill.x && (fill.w / back.w - 0.4).abs() < 0.001, "{fill:?} in {back:?}");
+        }
     }
 
     #[test]

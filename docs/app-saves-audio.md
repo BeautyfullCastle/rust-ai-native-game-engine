@@ -132,6 +132,35 @@ App::<StarPick>::new()
 - 파일이 깨졌거나 버전이 다르면 터미널에 한 번 알리고 게임의 기본값으로 실행합니다. 파일은 다음에 음량을 바꿀 때 통째로 바뀝니다. 쓰기에 실패해도 게임은 계속됩니다. 쓰기는 저장 슬롯과 같은 원자적 쓰기입니다.
 - 창을 두 개 띄우면 마지막에 쓴 창의 값이 남습니다.
 
+### 소리 설정 화면
+
+`Screens`를 쓰는 게임은 두 줄로 플레이어가 음량을 고르는 화면을 얻습니다.
+
+```rust
+let screens = Screens::new(labels).with_sound(
+    &[
+        SoundRow::new(Volume::Master, "전체"),
+        SoundRow::new(Volume::Bus(Bus::Music), "음악"),
+        SoundRow::new(Volume::Bus(Bus::Effects), "효과음").sample("pickup"),  // 바꿀 때마다 들려줄 소리
+    ],
+    SoundWords::default(),
+);
+// 씬 뷰의 on_update에서, screens.draw(..) 앞에 매 프레임:
+screens.serve_sound(ctx);
+```
+
+| 하는 일 | 키 | 패드 |
+| --- | --- | --- |
+| 열기 (제목·일시정지·승리·패배) | V | 오른쪽 범퍼(RB) |
+| 줄 고르기 | 위아래 방향키·W·S | 십자키·왼쪽 스틱 |
+| 음량 10%씩 | 좌우 방향키·A·D | 십자키·왼쪽 스틱 |
+| 끄기/켜기 | Enter·Space | 남쪽(A) |
+| 뒤로 | Backspace·P | 동쪽(B)·Start |
+
+- 한 번 누르면 한 칸입니다(누르고 있어도 되풀이하지 않습니다). 꺼진 버스는 음량을 올리면 켜지고, 내리면 꺼진 채로 값만 바뀝니다.
+- 화면을 보는 동안 게임 그림은 어둡게 가려집니다. 막대는 창 좌표 사각형 `ctx.draw().panel(ScreenRect, 색)`으로 그리며, 게임이 만드는 메뉴도 쓸 수 있습니다.
+- 바꾼 값은 바로 들리고 `remember_audio`가 있으면 다음 실행에도 남습니다. 네트워크 실행에서도 됩니다. `serve_sound`를 부르지 않으면 화면도 안내 글도 나오지 않습니다.
+
 ## 이벤트 소리
 
 ```rust
@@ -169,6 +198,7 @@ App::<Burst>::new()
 | `crates/orr_app/tests/event_sound.rs` | **진짜 롤백**(지연 있는 `LoopbackPair`)에서 모든 이벤트가 정확히 한 번 소리 나고 취소된 이벤트만 멈춘다. 키별 중복 방지(되풀이·늦은 알림·교체), 리싱크, 세션 교체. `ctx.audio()`의 반복·음량·마스터. WAV가 다른 출력 속도에서도 같은 초 수로 끝나고 스테레오가 유지된다 |
 | `crates/orr_app/src/audio_settings.rs`(단위) | 음량 파일 왕복, 잘린·틀린 파일은 통째로 거절, 바뀐 값은 멈춘 뒤 한 번만 쓰기, 깨진 파일과 쓰기 실패에도 계속 실행 |
 | `crates/orr_app/src/save_menu.rs`, `screens.rs`(단위), `tutorial/star_pick/tests/step2.rs` | 저장 화면: 목록 내용과 순서, 두 번 눌러야 덮어쓰기·지우기, 한 번 누름은 한 동작만, 패드만으로 조작, 불러온 키가 게임에 새지 않음, 창 안에 그려짐. 실제 파일로 저장 → 불러오기 → 깨진 파일 거절 → 지우기 |
+| `crates/orr_app/src/sound_menu.rs`, `screens.rs`(단위), `tutorial/star_pick/tests/step2.rs` | 소리 화면: 10%씩 끝에서 끝까지, 끄기/켜기, 키보드만·패드만으로 조작, 열었던 화면으로 돌아감, 작은 창 안에 겹치지 않게 그려짐. 고른 음량이 오프라인 PCM에 들리고 다음 실행에 남음 |
 | `crates/orr_audio/tests/bus.rs` | 버스 음량이 그 버스의 재생 중·나중 소리에만 적용되고, 클립·소리·거리·마스터 음량과 곱해지고, 듣는 이가 움직여도 유지되고, 음량 0이면 잔향도 없다. 범위 밖·NaN |
 | `crates/orr_audio/tests/volume_loop.rs` | 클립 음량, 범위 밖·NaN, 반복과 `stop`, `set_volume`, 자리 있는 클립이 듣는 이가 움직여도 음량을 유지. 10초를 넘는 클립이 끝까지 들리고 처음부터 반복, 길이 한도 |
 | `tutorial/star_pick/tests/step2.rs` | 앱이 롤백·리싱크로 취소된 소리를 멈춘다. 저장한 2단계 게임이 점수와 함께 돌아오고 쭉 달린 게임과 같은 길을 걷는다 |

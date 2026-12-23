@@ -1,4 +1,4 @@
-//! The per-frame overlay of the views: text on the screen, lines and rectangles in the world.
+//! The per-frame overlay of the views: text and panels on the screen, lines and rectangles in the world.
 //!
 //! A view fills it through `ViewContext::draw()`. The app clears it before every frame of
 //! view calls and draws it after the default renderer, so it is always on top of the picture.
@@ -57,6 +57,7 @@ pub struct Overlay {
     texts: Vec<TextItem>,
     lines: Vec<LineItem>,
     rects: Vec<RectItem>,
+    panels: Vec<(ScreenRect, [f32; 4])>,
     /// The characters without a glyph that were drawn so far (kept when the frame is cleared).
     missing: BTreeSet<char>,
     /// The font of the run, or `None` for the 5x7 bitmap font. Kept when the frame is cleared.
@@ -179,6 +180,14 @@ impl Overlay {
         self.rects.push(RectItem { min, max, color });
     }
 
+    /// A filled rectangle on the screen, in pixels from the top left corner of the window, under all text.
+    /// Later panels cover earlier ones. For the bars and the backgrounds of menus, in 2D and 3D runs.
+    pub fn panel(&mut self, rect: ScreenRect, color: [f32; 4]) {
+        if rect.w > 0.0 && rect.h > 0.0 {
+            self.panels.push((rect, color));
+        }
+    }
+
     /// The twelve edges of an axis aligned box in space (a 2D run draws its flat outline).
     pub fn aabb3(&mut self, min: [f32; 3], max: [f32; 3], color: [f32; 4]) {
         let corner = |i: usize| [if i & 1 == 0 { min[0] } else { max[0] }, if i & 2 == 0 { min[1] } else { max[1] }, if i & 4 == 0 { min[2] } else { max[2] }];
@@ -209,14 +218,19 @@ impl Overlay {
         &self.rects
     }
 
+    pub fn panels(&self) -> &[(ScreenRect, [f32; 4])] {
+        &self.panels
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.texts.is_empty() && self.lines.is_empty() && self.rects.is_empty()
+        self.texts.is_empty() && self.panels.is_empty() && self.lines.is_empty() && self.rects.is_empty()
     }
 
     pub(crate) fn clear(&mut self) {
         self.texts.clear();
         self.lines.clear();
         self.rects.clear();
+        self.panels.clear();
     }
 
     /// Adds the world items to the 2D draw list of the scene (after its own items).
@@ -244,6 +258,14 @@ impl Overlay {
         }
     }
 
+    /// Adds the panels as quads of a draw list, with the camera of [`Overlay::fill_text_list`].
+    fn fill_panel_list(&self, list: &mut RenderList, size: (u32, u32)) {
+        for (rect, color) in &self.panels {
+            let half = [rect.w * 0.5, rect.h * 0.5];
+            list.quad([rect.x + half[0], size.1 as f32 - rect.y - half[1]], half, 0.0, *color);
+        }
+    }
+
     /// Adds the text as quads of a draw list for a picture of `size` pixels, to be drawn with
     /// `orr_render::text::pixel_camera(size)`.
     pub(crate) fn fill_text_list(&self, list: &mut RenderList, size: (u32, u32)) {
@@ -253,7 +275,7 @@ impl Overlay {
     }
 }
 
-/// Draws the text of an [`Overlay`] over a picture that is already drawn.
+/// Draws the panels and the text of an [`Overlay`] over a picture that is already drawn.
 pub(crate) struct TextPass {
     renderer: Renderer<Wgpu>,
     list: RenderList,
@@ -265,21 +287,22 @@ impl TextPass {
         Self { glyphs: GlyphPass::new(rhi.clone(), format), renderer: Renderer::new(rhi, format), list: RenderList::new() }
     }
 
-    /// Draws the text of `overlay` into `view` (`size` pixels) and keeps what is there: textured
+    /// Draws the panels, then the text of `overlay` into `view` (`size` pixels) and keeps what is there: textured
     /// glyphs when the overlay has a font, else the quads of the 5x7 bitmap font.
     pub(crate) fn draw(&mut self, view: &<Wgpu as Rhi>::TextureView, size: (u32, u32), overlay: &Overlay) {
+        self.list.clear();
+        overlay.fill_panel_list(&mut self.list, size);
+        if overlay.font().is_none() {
+            overlay.fill_text_list(&mut self.list, size);
+        }
+        if !self.list.is_empty() {
+            let clear = self.renderer.clear.take();
+            self.renderer.draw(view, size, &self.list, &pixel_camera(size));
+            self.renderer.clear = clear;
+        }
         if let Some(font) = overlay.font() {
             self.glyphs.draw(view, size, overlay, font);
-            return;
         }
-        self.list.clear();
-        overlay.fill_text_list(&mut self.list, size);
-        if self.list.is_empty() {
-            return;
-        }
-        let clear = self.renderer.clear.take();
-        self.renderer.draw(view, size, &self.list, &pixel_camera(size));
-        self.renderer.clear = clear;
     }
 }
 
@@ -361,6 +384,32 @@ mod tests {
         let mut list3 = RenderList3D::new();
         overlay.add_to_list3(&mut list3);
         assert_eq!(list3.lines.len(), 5);
+    }
+
+    #[test]
+    fn a_panel_covers_its_pixels_of_the_picture_under_the_text() {
+        let Ok(rhi) = Wgpu::headless(orr_render::orr_rhi::WgpuOptions::default()) else {
+            eprintln!("no GPU adapter: the panel check is skipped");
+            return;
+        };
+        let format = TextureFormat::Rgba8UnormSrgb;
+        for font in [None, crate::font::system_font()] {
+            let mut overlay = Overlay::default();
+            overlay.set_font(font);
+            overlay.text([24.0, 14.0], 14.0, [0.0, 1.0, 0.0, 1.0], "HH");
+            overlay.panel(ScreenRect::new(20.0, 10.0, 36.0, 24.0), [1.0, 0.0, 0.0, 1.0]);
+            overlay.panel(ScreenRect::new(0.0, 0.0, 0.0, 9.0), WHITE);
+            assert_eq!(overlay.panels().len(), 1, "a panel without an area is not kept");
+            let (mut scene, mut text) = (Renderer::new(rhi.clone(), format), TextPass::new(rhi.clone(), format));
+            let pixels = crate::shot::render_rgba(&mut scene, &mut text, &overlay, &RenderList::new(), &pixel_camera((64, 48)), (64, 48));
+            let red = |x: usize, y: usize| pixels[(y * 64 + x) * 4] > 200 && pixels[(y * 64 + x) * 4 + 1] < 60;
+            assert!([(20, 10), (55, 10), (20, 33), (55, 33)].iter().all(|&(x, y)| red(x, y)), "the corners are filled");
+            assert!([(19, 10), (56, 10), (20, 9), (20, 34)].iter().all(|&(x, y)| !red(x, y)), "nothing outside");
+            let green = |p: &[u8]| p[1] > 200 && p[0] < 60;
+            assert!(pixels.chunks(4).any(green), "the text is on top");
+            overlay.clear();
+            assert!(overlay.is_empty());
+        }
     }
 
     fn lines_of(overlay: &Overlay) -> Vec<&str> {

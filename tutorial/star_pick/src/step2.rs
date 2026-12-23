@@ -3,7 +3,8 @@
 //! New in this step: input, systems that move and score, an event, an `EntityView` (a trail
 //! behind the player) and a `SceneView` (the score text and the pick-up ring), the game screens
 //! (a title, a pause, a win after `WIN_STARS` stars, and a restart), a sound from a WAV file that
-//! the app plays for every pick-up (`on_event_sound`), and a save slot (F5 saves, F9 loads).
+//! the app plays for every pick-up (`on_event_sound`), and a save slot (F5 saves, F9 loads),
+//! and a volume that the player sets (V on the title, pause and win screens) and the next run remembers.
 //!
 //! `cargo run -p star_pick --release --bin step2`
 
@@ -16,7 +17,7 @@ use orr_app::{
     fp_to_f32, solid_quad, App, Camera, EntityView, EventState, Extracted, Extractor, FrameView, InterpMode, KeyCode, RenderItem, SceneView,
     Shape, Style, Transform2, Vec2, View2D, ViewContext,
 };
-use orr_app::{Anchor, Labels, SaveNotice, SaveWords, Screen, Screens};
+use orr_app::{Anchor, Labels, SaveNotice, SaveWords, Screen, Screens, SoundRow, SoundWords, Volume};
 use orr_sim::{decode_pod, encode_pod, fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimCommand, SimContext, System, FP};
 
 use crate::sound;
@@ -390,6 +391,8 @@ impl SceneView<StarPick> for Juice {
             }
             // Saves, loads or erases what the player chose in the save menu. The label is what the list shows.
             screens.serve_saves(ctx, &format!("별 {}개", fx.score));
+            // Gives the volume that the player set on the sound screen to the app.
+            screens.serve_sound(ctx);
             screens.draw(ctx.draw());
         }
         let now = fx.now;
@@ -418,6 +421,18 @@ pub fn screens() -> Screens {
         end_hint: "Enter 또는 R: 다시 하기".to_string(),
     })
     .with_saves(&MENU_SLOTS, save_words())
+    // One row is enough for one sound. A game with music has a row for `Volume::Bus(Bus::Music)` too.
+    .with_sound(&[SoundRow::new(Volume::Master, "전체 음량").sample(sound::PICKUP)], sound_words())
+}
+
+/// The words of the sound screen.
+fn sound_words() -> SoundWords {
+    SoundWords {
+        heading: "소리".to_string(),
+        open_hint: "V: 소리".to_string(),
+        menu_hint: "좌우: 음량   Enter: 끄기/켜기   Backspace: 뒤로".to_string(),
+        muted: "꺼짐".to_string(),
+    }
 }
 
 /// The words of the save menu: S and L on the pause screen, L on the title.
@@ -454,6 +469,7 @@ pub fn app() -> App<StarPick> {
         .scene_view(Juice { fx })
         .sound_wav(sound::PICKUP, PICKUP_WAV)
         .on_event_sound(pickup_sound)
+        .remember_audio(GAME_ID)
         .saves(GAME_ID, SAVE_VERSION)
         .save_key(KeyCode::F5, QUICK_SLOT)
         .load_key(KeyCode::F9, QUICK_SLOT)
