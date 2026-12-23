@@ -153,7 +153,7 @@ pub struct SaveStore {
     game_version: u32,
 }
 
-fn valid_game(game: &str) -> bool {
+pub(crate) fn valid_game(game: &str) -> bool {
     !game.is_empty() && game.len() <= MAX_NAME && game.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
@@ -239,18 +239,11 @@ impl SaveStore {
         Ok(info)
     }
 
-    /// Creates the save folder. A link or reparse point in the part that belongs to the game
-    /// (`orrery/games/<game>/saves`, or the folder itself for another path) is refused.
+    /// Creates the save folder. The part that belongs to the game is `orrery/games/<game>/saves`, or
+    /// the folder itself for another path.
     fn make_dir(&self) -> Result<(), SaveError> {
-        fs::create_dir_all(&self.dir).map_err(|e| io("create the save folder", e))?;
         let own = self.dir.ends_with(Path::new("orrery").join("games").join(&self.game).join("saves"));
-        for folder in self.dir.ancestors().take(if own { 4 } else { 1 }) {
-            let metadata = fs::symlink_metadata(folder).map_err(|e| io("check the save folder", e))?;
-            if !metadata.is_dir() || orr_fsid::is_link(&metadata) {
-                return Err(SaveError::Io(format!("{} is not a real folder", folder.display())));
-            }
-        }
-        Ok(())
+        make_real_dir(&self.dir, if own { 4 } else { 1 })
     }
 
     fn read_file(&self, slot: &str) -> Result<Vec<u8>, SaveError> {
@@ -539,18 +532,30 @@ fn decode<'a>(bytes: &'a [u8], slot: &str, game: &str, game_version: u32) -> Res
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
+/// Creates `dir`. A link or reparse point in its last `own` folders (`dir` is the first) is refused.
+pub(crate) fn make_real_dir(dir: &Path, own: usize) -> Result<(), SaveError> {
+    fs::create_dir_all(dir).map_err(|e| io("create the folder", e))?;
+    for folder in dir.ancestors().take(own) {
+        let metadata = fs::symlink_metadata(folder).map_err(|e| io("check the folder", e))?;
+        if !metadata.is_dir() || orr_fsid::is_link(&metadata) {
+            return Err(SaveError::Io(format!("{} is not a real folder", folder.display())));
+        }
+    }
+    Ok(())
+}
+
 /// Writes `bytes` to a temporary file next to `path`, syncs it, and renames it over `path`.
 /// On any failure the temporary file is removed and `path` is as it was.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-    let dir = path.parent().ok_or_else(|| SaveError::Io("the slot file has no folder".to_string()))?;
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    let dir = path.parent().ok_or_else(|| SaveError::Io("the file has no folder".to_string()))?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
     let result = (|| {
         let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|e| io("create the temporary file", e))?;
-        file.write_all(bytes).map_err(|e| io("write the save", e))?;
-        file.sync_all().map_err(|e| io("sync the save", e))?;
+        file.write_all(bytes).map_err(|e| io("write the file", e))?;
+        file.sync_all().map_err(|e| io("sync the file", e))?;
         drop(file);
-        fs::rename(&temp, path).map_err(|e| io("replace the slot", e))
+        fs::rename(&temp, path).map_err(|e| io("replace the file", e))
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);

@@ -481,6 +481,45 @@ fn a_view_turns_the_music_down_and_mutes_it_without_touching_the_effects() {
     }
 }
 
+#[test]
+fn the_volumes_that_a_player_chose_are_heard_in_the_next_run() {
+    let dir = std::env::temp_dir().join(format!("orr_app_event_sound_volumes_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("audio.txt");
+    // Each run is a new game: its default music volume is 0.5. `chosen` is what the player does in the menu.
+    let run = |chosen: fn(&mut orr_app::Audio)| {
+        let recorder = Recorder::new();
+        let mut views = Views::<Burst>::new();
+        views.sound_bus("theme", Bus::Music);
+        views.sound("theme", flat_clip(2205));
+        views.bus_volume(Bus::Music, 0.5);
+        views.remember_audio(&file);
+        views.set_sound_out(recorder.clone());
+        views.scene_view(Probe {
+            run: Box::new(move |ctx| {
+                chosen(ctx.audio());
+                ctx.audio().play_named_with("theme", 1.0, true).unwrap();
+            }),
+        });
+        send(&mut views, &mut offline_bridge(), vec![]);
+        views.store_audio();
+        let samples = render(&recorder, 4410);
+        peak(&samples[samples.len() - 2000..])
+    };
+    let near = |heard: f32, level: f32| assert!((heard - level).abs() < 0.01, "heard {heard}, expected {level}");
+    // The clip is recorded at 0.5.
+    near(run(|_| {}), 0.25);
+    assert!(!file.exists(), "nothing was chosen, so nothing is written");
+    near(run(|audio| audio.set_bus_volume(Bus::Music, 0.2)), 0.1);
+    near(run(|_| {}), 0.1);
+    near(run(|audio| audio.set_bus_muted(Bus::Music, true)), 0.0);
+    near(run(|_| {}), 0.0);
+    near(run(|audio| audio.set_bus_muted(Bus::Music, false)), 0.1);
+    near(run(|audio| audio.set_master_volume(0.5)), 0.05);
+    near(run(|_| {}), 0.05);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // ---- WAV files as clips ----
 
 fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {

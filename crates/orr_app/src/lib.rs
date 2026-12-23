@@ -14,6 +14,7 @@
 
 mod app;
 mod audio;
+mod audio_settings;
 mod cli;
 mod font;
 mod gamepad;

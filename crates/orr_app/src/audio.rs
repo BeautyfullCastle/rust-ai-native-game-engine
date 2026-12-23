@@ -13,6 +13,8 @@ use orr_audio::{Bus, Clip, Listener, OfflineAudio, SoundId};
 #[cfg(feature = "audio-native")]
 use orr_audio::AudioConfig;
 
+use crate::audio_settings::Levels;
+
 /// The sound of one `play`, to stop it later (see [`Audio::stop`]).
 pub type SoundHandle = SoundId;
 
@@ -141,18 +143,17 @@ pub struct Audio {
     clips: BTreeMap<String, Clip>,
     /// The listener position that 2D and 3D runs hear placed clips from.
     listener: Listener,
-    /// The master volume (0..=1): applied to an output when it opens and when it changes.
-    master: f32,
-    /// The volume and the mute of each bus, in the order of `Bus::ALL`, applied like `master`.
-    buses: [BusLevel; Bus::ALL.len()],
+    /// The master volume (0..=1) and the volume and mute of each bus: applied to an output when it
+    /// opens and when they change.
+    levels: Levels,
     /// The bus of a registered name ([`crate::App::sound_bus`]), over the bus of its clip.
     named_bus: BTreeMap<String, Bus>,
 }
 
-#[derive(Clone, Copy)]
-struct BusLevel {
-    volume: f32,
-    muted: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BusLevel {
+    pub(crate) volume: f32,
+    pub(crate) muted: bool,
 }
 
 impl BusLevel {
@@ -163,7 +164,7 @@ impl BusLevel {
 
 impl Default for Audio {
     fn default() -> Self {
-        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()], named_bus: BTreeMap::new() }
+        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), levels: Levels { master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()] }, named_bus: BTreeMap::new() }
     }
 }
 
@@ -185,14 +186,28 @@ impl Audio {
 
     /// Gives an output that was just opened the volumes that were set before.
     fn apply_levels(&self, out: &mut dyn SoundOut) {
-        if self.master < 1.0 {
-            out.set_master_volume(self.master);
+        if self.levels.master < 1.0 {
+            out.set_master_volume(self.levels.master);
         }
         for bus in Bus::ALL {
-            let heard = self.buses[bus as usize].heard();
+            let heard = self.levels.buses[bus as usize].heard();
             if heard < 1.0 {
                 out.set_bus_volume(bus, heard);
             }
+        }
+    }
+
+    pub(crate) fn levels(&self) -> Levels {
+        self.levels
+    }
+
+    /// Sets every volume and mute at once, like the calls for each of them.
+    pub(crate) fn set_levels(&mut self, levels: Levels) {
+        self.set_master_volume(levels.master);
+        for bus in Bus::ALL {
+            let level = levels.buses[bus as usize];
+            self.set_bus_volume(bus, level.volume);
+            self.set_bus_muted(bus, level.muted);
         }
     }
 
@@ -289,15 +304,15 @@ impl Audio {
     /// Sets the linear volume (0..=1, default 1) of everything the run plays. It also applies to
     /// the output that opens later. A value outside 0..=1 is clamped.
     pub fn set_master_volume(&mut self, volume: f32) {
-        self.master = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
+        self.levels.master = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
         if let Port::Out(out) = &mut self.port {
-            out.set_master_volume(self.master);
+            out.set_master_volume(self.levels.master);
         }
     }
 
     /// The master volume that [`Audio::set_master_volume`] set.
     pub fn master_volume(&self) -> f32 {
-        self.master
+        self.levels.master
     }
 
     /// Sets the linear volume (0..=1, default 1) of the sounds in `bus`: the playing ones over 20 ms and
@@ -305,28 +320,28 @@ impl Audio {
     /// a sound and the master volume. A muted bus stays silent and keeps the value for the unmute.
     /// A value outside 0..=1 is clamped.
     pub fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
-        self.buses[bus as usize].volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
+        self.levels.buses[bus as usize].volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
         self.send_bus(bus);
     }
 
     /// The volume that [`Audio::set_bus_volume`] set, also while the bus is muted.
     pub fn bus_volume(&self, bus: Bus) -> f32 {
-        self.buses[bus as usize].volume
+        self.levels.buses[bus as usize].volume
     }
 
     /// Silences `bus`, or brings it back at its volume. A muted loop goes on silently.
     pub fn set_bus_muted(&mut self, bus: Bus, muted: bool) {
-        self.buses[bus as usize].muted = muted;
+        self.levels.buses[bus as usize].muted = muted;
         self.send_bus(bus);
     }
 
     pub fn is_bus_muted(&self, bus: Bus) -> bool {
-        self.buses[bus as usize].muted
+        self.levels.buses[bus as usize].muted
     }
 
     fn send_bus(&mut self, bus: Bus) {
         if let Port::Out(out) = &mut self.port {
-            out.set_bus_volume(bus, self.buses[bus as usize].heard());
+            out.set_bus_volume(bus, self.levels.buses[bus as usize].heard());
         }
     }
 
