@@ -317,7 +317,7 @@ impl KeyMenu {
     /// Looks for a new press while a row waits. The key that ended the question is returned, so that it does
     /// nothing else. `back` keys end it without a change; `pause` keys would stop the game and are refused.
     pub(crate) fn answer(&mut self, input: &InputContext, back: &[KeyCode], pause: &[KeyCode]) -> Option<KeyCode> {
-        let Bind::Key(key) = self.fresh(input.held_keys().iter().map(|key| Bind::Key(*key)).collect())? else { return None };
+        let Bind::Key(key) = self.fresh(input.held_keys().map(Bind::Key).collect())? else { return None };
         if !back.contains(&key) {
             if pause.contains(&key) || !self.may_choose(Bind::Key(key)) {
                 let question = self.question.as_mut()?;
@@ -335,7 +335,7 @@ impl KeyMenu {
     /// `back` keys end the question without a change. Every other button can be chosen, also the one that goes
     /// back in a menu.
     pub(crate) fn answer_button(&mut self, input: &InputContext, back: &[KeyCode], quit: &[PadButton]) -> Option<Bind> {
-        let keys = input.held_keys().iter().filter(|key| back.contains(key)).map(|key| Bind::Key(*key));
+        let keys = input.held_keys().filter(|key| back.contains(key)).map(Bind::Key);
         let buttons = PadButton::ALL.into_iter().filter(|button| input.any_pad_button(*button)).map(Bind::Button);
         let bind = self.fresh(keys.chain(buttons).collect())?;
         if matches!(bind, Bind::Button(button) if !quit.contains(&button)) {

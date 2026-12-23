@@ -30,7 +30,7 @@ use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::overlay::{Overlay, TextPass};
 use crate::input::{Device, InputContext};
 use crate::net::{self, Hosted, Join};
-use crate::pace::{Advance, Outcome, Pacer};
+use crate::pace::{presses_seen, Advance, Outcome, Pacer};
 use crate::models::ModelScene;
 use crate::mouse::Eye;
 use crate::player_file::Place;
@@ -1143,7 +1143,8 @@ impl<G: Game> Runner<G> {
         self.keys.end_motion();
 
         let head = self.bridge.snapshot().map_or(0, |s| s.tick());
-        match self.pacer.advance(head) {
+        let advance = self.pacer.advance(head);
+        match advance {
             Advance::Realtime => self.bridge.update(real),
             Advance::Steps(n) => self.bridge.step(n),
             Advance::Frozen => {}
@@ -1151,7 +1152,7 @@ impl<G: Game> Runner<G> {
 
         let update = self.bridge.poll_view();
         let snapshot = update.snapshot.clone();
-        if snapshot.as_ref().is_some_and(|s| s.tick() > head) {
+        if presses_seen(advance, head, snapshot.as_ref().map(|s| s.tick())) {
             self.keys.ticked();
         }
         if let Some(epoch) = snapshot.as_ref().map(|s| s.timeline().map(|t| t.epoch)) {
@@ -1421,6 +1422,31 @@ mod tests {
             bridge.step(1);
         }
         bridge.snapshot().unwrap().predicted().checksum()
+    }
+
+    #[test]
+    fn a_tap_between_two_frames_reaches_the_simulation_once() {
+        // Taps D before frame 3; frame 3 runs no tick, frame 4 does. Returns what the bridge was sent.
+        let mut bridge = physics().players(1).build_bridge().unwrap();
+        let mut local = LocalInput::<PhysGame>::new(Box::new(|keys, _| walk(keys)), bridge.local_slots());
+        let mut keys = InputContext::default();
+        let mut sent = Vec::new();
+        for frame in 0..6 {
+            if frame == 3 {
+                keys.set(KeyCode::KeyD, true);
+                keys.set(KeyCode::KeyD, false);
+            }
+            local.send(&keys, &mut bridge);
+            sent.push(local.sent[0].unwrap() == PhysInput::new(1, 0, 0, false));
+            let head = bridge.snapshot().unwrap().tick();
+            if frame != 3 {
+                bridge.step(1);
+            }
+            if presses_seen(Advance::Realtime, head, bridge.snapshot().map(|s| s.tick())) {
+                keys.ticked();
+            }
+        }
+        assert_eq!(sent, [false, false, false, true, true, false], "down until one tick ran with it");
     }
 
     fn walk(keys: &InputContext) -> PhysInput {

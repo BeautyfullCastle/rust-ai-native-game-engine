@@ -6,6 +6,7 @@ use winit::keyboard::KeyCode;
 
 use crate::gamepad::{PadAxis, PadButton, PadEvent, PadState, MAX_PADS};
 use crate::mouse::{Eye, Mouse};
+use crate::presses::Presses;
 
 /// The keys of one player on a shared keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +62,7 @@ pub enum Device {
 /// input function and turns it into the game's own `Input` value.
 #[derive(Clone, Debug, Default)]
 pub struct InputContext {
-    held: Vec<KeyCode>,
+    held: Presses<KeyCode>,
     pads: [PadState; MAX_PADS],
     mouse: Mouse,
     /// Slots that were given a device by hand (see [`InputContext::assign`]).
@@ -69,9 +70,10 @@ pub struct InputContext {
 }
 
 impl InputContext {
-    /// `true` while `key` is down.
+    /// `true` while `key` is down. A key, mouse button or pad button that is pressed for less than a tick stays
+    /// down until a tick could see it.
     pub fn held(&self, key: KeyCode) -> bool {
-        self.held.contains(&key)
+        self.held.held(key)
     }
 
     /// `true` while at least one of `keys` is down.
@@ -126,8 +128,7 @@ impl InputContext {
         self.pads.get(usize::from(pad)).map_or_else(Stick::default, |p| Stick { x: p.step(PadAxis::LeftX), y: p.step(PadAxis::LeftY), action: p.button(PadButton::South) })
     }
 
-    /// `true` while `button` of the mouse is down. A click that is shorter than a tick stays down until a
-    /// tick could see it.
+    /// `true` while `button` of the mouse is down. A short click counts like a short key press ([`InputContext::held`]).
     pub fn mouse_held(&self, button: MouseButton) -> bool {
         self.mouse.held(button)
     }
@@ -201,13 +202,13 @@ impl InputContext {
     }
 
     /// Every key that is down.
-    pub(crate) fn held_keys(&self) -> &[KeyCode] {
-        &self.held
+    pub(crate) fn held_keys(&self) -> impl Iterator<Item = KeyCode> + '_ {
+        self.held.iter()
     }
 
     /// This state with every key that is down replaced by what `to` makes of it (`None`: up).
     pub(crate) fn map_keys(&self, to: impl Fn(KeyCode) -> Option<KeyCode>) -> Self {
-        Self { held: self.held.iter().filter_map(|key| to(*key)).collect(), ..self.clone() }
+        Self { held: self.held.map(to), ..self.clone() }
     }
 
     /// This state with every pad button that is down replaced by what `to` makes of it (`None`: up), on
@@ -224,17 +225,15 @@ impl InputContext {
     pub(crate) fn without(&self, keys: &[KeyCode], buttons: &[PadButton], mouse: &[MouseButton]) -> Self {
         let mut copy = self.clone();
         copy.mouse.hide(mouse);
-        copy.held.retain(|k| !keys.contains(k));
+        copy.held.hide(keys);
         for pad in &mut copy.pads {
-            for button in buttons {
-                pad.hide(*button);
-            }
+            pad.hide(buttons);
         }
         copy
     }
 
     /// Feeds one controller event (see [`PadEvent`]). The window does this for the pads it
-    /// reads; an embedding program with its own device code can too.
+    /// reads; an embedding program with its own device code can too, and calls [`InputContext::ticked`].
     pub fn apply_pad(&mut self, event: PadEvent) {
         if let Some(pad) = self.pads.get_mut(usize::from(event.pad())) {
             pad.apply(event);
@@ -242,14 +241,7 @@ impl InputContext {
     }
 
     pub(crate) fn set(&mut self, key: KeyCode, down: bool) {
-        let at = self.held.iter().position(|&k| k == key);
-        match (down, at) {
-            (true, None) => self.held.push(key),
-            (false, Some(i)) => {
-                self.held.swap_remove(i);
-            }
-            _ => {}
-        }
+        self.held.set(key, down);
     }
 
     /// The mouse buttons that are down.
@@ -279,8 +271,11 @@ impl InputContext {
         self.mouse.see(eye, size);
     }
 
-    /// The simulation ran at least one tick with this state.
-    pub(crate) fn ticked(&mut self) {
+    /// The simulation ran at least one tick with this state: presses that were let go before it end now. The window
+    /// does this; a program that feeds [`InputContext::apply_pad`] itself calls it after the ticks of a frame.
+    pub fn ticked(&mut self) {
+        self.held.ticked();
+        self.pads.iter_mut().for_each(PadState::ticked);
         self.mouse.ticked();
     }
 
@@ -303,6 +298,7 @@ mod tests {
         ctx.set(KeyCode::KeyA, true);
         ctx.set(KeyCode::KeyA, true);
         assert!(ctx.held(KeyCode::KeyA));
+        ctx.ticked();
         ctx.set(KeyCode::KeyA, false);
         assert!(!ctx.held(KeyCode::KeyA));
         ctx.set(KeyCode::KeyA, false);
@@ -318,6 +314,7 @@ mod tests {
         assert_eq!(ctx.axis(&left, &right), 1);
         ctx.set(KeyCode::KeyA, true);
         assert_eq!(ctx.axis(&left, &right), 0);
+        ctx.ticked();
         ctx.set(KeyCode::ArrowRight, false);
         assert_eq!(ctx.axis(&left, &right), -1);
     }
@@ -340,6 +337,8 @@ mod tests {
         let mut ctx = InputContext::default();
         ctx.set(KeyCode::Space, true);
         ctx.set(KeyCode::KeyW, true);
+        // A tap that no tick saw is dropped too: the player is in another window now.
+        ctx.set(KeyCode::KeyW, false);
         ctx.release_all();
         assert!(!ctx.any_held(&[KeyCode::Space, KeyCode::KeyW]));
     }
@@ -396,6 +395,20 @@ mod tests {
         assert!(!keys.pad_connected(1) && !keys.pad_button(1, PadButton::Start));
         keys.apply_pad(button(9, PadButton::Start, true));
         assert!(!keys.any_pad_button(PadButton::Start), "a pad beyond the limit is ignored");
+    }
+
+    #[test]
+    fn a_pad_button_shorter_than_a_tick_lasts_until_one_tick_saw_it() {
+        let mut keys = InputContext::default();
+        for down in [true, false] {
+            keys.apply_pad(button(0, PadButton::DPadUp, down));
+        }
+        assert_eq!(keys.pad_stick(0).y, 1);
+        keys.ticked();
+        assert_eq!(keys.pad_stick(0).y, 0);
+        keys.apply_pad(button(0, PadButton::South, true));
+        keys.apply_pad(PadEvent::Disconnected { pad: 0 });
+        assert!(!keys.any_pad_button(PadButton::South), "a pad that went away holds nothing");
     }
 
     #[test]
