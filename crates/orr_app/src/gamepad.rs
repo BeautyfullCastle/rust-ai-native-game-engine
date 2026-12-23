@@ -5,6 +5,8 @@
 //! (button state, dead zone, sticks, which pad plays which slot) works on these values only, so
 //! it runs without a window or a device.
 
+use crate::presses::Presses;
+
 /// The most pads the window reads. A pad is named by its index: the order of connection.
 pub const MAX_PADS: usize = 4;
 
@@ -47,10 +49,6 @@ impl PadButton {
         PadButton::DPadLeft,
         PadButton::DPadRight,
     ];
-
-    fn bit(self) -> u16 {
-        1 << (self as u16)
-    }
 }
 
 /// An analog axis of the left stick. `LeftY` is positive when the stick goes up.
@@ -71,10 +69,10 @@ pub enum PadEvent {
 }
 
 /// What one pad holds right now.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct PadState {
     connected: bool,
-    buttons: u16,
+    buttons: Presses<PadButton>,
     x: f32,
     y: f32,
 }
@@ -85,14 +83,18 @@ impl PadState {
         *self = Self { connected: self.connected, ..Self::default() };
     }
 
-    pub(crate) fn hide(&mut self, button: PadButton) {
-        self.buttons &= !button.bit();
+    pub(crate) fn hide(&mut self, buttons: &[PadButton]) {
+        self.buttons.hide(buttons);
     }
 
     /// Every button that is down replaced by what `to` makes of it (`None`: up).
     pub(crate) fn map_buttons(&mut self, to: impl Fn(PadButton) -> Option<PadButton>) {
-        let held = PadButton::ALL.into_iter().filter(|button| self.button(*button));
-        self.buttons = held.filter_map(to).fold(0, |bits, button| bits | button.bit());
+        self.buttons = self.buttons.map(to);
+    }
+
+    /// See [`Presses::ticked`].
+    pub(crate) fn ticked(&mut self) {
+        self.buttons.ticked();
     }
 
     pub(crate) fn connected(&self) -> bool {
@@ -100,7 +102,7 @@ impl PadState {
     }
 
     pub(crate) fn button(&self, button: PadButton) -> bool {
-        self.buttons & button.bit() != 0
+        self.buttons.held(button)
     }
 
     /// The axis with the dead zone applied: 0.0 inside it, the raw value outside.
@@ -143,11 +145,7 @@ impl PadState {
             // A pad that was never announced is connected as soon as it speaks.
             PadEvent::Button { button, down, .. } => {
                 self.connected = true;
-                if down {
-                    self.buttons |= button.bit();
-                } else {
-                    self.buttons &= !button.bit();
-                }
+                self.buttons.set(button, down);
             }
             PadEvent::Axis { axis, value, .. } => {
                 self.connected = true;

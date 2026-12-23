@@ -19,6 +19,13 @@ pub(crate) enum Advance {
     Frozen,
 }
 
+/// Could the simulation see what is pressed in this frame? `before` and `after` are its ticks around the frame.
+/// A run that is held at its target tick, or that has no game yet, sees nothing ever: `true`, so that a short
+/// press ends there too and the menus get the next one.
+pub(crate) fn presses_seen(advance: Advance, before: u64, after: Option<u64>) -> bool {
+    advance == Advance::Frozen || after.is_none_or(|tick| tick > before)
+}
+
 /// What to do after a frame is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -113,6 +120,14 @@ mod tests {
         assert_eq!(p.view_dt(0.02, 60), 0.02);
         assert_eq!(p.frame_done(99), Outcome::Continue);
         assert_eq!(p.frame_done(100), Outcome::Capture);
+    }
+
+    #[test]
+    fn a_press_waits_for_a_tick_unless_none_will_come() {
+        assert!(!presses_seen(Advance::Realtime, 7, Some(7)), "a frame between two ticks");
+        assert!(presses_seen(Advance::Realtime, 7, Some(8)));
+        assert!(presses_seen(Advance::Frozen, 7, Some(7)), "held at the target tick");
+        assert!(presses_seen(Advance::Realtime, 0, None), "the network game did not start");
     }
 
     #[test]

@@ -3,6 +3,8 @@
 use orr_render::{Camera, Camera3D};
 use winit::event::MouseButton;
 
+use crate::presses::Presses;
+
 /// The camera of the picture that the player sees.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Eye {
@@ -10,19 +12,10 @@ pub(crate) enum Eye {
     D3(Camera3D),
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Pressed {
-    button: MouseButton,
-    /// No tick could see this press yet.
-    fresh: bool,
-    /// It was let go while `fresh`: it stays down until a tick could see it.
-    released: bool,
-}
-
 /// Fed by the window, read through [`crate::InputContext`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Mouse {
-    pressed: Vec<Pressed>,
+    pressed: Presses<MouseButton>,
     /// In pixels of the window, from the top left. `None`: outside the window.
     pointer: Option<[f32; 2]>,
     /// The last picture: its camera and its size in pixels.
@@ -33,11 +26,11 @@ pub(crate) struct Mouse {
 
 impl Mouse {
     pub fn held(&self, button: MouseButton) -> bool {
-        self.pressed.iter().any(|p| p.button == button)
+        self.pressed.held(button)
     }
 
     pub fn buttons(&self) -> impl Iterator<Item = MouseButton> + '_ {
-        self.pressed.iter().map(|p| p.button)
+        self.pressed.iter()
     }
 
     pub fn pointer(&self) -> Option<[f32; 2]> {
@@ -59,20 +52,12 @@ impl Mouse {
     }
 
     pub fn set(&mut self, button: MouseButton, down: bool) {
-        let at = self.pressed.iter().position(|p| p.button == button);
-        match (down, at) {
-            (true, None) => self.pressed.push(Pressed { button, fresh: true, released: false }),
-            (true, Some(i)) => self.pressed[i].released = false,
-            (false, Some(i)) if self.pressed[i].fresh => self.pressed[i].released = true,
-            (false, Some(i)) => drop(self.pressed.swap_remove(i)),
-            (false, None) => {}
-        }
+        self.pressed.set(button, down);
     }
 
-    /// A tick ran with the presses so far: the ones that were already let go end now.
+    /// See [`Presses::ticked`].
     pub fn ticked(&mut self) {
-        self.pressed.retain(|p| !p.released);
-        self.pressed.iter_mut().for_each(|p| p.fresh = false);
+        self.pressed.ticked();
     }
 
     pub fn move_to(&mut self, pointer: Option<[f32; 2]>) {
@@ -99,7 +84,7 @@ impl Mouse {
     }
 
     pub fn hide(&mut self, buttons: &[MouseButton]) {
-        self.pressed.retain(|p| !buttons.contains(&p.button));
+        self.pressed.hide(buttons);
     }
 
     /// Lets go of the buttons and forgets the motion. The pointer stays where it is.
@@ -118,34 +103,6 @@ mod tests {
     use super::*;
 
     const SIZE: (u32, u32) = (800, 600);
-
-    #[test]
-    fn a_click_shorter_than_a_tick_lasts_until_one_tick_saw_it() {
-        let mut mouse = Mouse::default();
-        mouse.set(MouseButton::Left, true);
-        mouse.set(MouseButton::Left, false);
-        assert!(mouse.held(MouseButton::Left), "no tick ran yet");
-        mouse.ticked();
-        assert!(!mouse.held(MouseButton::Left));
-
-        // A press that a tick saw ends at once.
-        mouse.set(MouseButton::Right, true);
-        mouse.ticked();
-        assert!(mouse.held(MouseButton::Right), "still down");
-        mouse.set(MouseButton::Right, false);
-        assert!(!mouse.held(MouseButton::Right));
-    }
-
-    #[test]
-    fn a_second_press_before_the_tick_keeps_the_button_down() {
-        let mut mouse = Mouse::default();
-        for down in [true, false, true] {
-            mouse.set(MouseButton::Left, down);
-        }
-        mouse.ticked();
-        assert!(mouse.held(MouseButton::Left));
-        assert_eq!(mouse.buttons().count(), 1);
-    }
 
     #[test]
     fn a_lost_focus_lets_go_of_the_buttons_and_keeps_the_pointer() {

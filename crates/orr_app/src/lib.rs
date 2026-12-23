@@ -30,6 +30,7 @@ mod net;
 mod overlay;
 mod pace;
 mod player_file;
+mod presses;
 mod save;
 mod save_menu;
 mod screens;

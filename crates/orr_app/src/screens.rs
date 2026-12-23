@@ -1076,10 +1076,50 @@ mod tests {
         assert!(screens.is_playing());
         screens.input(&input, |k| seen.push(k.pad_button(0, PadButton::South)));
         assert_eq!(seen, vec![false, false], "the confirm button is hidden from the game while it is held");
+        input.ticked();
         input.apply_pad(PadEvent::Button { pad: 0, button: PadButton::South, down: false });
         input.apply_pad(PadEvent::Button { pad: 0, button: PadButton::Start, down: true });
         screens.input(&input, |_| ());
         assert_eq!(screens.screen(), Screen::Paused, "Start pauses");
+    }
+
+    #[test]
+    fn a_tap_between_two_frames_does_one_action_and_stays_hidden_from_the_game() {
+        type Tap = fn(&mut InputContext, bool);
+        let key: Tap = |input, down| input.set(KeyCode::Space, down);
+        let button: Tap = |input, down| input.apply_pad(PadEvent::Button { pad: 0, button: PadButton::South, down });
+        let jumps = |input: &InputContext| u8::from(input.held(KeyCode::Space) || input.pad_button(0, PadButton::South));
+        for tap in [key, button] {
+            let screens = Screens::default();
+            let mut input = InputContext::default();
+            tap(&mut input, true);
+            tap(&mut input, false);
+            // Two frames before the tick: the press starts the game, and is no jump in it.
+            assert_eq!([(); 2].map(|_| screens.input(&input, jumps)), [0, 0]);
+            assert!(screens.is_playing());
+            input.ticked();
+            assert_eq!(screens.input(&input, jumps), 0);
+            tap(&mut input, true);
+            tap(&mut input, false);
+            assert_eq!(screens.input(&input, jumps), 1, "the next tap is the game's");
+            input.ticked();
+            assert_eq!(screens.input(&input, jumps), 0);
+        }
+    }
+
+    #[test]
+    fn a_tap_between_two_frames_answers_the_question_for_a_key() {
+        let screens = with_keys(Screen::Keys);
+        let mut input = InputContext::default();
+        for key in [KeyCode::Enter, KeyCode::KeyI] {
+            // The question looks at what is held first, so that the Enter that asked is no answer.
+            screens.input(&input, |_| ());
+            input.set(key, true);
+            input.set(key, false);
+            screens.input(&input, |_| ());
+            input.ticked();
+        }
+        assert_eq!((screens.screen(), screens.key(KeyCode::KeyW)), (Screen::Keys, KeyCode::KeyI));
     }
 
     #[test]
@@ -1208,6 +1248,7 @@ mod tests {
             for down in [true, false] {
                 input.apply_pad(PadEvent::Button { pad: 0, button, down });
                 screens.input(&input, |_| ());
+                input.ticked();
             }
         };
         tap(PadButton::West);
@@ -1328,6 +1369,7 @@ mod tests {
             for down in [true, false] {
                 input.apply_pad(PadEvent::Button { pad: 0, button, down });
                 screens.input(&input, |_| ());
+                input.ticked();
             }
         };
         tap(PadButton::RightBumper);
@@ -1449,6 +1491,7 @@ mod tests {
             for down in [true, false] {
                 input.apply_pad(PadEvent::Button { pad: 0, button, down });
                 screens.input(&input, |_| ());
+                input.ticked();
             }
         };
         tap(PadButton::LeftBumper);
@@ -1475,6 +1518,7 @@ mod tests {
         let mut tap = |button: PadButton| {
             input.apply_pad(PadEvent::Button { pad: 0, button, down: true });
             let seen = [(); 2].map(|_| screens.input(&input, |i| i.pad_stick(0).action));
+            input.ticked();
             input.apply_pad(PadEvent::Button { pad: 0, button, down: false });
             screens.input(&input, |_| ());
             seen
