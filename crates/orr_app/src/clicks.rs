@@ -37,6 +37,9 @@ pub(crate) struct Clicks {
     pointer: Option<[f32; 2]>,
     /// The left and the right button at the last look.
     down: [bool; 2],
+    /// All notches of the wheel at the last look, and the part of a notch that no row was moved for.
+    wheel: f64,
+    rest: f64,
     /// The screen that the spots belong to.
     screen: Option<Screen>,
     spots: Vec<Spot>,
@@ -51,6 +54,18 @@ impl Clicks {
         let down = [MouseButton::Left, MouseButton::Right].map(|button| input.mouse_held(button));
         let before = std::mem::replace(&mut self.down, down);
         [down[0] && !before[0], down[1] && !before[1]]
+    }
+
+    /// How many rows down the wheel turned a list since the last call. Must see every frame, like
+    /// [`Clicks::look`]; what turned while no list was shown (`on` is `false`) counts for nothing. The same
+    /// frame can come once per local player: only the first call sees its turn.
+    pub(crate) fn wheel(&mut self, input: &InputContext, on: bool) -> i32 {
+        let total = input.wheel_total();
+        let by = total - std::mem::replace(&mut self.wheel, total);
+        self.rest = if on { self.rest - by } else { 0.0 };
+        let rows = self.rest.trunc();
+        self.rest -= rows;
+        rows as i32
     }
 
     /// A new picture of `screen`.
@@ -136,6 +151,13 @@ fn parts(text: &str) -> Vec<Range<usize>> {
     found
 }
 
+/// Where the wheel moves the cursor of a list of `len` rows. It stops at the ends, unlike the keys. `None`: it
+/// stays.
+pub(crate) fn roll(cursor: usize, rows: i32, len: usize) -> Option<usize> {
+    let to = cursor.saturating_add_signed(rows as isize).min(len.checked_sub(1)?);
+    (to != cursor).then_some(to)
+}
+
 /// The first of the `max` rows that are shown of a list of `len`. The list scrolls only as far as the cursor
 /// needs, so that a row stays under the pointer when a click moves the cursor to it.
 pub(crate) fn scroll(first: &Cell<usize>, cursor: usize, len: usize, max: usize) -> usize {
@@ -177,6 +199,12 @@ mod tests {
             draw_hint(&mut overlay, &mut clicks, ScreenRect::new(0.0, 0.0, 900.0, 0.0), 14.0, HOVER, text, &[Action::Confirm, Action::Restart]);
             assert!(clicks.spots.is_empty() && !overlay.texts().is_empty(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn the_wheel_moves_the_cursor_to_the_ends_and_no_further() {
+        assert_eq!([-1, 1, 9, -9].map(|rows| roll(1, rows, 4)), [Some(0), Some(2), Some(3), Some(0)]);
+        assert_eq!((roll(0, -1, 4), roll(3, 1, 4), roll(0, 1, 0)), (None, None, None));
     }
 
     #[test]

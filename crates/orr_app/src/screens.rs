@@ -58,7 +58,7 @@
 //!
 //! A hint with fewer parts or with a line break is only text. In a list, a click on a row moves the cursor to
 //! it and a click on the row with the cursor is Enter. A click on the bar of a volume sets it. The right button
-//! goes back in a list. The game never sees these clicks.
+//! goes back in a list, and the wheel moves the cursor of one. The game never sees these clicks.
 //!
 //! The words are centered on the window and wrap to its width. They are drawn with the overlay
 //! font: any text the font has glyphs for (Korean with the default system font). Without a font
@@ -423,6 +423,15 @@ impl Machine {
         }
     }
 
+    /// The wheel turned the list that is shown `rows` down.
+    fn roll(&mut self, rows: i32) -> bool {
+        match self.screen {
+            Screen::Sound => self.sound.as_mut().is_some_and(|menu| menu.roll(rows)),
+            Screen::Keys => self.keys.as_mut().is_some_and(|menu| menu.roll(rows)),
+            _ => self.list().is_some_and(|(_, menu)| menu.roll(rows)),
+        }
+    }
+
     fn translate(&self, keys: &InputContext) -> Option<InputContext> {
         self.keys.as_ref()?.translate(keys)
     }
@@ -454,6 +463,8 @@ struct State {
     masked_buttons: Vec<PadButton>,
     /// Mouse buttons that were down on a screen and are still held: hidden from the game.
     masked_mouse: Vec<MouseButton>,
+    /// The wheel when a screen was last shown: what it turned up to there is hidden from the game.
+    masked_wheel: Option<f64>,
     clicks: Clicks,
 }
 
@@ -482,6 +493,7 @@ impl Screens {
             masked_keys: Vec::new(),
             masked_buttons: Vec::new(),
             masked_mouse: Vec::new(),
+            masked_wheel: None,
             clicks: Clicks::default(),
         })))
     }
@@ -642,17 +654,21 @@ impl Screens {
     /// The input of one local player for this frame. Polls the action keys, the buttons and the mouse first
     /// (one action per press). Then, while the game is playing, it returns what `read` makes
     /// of the keys, without the keys that just closed a screen, without the mouse buttons that are
-    /// held since a screen was shown, and with the keys and buttons of
+    /// held since a screen was shown or what the wheel turned there, and with the keys and buttons of
     /// [`Screens::with_keys`] in place of the ones the player chose. On any screen it returns
     /// `I::default()` and does not call `read`.
     pub fn input<I: Default>(&self, keys: &InputContext, read: impl FnOnce(&InputContext) -> I) -> I {
         let mut state = self.0.borrow_mut();
         state.mask_mouse(keys);
         state.click(keys);
+        state.wheel(keys);
         state.poll(keys);
         if state.machine.screen != Screen::Playing {
             return I::default();
         }
+        // The turn of this frame began on a screen.
+        let still = (state.masked_wheel == Some(keys.wheel_total())).then(|| keys.without_wheel());
+        let keys = still.as_ref().unwrap_or(keys);
         if state.masked_keys.is_empty() && state.masked_buttons.is_empty() && state.masked_mouse.is_empty() {
             return read(state.machine.translate(keys).as_ref().unwrap_or(keys));
         }
@@ -906,13 +922,23 @@ impl State {
         }
     }
 
-    /// The game must not see a click that began on a screen.
+    /// Moves the cursor of the list that is shown.
+    fn wheel(&mut self, input: &InputContext) {
+        let shown = matches!(self.machine.screen, Screen::Save | Screen::Load | Screen::Sound | Screen::Keys);
+        let rows = self.clicks.wheel(input, shown);
+        if rows != 0 {
+            self.machine.roll(rows);
+        }
+    }
+
+    /// The game must not see a click or a turn of the wheel that began on a screen.
     /// Runs before [`State::click`] and [`State::poll`], so that the frame that closes a screen still counts as shown.
     fn mask_mouse(&mut self, input: &InputContext) {
         if self.machine.screen == Screen::Playing {
             self.masked_mouse.retain(|b| input.mouse_held(*b));
         } else {
             self.masked_mouse = input.mouse_buttons().collect();
+            self.masked_wheel = Some(input.wheel_total());
         }
     }
 
@@ -1703,6 +1729,74 @@ mod tests {
         assert_eq!(audio.master_volume(), 0.0);
         click(&screens, "BACK");
         assert_eq!(screens.screen(), Screen::Paused);
+    }
+
+    /// One frame of two local players in which the wheel turns by `notches`. Returns what the game saw of it.
+    fn wheel(screens: &Screens, input: &mut InputContext, notches: f32) -> [f32; 2] {
+        input.add_wheel(notches);
+        let seen = [(); 2].map(|_| screens.input(input, InputContext::mouse_wheel));
+        input.end_motion();
+        seen
+    }
+
+    #[test]
+    fn the_wheel_moves_the_cursor_of_every_list_once_per_frame() {
+        let mut input = InputContext::default();
+        let cursor = |screens: &Screens, name: &str| picture(screens).texts().iter().any(|t| t.text.starts_with(&format!("- {name}")));
+
+        let screens = with_saves(Screen::Paused);
+        screens.act(Action::Save);
+        fill(&screens);
+        assert!(cursor(&screens, "SLOT 1"));
+        wheel(&screens, &mut input, -1.0);
+        assert!(cursor(&screens, "SLOT 2"), "two players, one notch, one row");
+        screens.act(Action::Erase);
+        wheel(&screens, &mut input, 0.5);
+        assert!(screens.0.borrow().machine.saves.as_ref().unwrap().hint().2, "half a notch: the question stays");
+        wheel(&screens, &mut input, 0.5);
+        assert!(cursor(&screens, "SLOT 1") && !screens.0.borrow().machine.saves.as_ref().unwrap().hint().2);
+        wheel(&screens, &mut input, 3.0);
+        assert!(cursor(&screens, "SLOT 1"), "the end of the list");
+
+        let row = |screens: &Screens, name: &str| {
+            let picture = picture(screens);
+            let [mark, name] = ["-", name].map(|word| picture.texts().iter().find(|t| t.text == word).unwrap().pos[1]);
+            mark == name
+        };
+        let screens = with_keys(Screen::Keys);
+        assert!(row(&screens, "UP"));
+        wheel(&screens, &mut input, -99.0);
+        assert!(row(&screens, "JUMP"));
+        screens.act(Action::Confirm);
+        wheel(&screens, &mut input, 1.0);
+        assert!(screens.0.borrow_mut().machine.asking().is_some());
+        screens.act(Action::Back);
+        assert!(row(&screens, "JUMP"), "the row that asked for a key kept the cursor");
+
+        let (screens, mut audio) = with_sound(Screen::Paused);
+        serve(&screens, &mut audio);
+        screens.act(Action::Sound);
+        assert!(row(&screens, "ALL"));
+        wheel(&screens, &mut input, -1.0);
+        assert!(!row(&screens, "ALL"));
+        assert_eq!(audio.master_volume(), 1.0);
+    }
+
+    #[test]
+    fn a_turn_of_the_wheel_belongs_to_the_game_or_to_the_screen() {
+        let screens = with_saves(Screen::Paused);
+        let mut input = InputContext::default();
+        input.set(KeyCode::KeyP, true);
+        assert_eq!(wheel(&screens, &mut input, 1.0), [0.0; 2], "the frame that closes the pause");
+        assert!(screens.is_playing());
+        assert_eq!(wheel(&screens, &mut input, 2.0), [2.0; 2]);
+        assert_eq!(wheel(&screens, &mut input, 0.0), [0.0; 2]);
+        wheel(&screens, &mut input, -1.0);
+        screens.act(Action::Pause);
+        screens.act(Action::Save);
+        fill(&screens);
+        wheel(&screens, &mut input, 0.0);
+        assert!(picture(&screens).texts().iter().any(|t| t.text.starts_with("- SLOT 1")), "the turn of the game moves no row");
     }
 
     #[test]

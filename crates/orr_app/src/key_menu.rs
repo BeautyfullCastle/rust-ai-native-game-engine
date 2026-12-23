@@ -18,7 +18,7 @@ use std::cell::Cell;
 
 use winit::keyboard::KeyCode;
 
-use crate::clicks::scroll;
+use crate::clicks::{roll, scroll};
 use crate::gamepad::PadButton;
 use crate::input::InputContext;
 use crate::player_file::{Place, PlayerFile};
@@ -312,6 +312,18 @@ impl KeyMenu {
         }
         self.cursor = at;
         true
+    }
+
+    /// The wheel moves the cursor `rows` down. Not while a row waits for its key. `true` when it moved.
+    pub(crate) fn roll(&mut self, rows: i32) -> bool {
+        if self.asking() {
+            return false;
+        }
+        let to = roll(self.cursor, rows, self.rows.len());
+        if let Some(to) = to {
+            self.cursor = to;
+        }
+        to.is_some()
     }
 
     /// Looks for a new press while a row waits. The key that ended the question is returned, so that it does

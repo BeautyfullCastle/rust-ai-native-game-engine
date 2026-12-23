@@ -22,6 +22,10 @@ pub(crate) struct Mouse {
     seen: Option<(Eye, (u32, u32))>,
     /// How far the mouse moved since the last frame, while the window held the pointer. Right and down.
     motion: [f32; 2],
+    /// Notches of the wheel since the last frame, away from the player.
+    wheel: f32,
+    /// All notches since the start. A reader that remembers it sees each turn once, however often it looks.
+    wheel_total: f64,
 }
 
 impl Mouse {
@@ -74,9 +78,29 @@ impl Mouse {
         }
     }
 
-    /// A frame read the motion.
+    pub fn wheel(&self) -> f32 {
+        self.wheel
+    }
+
+    pub fn wheel_total(&self) -> f64 {
+        self.wheel_total
+    }
+
+    pub fn add_wheel(&mut self, notches: f32) {
+        if notches.is_finite() {
+            self.wheel += notches;
+            self.wheel_total += f64::from(notches);
+        }
+    }
+
+    pub fn hide_wheel(&mut self) {
+        self.wheel = 0.0;
+    }
+
+    /// A frame read the motion and the wheel.
     pub fn end_motion(&mut self) {
         self.motion = [0.0; 2];
+        self.wheel = 0.0;
     }
 
     pub fn see(&mut self, eye: Option<Eye>, size: (u32, u32)) {
@@ -87,10 +111,31 @@ impl Mouse {
         self.pressed.hide(buttons);
     }
 
-    /// Lets go of the buttons and forgets the motion. The pointer stays where it is.
+    /// Lets go of the buttons and forgets the motion and the wheel. The pointer stays where it is.
     pub fn release(&mut self) {
         self.pressed.clear();
         self.end_motion();
+    }
+}
+
+/// Finds the second report of a notch on X11. A wheel that has only buttons there (the mouse of a remote
+/// desktop, a test tool) presses and releases one for each notch, and winit reports a turn for both. The device
+/// event of the release comes before the turn that it makes. Other wheels send no such device events.
+#[derive(Debug, Default)]
+pub(crate) struct WheelEcho(bool);
+
+impl WheelEcho {
+    /// The device reported its button `button`.
+    pub fn button(&mut self, button: u32, down: bool) {
+        // Elsewhere these numbers are the side buttons of a mouse.
+        if cfg!(target_os = "linux") && (4..=7).contains(&button) {
+            self.0 = !down;
+        }
+    }
+
+    /// The window got a turn of the wheel. `true` when it repeats the last one.
+    pub fn repeats(&mut self) -> bool {
+        std::mem::take(&mut self.0)
     }
 }
 
@@ -128,6 +173,39 @@ mod tests {
         mouse.add_motion([9.0, 9.0]);
         mouse.release();
         assert_eq!(mouse.motion(), [0.0, 0.0], "the focus is gone");
+    }
+
+    #[test]
+    fn the_wheel_adds_up_until_a_frame_read_it() {
+        let mut mouse = Mouse::default();
+        for notches in [1.0, f32::NAN, 0.5] {
+            mouse.add_wheel(notches);
+        }
+        assert_eq!((mouse.wheel(), mouse.wheel_total()), (1.5, 1.5));
+        mouse.end_motion();
+        assert_eq!((mouse.wheel(), mouse.wheel_total()), (0.0, 1.5));
+        mouse.add_wheel(-2.0);
+        mouse.release();
+        assert_eq!((mouse.wheel(), mouse.wheel_total()), (0.0, -0.5), "the focus is gone");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_notch_of_a_wheel_with_only_buttons_counts_once() {
+        let mut echo = WheelEcho::default();
+        assert_eq!([(); 2].map(|()| echo.repeats()), [false; 2], "a wheel without buttons");
+        for _ in 0..2 {
+            echo.button(4, true);
+            assert!(!echo.repeats());
+            echo.button(4, false);
+            assert!(echo.repeats());
+        }
+        // The release came to another window.
+        echo.button(5, false);
+        echo.button(5, true);
+        assert!(!echo.repeats());
+        echo.button(1, false);
+        assert!(!echo.repeats(), "a click");
     }
 
     #[test]

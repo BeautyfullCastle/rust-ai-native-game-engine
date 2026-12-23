@@ -6,6 +6,7 @@
 use orr_audio::Bus;
 
 use crate::audio::{Audio, SoundHandle};
+use crate::clicks::roll;
 use crate::screens::Action;
 
 /// A volume that a player can set.
@@ -137,6 +138,15 @@ impl SoundMenu {
             self.cursor = at;
         }
         there
+    }
+
+    /// The wheel moves the cursor `rows` down. `true` when it moved.
+    pub(crate) fn roll(&mut self, rows: i32) -> bool {
+        let to = roll(self.cursor, rows, self.rows.len());
+        if let Some(to) = to {
+            self.cursor = to;
+        }
+        to.is_some()
     }
 
     /// A click on the bar of row `at`, `along` (0 to 1) of its length from the left: the nearest tenth.

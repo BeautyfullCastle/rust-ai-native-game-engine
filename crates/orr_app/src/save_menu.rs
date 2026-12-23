@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::clicks::scroll;
+use crate::clicks::{roll, scroll};
 use crate::save::{SaveEntry, SaveNotice};
 use crate::screens::Action;
 
@@ -236,6 +236,16 @@ impl SaveMenu {
             self.armed = None;
         }
         there
+    }
+
+    /// The wheel moves the cursor `rows` down. `true` when it moved.
+    pub(crate) fn roll(&mut self, rows: i32) -> bool {
+        let to = roll(self.cursor, rows, self.rows.len());
+        if let Some(to) = to {
+            self.cursor = to;
+            self.armed = None;
+        }
+        to.is_some()
     }
 
     /// At most `max` rows with the cursor among them, from row [`SaveMenu::first`]: the text, and whether the cursor is on it.
