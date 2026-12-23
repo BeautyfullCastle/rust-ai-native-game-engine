@@ -166,6 +166,15 @@ impl InputContext {
         self.mouse.motion()
     }
 
+    /// How far the wheel of the mouse turned since the last frame, in notches: away from the player is
+    /// positive. A fine wheel or a touchpad gives parts of a notch.
+    ///
+    /// Do not put it into the game's `Input`, for the reason of [`InputContext::mouse_motion`]. Turn a
+    /// [`crate::WheelDial`] with it and send the number that the dial shows.
+    pub fn mouse_wheel(&self) -> f32 {
+        self.mouse.wheel()
+    }
+
     /// Gives `slot` a device by hand, instead of the one [`InputContext::device_of`] picks.
     pub fn assign(&mut self, slot: PlayerSlot, device: Device) {
         self.assigned.retain(|(s, _)| *s != slot);
@@ -259,6 +268,22 @@ impl InputContext {
 
     pub(crate) fn add_motion(&mut self, by: [f64; 2]) {
         self.mouse.add_motion(by);
+    }
+
+    pub(crate) fn add_wheel(&mut self, notches: f32) {
+        self.mouse.add_wheel(notches);
+    }
+
+    /// All notches of the wheel since the start.
+    pub(crate) fn wheel_total(&self) -> f64 {
+        self.mouse.wheel_total()
+    }
+
+    /// This state with a wheel that did not turn.
+    pub(crate) fn without_wheel(&self) -> Self {
+        let mut copy = self.clone();
+        copy.mouse.hide_wheel();
+        copy
     }
 
     /// The game read this frame.

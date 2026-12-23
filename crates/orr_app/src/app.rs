@@ -19,7 +19,7 @@ use orr_sim::{Game, Players, Simulation};
 use orr_view::{RenderItem, RenderItem3, ViewConfig, ViewWorld, ViewWorld3};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -32,7 +32,7 @@ use crate::input::{Device, InputContext};
 use crate::net::{self, Hosted, Join};
 use crate::pace::{presses_seen, Advance, Outcome, Pacer};
 use crate::models::ModelScene;
-use crate::mouse::Eye;
+use crate::mouse::{Eye, WheelEcho};
 use crate::player_file::Place;
 use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::screens::Screens;
@@ -787,6 +787,7 @@ impl<G: Game> App<G> {
             hotkeys: if networked { Vec::new() } else { std::mem::take(&mut self.hotkeys) },
             hot: Vec::new(),
             capture,
+            wheel_echo: WheelEcho::default(),
             last_frame: Instant::now(),
             error: None,
             _server: server,
@@ -1119,6 +1120,7 @@ struct Runner<G: Game> {
     /// The hotkeys pressed since the last frame.
     hot: Vec<Hot>,
     capture: Capture,
+    wheel_echo: WheelEcho,
     last_frame: Instant,
     error: Option<String>,
     /// The relay server of `--host`. Declared last so it stops after the bridge left the room.
@@ -1244,6 +1246,17 @@ impl<G: Game> Runner<G> {
     }
 }
 
+/// The turn of the wheel in notches, away from the player positive. A touchpad reports the pixels that a page
+/// would scroll, in the `scale` of the window.
+fn notches(delta: MouseScrollDelta, scale: f64) -> f32 {
+    /// About what a page scrolls for one notch.
+    const PIXELS: f64 = 40.0;
+    match delta {
+        MouseScrollDelta::LineDelta(_, lines) => lines,
+        MouseScrollDelta::PixelDelta(by) => (by.y / (PIXELS * scale)) as f32,
+    }
+}
+
 impl<G: Game> ApplicationHandler for Runner<G> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -1302,16 +1315,26 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             WindowEvent::MouseInput { state, button, .. } if self.args.screenshot.is_none() => {
                 self.keys.set_mouse(button, state == ElementState::Pressed);
             }
+            WindowEvent::MouseWheel { delta, .. } if self.args.screenshot.is_none() => {
+                let scale = self.window.as_ref().map_or(1.0, |window| window.scale_factor());
+                if !self.wheel_echo.repeats() {
+                    self.keys.add_wheel(notches(delta, scale));
+                }
+            }
             WindowEvent::RedrawRequested => self.frame(event_loop),
             _ => {}
         }
     }
 
     fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
-        if let DeviceEvent::MouseMotion { delta: (x, y) } = event {
-            if let Some(by) = self.capture.moved([x, y]) {
-                self.keys.add_motion(by);
+        match event {
+            DeviceEvent::MouseMotion { delta: (x, y) } => {
+                if let Some(by) = self.capture.moved([x, y]) {
+                    self.keys.add_motion(by);
+                }
             }
+            DeviceEvent::Button { button, state } => self.wheel_echo.button(button, state == ElementState::Pressed),
+            _ => {}
         }
     }
 
@@ -1336,6 +1359,12 @@ mod tests {
 
     fn physics() -> App<PhysGame> {
         App::with_config(PhysConfig::new(40, SceneMode::Rain)).tick_rate(TICK_RATE).players(2)
+    }
+
+    #[test]
+    fn a_notch_of_the_wheel_is_a_line_or_its_pixels() {
+        assert_eq!(notches(MouseScrollDelta::LineDelta(3.0, -1.0), 2.0), -1.0, "only up and down count");
+        assert_eq!(notches(MouseScrollDelta::PixelDelta((0.0, 120.0).into()), 1.5), 2.0);
     }
 
     #[test]
