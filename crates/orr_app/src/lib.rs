@@ -47,7 +47,7 @@ pub use typeset::{Align, Anchor, ScreenRect};
 pub use overlay::{text_size, LineItem, Overlay, RectItem, TextItem};
 pub use gamepad::{PadAxis, PadButton, PadEvent, DEADZONE, MAX_PADS, PRESS};
 pub use input::{Device, InputContext, KeyLayout, Stick};
-pub use key_menu::{key_label, KeyRow, KeyWords};
+pub use key_menu::{button_label, key_label, KeyRow, KeyWords};
 pub use save_menu::SaveWords;
 pub use sound_menu::{SoundRow, SoundWords, Volume};
 pub use screens::{Action, ActionMap, Labels, Screen, Screens};

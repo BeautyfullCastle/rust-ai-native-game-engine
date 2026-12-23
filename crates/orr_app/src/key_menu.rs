@@ -1,19 +1,22 @@
-//! The key screen of [`crate::Screens`]: the keys a player gives to the actions of the game.
+//! The key screen of [`crate::Screens`]: the keys and pad buttons a player gives to the actions of the game.
 //!
 //! The game keeps reading the keys it was written with. A press of the key that the player chose reaches
 //! its input function as the key of the row ([`KeyRow`]), so a [`crate::KeyLayout`], an
-//! `InputContext::axis` and an `InputContext::held` all follow without a change.
+//! `InputContext::axis` and an `InputContext::held` all follow without a change. A row for a pad button
+//! ([`KeyRow::pad`]) does the same for `InputContext::pad_button` and `InputContext::pad_stick`.
 //!
-//! The choice can be kept in a small text file, `keys.txt`, with one line per changed key: the key of the
-//! game, then the key of the player.
+//! The choice can be kept in a small text file, `keys.txt`, with one line per changed row: the key or the
+//! button of the game, then the one of the player.
 //!
 //! ```text
 //! orrery-keys 1
 //! KeyW KeyI
+//! PadSouth PadWest
 //! ```
 
 use winit::keyboard::KeyCode;
 
+use crate::gamepad::PadButton;
 use crate::input::InputContext;
 use crate::player_file::{Place, PlayerFile};
 use crate::save::SaveError;
@@ -107,15 +110,56 @@ pub fn key_label(key: KeyCode) -> String {
     KEYS.iter().find(|(known, _)| *known == key).map_or_else(|| format!("{key:?}").to_uppercase(), |(_, label)| label.to_string())
 }
 
-/// The key of a name in the file, which is the name of the `KeyCode`.
-fn key_of(word: &str) -> Option<KeyCode> {
-    KEYS.iter().map(|(key, _)| *key).find(|key| format!("{key:?}") == word)
+/// The name of `button` in ASCII capitals, with the letters of an Xbox pad (`PadButton` is a place, not a letter).
+pub fn button_label(button: PadButton) -> String {
+    match button {
+        PadButton::South => "PAD A",
+        PadButton::East => "PAD B",
+        PadButton::West => "PAD X",
+        PadButton::North => "PAD Y",
+        PadButton::Start => "PAD START",
+        PadButton::Select => "PAD SELECT",
+        PadButton::LeftBumper => "LEFT BUMPER",
+        PadButton::RightBumper => "RIGHT BUMPER",
+        PadButton::DPadUp => "PAD UP",
+        PadButton::DPadDown => "PAD DOWN",
+        PadButton::DPadLeft => "PAD LEFT",
+        PadButton::DPadRight => "PAD RIGHT",
+    }
+    .to_string()
 }
 
-/// One row of the key screen: something the player does in the game, and the key the game reads for it.
+/// What a row is played with. A row for a key only ever gets a key, a row for a button only a button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Bind {
+    Key(KeyCode),
+    Button(PadButton),
+}
+
+impl Bind {
+    /// The name in the file: the one of the `KeyCode`, or the one of the `PadButton` after `Pad`.
+    fn word(self) -> String {
+        match self {
+            Bind::Key(key) => format!("{key:?}"),
+            Bind::Button(button) => format!("Pad{button:?}"),
+        }
+    }
+
+    fn of(word: &str) -> Option<Bind> {
+        let keys = KEYS.iter().map(|(key, _)| Bind::Key(*key));
+        keys.chain(PadButton::ALL.map(Bind::Button)).find(|bind| bind.word() == word)
+    }
+
+    fn same_kind(self, other: Bind) -> bool {
+        matches!((self, other), (Bind::Key(_), Bind::Key(_)) | (Bind::Button(_), Bind::Button(_)))
+    }
+}
+
+/// One row of the key screen: something the player does in the game, and the key or the pad button the game
+/// reads for it.
 #[derive(Clone, Debug)]
 pub struct KeyRow {
-    key: KeyCode,
+    bind: Bind,
     name: String,
 }
 
@@ -123,7 +167,13 @@ impl KeyRow {
     /// The row that is shown as `name`. `key` is what the input function of the game reads, and the key of
     /// the row until the player chooses another one.
     pub fn new(key: KeyCode, name: &str) -> Self {
-        Self { key, name: name.to_string() }
+        Self { bind: Bind::Key(key), name: name.to_string() }
+    }
+
+    /// The row of a pad button: like [`KeyRow::new`], for what the game reads with
+    /// [`InputContext::pad_button`] or [`InputContext::pad_stick`]. The choice counts for every pad.
+    pub fn pad(button: PadButton, name: &str) -> Self {
+        Self { bind: Bind::Button(button), name: name.to_string() }
     }
 }
 
@@ -143,6 +193,12 @@ pub struct KeyWords {
     pub refused: String,
     /// The name of a key.
     pub key_name: fn(KeyCode) -> String,
+    /// [`KeyWords::press`] for the row of a pad button.
+    pub press_button: String,
+    /// [`KeyWords::press_hint`] for the row of a pad button.
+    pub press_button_hint: String,
+    /// The name of a pad button.
+    pub button_name: fn(PadButton) -> String,
 }
 
 impl Default for KeyWords {
@@ -155,24 +211,27 @@ impl Default for KeyWords {
             press_hint: "BACKSPACE: KEEP THE OLD KEY".to_string(),
             refused: "THAT KEY CANNOT BE USED. PRESS ANOTHER ONE".to_string(),
             key_name: key_label,
+            press_button: "PRESS A BUTTON".to_string(),
+            press_button_hint: "START OR BACKSPACE: KEEP THE OLD BUTTON".to_string(),
+            button_name: button_label,
         }
     }
 }
 
-/// The question for a new key.
+/// The question for a new key or button.
 #[derive(Debug, Default)]
 struct Question {
-    /// The keys that were down before, and the ones refused since: they answer only after they went up.
-    /// `None` until the first look at the keyboard.
-    ignored: Option<Vec<KeyCode>>,
+    /// What was down before, and the keys refused since: they answer only after they went up.
+    /// `None` until the first look at the keyboard and the pads.
+    ignored: Option<Vec<Bind>>,
     refused: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct KeyMenu {
     rows: Vec<KeyRow>,
-    /// The key of the player for each row. No key is in it twice.
-    chosen: Vec<KeyCode>,
+    /// The key or button of the player for each row. Nothing is in it twice.
+    chosen: Vec<Bind>,
     pub(crate) words: KeyWords,
     cursor: usize,
     question: Option<Question>,
@@ -183,10 +242,10 @@ pub(crate) struct KeyMenu {
 
 impl KeyMenu {
     pub(crate) fn new(rows: &[KeyRow], words: KeyWords) -> Self {
-        let chosen: Vec<KeyCode> = rows.iter().map(|row| row.key).collect();
-        for (i, key) in chosen.iter().enumerate() {
-            assert!(!chosen[..i].contains(key), "two rows of the key screen have the key {key:?}");
-            assert!(KEYS.iter().any(|(known, _)| known == key), "a row of the key screen has the key {key:?}, which a player cannot choose");
+        let chosen: Vec<Bind> = rows.iter().map(|row| row.bind).collect();
+        for (i, bind) in chosen.iter().enumerate() {
+            assert!(!chosen[..i].contains(bind), "two rows of the key screen have {bind:?}");
+            assert!(Bind::of(&bind.word()).is_some(), "a row of the key screen has {bind:?}, which a player cannot choose");
         }
         Self { rows: rows.to_vec(), chosen, words, cursor: 0, question: None, taken: Vec::new(), file: None }
     }
@@ -200,9 +259,18 @@ impl KeyMenu {
         self.question = None;
     }
 
-    /// A row waits for its new key: every press goes to [`KeyMenu::answer`].
+    /// A row waits for its new key: every press goes to [`KeyMenu::answer`] or [`KeyMenu::answer_button`].
     pub(crate) fn asking(&self) -> bool {
         self.question.is_some()
+    }
+
+    /// The row that waits is one of a pad button.
+    pub(crate) fn asks_for_button(&self) -> bool {
+        self.asking() && self.on_button()
+    }
+
+    fn on_button(&self) -> bool {
+        matches!(self.rows[self.cursor].bind, Bind::Button(_))
     }
 
     /// Takes the question back. `true` when there was one.
@@ -221,7 +289,7 @@ impl KeyMenu {
             Action::Down => self.cursor = (self.cursor + 1) % len,
             Action::Confirm => self.question = Some(Question::default()),
             Action::Erase => {
-                self.choose(self.rows.iter().map(|row| row.key).collect());
+                self.choose(self.rows.iter().map(|row| row.bind).collect());
             }
             _ => return false,
         }
@@ -231,37 +299,64 @@ impl KeyMenu {
     /// Looks for a new press while a row waits. The key that ended the question is returned, so that it does
     /// nothing else. `back` keys end it without a change; `pause` keys would stop the game and are refused.
     pub(crate) fn answer(&mut self, input: &InputContext, back: &[KeyCode], pause: &[KeyCode]) -> Option<KeyCode> {
-        let question = self.question.as_mut()?;
-        let Some(ignored) = &mut question.ignored else {
-            question.ignored = Some(input.held_keys().to_vec());
-            return None;
-        };
-        ignored.retain(|key| input.held(*key));
-        let key = *input.held_keys().iter().find(|key| !ignored.contains(key))?;
+        let Bind::Key(key) = self.fresh(input.held_keys().iter().map(|key| Bind::Key(*key)).collect())? else { return None };
         if !back.contains(&key) {
-            if pause.contains(&key) || !self.may_choose(key) {
+            if pause.contains(&key) || !self.may_choose(Bind::Key(key)) {
                 let question = self.question.as_mut()?;
                 question.refused = true;
-                question.ignored.get_or_insert_default().push(key);
+                question.ignored.get_or_insert_default().push(Bind::Key(key));
                 return None;
             }
-            let mut chosen = self.chosen.clone();
-            // The row that had the key gets the old key of this one, so that no key does two things.
-            if let Some(other) = chosen.iter().position(|k| *k == key) {
-                chosen[other] = chosen[self.cursor];
-            }
-            chosen[self.cursor] = key;
-            self.choose(chosen);
+            self.give(Bind::Key(key));
         }
         self.question = None;
         Some(key)
     }
 
-    fn may_choose(&self, key: KeyCode) -> bool {
-        KEYS.iter().any(|(known, _)| *known == key) && !self.taken.contains(&key)
+    /// [`KeyMenu::answer`] for the row of a pad button. The `quit` buttons (the ones that pause the game) and the
+    /// `back` keys end the question without a change. Every other button can be chosen, also the one that goes
+    /// back in a menu.
+    pub(crate) fn answer_button(&mut self, input: &InputContext, back: &[KeyCode], quit: &[PadButton]) -> Option<Bind> {
+        let keys = input.held_keys().iter().filter(|key| back.contains(key)).map(|key| Bind::Key(*key));
+        let buttons = PadButton::ALL.into_iter().filter(|button| input.any_pad_button(*button)).map(Bind::Button);
+        let bind = self.fresh(keys.chain(buttons).collect())?;
+        if matches!(bind, Bind::Button(button) if !quit.contains(&button)) {
+            self.give(bind);
+        }
+        self.question = None;
+        Some(bind)
     }
 
-    fn choose(&mut self, chosen: Vec<KeyCode>) {
+    /// The first of `held` that went down since the question was asked.
+    fn fresh(&mut self, held: Vec<Bind>) -> Option<Bind> {
+        let question = self.question.as_mut()?;
+        let Some(ignored) = &mut question.ignored else {
+            question.ignored = Some(held);
+            return None;
+        };
+        ignored.retain(|bind| held.contains(bind));
+        held.into_iter().find(|bind| !ignored.contains(bind))
+    }
+
+    /// Gives `bind` to the row under the cursor. The row that had it gets the old one of this row, so that
+    /// nothing does two things.
+    fn give(&mut self, bind: Bind) {
+        let mut chosen = self.chosen.clone();
+        if let Some(other) = chosen.iter().position(|b| *b == bind) {
+            chosen[other] = chosen[self.cursor];
+        }
+        chosen[self.cursor] = bind;
+        self.choose(chosen);
+    }
+
+    fn may_choose(&self, bind: Bind) -> bool {
+        match bind {
+            Bind::Key(key) => KEYS.iter().any(|(known, _)| *known == key) && !self.taken.contains(&key),
+            Bind::Button(_) => true,
+        }
+    }
+
+    fn choose(&mut self, chosen: Vec<Bind>) {
         if chosen == self.chosen {
             return;
         }
@@ -275,18 +370,41 @@ impl KeyMenu {
 
     /// The key of the player for the key `key` of the game.
     pub(crate) fn chosen(&self, key: KeyCode) -> KeyCode {
-        self.rows.iter().position(|row| row.key == key).map_or(key, |i| self.chosen[i])
+        match self.chosen_for(Bind::Key(key)) {
+            Bind::Key(key) => key,
+            Bind::Button(_) => key,
+        }
     }
 
-    /// What the input function of the game sees: each chosen key as the key of its row. A key of a row that
-    /// the player gave away does nothing. `None` when every row has its own key.
+    /// The button of the player for the pad button `button` of the game.
+    pub(crate) fn chosen_button(&self, button: PadButton) -> PadButton {
+        match self.chosen_for(Bind::Button(button)) {
+            Bind::Button(button) => button,
+            Bind::Key(_) => button,
+        }
+    }
+
+    fn chosen_for(&self, bind: Bind) -> Bind {
+        self.rows.iter().position(|row| row.bind == bind).map_or(bind, |i| self.chosen[i])
+    }
+
+    /// What the input function of the game sees: each chosen key and button as the one of its row. One of a row
+    /// that the player gave away does nothing. `None` when every row has its own.
     pub(crate) fn translate(&self, input: &InputContext) -> Option<InputContext> {
-        if self.rows.iter().zip(&self.chosen).all(|(row, key)| row.key == *key) {
+        if self.rows.iter().zip(&self.chosen).all(|(row, bind)| row.bind == *bind) {
             return None;
         }
-        Some(input.map_keys(|key| match self.chosen.iter().position(|k| *k == key) {
-            Some(i) => Some(self.rows[i].key),
-            None => (!self.rows.iter().any(|row| row.key == key)).then_some(key),
+        let to = |bind: Bind| match self.chosen.iter().position(|b| *b == bind) {
+            Some(i) => Some(self.rows[i].bind),
+            None => (!self.rows.iter().any(|row| row.bind == bind)).then_some(bind),
+        };
+        let keys = input.map_keys(|key| match to(Bind::Key(key)) {
+            Some(Bind::Key(key)) => Some(key),
+            _ => None,
+        });
+        Some(keys.map_buttons(|button| match to(Bind::Button(button)) {
+            Some(Bind::Button(button)) => Some(button),
+            _ => None,
         }))
     }
 
@@ -294,10 +412,15 @@ impl KeyMenu {
     pub(crate) fn visible(&self, max: usize) -> impl Iterator<Item = (&str, String, bool)> {
         let max = max.max(1);
         let first = self.cursor.saturating_sub(max / 2).min(self.rows.len().saturating_sub(max));
-        self.rows.iter().zip(&self.chosen).enumerate().skip(first).take(max).map(|(i, (row, key))| {
+        self.rows.iter().zip(&self.chosen).enumerate().skip(first).take(max).map(|(i, (row, bind))| {
             let on = i == self.cursor;
-            let key = if on && self.asking() { self.words.press.clone() } else { (self.words.key_name)(*key) };
-            (row.name.as_str(), key, on)
+            let shown = match (bind, on && self.asking()) {
+                (Bind::Key(_), true) => self.words.press.clone(),
+                (Bind::Key(key), false) => (self.words.key_name)(*key),
+                (Bind::Button(_), true) => self.words.press_button.clone(),
+                (Bind::Button(button), false) => (self.words.button_name)(*button),
+            };
+            (row.name.as_str(), shown, on)
         })
     }
 
@@ -306,12 +429,14 @@ impl KeyMenu {
         match &self.question {
             None => (&self.words.menu_hint, false),
             Some(question) if question.refused => (&self.words.refused, true),
+            Some(_) if self.on_button() => (&self.words.press_button_hint, true),
             Some(_) => (&self.words.press_hint, true),
         }
     }
 
-    /// Uses the keys in the file and writes the changes into it. `taken` are keys of the app.
-    pub(crate) fn remember(&mut self, place: Place, taken: Vec<KeyCode>, pause: &[KeyCode]) -> Result<(), SaveError> {
+    /// Uses the keys in the file and writes the changes into it. `taken` are keys of the app, `pause` is
+    /// what pauses the game.
+    pub(crate) fn remember(&mut self, place: Place, taken: Vec<KeyCode>, pause: &[Bind]) -> Result<(), SaveError> {
         self.taken = taken;
         let Some(file) = PlayerFile::locate(place, FILE, "keys")? else { return Ok(()) };
         match file.read().and_then(|text| text.map(|text| self.decode(&text, pause)).transpose()) {
@@ -324,13 +449,13 @@ impl KeyMenu {
     }
 
     fn encode(&self) -> String {
-        let changed = self.rows.iter().zip(&self.chosen).filter(|(row, key)| row.key != **key);
-        changed.fold(format!("{HEADER}\n"), |out, (row, key)| format!("{out}{:?} {key:?}\n", row.key))
+        let changed = self.rows.iter().zip(&self.chosen).filter(|(row, bind)| row.bind != **bind);
+        changed.fold(format!("{HEADER}\n"), |out, (row, bind)| format!("{out}{} {}\n", row.bind.word(), bind.word()))
     }
 
     /// The file is used as a whole or not at all. A line for a row that the game no longer has is skipped,
     /// and a row without a line has its own key, so that a new version of a game can change its rows.
-    fn decode(&self, text: &str, pause: &[KeyCode]) -> Result<Vec<KeyCode>, String> {
+    fn decode(&self, text: &str, pause: &[Bind]) -> Result<Vec<Bind>, String> {
         if !text.ends_with('\n') {
             return Err("the file is cut off".to_string());
         }
@@ -339,22 +464,23 @@ impl KeyMenu {
         if header != HEADER {
             return Err(format!("the first line is {header:?}, this build reads only {HEADER:?}"));
         }
-        let mut chosen: Vec<KeyCode> = self.rows.iter().map(|row| row.key).collect();
+        let mut chosen: Vec<Bind> = self.rows.iter().map(|row| row.bind).collect();
         let mut seen = Vec::new();
         for line in lines {
-            let (row, key) = line.split_once(' ').and_then(|(row, key)| Some((key_of(row)?, key_of(key)?))).ok_or_else(|| format!("bad line {line:?}, expected two key names"))?;
+            let names = line.split_once(' ').and_then(|(row, bind)| Some((Bind::of(row)?, Bind::of(bind)?)));
+            let (row, bind) = names.filter(|(row, bind)| row.same_kind(*bind)).ok_or_else(|| format!("bad line {line:?}, expected two key names or two pad button names"))?;
             if seen.contains(&row) {
                 return Err(format!("there are two lines for {row:?}"));
             }
             seen.push(row);
-            let Some(at) = self.rows.iter().position(|r| r.key == row) else { continue };
-            if pause.contains(&key) || !self.may_choose(key) {
-                return Err(format!("the key {key:?} does something else"));
+            let Some(at) = self.rows.iter().position(|r| r.bind == row) else { continue };
+            if pause.contains(&bind) || !self.may_choose(bind) {
+                return Err(format!("{} does something else", bind.word()));
             }
-            chosen[at] = key;
+            chosen[at] = bind;
         }
-        match chosen.iter().enumerate().find(|(i, key)| chosen[..*i].contains(key)) {
-            Some((_, key)) => Err(format!("the key {key:?} is used twice")),
+        match chosen.iter().enumerate().find(|(i, bind)| chosen[..*i].contains(bind)) {
+            Some((_, bind)) => Err(format!("{} is used twice", bind.word())),
             None => Ok(chosen),
         }
     }
@@ -363,6 +489,7 @@ impl KeyMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gamepad::{PadAxis, PadEvent};
     use crate::input::{KeyLayout, Stick};
 
     fn keys(down: &[KeyCode]) -> InputContext {
@@ -408,11 +535,11 @@ mod tests {
     fn a_key_of_another_row_changes_places_with_it() {
         let mut menu = menu();
         choose(&mut menu, KeyCode::KeyS);
-        assert_eq!(menu.chosen, [KeyCode::KeyS, KeyCode::KeyW, KeyCode::Space]);
+        assert_eq!(menu.chosen, [KeyCode::KeyS, KeyCode::KeyW, KeyCode::Space].map(Bind::Key));
         assert_eq!((stick(&menu, &[KeyCode::KeyS]).y, stick(&menu, &[KeyCode::KeyW]).y), (1, -1));
         // The same key again changes nothing.
         choose(&mut menu, KeyCode::KeyS);
-        assert_eq!(menu.chosen, [KeyCode::KeyS, KeyCode::KeyW, KeyCode::Space]);
+        assert_eq!(menu.chosen, [KeyCode::KeyS, KeyCode::KeyW, KeyCode::Space].map(Bind::Key));
     }
 
     #[test]
@@ -427,7 +554,7 @@ mod tests {
         }
         assert_eq!(choose(&mut menu, KeyCode::Backspace), Some(KeyCode::Backspace), "back ends the question");
         assert!(!menu.asking());
-        assert_eq!(menu.chosen, [KeyCode::KeyW, KeyCode::KeyS, KeyCode::Space]);
+        assert_eq!(menu.chosen, [KeyCode::KeyW, KeyCode::KeyS, KeyCode::Space].map(Bind::Key));
     }
 
     #[test]
@@ -446,7 +573,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         let open = |taken: &[KeyCode]| {
             let mut menu = menu();
-            menu.remember(Place::File(path.clone()), taken.to_vec(), &[KeyCode::KeyP]).unwrap();
+            menu.remember(Place::File(path.clone()), taken.to_vec(), &[Bind::Key(KeyCode::KeyP), Bind::Button(PadButton::Start)]).unwrap();
             menu
         };
         let mut first = open(&[]);
@@ -459,8 +586,8 @@ mod tests {
         first.act(Action::Erase);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "orrery-keys 1\n");
 
-        let read = |text: &str| menu().decode(text, &[KeyCode::KeyP]);
-        assert_eq!(read("orrery-keys 1\r\nKeyW KeyI\r\n").unwrap()[0], KeyCode::KeyI, "an editor on Windows may change the line ends");
+        let read = |text: &str| menu().decode(text, &[Bind::Key(KeyCode::KeyP), Bind::Button(PadButton::Start)]);
+        assert_eq!(read("orrery-keys 1\r\nKeyW KeyI\r\n").unwrap()[0], Bind::Key(KeyCode::KeyI), "an editor on Windows may change the line ends");
         assert_eq!(read("orrery-keys 1\nKeyQ KeyI\n"), Ok(menu().chosen), "a row that the game no longer has");
         for bad in ["", "orrery-keys 2\n", "orrery-keys 1\nKeyW KeyI", "orrery-keys 1\nKeyW\n", "orrery-keys 1\nKeyW F5\n", "orrery-keys 1\nKeyW KeyP\n", "orrery-keys 1\nKeyW KeyS\n", "orrery-keys 1\nKeyW KeyI\nKeyW KeyO\n", "orrery-keys 1\nKeyW KeyI KeyO\n"] {
             assert!(read(bad).is_err(), "{bad:?} was accepted");
@@ -469,11 +596,85 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
+    fn pads(down: &[(u8, PadButton)]) -> InputContext {
+        let mut input = InputContext::default();
+        for (pad, button) in down {
+            input.apply_pad(PadEvent::Button { pad: *pad, button: *button, down: true });
+        }
+        input
+    }
+
+    fn pad_menu() -> KeyMenu {
+        KeyMenu::new(&[KeyRow::new(KeyCode::Space, "JUMP"), KeyRow::pad(PadButton::South, "PAD JUMP"), KeyRow::pad(PadButton::West, "PAD DASH")], KeyWords::default())
+    }
+
+    /// Asks for a button for the row under the cursor and presses `button` on the second pad.
+    fn choose_button(menu: &mut KeyMenu, button: PadButton) -> Option<Bind> {
+        assert!(menu.act(Action::Confirm) && menu.asks_for_button());
+        assert_eq!(menu.answer_button(&pads(&[]), &[KeyCode::Backspace], &[PadButton::Start]), None);
+        menu.answer_button(&pads(&[(1, button)]), &[KeyCode::Backspace], &[PadButton::Start])
+    }
+
+    #[test]
+    fn a_chosen_button_reads_as_the_one_of_its_row_on_every_pad() {
+        let mut menu = pad_menu();
+        menu.act(Action::Down);
+        assert_eq!(choose_button(&mut menu, PadButton::East), Some(Bind::Button(PadButton::East)), "the back button of the menus can be chosen");
+        assert_eq!((menu.chosen_button(PadButton::South), menu.chosen(KeyCode::Space)), (PadButton::East, KeyCode::Space));
+        let mut input = pads(&[(0, PadButton::East), (1, PadButton::South), (1, PadButton::DPadUp)]);
+        input.apply_pad(PadEvent::Axis { pad: 0, axis: PadAxis::LeftX, value: 1.0 });
+        input.set(KeyCode::Space, true);
+        let seen = menu.translate(&input).unwrap();
+        assert_eq!(seen.pad_stick(0), Stick { x: 1, y: 0, action: true }, "the stick stays");
+        assert_eq!(seen.pad_stick(1), Stick { x: 0, y: 1, action: false }, "the old button was given away");
+        assert!(!seen.pad_button(0, PadButton::East) && seen.held(KeyCode::Space));
+        // A button of another row changes places with it.
+        choose_button(&mut menu, PadButton::West);
+        assert_eq!((menu.chosen_button(PadButton::South), menu.chosen_button(PadButton::West)), (PadButton::West, PadButton::East));
+        assert!(menu.act(Action::Erase));
+        assert!(menu.translate(&input).is_none());
+    }
+
+    #[test]
+    fn a_button_question_takes_no_key_and_ends_with_the_pause_button_or_a_back_key() {
+        let mut menu = pad_menu();
+        menu.act(Action::Down);
+        assert_eq!(choose_button(&mut menu, PadButton::Start), Some(Bind::Button(PadButton::Start)));
+        assert!(!menu.asking());
+        menu.act(Action::Confirm);
+        assert_eq!(menu.hint(), (menu.words.press_button_hint.as_str(), true));
+        let ask = |menu: &mut KeyMenu, input: &InputContext| menu.answer_button(input, &[KeyCode::Backspace], &[PadButton::Start]);
+        // South asked the question: held, it is no answer.
+        assert_eq!((ask(&mut menu, &pads(&[(0, PadButton::South)])), ask(&mut menu, &pads(&[(0, PadButton::South)]))), (None, None));
+        assert_eq!(ask(&mut menu, &keys(&[KeyCode::KeyI])), None);
+        assert_eq!(ask(&mut menu, &keys(&[KeyCode::KeyI, KeyCode::Backspace])), Some(Bind::Key(KeyCode::Backspace)));
+        assert!(!menu.asking());
+        assert_eq!(menu.chosen, pad_menu().chosen);
+    }
+
+    #[test]
+    fn the_file_keeps_buttons_and_does_not_mix_them_with_keys() {
+        let mut menu = pad_menu();
+        choose(&mut menu, KeyCode::KeyI);
+        menu.act(Action::Down);
+        choose_button(&mut menu, PadButton::DPadUp);
+        let read = |text: &str| pad_menu().decode(text, &[Bind::Key(KeyCode::KeyP), Bind::Button(PadButton::Start)]);
+        assert_eq!(menu.encode(), "orrery-keys 1\nSpace KeyI\nPadSouth PadDPadUp\n");
+        assert_eq!(read(&menu.encode()), Ok(menu.chosen));
+        for bad in ["PadSouth KeyI", "Space PadSouth", "PadSouth PadStart", "PadSouth PadWest", "PadSouth South", "PadSouth PadGuide"] {
+            assert!(read(&format!("orrery-keys 1\n{bad}\n")).is_err(), "{bad:?} was accepted");
+        }
+    }
+
     #[test]
     fn every_key_has_its_own_name() {
         for (i, (key, label)) in KEYS.iter().enumerate() {
             assert!(!KEYS[..i].iter().any(|(k, l)| k == key || l == label), "{key:?}");
-            assert_eq!(key_of(&format!("{key:?}")), Some(*key));
+            assert_eq!(Bind::of(&format!("{key:?}")), Some(Bind::Key(*key)));
+        }
+        for (i, button) in PadButton::ALL.into_iter().enumerate() {
+            assert!(!PadButton::ALL[..i].iter().any(|b| *b == button || button_label(*b) == button_label(button)), "{button:?}");
+            assert_eq!(Bind::of(&Bind::Button(button).word()), Some(Bind::Button(button)));
         }
     }
 

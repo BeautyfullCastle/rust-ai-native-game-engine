@@ -33,6 +33,21 @@ pub enum PadButton {
 }
 
 impl PadButton {
+    pub(crate) const ALL: [PadButton; 12] = [
+        PadButton::South,
+        PadButton::East,
+        PadButton::West,
+        PadButton::North,
+        PadButton::Start,
+        PadButton::Select,
+        PadButton::LeftBumper,
+        PadButton::RightBumper,
+        PadButton::DPadUp,
+        PadButton::DPadDown,
+        PadButton::DPadLeft,
+        PadButton::DPadRight,
+    ];
+
     fn bit(self) -> u16 {
         1 << (self as u16)
     }
@@ -72,6 +87,12 @@ impl PadState {
 
     pub(crate) fn hide(&mut self, button: PadButton) {
         self.buttons &= !button.bit();
+    }
+
+    /// Every button that is down replaced by what `to` makes of it (`None`: up).
+    pub(crate) fn map_buttons(&mut self, to: impl Fn(PadButton) -> Option<PadButton>) {
+        let held = PadButton::ALL.into_iter().filter(|button| self.button(*button));
+        self.buttons = held.filter_map(to).fold(0, |bits, button| bits | button.bit());
     }
 
     pub(crate) fn connected(&self) -> bool {
