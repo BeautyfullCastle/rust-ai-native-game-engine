@@ -32,7 +32,7 @@ use crate::net::{self, Hosted, Join};
 use crate::pace::{Advance, Outcome, Pacer};
 use crate::models::ModelScene;
 use crate::audio_settings::AudioPlace;
-use crate::save::{LoadedSave, SaveError, SaveStore};
+use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
 use crate::view2d::{fill_draw_list, SharedView, View2D};
@@ -242,6 +242,7 @@ pub struct App<G: Game> {
     /// Where the volumes are kept (see [`App::remember_audio`]).
     audio_place: Option<AudioPlace>,
     saves: Option<SaveSetup>,
+    migrations: Vec<SaveMigration>,
     hotkeys: Vec<(KeyCode, Hot)>,
     /// What the offline bridge was built from (set by `build_bridge`).
     parts: Option<Parts<G>>,
@@ -288,6 +289,7 @@ impl<G: Game> App<G> {
             wavs: Vec::new(),
             audio_place: None,
             saves: None,
+            migrations: Vec::new(),
             hotkeys: Vec::new(),
             parts: None,
         }
@@ -513,6 +515,15 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Lets saves of the game version before (`step` says which) load in this one: call it once for every
+    /// version from the oldest that should still load up to the one before the version of [`App::saves`].
+    /// Without it a save of another version is refused. The run stops at the start when the steps have a gap.
+    /// The file of an old save is not changed; the next save is written in the current version.
+    pub fn migrate_saves(mut self, step: SaveMigration) -> Self {
+        self.migrations.push(step);
+        self
+    }
+
     /// Pressing `key` saves the verified frame into `slot` (needs [`App::saves`]; the result is
     /// `ctx.save_notice()`). A key that is held does not repeat the save.
     pub fn save_key(mut self, key: KeyCode, slot: &str) -> Self {
@@ -595,6 +606,7 @@ impl<G: Game> App<G> {
             Some(folder) => SaveStore::at(folder, &setup.game, setup.version),
             None => SaveStore::new(&setup.game, setup.version),
         }
+        .and_then(|store| store.with_migrations(std::mem::take(&mut self.migrations)))
         .map_err(|e| Error(format!("save slots: {e}")))?;
         self.views.enable_saves(store, parts.players, parts.tick_rate);
         Ok(())

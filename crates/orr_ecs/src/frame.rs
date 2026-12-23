@@ -433,6 +433,50 @@ impl Frame {
         }
         Ok(f)
     }
+
+    /// A new frame over `registry` with everything of this frame that `registry` still describes: the
+    /// tick, every entity (same index and version, so stored handles stay valid), and every component
+    /// store, singleton and list pool whose name *and* size are the same in both registries. Order and
+    /// Rust type do not matter. The rest of the new frame is as in [`Frame::new`]: no components,
+    /// zeroed singletons, no lists. What only this frame has is left behind.
+    ///
+    /// This is the start of a conversion between two layouts of one game (an old save), not a
+    /// snapshot: a value whose layout changed but not its name and size is copied byte for byte.
+    pub fn carried_to(&self, registry: Arc<ComponentRegistry>) -> Frame {
+        const OWN: &str = "orr_ecs: a frame reads back what it wrote";
+        let old = &self.registry;
+        let mut new = Frame::new(registry);
+        let to = new.registry.clone();
+        new.tick = self.tick;
+        new.allocator.copy_from(&self.allocator);
+        let mut bytes = Vec::new();
+        for (i, store) in new.components.iter_mut().enumerate() {
+            let id = ComponentId(i as u16);
+            let same = |&j: &u16| old.component_name(ComponentId(j)) == to.component_name(id) && old.component_size(ComponentId(j)) == to.component_size(id);
+            if let Some(j) = (0..old.component_count()).find(same) {
+                bytes.clear();
+                self.components[j as usize].write_bytes(&mut bytes);
+                store.read_bytes(&mut Reader::new(&bytes), &new.allocator).expect(OWN);
+            }
+        }
+        for (i, slot) in new.singletons.iter_mut().enumerate() {
+            let id = SingletonId(i as u16);
+            let same = |&j: &u16| old.singleton_name(SingletonId(j)) == to.singleton_name(id) && old.singleton_size(SingletonId(j)) == to.singleton_size(id);
+            if let Some(j) = (0..old.singleton_count()).find(same) {
+                slot.bytes_mut().copy_from_slice(self.singletons[j as usize].bytes());
+            }
+        }
+        for (i, pool) in new.lists.iter_mut().enumerate() {
+            let id = ListId(i as u16);
+            let same = |&j: &u16| old.list_name(ListId(j)) == to.list_name(id) && old.list_size(ListId(j)) == to.list_size(id);
+            if let Some(j) = (0..old.list_count()).find(same) {
+                bytes.clear();
+                self.lists[j as usize].write_bytes(&mut bytes);
+                pool.read_bytes(&mut Reader::new(&bytes)).expect(OWN);
+            }
+        }
+        new
+    }
 }
 
 fn put_schema_entry(out: &mut Vec<u8>, name: &str, elem_size: u32) {
