@@ -31,8 +31,9 @@ use crate::input::{Device, InputContext};
 use crate::net::{self, Hosted, Join};
 use crate::pace::{Advance, Outcome, Pacer};
 use crate::models::ModelScene;
-use crate::audio_settings::AudioPlace;
+use crate::player_file::Place;
 use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
+use crate::screens::Screens;
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
 use crate::view2d::{fill_draw_list, SharedView, View2D};
@@ -240,7 +241,9 @@ pub struct App<G: Game> {
     /// WAV sounds that are read when the run starts.
     wavs: Vec<(String, WavSource)>,
     /// Where the volumes are kept (see [`App::remember_audio`]).
-    audio_place: Option<AudioPlace>,
+    audio_place: Option<Place>,
+    /// Where the keys of the player are kept, and the screens that change them (see [`App::remember_keys`]).
+    keys_place: Option<(Screens, Place)>,
     saves: Option<SaveSetup>,
     migrations: Vec<SaveMigration>,
     hotkeys: Vec<(KeyCode, Hot)>,
@@ -288,6 +291,7 @@ impl<G: Game> App<G> {
             font: FontChoice::System,
             wavs: Vec::new(),
             audio_place: None,
+            keys_place: None,
             saves: None,
             migrations: Vec::new(),
             hotkeys: Vec::new(),
@@ -475,13 +479,29 @@ impl<G: Game> App<G> {
     /// written half a second after a change and at the end of the run. A damaged file is said on stderr and the
     /// game keeps its own volumes. Networked runs remember too; a `--screenshot` run neither reads nor writes.
     pub fn remember_audio(mut self, game: &str) -> Self {
-        self.audio_place = Some(AudioPlace::Game(game.to_string()));
+        self.audio_place = Some(Place::Game(game.to_string()));
         self
     }
 
     /// [`App::remember_audio`] with an explicit file instead of the one in the per-user data folder.
     pub fn remember_audio_file(mut self, path: impl Into<PathBuf>) -> Self {
-        self.audio_place = Some(AudioPlace::File(path.into()));
+        self.audio_place = Some(Place::File(path.into()));
+        self
+    }
+
+    /// Remembers the keys that the player chose on the key screen of `screens` (see [`Screens::with_keys`])
+    /// between runs. `game` is the id of [`App::saves`]; the file is `keys.txt` beside its `saves` folder. It
+    /// is read when the run starts and written after each change. A damaged file is said on stderr and the
+    /// game keeps its own keys. The keys of [`App::save_key`] and [`App::load_key`] cannot be chosen.
+    /// Networked runs remember too; a `--screenshot` run neither reads nor writes.
+    pub fn remember_keys(mut self, game: &str, screens: &Screens) -> Self {
+        self.keys_place = Some((screens.clone(), Place::Game(game.to_string())));
+        self
+    }
+
+    /// [`App::remember_keys`] with an explicit file instead of the one in the per-user data folder.
+    pub fn remember_keys_file(mut self, path: impl Into<PathBuf>, screens: &Screens) -> Self {
+        self.keys_place = Some((screens.clone(), Place::File(path.into())));
         self
     }
 
@@ -678,6 +698,17 @@ impl<G: Game> App<G> {
         Ok(Driver::Net(Box::new(joined.bridge)))
     }
 
+    /// The remembered keys (see [`App::remember_keys`]). A screenshot does not depend on them.
+    fn resolve_keys(&mut self, screenshot: bool) -> Result<(), Error> {
+        match self.keys_place.take() {
+            Some((screens, place)) if !screenshot => {
+                let taken = self.hotkeys.iter().map(|(key, _)| *key).collect();
+                screens.remember_keys_in(place, taken).map_err(|e| Error(format!("remembered keys: {e}")))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn run_window(mut self, args: Args) -> Result<(), Error> {
         let display = match (self.view.take(), self.view3.take()) {
             (Some(view), None) => Display::D2(Box::new(Display2::new(view))),
@@ -690,6 +721,7 @@ impl<G: Game> App<G> {
         self.views.set_font(font);
         self.resolve_sounds()?;
         self.resolve_audio(args.screenshot.is_some())?;
+        self.resolve_keys(args.screenshot.is_some())?;
         let mode = args.mode()?;
         let (bridge, server) = match &mode {
             RunMode::Offline => (Driver::Offline(Box::new(self.build_bridge()?)), None),
@@ -1540,6 +1572,22 @@ mod tests {
         let refused = physics().remember_audio("../physics").resolve_audio(false).unwrap_err().to_string();
         assert!(refused.contains("../physics"), "{refused}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_run_reads_the_remembered_keys_and_a_screenshot_does_not() {
+        let path = std::env::temp_dir().join(format!("orr_app_run_keys_{}", std::process::id()));
+        std::fs::write(&path, "orrery-keys 1\nKeyW KeyI\n").unwrap();
+        let screens = || Screens::default().with_keys(&[crate::KeyRow::new(KeyCode::KeyW, "UP")], crate::KeyWords::default());
+        for (screenshot, hotkey, found) in [(true, KeyCode::F5, KeyCode::KeyW), (false, KeyCode::F5, KeyCode::KeyI), (false, KeyCode::KeyI, KeyCode::KeyW)] {
+            // A key that saves the game cannot move the player too, also when it is set after `remember_keys`.
+            let screens = screens();
+            physics().remember_keys_file(&path, &screens).save_key(hotkey, "quick").resolve_keys(screenshot).unwrap();
+            assert_eq!(screens.key(KeyCode::KeyW), found, "screenshot: {screenshot}, save key: {hotkey:?}");
+        }
+        assert!(physics().remember_keys("../physics", &screens()).resolve_keys(false).is_err());
+        assert!(physics().remember_keys("physics", &Screens::default()).resolve_keys(false).is_err(), "no key screen");
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

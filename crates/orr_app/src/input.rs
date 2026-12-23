@@ -158,6 +158,16 @@ impl InputContext {
         }
     }
 
+    /// Every key that is down.
+    pub(crate) fn held_keys(&self) -> &[KeyCode] {
+        &self.held
+    }
+
+    /// This state with every key that is down replaced by what `to` makes of it (`None`: up).
+    pub(crate) fn map_keys(&self, to: impl Fn(KeyCode) -> Option<KeyCode>) -> Self {
+        Self { held: self.held.iter().filter_map(|key| to(*key)).collect(), ..self.clone() }
+    }
+
     /// This state without the keys and pad buttons given. A game screen uses it to hide the
     /// press that just closed a menu from the game input function.
     pub(crate) fn without(&self, keys: &[KeyCode], buttons: &[PadButton]) -> Self {

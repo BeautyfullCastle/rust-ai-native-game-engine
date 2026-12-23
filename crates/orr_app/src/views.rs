@@ -18,9 +18,10 @@ use orr_audio::{Bus, Clip};
 use orr_view::{RenderItem, RenderItem3, Transform2, Transform3};
 
 use crate::audio::{Audio, SoundHandle, SoundOut};
-use crate::audio_settings::{AudioFile, AudioPlace};
+use crate::audio_settings::AudioFile;
 use crate::font::FontHandle;
 use crate::overlay::Overlay;
+use crate::player_file::Place;
 use crate::save::{LoadedSave, SaveDesk, SaveEntry, SaveError, SaveInfo, SaveNotice, SaveStore};
 
 /// What happened to an event, as the scene view sees it. Same meaning as
@@ -512,10 +513,10 @@ impl<G: Game> Views<G> {
     /// nothing. The owner of a window-free `Views` calls [`Views::store_audio`] to write.
     pub fn remember_audio(&mut self, path: impl Into<PathBuf>) {
         // Only a bad game id is an error, and there is none here.
-        let _ = self.remember_audio_in(AudioPlace::File(path.into()));
+        let _ = self.remember_audio_in(Place::File(path.into()));
     }
 
-    pub(crate) fn remember_audio_in(&mut self, place: AudioPlace) -> Result<(), SaveError> {
+    pub(crate) fn remember_audio_in(&mut self, place: Place) -> Result<(), SaveError> {
         self.audio_file = AudioFile::open(place, &mut self.audio)?;
         Ok(())
     }

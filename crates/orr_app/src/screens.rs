@@ -40,6 +40,10 @@
 //! **Sound.** [`Screens::with_sound`] adds a screen with the volumes, opened with `V` from every screen
 //! but the game itself. The view calls [`Screens::serve_sound`] before [`Screens::draw`].
 //!
+//! **Keys.** [`Screens::with_keys`] adds a screen where the player gives other keys to the actions of the
+//! game, opened with `C` from every screen but the game itself. The input function of the game does not
+//! change: [`Screens::input`] shows it the chosen key as the one it was written with.
+//!
 //! The words are centered on the window and wrap to its width. They are drawn with the overlay
 //! font: any text the font has glyphs for (Korean with the default system font). Without a font
 //! the 5x7 bitmap font draws ASCII capitals, digits and a few signs.
@@ -52,7 +56,10 @@ use winit::keyboard::KeyCode;
 
 use crate::gamepad::{PadAxis, PadButton, MAX_PADS, PRESS};
 use crate::input::InputContext;
+use crate::key_menu::{KeyMenu, KeyRow, KeyWords};
 use crate::overlay::Overlay;
+use crate::player_file::Place;
+use crate::save::SaveError;
 use crate::save_menu::{Mode, Request, SaveMenu, SaveWords};
 use crate::sound_menu::{SoundMenu, SoundRow, SoundWords};
 use crate::typeset::{Align, ScreenRect};
@@ -73,6 +80,8 @@ pub enum Screen {
     Load,
     /// The volumes (see [`Screens::with_sound`]).
     Sound,
+    /// The keys of the game (see [`Screens::with_keys`]).
+    Keys,
 }
 
 /// What a player asks of the screens.
@@ -102,9 +111,11 @@ pub enum Action {
     Left,
     /// Turn a volume up.
     Right,
+    /// Open the keys of the game, from any screen but the game itself.
+    Keys,
 }
 
-const ACTIONS: [Action; 12] = [
+const ACTIONS: [Action; 13] = [
     Action::Confirm,
     Action::Pause,
     Action::Restart,
@@ -117,6 +128,7 @@ const ACTIONS: [Action; 12] = [
     Action::Sound,
     Action::Left,
     Action::Right,
+    Action::Keys,
 ];
 
 impl Action {
@@ -154,6 +166,8 @@ pub struct ActionMap {
     /// The left stick of a pad turns a volume too.
     pub left_buttons: Vec<PadButton>,
     pub right_buttons: Vec<PadButton>,
+    pub keys_keys: Vec<KeyCode>,
+    pub keys_buttons: Vec<PadButton>,
 }
 
 impl Default for ActionMap {
@@ -161,8 +175,9 @@ impl Default for ActionMap {
     /// S or the west button opens the list that saves, L or the north button the one that loads. In
     /// a list: the arrow keys, W and S, the D-pad or the left stick move; X, Delete or the west
     /// button erase; Backspace or the east button go back. V or the right bumper opens the volumes, where
-    /// the left and right arrow keys, A and D, the D-pad or the left stick turn one down and up. A key may serve two actions that belong
-    /// to different screens: one press does one of them.
+    /// the left and right arrow keys, A and D, the D-pad or the left stick turn one down and up.
+    /// C or the left bumper opens the keys of the game. A key may serve two actions that belong to different
+    /// screens: one press does one of them.
     fn default() -> Self {
         Self {
             confirm_keys: vec![KeyCode::Enter, KeyCode::Space],
@@ -189,6 +204,8 @@ impl Default for ActionMap {
             sound_buttons: vec![PadButton::RightBumper],
             left_buttons: vec![PadButton::DPadLeft],
             right_buttons: vec![PadButton::DPadRight],
+            keys_keys: vec![KeyCode::KeyC],
+            keys_buttons: vec![PadButton::LeftBumper],
         }
     }
 }
@@ -208,6 +225,7 @@ impl ActionMap {
             Action::Sound => &self.sound_keys,
             Action::Left => &self.left_keys,
             Action::Right => &self.right_keys,
+            Action::Keys => &self.keys_keys,
         }
     }
 
@@ -225,6 +243,7 @@ impl ActionMap {
             Action::Sound => &self.sound_buttons,
             Action::Left => &self.left_buttons,
             Action::Right => &self.right_buttons,
+            Action::Keys => &self.keys_buttons,
         }
     }
 
@@ -277,10 +296,11 @@ impl Default for Labels {
 struct Machine {
     screen: Screen,
     restart: bool,
-    /// The screen that a list of saves or the volumes go back to.
+    /// The screen that a list of saves, the volumes or the keys go back to.
     from: Screen,
     saves: Option<SaveMenu>,
     sound: Option<SoundMenu>,
+    keys: Option<KeyMenu>,
 }
 
 impl Machine {
@@ -312,8 +332,33 @@ impl Machine {
         true
     }
 
+    /// Opens the keys, when the game has rows for them.
+    fn open_keys(&mut self) -> bool {
+        let Some(menu) = self.keys.as_mut().filter(|menu| menu.enabled()) else { return false };
+        menu.open();
+        self.from = self.screen;
+        self.screen = Screen::Keys;
+        true
+    }
+
+    /// The key screen, while a row of it waits for a new key.
+    fn asking(&mut self) -> Option<&mut KeyMenu> {
+        self.keys.as_mut().filter(|menu| self.screen == Screen::Keys && menu.asking())
+    }
+
     /// `true` when the action did something.
     fn act(&mut self, action: Action) -> bool {
+        if self.screen == Screen::Keys {
+            let Some(menu) = &mut self.keys else { return false };
+            if !matches!(action, Action::Back | Action::Pause) {
+                return menu.act(action);
+            }
+            // The question for a key is taken back before the screen closes.
+            if !menu.cancel() {
+                self.screen = self.from;
+            }
+            return true;
+        }
         if self.screen == Screen::Sound {
             if matches!(action, Action::Back | Action::Pause) {
                 self.screen = self.from;
@@ -335,6 +380,7 @@ impl Machine {
             (Screen::Paused, Action::Save) => return self.open(Screen::Save),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Load) => return self.open(Screen::Load),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Sound) => return self.open_sound(),
+            (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Keys) => return self.open_keys(),
             _ => {}
         }
         let (next, restart) = match (self.screen, action) {
@@ -348,6 +394,10 @@ impl Machine {
         self.screen = next;
         self.restart |= restart;
         true
+    }
+
+    fn translate(&self, keys: &InputContext) -> Option<InputContext> {
+        self.keys.as_ref()?.translate(keys)
     }
 
     /// Plays on from the state the game is in: no screen, and no new round.
@@ -395,7 +445,7 @@ impl Screens {
 
     fn from_screen(screen: Screen, labels: Labels) -> Self {
         Self(Rc::new(RefCell::new(State {
-            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None },
+            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None, keys: None },
             map: ActionMap::default(),
             labels,
             down: [false; ACTIONS.len()],
@@ -462,6 +512,44 @@ impl Screens {
         }
     }
 
+    /// Adds a screen where the player chooses the keys of `rows`, from top to bottom: Enter, then the new
+    /// key. A key that another row has changes places with it, and X gives every row its own key back. The
+    /// input function that [`Screens::input`] calls keeps reading the keys of the rows. Give a row to each key
+    /// that the game reads: a key without one keeps its meaning only until the player gives it to a row. The
+    /// keys of the screens themselves and the pads do not change. The choice lasts for the run;
+    /// [`crate::App::remember_keys`] keeps it for the next one.
+    ///
+    /// # Panics
+    ///
+    /// When two rows have the same key, or a row has one that a player cannot choose (Escape, Backspace, the
+    /// function keys and a few others).
+    pub fn with_keys(self, rows: &[KeyRow], words: KeyWords) -> Self {
+        self.0.borrow_mut().machine.keys = Some(KeyMenu::new(rows, words));
+        self
+    }
+
+    /// The key that the player presses for the key `key` of the game, for a text such as "press E".
+    pub fn key(&self, key: KeyCode) -> KeyCode {
+        self.0.borrow().machine.keys.as_ref().map_or(key, |menu| menu.chosen(key))
+    }
+
+    /// The name of [`Screens::key`], in the words of [`Screens::with_keys`].
+    pub fn key_name(&self, key: KeyCode) -> String {
+        match &self.0.borrow().machine.keys {
+            Some(menu) => (menu.words.key_name)(menu.chosen(key)),
+            None => crate::key_menu::key_label(key),
+        }
+    }
+
+    /// See [`crate::App::remember_keys`]. `taken` are the keys that do something else in the app.
+    pub(crate) fn remember_keys_in(&self, place: Place, taken: Vec<KeyCode>) -> Result<(), SaveError> {
+        let State { machine, map, .. } = &mut *self.0.borrow_mut();
+        match &mut machine.keys {
+            Some(menu) => menu.remember(place, taken, &map.pause_keys),
+            None => Err(SaveError::Unavailable("the screens have no key screen, call Screens::with_keys first".to_string())),
+        }
+    }
+
     pub fn screen(&self) -> Screen {
         self.0.borrow().machine.screen
     }
@@ -501,7 +589,8 @@ impl Screens {
 
     /// The input of one local player for this frame. Polls the action keys and buttons first
     /// (one action per press). Then, while the game is playing, it returns what `read` makes
-    /// of the keys, without the keys that just closed a screen. On any screen it returns
+    /// of the keys, without the keys that just closed a screen, and with the keys of
+    /// [`Screens::with_keys`] in place of the ones the player chose. On any screen it returns
     /// `I::default()` and does not call `read`.
     pub fn input<I: Default>(&self, keys: &InputContext, read: impl FnOnce(&InputContext) -> I) -> I {
         let mut state = self.0.borrow_mut();
@@ -510,9 +599,10 @@ impl Screens {
             return I::default();
         }
         if state.masked_keys.is_empty() && state.masked_buttons.is_empty() {
-            return read(keys);
+            return read(state.machine.translate(keys).as_ref().unwrap_or(keys));
         }
-        read(&keys.without(&state.masked_keys, &state.masked_buttons))
+        let keys = keys.without(&state.masked_keys, &state.masked_buttons);
+        read(state.machine.translate(&keys).as_ref().unwrap_or(&keys))
     }
 
     /// Draws the words of the screen that is shown (nothing while playing): the heading centered
@@ -540,6 +630,12 @@ impl Screens {
                 }
                 return;
             }
+            Screen::Keys => {
+                if let Some(menu) = &state.machine.keys {
+                    draw_keys(overlay, menu);
+                }
+                return;
+            }
         };
         const HEAD: f32 = 56.0;
         let screen = overlay.screen_rect();
@@ -554,6 +650,10 @@ impl Screens {
             y += overlay.text_box(ScreenRect { y, ..area }, HINT, SOFT, hint, Align::Center)[1];
         }
         if let Some(menu) = state.machine.sound.as_ref().filter(|menu| menu.enabled()) {
+            y += HINT * 0.5;
+            y += overlay.text_box(ScreenRect { y, ..area }, HINT, SOFT, &menu.words.open_hint, Align::Center)[1];
+        }
+        if let Some(menu) = state.machine.keys.as_ref().filter(|menu| menu.enabled()) {
             overlay.text_box(ScreenRect { y: y + HINT * 0.5, ..area }, HINT, SOFT, &menu.words.open_hint, Align::Center);
         }
     }
@@ -631,6 +731,40 @@ fn draw_sound(overlay: &mut Overlay, menu: &SoundMenu) {
     overlay.text_box(ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, SOFT, &menu.words.menu_hint, Align::Center);
 }
 
+/// The heading, then a name and its key per row, and the keys below the last row. As many rows as fit the window.
+fn draw_keys(overlay: &mut Overlay, menu: &KeyMenu) {
+    const HEAD: f32 = 40.0;
+    const PITCH: f32 = 36.0;
+    const FOOT: f32 = 110.0;
+    const WIDEST: f32 = 620.0;
+    let screen = overlay.screen_rect();
+    let area = ScreenRect::new(MARGIN, (screen.h * 0.14).max(48.0), (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
+    let [_, used] = overlay.text_box(area, HEAD, WHITE, &menu.words.heading, Align::Center);
+    let mut y = area.y + used + PITCH * 0.75;
+    // Dimmed like the volumes: the game goes on behind the screen.
+    overlay.panel(screen, [0.0, 0.0, 0.0, 0.6]);
+
+    let wide = if area.w > 0.0 { area.w.min(WIDEST) } else { WIDEST };
+    let left = area.x + (area.w - wide).max(0.0) / 2.0;
+    let mark = overlay.measure("- ", HINT)[0];
+    let fit = if screen.h > 0.0 { ((screen.h - FOOT - y) / PITCH).max(1.0) as usize } else { 8 };
+    for (name, key, on) in menu.visible(fit) {
+        let color = if on { GOLD } else { SOFT };
+        if on {
+            overlay.text([left, y], HINT, color, "-");
+        }
+        // The key is on the right. The name gets what the key leaves, and at least a quarter of the row.
+        let key = one_line(overlay, key, (wide - mark) * 0.75);
+        let key_at = left + wide - overlay.measure(&key, HINT)[0];
+        let name = one_line(overlay, name.to_string(), (key_at - left - mark - HINT * 0.5).max(1.0));
+        overlay.text([left + mark, y], HINT, color, &name);
+        overlay.text([key_at, y], HINT, color, &key);
+        y += PITCH;
+    }
+    let (hint, asks) = menu.hint();
+    overlay.text_box(ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, Align::Center);
+}
+
 /// `text` cut to one line of `width` pixels. A window without a size cuts nothing.
 fn one_line(overlay: &Overlay, mut text: String, width: f32) -> String {
     if width <= 0.0 || overlay.measure(&text, HINT)[0] <= width {
@@ -649,6 +783,9 @@ impl Default for Screens {
 impl State {
     /// Reads the presses of this frame and lets go of the masks of keys that are up again.
     fn poll(&mut self, input: &InputContext) {
+        if self.ask_for_key(input) {
+            return;
+        }
         for action in ACTIONS {
             let down = self.map.is_down(action, input);
             // A press that already did one action does not do a second one on the screen it opened.
@@ -672,8 +809,30 @@ impl State {
                 }
             }
         }
+        self.unmask(input);
+    }
+
+    fn unmask(&mut self, input: &InputContext) {
         self.masked_keys.retain(|k| input.held(*k));
         self.masked_buttons.retain(|b| input.any_pad_button(*b));
+    }
+
+    /// While a row of the key screen waits for a new key, a press is the answer and no action. `true` when
+    /// this frame belonged to the question.
+    fn ask_for_key(&mut self, input: &InputContext) -> bool {
+        let Some(menu) = self.machine.asking() else { return false };
+        // A pad cannot answer, but it can take the question back.
+        let back = self.map.buttons(Action::Back).iter().any(|b| input.any_pad_button(*b));
+        if back && !self.down[Action::Back.index()] {
+            menu.cancel();
+        } else if let Some(key) = menu.answer(input, &self.map.back_keys, &self.map.pause_keys) {
+            self.masked_keys.push(key);
+        }
+        for action in ACTIONS {
+            self.down[action.index()] = self.map.is_down(action, input);
+        }
+        self.unmask(input);
+        true
     }
 }
 
@@ -1112,5 +1271,93 @@ mod tests {
         assert_eq!(lines, ["가나다라마바", "사아자차", "AB"]);
         let ys: Vec<f32> = overlay.texts().iter().map(|t| t.pos[1]).collect();
         assert!(ys[0] < ys[1] && ys[1] < ys[2]);
+    }
+
+    /// Screens with a key screen for W and Space, shown from `start`.
+    fn with_keys(start: Screen) -> Screens {
+        Screens::from_screen(start, Labels::default()).with_keys(&[KeyRow::new(KeyCode::KeyW, "UP"), KeyRow::new(KeyCode::Space, "JUMP")], KeyWords::default())
+    }
+
+    #[test]
+    fn a_player_gives_a_new_key_to_a_row_and_the_game_reads_it_as_its_own() {
+        let screens = with_keys(Screen::Paused);
+        let up = |input: &InputContext| input.stick(&crate::KeyLayout::WASD).y;
+        let tap = |key: KeyCode| {
+            let seen = screens.input(&keys(&[key]), up);
+            screens.input(&keys(&[]), up);
+            seen
+        };
+        tap(KeyCode::KeyC);
+        assert_eq!(screens.screen(), Screen::Keys);
+        tap(KeyCode::Enter);
+        // S moves in a list, V opens the volumes and Enter confirms: here they are only keys. P is refused.
+        tap(KeyCode::KeyP);
+        assert_eq!((screens.screen(), screens.key(KeyCode::KeyW)), (Screen::Keys, KeyCode::KeyW));
+        tap(KeyCode::ArrowDown);
+        assert_eq!((screens.key(KeyCode::KeyW), screens.key_name(KeyCode::KeyW).as_str()), (KeyCode::ArrowDown, "DOWN"));
+        // The answer did not move the cursor: the same row is asked again.
+        tap(KeyCode::Enter);
+        tap(KeyCode::Enter);
+        assert_eq!(screens.key(KeyCode::KeyW), KeyCode::Enter);
+        assert_eq!(screens.key(KeyCode::Space), KeyCode::Space);
+        tap(KeyCode::Backspace);
+        assert_eq!(screens.screen(), Screen::Paused);
+        // Enter resumes, and that press is not a move although Enter is the key for up now.
+        assert_eq!(screens.input(&keys(&[KeyCode::Enter]), up), 0);
+        assert!(screens.is_playing());
+        assert_eq!(screens.input(&keys(&[KeyCode::Enter]), up), 0, "still the press that closed the menu");
+        assert_eq!(screens.input(&keys(&[]), up), 0);
+        assert_eq!((tap(KeyCode::Enter), tap(KeyCode::KeyW)), (1, 0));
+    }
+
+    #[test]
+    fn backspace_and_the_east_button_take_the_question_back_before_the_screen_closes() {
+        let screens = with_keys(Screen::Title);
+        let mut input = InputContext::default();
+        let mut tap = |button: PadButton| {
+            for down in [true, false] {
+                input.apply_pad(PadEvent::Button { pad: 0, button, down });
+                screens.input(&input, |_| ());
+            }
+        };
+        tap(PadButton::LeftBumper);
+        tap(PadButton::South);
+        assert!(screens.0.borrow_mut().machine.asking().is_some());
+        tap(PadButton::DPadDown);
+        tap(PadButton::East);
+        assert!(screens.screen() == Screen::Keys && screens.0.borrow_mut().machine.asking().is_none());
+        tap(PadButton::East);
+        assert_eq!(screens.screen(), Screen::Title);
+        for key in [KeyCode::KeyC, KeyCode::Enter, KeyCode::Backspace] {
+            screens.input(&keys(&[key]), |_| ());
+            screens.input(&keys(&[]), |_| ());
+        }
+        assert_eq!((screens.screen(), screens.key(KeyCode::KeyW)), (Screen::Keys, KeyCode::KeyW), "one Backspace, one step back");
+    }
+
+    #[test]
+    fn the_keys_are_drawn_inside_the_window_and_the_hint_where_they_open() {
+        let screens = with_keys(Screen::Paused);
+        let texts = |size: [f32; 2]| {
+            let mut overlay = Overlay::default();
+            overlay.set_screen_size(size);
+            screens.draw(&mut overlay);
+            assert!(overlay.missing_glyphs().is_empty(), "{:?}", overlay.missing_glyphs());
+            for item in overlay.texts() {
+                let [w, h] = overlay.measure(&item.text, item.size);
+                assert!(item.pos[0] >= 0.0 && item.pos[0] + w <= size[0] && item.pos[1] + h <= size[1], "{item:?} in {size:?}");
+            }
+            overlay.texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(texts([1280.0, 720.0]).last().unwrap(), "C: KEYS");
+        screens.act(Action::Keys);
+        assert_eq!(texts([1280.0, 720.0])[..6], ["KEYS", "-", "UP", "W", "JUMP", "SPACE"]);
+        texts([360.0, 480.0]);
+        screens.act(Action::Confirm);
+        assert_eq!(texts([1280.0, 720.0])[3], "PRESS A KEY");
+        texts([360.0, 480.0]);
+        // Without rows there is nothing to open and no hint.
+        let none = Screens::from_screen(Screen::Paused, Labels::default());
+        assert!(!none.act(Action::Keys));
     }
 }
