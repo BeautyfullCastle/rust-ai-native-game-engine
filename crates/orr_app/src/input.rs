@@ -168,6 +168,15 @@ impl InputContext {
         Self { held: self.held.iter().filter_map(|key| to(*key)).collect(), ..self.clone() }
     }
 
+    /// This state with every pad button that is down replaced by what `to` makes of it (`None`: up), on
+    /// every pad. The sticks stay.
+    pub(crate) fn map_buttons(mut self, to: impl Fn(PadButton) -> Option<PadButton>) -> Self {
+        for pad in &mut self.pads {
+            pad.map_buttons(&to);
+        }
+        self
+    }
+
     /// This state without the keys and pad buttons given. A game screen uses it to hide the
     /// press that just closed a menu from the game input function.
     pub(crate) fn without(&self, keys: &[KeyCode], buttons: &[PadButton]) -> Self {
