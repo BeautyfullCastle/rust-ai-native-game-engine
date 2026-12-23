@@ -1,9 +1,11 @@
 //! What the player is holding right now, for the game's input function.
 
 use orr_bridge::PlayerSlot;
+use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 use crate::gamepad::{PadAxis, PadButton, PadEvent, PadState, MAX_PADS};
+use crate::mouse::{Eye, Mouse};
 
 /// The keys of one player on a shared keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,12 +57,13 @@ pub enum Device {
     Pad(u8),
 }
 
-/// Keyboard and controller state of the window. The game reads it once per frame in its
+/// Keyboard, mouse and controller state of the window. The game reads it once per frame in its
 /// input function and turns it into the game's own `Input` value.
 #[derive(Clone, Debug, Default)]
 pub struct InputContext {
     held: Vec<KeyCode>,
     pads: [PadState; MAX_PADS],
+    mouse: Mouse,
     /// Slots that were given a device by hand (see [`InputContext::assign`]).
     assigned: Vec<(PlayerSlot, Device)>,
 }
@@ -123,6 +126,35 @@ impl InputContext {
         self.pads.get(usize::from(pad)).map_or_else(Stick::default, |p| Stick { x: p.step(PadAxis::LeftX), y: p.step(PadAxis::LeftY), action: p.button(PadButton::South) })
     }
 
+    /// `true` while `button` of the mouse is down. A click that is shorter than a tick stays down until a
+    /// tick could see it.
+    pub fn mouse_held(&self, button: MouseButton) -> bool {
+        self.mouse.held(button)
+    }
+
+    /// The mouse pointer in pixels from the top left of the window, as [`crate::ViewContext::screen_size`]
+    /// counts them. `None` while it is outside the window.
+    pub fn pointer(&self) -> Option<[f32; 2]> {
+        self.mouse.pointer()
+    }
+
+    /// The point of the 2D world under the mouse pointer, in the picture that the player sees. `None` while
+    /// the pointer is outside the window, before the first picture and in a 3D run.
+    ///
+    /// The simulation has no floats: round the point to whole steps for the game's `Input`, for example
+    /// hundredths of a unit as `i16` (`(x * 100.0) as i16`; the cast stops at the ends of the range).
+    /// The input is what a replay and the other players get, so the rounding does not have to be the same
+    /// on every machine.
+    pub fn pointer_world(&self) -> Option<[f32; 2]> {
+        self.mouse.world()
+    }
+
+    /// Where the mouse pointer meets the horizontal plane `y = height` of a 3D run, for example the ground.
+    /// `None` also when the pointer is on the sky. Round it like [`InputContext::pointer_world`].
+    pub fn pointer_on_plane(&self, height: f32) -> Option<[f32; 3]> {
+        self.mouse.on_plane(height)
+    }
+
     /// Gives `slot` a device by hand, instead of the one [`InputContext::device_of`] picks.
     pub fn assign(&mut self, slot: PlayerSlot, device: Device) {
         self.assigned.retain(|(s, _)| *s != slot);
@@ -177,10 +209,11 @@ impl InputContext {
         self
     }
 
-    /// This state without the keys and pad buttons given. A game screen uses it to hide the
+    /// This state without the keys, pad buttons and mouse buttons given. A game screen uses it to hide the
     /// press that just closed a menu from the game input function.
-    pub(crate) fn without(&self, keys: &[KeyCode], buttons: &[PadButton]) -> Self {
+    pub(crate) fn without(&self, keys: &[KeyCode], buttons: &[PadButton], mouse: &[MouseButton]) -> Self {
         let mut copy = self.clone();
+        copy.mouse.hide(mouse);
         copy.held.retain(|k| !keys.contains(k));
         for pad in &mut copy.pads {
             for button in buttons {
@@ -209,8 +242,32 @@ impl InputContext {
         }
     }
 
+    /// The mouse buttons that are down.
+    pub(crate) fn mouse_buttons(&self) -> impl Iterator<Item = MouseButton> + '_ {
+        self.mouse.buttons()
+    }
+
+    pub(crate) fn set_mouse(&mut self, button: MouseButton, down: bool) {
+        self.mouse.set(button, down);
+    }
+
+    pub(crate) fn move_pointer(&mut self, to: Option<[f32; 2]>) {
+        self.mouse.move_to(to);
+    }
+
+    /// The picture that the pointer is on from now on.
+    pub(crate) fn see(&mut self, eye: Option<Eye>, size: (u32, u32)) {
+        self.mouse.see(eye, size);
+    }
+
+    /// The simulation ran at least one tick with this state.
+    pub(crate) fn ticked(&mut self) {
+        self.mouse.ticked();
+    }
+
     pub(crate) fn release_all(&mut self) {
         self.held.clear();
+        self.mouse.release();
         for pad in &mut self.pads {
             pad.release();
         }
