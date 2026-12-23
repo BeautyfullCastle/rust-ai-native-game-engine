@@ -17,7 +17,7 @@ use orr_app::{
     fp_to_f32, solid_quad, App, Camera, EntityView, EventState, Extracted, Extractor, FrameView, InterpMode, KeyCode, RenderItem, SceneView,
     Shape, Style, Transform2, Vec2, View2D, ViewContext,
 };
-use orr_app::{Anchor, Labels, SaveNotice, SaveWords, Screen, Screens, SoundRow, SoundWords, Volume};
+use orr_app::{Anchor, KeyRow, KeyWords, Labels, SaveNotice, SaveWords, Screen, Screens, SoundRow, SoundWords, Volume};
 use orr_sim::{decode_pod, encode_pod, fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimCommand, SimContext, System, FP};
 
 use crate::sound;
@@ -424,6 +424,24 @@ pub fn screens() -> Screens {
     .with_saves(&MENU_SLOTS, save_words())
     // One row is enough for one sound. A game with music has a row for `Volume::Bus(Bus::Music)` too.
     .with_sound(&[SoundRow::new(Volume::Master, "전체 음량").sample(sound::PICKUP)], sound_words())
+    // The keys that `read_keys` reads. The player can give each one another key.
+    .with_keys(
+        &[KeyRow::new(KeyCode::KeyW, "위로"), KeyRow::new(KeyCode::KeyS, "아래로"), KeyRow::new(KeyCode::KeyA, "왼쪽으로"), KeyRow::new(KeyCode::KeyD, "오른쪽으로")],
+        key_words(),
+    )
+}
+
+/// The words of the key screen.
+fn key_words() -> KeyWords {
+    KeyWords {
+        heading: "키 바꾸기".to_string(),
+        open_hint: "C: 키 바꾸기".to_string(),
+        menu_hint: "위아래: 고르기   Enter: 바꾸기   X: 모두 처음대로   Backspace: 뒤로".to_string(),
+        press: "새 키를 누르세요".to_string(),
+        press_hint: "Backspace: 그대로 두기".to_string(),
+        refused: "쓸 수 없는 키입니다. 다른 키를 누르세요".to_string(),
+        ..KeyWords::default()
+    }
 }
 
 /// The words of the sound screen.
@@ -464,6 +482,7 @@ pub fn app() -> App<StarPick> {
     fx.borrow_mut().screens = Some(screens.clone());
     let for_trails = fx.clone();
     App::<StarPick>::new()
+        .remember_keys(GAME_ID, &screens)
         .input(move |keys, _slot| screens.input(keys, read_keys))
         .view(Look { fx: fx.clone() })
         .entity_view::<Score>(move || TrailView { fx: for_trails.clone() })

@@ -1,4 +1,4 @@
-# orr_app: 저장 슬롯, 체크포인트, WAV 소리, 이벤트 소리
+# orr_app: 저장 슬롯, 체크포인트, WAV 소리, 키 바꾸기, 이벤트 소리
 
 `orr_app`으로 만든 게임이 코드 몇 줄로 쓰는 기능입니다. 이슈 #107(저장/체크포인트와 오디오 만들기)의 일반 부분입니다. 한 게임에만 묶인 저장(Collect 최고 점수, Room 클리어 표시, Stormglass 런 저장)은 그대로 두었고, 여기서는 건드리지 않았습니다.
 
@@ -187,6 +187,35 @@ screens.serve_sound(ctx);
 - 한 번 누르면 한 칸입니다(누르고 있어도 되풀이하지 않습니다). 꺼진 버스는 음량을 올리면 켜지고, 내리면 꺼진 채로 값만 바뀝니다.
 - 화면을 보는 동안 게임 그림은 어둡게 가려집니다. 막대는 창 좌표 사각형 `ctx.draw().panel(ScreenRect, 색)`으로 그리며, 게임이 만드는 메뉴도 쓸 수 있습니다.
 - 바꾼 값은 바로 들리고 `remember_audio`가 있으면 다음 실행에도 남습니다. 네트워크 실행에서도 됩니다. `serve_sound`를 부르지 않으면 화면도 안내 글도 나오지 않습니다.
+
+## 키 바꾸기 화면
+
+같은 `Screens`에 한 줄을 더하면 플레이어가 게임 키를 바꿉니다(이슈 #106). 게임의 입력 함수는 고치지 않습니다. 플레이어가 고른 키는 `screens.input(..)`을 지날 때 원래 키로 바뀌어 보입니다.
+
+```rust
+let screens = Screens::new(labels).with_keys(
+    &[KeyRow::new(KeyCode::KeyW, "위로"), KeyRow::new(KeyCode::KeyS, "아래로"), KeyRow::new(KeyCode::Space, "점프")],
+    KeyWords::default(),
+);
+App::<Game>::new()
+    .remember_keys("star_pick", &screens)   // 다음 실행에도 쓴다. 없으면 이번 실행에만
+    .input(move |keys, _slot| screens.input(keys, read_keys))
+```
+
+| 하는 일 | 키 | 패드 |
+| --- | --- | --- |
+| 열기 (제목·일시정지·승리·패배) | C | 왼쪽 범퍼(LB) |
+| 줄 고르기 | 위아래 방향키·W·S | 십자키·왼쪽 스틱 |
+| 새 키 묻기 (그다음 누르는 키가 답) | Enter·Space | 남쪽(A) |
+| 모두 처음대로 | X·Delete | 서쪽(X) |
+| 묻기 그만두기, 뒤로 | Backspace | 동쪽(B) |
+
+- **겹치는 키는 서로 바꿉니다.** 다른 줄이 쓰던 키를 고르면 그 줄이 이 줄의 옛 키를 받으므로, 한 키가 두 일을 하거나 키 없는 줄이 생기지 않습니다.
+- **고를 수 없는 키**: 일시정지 키, `save_key`·`load_key`로 정한 키(`remember_keys`를 부른 게임만), Escape, Backspace, F 키. 누르면 안내가 나오고 다시 묻습니다.
+- **게임이 읽는 키마다 줄을 주세요.** 줄이 없는 키는 그대로 동작하지만, 플레이어가 그 키를 어떤 줄에 주면 원래 하던 일은 사라집니다.
+- 화면 글에 키 이름을 쓸 때는 `screens.key_name(KeyCode::KeyE)`로 지금 고른 키의 이름을 얻습니다. 이름은 미국식 자판의 자리 기준이라 다른 자판에서는 글자가 다를 수 있습니다(`KeyWords::key_name`으로 바꿉니다).
+- `remember_keys`는 `saves` 폴더 옆 `keys.txt`에 바꾼 줄만 적습니다. 파일이 깨졌거나 지금 게임이 쓰는 키와 부딪히면 통째로 쓰지 않고 stderr에 알립니다. 네트워크 실행에서도 되고, `--screenshot` 실행은 읽지도 쓰지도 않습니다.
+- 메뉴를 다루는 키(`ActionMap`)와 패드 단추는 이 화면에서 바꿀 수 없습니다.
 
 ## 이벤트 소리
 

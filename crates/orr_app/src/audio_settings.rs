@@ -14,17 +14,15 @@
 //! stderr and the run keeps the volumes of the game. The next change replaces the file as a whole.
 
 use std::fmt::Write;
-use std::io::Read;
-use std::path::{Path, PathBuf};
 
 use orr_audio::Bus;
 
 use crate::audio::{Audio, BusLevel};
-use crate::save::{make_real_dir, valid_game, write_atomic, SaveError, SaveStore};
+use crate::player_file::{Place, PlayerFile};
+use crate::save::SaveError;
 
 const HEADER: &str = "orrery-audio 1";
 const FILE: &str = "audio.txt";
-const MAX_BYTES: u64 = 4096;
 /// How many frames the volumes must rest before they are written, so that dragging a slider is one write.
 pub(crate) const REST_FRAMES: u32 = 30;
 
@@ -92,19 +90,9 @@ fn decode(text: &str) -> Result<Levels, String> {
     }
 }
 
-/// Where the volumes of a run are kept.
-#[derive(Clone, Debug)]
-pub(crate) enum AudioPlace {
-    /// In the per-user data folder of the game with this id.
-    Game(String),
-    File(PathBuf),
-}
-
 /// The settings file of a run and what it holds.
 pub(crate) struct AudioFile {
-    path: PathBuf,
-    /// How many folders above the file belong to the game and must be real folders.
-    own_folders: usize,
+    file: PlayerFile,
     /// The levels that need no write: read from the file, written to it, or refused by the disk.
     settled: Levels,
     /// The levels of the last frame, and for how many frames they did not change.
@@ -114,30 +102,15 @@ pub(crate) struct AudioFile {
 
 impl AudioFile {
     /// Finds the file and gives `audio` the volumes in it. Fails for a bad game id only.
-    pub(crate) fn open(place: AudioPlace, audio: &mut Audio) -> Result<Option<Self>, SaveError> {
-        let (path, own_folders) = match place {
-            AudioPlace::File(path) => (path, 1),
-            AudioPlace::Game(game) => {
-                if !valid_game(&game) {
-                    return Err(SaveError::Unavailable(format!("bad game id {game:?}")));
-                }
-                match SaveStore::default_dir(&game) {
-                    // `<data>/orrery/games/<game>/saves`: the file is beside `saves`, three folders are ours.
-                    Ok(saves) => (saves.with_file_name(FILE), 3),
-                    Err(error) => {
-                        eprintln!("the volumes are not remembered: {error}");
-                        return Ok(None);
-                    }
-                }
-            }
-        };
-        match read(&path) {
+    pub(crate) fn open(place: Place, audio: &mut Audio) -> Result<Option<Self>, SaveError> {
+        let Some(file) = PlayerFile::locate(place, FILE, "volumes")? else { return Ok(None) };
+        match read(&file) {
             Ok(Some(levels)) => audio.set_levels(levels),
             Ok(None) => {}
-            Err(why) => eprintln!("the remembered volumes in {} are not used: {why}", path.display()),
+            Err(why) => eprintln!("the remembered volumes in {} are not used: {why}", file.path().display()),
         }
         let levels = audio.levels();
-        Ok(Some(Self { path, own_folders, settled: levels, seen: levels, rest: 0 }))
+        Ok(Some(Self { file, settled: levels, seen: levels, rest: 0 }))
     }
 
     /// One frame passes. Writes the volumes when they changed and then rested for [`REST_FRAMES`] frames.
@@ -162,39 +135,22 @@ impl AudioFile {
         self.settled = levels;
         self.seen = levels;
         self.rest = 0;
-        if let Err(error) = write(&self.path, self.own_folders, &levels) {
-            eprintln!("the volumes were not remembered in {}: {error}", self.path.display());
+        if let Err(error) = self.file.write(&encode(&levels)) {
+            eprintln!("the volumes were not remembered in {}: {error}", self.file.path().display());
         }
     }
 }
 
 /// `None` when there is no file yet.
-fn read(path: &Path) -> Result<Option<Levels>, String> {
-    let file = match orr_fsid::open_file(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(format!("the file is larger than {MAX_BYTES} bytes"));
-    }
-    let text = std::str::from_utf8(&bytes).map_err(|_| "the file is not utf-8".to_string())?;
-    decode(text).map(Some)
-}
-
-fn write(path: &Path, own_folders: usize, levels: &Levels) -> Result<(), SaveError> {
-    // The parent of a bare file name is "", which is the working folder.
-    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    make_real_dir(dir, own_folders)?;
-    write_atomic(&dir.join(path.file_name().unwrap_or_default()), encode(levels).as_bytes())
+fn read(file: &PlayerFile) -> Result<Option<Levels>, String> {
+    file.read()?.map(|text| decode(&text)).transpose()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::{Path, PathBuf};
 
     fn temp_file(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("orr_app_audio_{name}_{}", std::process::id()));
@@ -202,8 +158,12 @@ mod tests {
         dir.join(FILE)
     }
 
+    fn read(path: &Path) -> Result<Option<Levels>, String> {
+        super::read(&PlayerFile::locate(Place::File(path.to_path_buf()), FILE, "volumes").unwrap().unwrap())
+    }
+
     fn open(path: &Path, audio: &mut Audio) -> AudioFile {
-        AudioFile::open(AudioPlace::File(path.to_path_buf()), audio).unwrap().unwrap()
+        AudioFile::open(Place::File(path.to_path_buf()), audio).unwrap().unwrap()
     }
 
     fn sample() -> Levels {
@@ -289,7 +249,7 @@ mod tests {
         file.flush(audio.levels());
         assert!(path.is_dir());
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "no temporary file is left");
-        assert!(AudioFile::open(AudioPlace::Game("../demo".to_string()), &mut audio).is_err());
+        assert!(AudioFile::open(Place::Game("../demo".to_string()), &mut audio).is_err());
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

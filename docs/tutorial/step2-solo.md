@@ -353,6 +353,8 @@ impl EntityView<StarPick> for TrailView {
 
 **소리 화면.** `Screens::with_sound(..)`를 붙이고 `Juice::on_update`에서 `screens.serve_sound(ctx)`를 부르면 제목, 일시정지, 승리 화면에서 `V`가 음량 화면을 엽니다. 좌우로 10%씩 바꾸고 Enter로 끄고 켭니다. 이 게임은 소리가 하나라서 `Volume::Master` 한 줄만 두었고, `.sample("pickup")`으로 바꿀 때마다 별 줍는 소리를 들려줍니다. `App::remember_audio(GAME_ID)`가 고른 음량을 다음 실행에도 씁니다. 자세한 것은 [저장·소리 문서](../app-saves-audio.md#소리-설정-화면)에 있습니다.
 
+**키 화면.** `Screens::with_keys(..)`에 `read_keys`가 읽는 W·S·A·D를 한 줄씩 주면 제목, 일시정지, 승리 화면에서 `C`가 키 바꾸기 화면을 엽니다. `read_keys`는 고치지 않습니다. 고른 키가 원래 키로 보이기 때문입니다. `remember_keys`가 고른 키를 다음 실행까지 기억합니다. 자세한 규칙은 [app-saves-audio.md](../app-saves-audio.md)의 "키 바꾸기 화면"에 있습니다.
+
 아래 그림은 저장 화면과 소리 화면을 넣기 전에 찍어서, 지금은 안내 글 아래에 `L: 불러오기`, `V: 소리` 같은 줄이 더 있습니다.
 
 ![제목 화면](img/step2-title.png)
@@ -370,6 +372,7 @@ pub fn app() -> App<StarPick> {
     fx.borrow_mut().screens = Some(screens.clone());
     let for_trails = fx.clone();
     App::<StarPick>::new()
+        .remember_keys(GAME_ID, &screens)     // 플레이어가 고른 키
         .input(move |keys, _slot| screens.input(keys, read_keys))
         .view(Look { fx: fx.clone() })
         .entity_view::<Score>(move || TrailView { fx: for_trails.clone() })
@@ -390,7 +393,7 @@ pub fn app() -> App<StarPick> {
 cargo run -p star_pick --release --bin step2
 ```
 
-Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을 고릅니다. Esc로 끝냅니다.
+Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을, C를 누르면 이동 키를 고릅니다. Esc로 끝냅니다.
 
 ## 보이는 것
 
