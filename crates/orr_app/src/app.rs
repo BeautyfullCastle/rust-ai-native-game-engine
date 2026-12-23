@@ -436,7 +436,8 @@ impl<G: Game> App<G> {
 
     /// Registers the WAV file `path` under `name` for `ctx.audio().play_named(name)` and for
     /// [`App::on_event_sound`]. 16-bit PCM or 32-bit float, mono or stereo, 8000 to 192000 Hz,
-    /// at most 10 seconds (see [`crate::clip_from_wav`]); the mixer resamples it to the output rate.
+    /// at most 10 minutes at 48000 Hz (see [`crate::clip_from_wav`]); the mixer resamples it to the output
+    /// rate. The decoded sound stays in memory: 23 MB per minute at 48000 Hz.
     /// The file is read when the run starts (a relative path is relative to the working directory).
     /// A file that is missing or refused stops the run with an error that names the sound and the file.
     pub fn sound_file(mut self, name: &str, path: impl Into<PathBuf>) -> Self {

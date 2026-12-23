@@ -1,17 +1,18 @@
 //! WAV files as sounds: [`clip_from_wav`] and `App::sound_file`.
 //!
 //! Supported: RIFF/WAVE with 16-bit integer PCM or 32-bit float samples, one channel (played on
-//! both sides) or two channels, 8000 to 192000 Hz, at most 10 seconds (the limit of a `Clip`).
+//! both sides) or two channels, 8000 to 192000 Hz, at most [`MAX_LONG_FRAMES`] frames (10 minutes at
+//! 48000 Hz), so a file can be music. The decoded sound stays in memory, 8 bytes per frame.
 //! Chunks other than `fmt ` and `data` are skipped. Everything else is refused with a message
 //! that says why. The clip keeps the sample rate of the file: the mixer resamples it to the rate of
 //! the output when it plays, so a 22050 Hz file lasts as long on a 48000 Hz device as on any other.
 
 use std::fmt;
 
-use orr_audio::Clip;
+use orr_audio::{Clip, MAX_LONG_FRAMES};
 
-/// The most bytes of a WAV file that is read (10 seconds of 192 kHz stereo float fit in it).
-pub const MAX_WAV_BYTES: usize = 16 << 20;
+/// The most bytes of a WAV file that is read (the longest clip as stereo float, and 1 MiB for the other chunks).
+pub const MAX_WAV_BYTES: usize = MAX_LONG_FRAMES * 8 + (1 << 20);
 
 /// Why a WAV file was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,25 +144,17 @@ pub fn clip_from_wav(bytes: &[u8]) -> Result<Clip, WavError> {
     if data.len() % frame_bytes != 0 {
         return Err(bad("the data chunk ends inside a sample frame"));
     }
-    let sample = |at: usize| -> Result<f32, WavError> {
-        match format.encoding {
-            Encoding::Int16 => Ok(f32::from(i16::from_le_bytes([data[at], data[at + 1]])) / 32768.0),
-            Encoding::Float32 => {
-                let v = f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
-                if !v.is_finite() || v.abs() > 1.0 {
-                    return Err(bad("a float sample is not a number or is outside -1..1"));
-                }
-                Ok(v)
-            }
-        }
-    };
-    let mut frames = Vec::with_capacity(data.len() / frame_bytes);
-    for at in (0..data.len()).step_by(frame_bytes) {
-        let left = sample(at)?;
-        let right = if format.channels == 2 { sample(at + width)? } else { left };
-        frames.push([left, right]);
+    let float = |at: usize| f32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+    if format.encoding == Encoding::Float32 && (0..data.len()).step_by(4).any(|at| !float(at).is_finite() || float(at).abs() > 1.0) {
+        return Err(bad("a float sample is not a number or is outside -1..1"));
     }
-    Clip::from_stereo(format.rate, frames).map_err(|e| bad(e.to_string()))
+    let sample = |at: usize| match format.encoding {
+        Encoding::Int16 => f32::from(i16::from_le_bytes([data[at], data[at + 1]])) / 32768.0,
+        Encoding::Float32 => float(at),
+    };
+    let second = if format.channels == 2 { width } else { 0 };
+    let frames = (0..data.len() / frame_bytes).map(|i| [sample(i * frame_bytes), sample(i * frame_bytes + second)]);
+    Clip::from_stereo_long(format.rate, frames).map_err(|e| bad(e.to_string()))
 }
 
 #[cfg(test)]
@@ -249,8 +242,9 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_longer_than_ten_seconds_is_refused() {
-        let wav = riff(&[chunk(b"fmt ", &fmt_chunk(1, 1, 8_000, 16)), chunk(b"data", &pcm16(&vec![0i16; 80_001]))]);
-        assert!(refused(&wav).contains("10 seconds"));
+    fn a_file_longer_than_the_longest_clip_is_refused() {
+        // Mono 16-bit: the byte limit lets it through, the frame limit does not.
+        let wav = riff(&[chunk(b"fmt ", &fmt_chunk(1, 1, 48_000, 16)), chunk(b"data", &vec![0; (MAX_LONG_FRAMES + 1) * 2])]);
+        assert!(refused(&wav).contains("10 minutes"));
     }
 }

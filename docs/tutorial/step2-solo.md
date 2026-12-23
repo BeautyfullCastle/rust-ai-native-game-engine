@@ -262,7 +262,7 @@ impl SceneView<StarPick> for Juice {
 | `play_at(&clip, 위치, near, far)` | 세계의 한 점에서 나는 소리입니다. `near` 안에서는 크고 `far`부터는 들리지 않으며, 그쪽 스피커로 치우칩니다. |
 | `stop(손잡이)` | 소리를 줄이며 끕니다. 이미 끝난 소리면 아무 일도 없습니다. |
 
-소리 데이터는 `Clip`입니다. 2단계는 소리 **파일**을 씁니다. `tutorial/star_pick/assets/pickup.wav`는 사인파 두 개(라, 미)를 `assets/make_pickup_wav.py`가 숫자로 만든 0.18초, 15,920바이트의 16비트 모노 WAV이고 CC0입니다(`assets/LICENSE.txt`). 녹음이나 남의 소리 라이브러리가 아니라서 저작권 걱정이 없고, 스크립트를 다시 돌리면 같은 바이트가 나옵니다. 파일은 `include_bytes!`로 프로그램 안에 넣어서 어디서 실행해도 찾습니다. 소리 파일을 따로 두고 싶으면 `.sound_file("pickup", "assets/pickup.wav")`입니다(실행이 시작될 때 읽고, 없거나 형식이 틀리면 소리 이름과 파일 이름을 말하며 멈춥니다). 16비트 PCM과 32비트 실수, 모노와 스테레오, 8000~192000 Hz, 10초까지 읽고, 출력 장치의 속도로 맞추는 일은 믹서가 합니다.
+소리 데이터는 `Clip`입니다. 2단계는 소리 **파일**을 씁니다. `tutorial/star_pick/assets/pickup.wav`는 사인파 두 개(라, 미)를 `assets/make_pickup_wav.py`가 숫자로 만든 0.18초, 15,920바이트의 16비트 모노 WAV이고 CC0입니다(`assets/LICENSE.txt`). 녹음이나 남의 소리 라이브러리가 아니라서 저작권 걱정이 없고, 스크립트를 다시 돌리면 같은 바이트가 나옵니다. 파일은 `include_bytes!`로 프로그램 안에 넣어서 어디서 실행해도 찾습니다. 소리 파일을 따로 두고 싶으면 `.sound_file("pickup", "assets/pickup.wav")`입니다(실행이 시작될 때 읽고, 없거나 형식이 틀리면 소리 이름과 파일 이름을 말하며 멈춥니다). 16비트 PCM과 32비트 실수, 모노와 스테레오, 8000~192000 Hz, 48 kHz에서 10분까지 읽고, 출력 장치의 속도로 맞추는 일은 믹서가 합니다.
 
 ```rust
 App::<StarPick>::new()
