@@ -32,6 +32,11 @@
 //! A load of a save is not a new round: from any screen, [`Screens::resume`] goes to `Playing` and
 //! drops a pending new round. A game calls it from `SceneView::on_load`.
 //!
+//! **Save slots.** [`Screens::with_saves`] adds a menu to save, load and erase slots: `S` and `L` on
+//! the pause screen, `L` on the title and the end screens. The view calls [`Screens::serve_saves`]
+//! before [`Screens::draw`], because only a view reaches the files. A run without save slots (a
+//! networked one) never shows the menu or its hints.
+//!
 //! The words are centered on the window and wrap to its width. They are drawn with the overlay
 //! font: any text the font has glyphs for (Korean with the default system font). Without a font
 //! the 5x7 bitmap font draws ASCII capitals, digits and a few signs.
@@ -39,12 +44,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use orr_sim::Game;
 use winit::keyboard::KeyCode;
 
-use crate::gamepad::PadButton;
+use crate::gamepad::{PadAxis, PadButton, MAX_PADS, PRESS};
 use crate::input::InputContext;
 use crate::overlay::Overlay;
+use crate::save_menu::{Mode, Request, SaveMenu, SaveWords};
 use crate::typeset::{Align, ScreenRect};
+use crate::views::ViewContext;
 
 /// Which screen is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +63,10 @@ pub enum Screen {
     Paused,
     Win,
     Lose,
+    /// The list of slots to save into (see [`Screens::with_saves`]).
+    Save,
+    /// The list of saves to load.
+    Load,
 }
 
 /// What a player asks of the screens.
@@ -66,9 +78,31 @@ pub enum Action {
     Pause,
     /// A new round, from the pause screen or after the end.
     Restart,
+    /// Open the list of slots to save into, from the pause screen.
+    Save,
+    /// Open the list of saves to load, from any screen but the game itself.
+    Load,
+    /// Move up in a list.
+    Up,
+    /// Move down in a list.
+    Down,
+    /// Erase the save under the cursor of a list.
+    Erase,
+    /// Leave a list.
+    Back,
 }
 
-const ACTIONS: [Action; 3] = [Action::Confirm, Action::Pause, Action::Restart];
+const ACTIONS: [Action; 9] = [
+    Action::Confirm,
+    Action::Pause,
+    Action::Restart,
+    Action::Save,
+    Action::Load,
+    Action::Up,
+    Action::Down,
+    Action::Erase,
+    Action::Back,
+];
 
 impl Action {
     fn index(self) -> usize {
@@ -85,10 +119,27 @@ pub struct ActionMap {
     pub confirm_buttons: Vec<PadButton>,
     pub pause_buttons: Vec<PadButton>,
     pub restart_buttons: Vec<PadButton>,
+    pub save_keys: Vec<KeyCode>,
+    pub load_keys: Vec<KeyCode>,
+    pub up_keys: Vec<KeyCode>,
+    pub down_keys: Vec<KeyCode>,
+    pub erase_keys: Vec<KeyCode>,
+    pub back_keys: Vec<KeyCode>,
+    pub save_buttons: Vec<PadButton>,
+    pub load_buttons: Vec<PadButton>,
+    /// The left stick of a pad moves in a list too.
+    pub up_buttons: Vec<PadButton>,
+    pub down_buttons: Vec<PadButton>,
+    pub erase_buttons: Vec<PadButton>,
+    pub back_buttons: Vec<PadButton>,
 }
 
 impl Default for ActionMap {
     /// Enter and Space or the south button confirm; P or Start pauses; R or Select restarts.
+    /// S or the west button opens the list that saves, L or the north button the one that loads. In
+    /// a list: the arrow keys, W and S, the D-pad or the left stick move; X, Delete or the west
+    /// button erase; Backspace or the east button go back. A key may serve two actions that belong
+    /// to different screens: one press does one of them.
     fn default() -> Self {
         Self {
             confirm_keys: vec![KeyCode::Enter, KeyCode::Space],
@@ -97,6 +148,18 @@ impl Default for ActionMap {
             confirm_buttons: vec![PadButton::South],
             pause_buttons: vec![PadButton::Start],
             restart_buttons: vec![PadButton::Select],
+            save_keys: vec![KeyCode::KeyS],
+            load_keys: vec![KeyCode::KeyL],
+            up_keys: vec![KeyCode::ArrowUp, KeyCode::KeyW],
+            down_keys: vec![KeyCode::ArrowDown, KeyCode::KeyS],
+            erase_keys: vec![KeyCode::KeyX, KeyCode::Delete],
+            back_keys: vec![KeyCode::Backspace],
+            save_buttons: vec![PadButton::West],
+            load_buttons: vec![PadButton::North],
+            up_buttons: vec![PadButton::DPadUp],
+            down_buttons: vec![PadButton::DPadDown],
+            erase_buttons: vec![PadButton::West],
+            back_buttons: vec![PadButton::East],
         }
     }
 }
@@ -107,6 +170,12 @@ impl ActionMap {
             Action::Confirm => &self.confirm_keys,
             Action::Pause => &self.pause_keys,
             Action::Restart => &self.restart_keys,
+            Action::Save => &self.save_keys,
+            Action::Load => &self.load_keys,
+            Action::Up => &self.up_keys,
+            Action::Down => &self.down_keys,
+            Action::Erase => &self.erase_keys,
+            Action::Back => &self.back_keys,
         }
     }
 
@@ -115,11 +184,27 @@ impl ActionMap {
             Action::Confirm => &self.confirm_buttons,
             Action::Pause => &self.pause_buttons,
             Action::Restart => &self.restart_buttons,
+            Action::Save => &self.save_buttons,
+            Action::Load => &self.load_buttons,
+            Action::Up => &self.up_buttons,
+            Action::Down => &self.down_buttons,
+            Action::Erase => &self.erase_buttons,
+            Action::Back => &self.back_buttons,
         }
     }
 
     fn is_down(&self, action: Action, input: &InputContext) -> bool {
-        input.any_held(self.keys(action)) || self.buttons(action).iter().any(|b| input.any_pad_button(*b))
+        input.any_held(self.keys(action)) || self.buttons(action).iter().any(|b| input.any_pad_button(*b)) || Self::stick_is(action, input)
+    }
+
+    /// The left stick of any pad as the up and down of a list.
+    fn stick_is(action: Action, input: &InputContext) -> bool {
+        let want = match action {
+            Action::Up => 1,
+            Action::Down => -1,
+            _ => return false,
+        };
+        (0..MAX_PADS as u8).any(|pad| input.pad_axis(pad, PadAxis::LeftY) * want as f32 >= PRESS)
     }
 }
 
@@ -155,11 +240,48 @@ impl Default for Labels {
 struct Machine {
     screen: Screen,
     restart: bool,
+    /// The screen that a list of saves goes back to.
+    from: Screen,
+    saves: Option<SaveMenu>,
 }
 
 impl Machine {
-    /// `true` when the action changed the screen.
+    /// The list that is shown.
+    fn list(&mut self) -> Option<(Mode, &mut SaveMenu)> {
+        let mode = match self.screen {
+            Screen::Save => Mode::Save,
+            Screen::Load => Mode::Load,
+            _ => return None,
+        };
+        self.saves.as_mut().map(|menu| (mode, menu))
+    }
+
+    /// Opens a list of saves, when this run has saves.
+    fn open(&mut self, list: Screen) -> bool {
+        let Some(menu) = self.saves.as_mut().filter(|menu| menu.enabled) else { return false };
+        menu.open();
+        self.from = self.screen;
+        self.screen = list;
+        true
+    }
+
+    /// `true` when the action did something.
     fn act(&mut self, action: Action) -> bool {
+        if let Some((mode, menu)) = self.list() {
+            if !matches!(action, Action::Back | Action::Pause) {
+                return menu.act(mode, action);
+            }
+            // The first press of an overwrite or an erase is taken back before the list closes.
+            if !menu.disarm() {
+                self.screen = self.from;
+            }
+            return true;
+        }
+        match (self.screen, action) {
+            (Screen::Paused, Action::Save) => return self.open(Screen::Save),
+            (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Load) => return self.open(Screen::Load),
+            _ => {}
+        }
         let (next, restart) = match (self.screen, action) {
             (Screen::Title, Action::Confirm) => (Screen::Playing, true),
             (Screen::Playing, Action::Pause) => (Screen::Paused, false),
@@ -194,7 +316,7 @@ struct State {
     map: ActionMap,
     labels: Labels,
     /// Was each action down at the last poll? A press is a change from up to down.
-    down: [bool; 3],
+    down: [bool; ACTIONS.len()],
     /// Keys and buttons that closed a screen and are still held: hidden from the game.
     masked_keys: Vec<KeyCode>,
     masked_buttons: Vec<PadButton>,
@@ -218,10 +340,10 @@ impl Screens {
 
     fn from_screen(screen: Screen, labels: Labels) -> Self {
         Self(Rc::new(RefCell::new(State {
-            machine: Machine { screen, restart: false },
+            machine: Machine { screen, restart: false, from: screen, saves: None },
             map: ActionMap::default(),
             labels,
-            down: [false; 3],
+            down: [false; ACTIONS.len()],
             masked_keys: Vec::new(),
             masked_buttons: Vec::new(),
         })))
@@ -233,6 +355,42 @@ impl Screens {
         self
     }
 
+    /// Adds the menu of save slots: `slots` are the ones a player can save into, each a slot name
+    /// (see [`ViewContext::save_game`]) and the name shown for it. The list that loads also shows
+    /// the other saves of the game, such as a quick save or a checkpoint. Needs [`crate::App::saves`],
+    /// a [`Screens::serve_saves`] call per frame, and [`Screens::resume`] in `SceneView::on_load`.
+    pub fn with_saves(self, slots: &[(&str, &str)], words: SaveWords) -> Self {
+        self.0.borrow_mut().machine.saves = Some(SaveMenu::new(slots, words));
+        self
+    }
+
+    /// Does what the player asked of the save menu: saves with `label`, loads or erases, and reads the
+    /// list again when it changed. Call it once per frame from a view, before [`Screens::draw`].
+    /// The result of a save, a load or a failure is [`ViewContext::save_notice`]. A load that was
+    /// accepted closes the menu through `SceneView::on_load`.
+    pub fn serve_saves<G: Game>(&self, ctx: &mut ViewContext<'_, G>, label: &str) {
+        let mut state = self.0.borrow_mut();
+        let machine = &mut state.machine;
+        let Some(menu) = &mut machine.saves else { return };
+        menu.enabled = ctx.saves_enabled();
+        match menu.request.take() {
+            // A failure is in the notice too, so the results are not needed here.
+            Some(Request::Save(slot)) => drop(ctx.save_game(&slot, label)),
+            Some(Request::Load(slot)) => drop(ctx.load_game(&slot)),
+            Some(Request::Erase(slot)) => {
+                let _ = ctx.delete_save(&slot);
+                menu.stale = true; // an erase that worked has no notice
+            }
+            None => {}
+        }
+        menu.watch(ctx.save_notice());
+        if let Some((mode, menu)) = machine.list() {
+            if menu.stale {
+                menu.fill(mode, ctx.list_saves().map_err(|error| error.to_string()));
+            }
+        }
+    }
+
     pub fn screen(&self) -> Screen {
         self.0.borrow().machine.screen
     }
@@ -242,7 +400,7 @@ impl Screens {
         self.screen() == Screen::Playing
     }
 
-    /// Applies one action. `true` when it changed the screen. [`Screens::input`] calls this for
+    /// Applies one action. `true` when it did something. [`Screens::input`] calls this for
     /// the presses it sees; a program with its own controls can call it directly.
     pub fn act(&self, action: Action) -> bool {
         self.0.borrow_mut().machine.act(action)
@@ -293,25 +451,71 @@ impl Screens {
     pub fn draw(&self, overlay: &mut Overlay) {
         let state = self.0.borrow();
         let labels = &state.labels;
-        const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
-        const SOFT: [f32; 4] = [0.8, 0.85, 1.0, 0.95];
-        const GOLD: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
         let (head, hint, color) = match state.machine.screen {
             Screen::Playing => return,
             Screen::Title => (&labels.title, &labels.title_hint, WHITE),
             Screen::Paused => (&labels.paused, &labels.paused_hint, WHITE),
             Screen::Win => (&labels.win, &labels.end_hint, GOLD),
             Screen::Lose => (&labels.lose, &labels.end_hint, [0.95, 0.4, 0.35, 1.0]),
+            Screen::Save | Screen::Load => {
+                if let Some(menu) = &state.machine.saves {
+                    draw_list(overlay, menu, state.machine.screen == Screen::Save);
+                }
+                return;
+            }
         };
-        const MARGIN: f32 = 48.0;
         const HEAD: f32 = 56.0;
-        const HINT: f32 = 21.0;
         let screen = overlay.screen_rect();
         let top = if screen.h > 0.0 { screen.h * 0.38 - HEAD } else { 150.0 };
         let area = ScreenRect::new(MARGIN, top, (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
         let [_, used] = overlay.text_box(area, HEAD, color, head, Align::Center);
-        overlay.text_box(ScreenRect { y: top + used + HEAD * 0.4, ..area }, HINT, SOFT, hint, Align::Center);
+        let below = top + used + HEAD * 0.4;
+        let [_, used] = overlay.text_box(ScreenRect { y: below, ..area }, HINT, SOFT, hint, Align::Center);
+        if let Some(menu) = state.machine.saves.as_ref().filter(|menu| menu.enabled) {
+            let hint = if state.machine.screen == Screen::Paused { &menu.words.save_hint } else { &menu.words.load_hint };
+            overlay.text_box(ScreenRect { y: below + used + HINT * 0.5, ..area }, HINT, SOFT, hint, Align::Center);
+        }
     }
+}
+
+const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+const SOFT: [f32; 4] = [0.8, 0.85, 1.0, 0.95];
+const GOLD: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
+const MARGIN: f32 = 48.0;
+/// Capital height of the hints and of the rows of a list.
+const HINT: f32 = 21.0;
+
+/// The heading, one line per row, and the keys below the last row. As many rows as fit the window.
+fn draw_list(overlay: &mut Overlay, menu: &SaveMenu, save: bool) {
+    const HEAD: f32 = 40.0;
+    const PITCH: f32 = 36.0;
+    /// Room below the rows: the hint, and the notice a game draws at the bottom edge.
+    const FOOT: f32 = 150.0;
+    let screen = overlay.screen_rect();
+    let area = ScreenRect::new(MARGIN, (screen.h * 0.14).max(48.0), (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
+    let head = if save { &menu.words.save } else { &menu.words.load };
+    let [_, used] = overlay.text_box(area, HEAD, WHITE, head, Align::Center);
+    let mut y = area.y + used + PITCH * 0.5;
+    if let Some(text) = menu.nothing() {
+        y += overlay.text_box(ScreenRect { y, ..area }, HINT, SOFT, text, Align::Center)[1];
+    }
+    let fit = if screen.h > 0.0 { ((screen.h - FOOT - y) / PITCH).max(1.0) as usize } else { 8 };
+    for (text, on) in menu.visible(fit) {
+        let line = one_line(overlay, if on { format!("- {text} -") } else { text.to_string() }, area.w);
+        overlay.text_box(ScreenRect { y, ..area }, HINT, if on { GOLD } else { SOFT }, &line, Align::Center);
+        y += PITCH;
+    }
+    let (hint, asks) = menu.hint();
+    overlay.text_box(ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, Align::Center);
+}
+
+/// `text` cut to one line of `width` pixels. A window without a size cuts nothing.
+fn one_line(overlay: &Overlay, mut text: String, width: f32) -> String {
+    if width <= 0.0 || overlay.measure(&text, HINT)[0] <= width {
+        return text;
+    }
+    while text.pop().is_some() && overlay.measure(&format!("{text}.."), HINT)[0] > width {}
+    format!("{}..", text.trim_end())
 }
 
 impl Default for Screens {
@@ -325,10 +529,14 @@ impl State {
     fn poll(&mut self, input: &InputContext) {
         for action in ACTIONS {
             let down = self.map.is_down(action, input);
-            let pressed = down && !self.down[action.index()];
+            // A press that already did one action does not do a second one on the screen it opened.
+            let fresh = self.map.keys(action).iter().any(|k| input.held(*k) && !self.masked_keys.contains(k))
+                || self.map.buttons(action).iter().any(|b| input.any_pad_button(*b) && !self.masked_buttons.contains(b))
+                || ActionMap::stick_is(action, input);
+            let pressed = down && !self.down[action.index()] && fresh;
             self.down[action.index()] = down;
             if pressed && self.machine.act(action) {
-                // The press closed or opened a screen. The game must not see it, even when
+                // The press belonged to a screen. The game must not see it, even when
                 // the same key is a move or a jump in the game.
                 for key in self.map.keys(action).iter().filter(|k| input.held(**k)) {
                     if !self.masked_keys.contains(key) {
@@ -510,6 +718,153 @@ mod tests {
             overlay.text([0.0, 0.0], 14.0, [1.0; 4], word);
         }
         assert!(overlay.missing_glyphs().is_empty(), "{:?}", overlay.missing_glyphs());
+    }
+
+    fn with_saves(start: Screen) -> Screens {
+        let screens = Screens::from_screen(start, Labels::default()).with_saves(&[("a", "SLOT 1"), ("b", "SLOT 2")], SaveWords::default());
+        screens.0.borrow_mut().machine.saves.as_mut().unwrap().enabled = true;
+        screens
+    }
+
+    /// Stands in for `serve_saves`: a used slot "b" and an empty slot "a".
+    fn fill(screens: &Screens) {
+        let info = crate::SaveInfo { slot: "b".into(), label: "LEVEL 2".into(), saved_at: 1, tick: 1, checksum: 1, game_version: 1, players: 1, tick_rate: 60 };
+        let entry = crate::SaveEntry { slot: "b".into(), info: Ok(info) };
+        let mut state = screens.0.borrow_mut();
+        let (mode, menu) = state.machine.list().expect("a list is shown");
+        menu.fill(mode, Ok(vec![entry]));
+    }
+
+    fn request(screens: &Screens) -> Option<Request> {
+        screens.0.borrow_mut().machine.saves.as_mut().unwrap().request.take()
+    }
+
+    #[test]
+    fn the_lists_open_from_the_screens_that_offer_them_and_go_back_there() {
+        for start in [Screen::Title, Screen::Paused, Screen::Win, Screen::Lose] {
+            let screens = with_saves(start);
+            assert_eq!(screens.act(Action::Save), start == Screen::Paused, "{start:?}: only a game in progress is saved");
+            screens.act(Action::Back);
+            assert!(screens.act(Action::Load));
+            assert_eq!(screens.screen(), Screen::Load);
+            assert!(!screens.is_playing() && !screens.win() && !screens.act(Action::Restart), "{start:?}");
+            assert!(screens.act(Action::Back));
+            assert_eq!(screens.screen(), start);
+            assert!(!screens.take_restart());
+            screens.act(Action::Load);
+            screens.resume();
+            assert!(screens.is_playing() && !screens.take_restart(), "{start:?}: a loaded save closes the list");
+        }
+        let playing = with_saves(Screen::Playing);
+        assert!(!playing.act(Action::Load) && !playing.act(Action::Save), "S and L are free keys in the game");
+        let without = Screens::from_screen(Screen::Paused, Labels::default());
+        assert!(!without.act(Action::Load) && !without.act(Action::Save), "no menu was asked for");
+        let networked = with_saves(Screen::Paused);
+        networked.0.borrow_mut().machine.saves.as_mut().unwrap().enabled = false;
+        assert!(!networked.act(Action::Load) && !networked.act(Action::Save), "the run has no save slots");
+    }
+
+    #[test]
+    fn one_press_of_a_key_with_two_actions_does_one_of_them() {
+        // S opens the list from the pause screen and moves down inside it.
+        let screens = with_saves(Screen::Paused);
+        let press = |down: &[KeyCode]| screens.input(&keys(down), |_| ());
+        press(&[KeyCode::KeyS]);
+        assert_eq!(screens.screen(), Screen::Save);
+        fill(&screens);
+        press(&[KeyCode::KeyS]);
+        press(&[]);
+        press(&[KeyCode::Enter]);
+        assert_eq!(request(&screens), Some(Request::Save("a".into())), "the press that opened the list did not move the cursor");
+        press(&[KeyCode::KeyS]);
+        press(&[KeyCode::Enter]);
+        assert_eq!(request(&screens), None, "slot b is used: asked first");
+        press(&[KeyCode::Enter]);
+        assert_eq!(request(&screens), None, "a held key is not the second press");
+        press(&[]);
+        press(&[KeyCode::Enter]);
+        assert_eq!(request(&screens), Some(Request::Save("b".into())));
+    }
+
+    #[test]
+    fn a_pad_alone_saves_erases_and_goes_back() {
+        let screens = with_saves(Screen::Paused);
+        let mut input = InputContext::default();
+        let mut tap = |button| {
+            for down in [true, false] {
+                input.apply_pad(PadEvent::Button { pad: 0, button, down });
+                screens.input(&input, |_| ());
+            }
+        };
+        tap(PadButton::West);
+        assert_eq!(screens.screen(), Screen::Save);
+        fill(&screens);
+        tap(PadButton::DPadDown);
+        tap(PadButton::West);
+        assert_eq!(request(&screens), None);
+        tap(PadButton::West);
+        assert_eq!(request(&screens), Some(Request::Erase("b".into())), "west again: the button that opened the list erases here");
+        tap(PadButton::West);
+        tap(PadButton::East);
+        assert_eq!(screens.screen(), Screen::Save, "the first back only takes the question back");
+        tap(PadButton::East);
+        assert_eq!(screens.screen(), Screen::Paused);
+
+        screens.act(Action::Save);
+        fill(&screens);
+        for value in [-1.0, -1.0, 0.0] {
+            input.apply_pad(PadEvent::Axis { pad: 0, axis: PadAxis::LeftY, value });
+            screens.input(&input, |_| ());
+        }
+        screens.act(Action::Erase);
+        screens.act(Action::Erase);
+        assert_eq!(request(&screens), Some(Request::Erase("b".into())), "the left stick moved one row, once");
+    }
+
+    #[test]
+    fn the_key_that_loads_a_save_does_not_reach_the_loaded_game() {
+        let screens = with_saves(Screen::Title);
+        screens.act(Action::Load);
+        fill(&screens);
+        let space = keys(&[KeyCode::Space]);
+        screens.input(&space, read);
+        assert_eq!(request(&screens), Some(Request::Load("b".into())));
+        screens.resume(); // what `on_load` of the game does
+        assert_eq!(screens.input(&space, read), (0, false), "still the press of the menu");
+        screens.input(&keys(&[]), read);
+        assert_eq!(screens.input(&space, read), (0, true));
+    }
+
+    #[test]
+    fn the_list_is_drawn_inside_the_window_and_its_hints_only_where_it_opens() {
+        let words = |screens: &Screens, size: [f32; 2]| {
+            let mut overlay = Overlay::default();
+            overlay.set_screen_size(size);
+            screens.draw(&mut overlay);
+            assert!(overlay.missing_glyphs().is_empty(), "{:?}", overlay.missing_glyphs());
+            for item in overlay.texts() {
+                let [w, h] = overlay.measure(&item.text, item.size);
+                assert!(item.pos[0] >= 0.0 && item.pos[0] + w <= size[0] && item.pos[1] + h <= size[1], "{item:?} in {size:?}");
+            }
+            overlay.texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>()
+        };
+        let screens = with_saves(Screen::Paused);
+        assert!(words(&screens, [1280.0, 720.0]).contains(&"S: SAVE   L: LOAD".to_string()));
+        screens.act(Action::Save);
+        fill(&screens);
+        let shown = words(&screens, [1280.0, 720.0]);
+        assert_eq!(shown[..2], ["SAVE GAME", "- SLOT 1   EMPTY -"]);
+        assert!(shown[2].starts_with("SLOT 2   LEVEL 2   ") && shown[2].ends_with(" D AGO"), "{shown:?}");
+        screens.act(Action::Down);
+        screens.act(Action::Confirm);
+        assert_eq!(words(&screens, [1280.0, 720.0]).last().unwrap(), "ENTER AGAIN: REPLACE THIS SAVE");
+        let small = words(&screens, [360.0, 480.0]);
+        assert!(small.iter().any(|t| t.starts_with("- SLOT 2") && t.ends_with("..")), "a long row is cut, not wrapped: {small:?}");
+
+        let title = with_saves(Screen::Title);
+        assert_eq!(words(&title, [1280.0, 720.0]).last().unwrap(), "L: LOAD");
+        title.0.borrow_mut().machine.saves.as_mut().unwrap().enabled = false;
+        assert_eq!(words(&title, [1280.0, 720.0]).last().unwrap(), "ENTER OR A: START");
     }
 
     #[test]

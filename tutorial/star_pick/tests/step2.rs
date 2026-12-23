@@ -361,3 +361,96 @@ fn loading_a_slot_from_the_title_or_the_win_screen_plays_on_without_a_new_round(
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+#[test]
+fn the_save_menu_saves_loads_and_erases_from_the_pause_screen() {
+    let dir = std::env::temp_dir().join(format!("star_pick_menu_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (fx, screens) = (Shared::default(), screens());
+    fx.borrow_mut().screens = Some(screens.clone());
+    let (mut views, _audio) = sound_views(&fx);
+    let store = SaveStore::at(&dir, GAME_ID, SAVE_VERSION).unwrap();
+    let new_bridge = |session: PlaySession<StarPick>| InProc::new(PlayHost::new(session, PlayerSlot(0)), BridgeConfig::default());
+    let run = |bridge: &mut InProc<StarPick, PlayHost<StarPick>>, views: &mut Views<StarPick>, ticks: u32| {
+        for _ in 0..ticks {
+            let input = if screens.is_playing() { steer_view(bridge.snapshot().unwrap().predicted()) } else { Move::zeroed() };
+            bridge.set_input(PlayerSlot(0), input).unwrap();
+            bridge.step(1);
+            let update = bridge.poll_view();
+            views.dispatch(bridge, &update, &[]);
+        }
+        views.overlay().texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>()
+    };
+    let mut bridge = new_bridge(PlaySession::<StarPick>::new(PlayConfig::new(1, SEED, TICK_RATE), ()));
+    bridge.step(1);
+
+    // Without save slots (a networked run) there is no menu and no hint of it.
+    let texts = run(&mut bridge, &mut views, 2);
+    assert!(!screens.act(Action::Load) && !texts.contains(&"L: 불러오기".to_string()), "{texts:?}");
+    views.enable_saves(store.clone(), 1, TICK_RATE);
+    assert!(run(&mut bridge, &mut views, 1).contains(&"L: 불러오기".to_string()));
+    screens.act(Action::Load);
+    assert!(run(&mut bridge, &mut views, 1).contains(&"저장한 게임이 없습니다".to_string()));
+    screens.act(Action::Back);
+
+    // Play, pause, save into the second slot.
+    screens.act(Action::Confirm);
+    run(&mut bridge, &mut views, 5);
+    for _ in 0..600 {
+        if fx.borrow().score < 2 {
+            run(&mut bridge, &mut views, 1);
+        }
+    }
+    let score = fx.borrow().score;
+    assert!(score == 2 && screens.is_playing(), "a game in progress: {score} points, {:?}", screens.screen());
+    screens.act(Action::Pause);
+    screens.act(Action::Save);
+    assert!(run(&mut bridge, &mut views, 1).contains(&"- 1번 칸   비어 있음 -".to_string()));
+    screens.act(Action::Down);
+    screens.act(Action::Confirm);
+    let texts = run(&mut bridge, &mut views, 1);
+    assert!(texts.contains(&format!("- 2번 칸   별 {score}개   방금 -")), "the row shows the new save: {texts:?}");
+    let saved = store.info("slot2").expect("the file is there");
+
+    // F5 while the list is open shows up in it.
+    views.save_game(QUICK_SLOT, "").unwrap();
+    assert!(run(&mut bridge, &mut views, 1).contains(&"빠른 저장   방금".to_string()));
+
+    // Go on, then load the slot from the menu: the saved game is back and plays.
+    screens.act(Action::Back);
+    screens.act(Action::Restart);
+    run(&mut bridge, &mut views, 5);
+    assert_eq!(fx.borrow().score, 0, "a new round");
+    screens.act(Action::Pause);
+    screens.act(Action::Load);
+    run(&mut bridge, &mut views, 1);
+    while !run(&mut bridge, &mut views, 1).iter().any(|t| t.starts_with("- 2번 칸")) {
+        screens.act(Action::Down);
+    }
+    screens.act(Action::Confirm);
+    run(&mut bridge, &mut views, 1);
+    let loaded = views.take_load().expect("an accepted load");
+    let mut bridge = new_bridge(loaded.into_session::<StarPick>(SEED).unwrap());
+    views.session_replaced();
+    assert_eq!(bridge.snapshot().unwrap().verified().unwrap().checksum(), saved.checksum);
+    run(&mut bridge, &mut views, 1);
+    assert_eq!((screens.screen(), fx.borrow().score), (Screen::Playing, score));
+
+    // A damaged file is listed, refused with a reason, and can be erased.
+    std::fs::write(dir.join("slot-slot2.orrsave"), b"broken").unwrap();
+    std::fs::remove_file(dir.join("slot-quick.orrsave")).unwrap();
+    screens.act(Action::Pause);
+    screens.act(Action::Load);
+    assert!(run(&mut bridge, &mut views, 1).contains(&"- 2번 칸   쓸 수 없는 파일 -".to_string()));
+    screens.act(Action::Confirm);
+    run(&mut bridge, &mut views, 1);
+    assert!(views.take_load().is_none() && screens.screen() == Screen::Load);
+    assert!(run(&mut bridge, &mut views, 1).iter().any(|t| t.starts_with("저장이나 불러오기에 실패했습니다")));
+    screens.act(Action::Erase);
+    run(&mut bridge, &mut views, 1);
+    assert_eq!(store.list().unwrap().len(), 1, "one press only asks");
+    screens.act(Action::Erase);
+    assert!(run(&mut bridge, &mut views, 1).contains(&"저장한 게임이 없습니다".to_string()));
+    assert!(store.list().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
