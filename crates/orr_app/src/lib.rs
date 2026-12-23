@@ -37,7 +37,7 @@ mod wav;
 
 pub use app::{App, Error};
 pub use audio::{Audio, SoundHandle, SoundOut};
-pub use save::{LoadedSave, SaveEntry, SaveError, SaveInfo, SaveNotice, SaveStore, MAX_SAVE_BYTES, NOTICE_FRAMES, SAVE_VERSION};
+pub use save::{LoadedSave, SaveEntry, SaveError, SaveInfo, SaveMigration, SaveNotice, SaveStore, MAX_SAVE_BYTES, NOTICE_FRAMES, SAVE_VERSION};
 pub use wav::{clip_from_wav, WavError, MAX_WAV_BYTES};
 pub use orr_audio::{AudioConfig, Bus, Clip, Listener, OfflineAudio};
 pub use font::{system_font, system_font_candidates, Font, FontError, FontHandle};

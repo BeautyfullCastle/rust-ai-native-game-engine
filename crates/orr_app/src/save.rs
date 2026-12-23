@@ -20,8 +20,12 @@
 //! xxh3 u64 of every byte before it
 //! ```
 //!
-//! There is one current version. A file of another version is refused with a message that names
-//! both versions; the engine is in development and does not migrate saves.
+//! There is one current *format* version. A file of another one is refused with a message that names
+//! both versions; the engine is in development and does not convert its own file format.
+//!
+//! The *game* version is the game's own. A save of an older game version loads when the game gave a
+//! [`SaveMigration`] for every version from there to the current one, and is refused otherwise. The file
+//! is not touched: the conversion happens in memory, and the next save is written in the new version.
 
 use std::fmt;
 use std::fs;
@@ -32,7 +36,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use orr_ecs::Frame;
 use orr_session::{PlayConfig, PlaySession};
-use orr_sim::{Game, Simulation};
+use orr_sim::{build_registry_with, ComponentRegistryBuilder, Game, Simulation};
 use xxhash_rust::xxh3::xxh3_64;
 
 /// The save format this build writes and reads.
@@ -61,8 +65,11 @@ pub enum SaveError {
     UnsupportedVersion { found: u32, supported: u32 },
     /// The save belongs to another game.
     ForeignGame { found: String, expected: String },
-    /// The save was written by another version of this game.
+    /// The save was written by another version of this game, and no [`SaveMigration`] leads from there
+    /// to this version.
     GameVersion { found: u32, expected: u32 },
+    /// The [`SaveMigration`] from game version `from` refused the save.
+    Migration { from: u32, why: String },
     /// The save does not fit this run (player count, tick rate).
     Mismatch(String),
     /// A file system error.
@@ -81,8 +88,9 @@ impl fmt::Display for SaveError {
             }
             SaveError::ForeignGame { found, expected } => write!(f, "the save belongs to the game {found:?}, not to {expected:?}"),
             SaveError::GameVersion { found, expected } => {
-                write!(f, "the save was made by game version {found}, this is version {expected}; saves are not migrated")
+                write!(f, "the save was made by game version {found}, this is version {expected}, and this build cannot convert it")
             }
+            SaveError::Migration { from, why } => write!(f, "the save could not be converted from game version {from}: {why}"),
             SaveError::Mismatch(why) => write!(f, "the save does not fit this run: {why}"),
             SaveError::Io(why) => write!(f, "file error: {why}"),
         }
@@ -104,8 +112,10 @@ pub struct SaveInfo {
     /// When the save was written: seconds since 1970-01-01 UTC.
     pub saved_at: u64,
     pub tick: u64,
-    /// The checksum of the saved frame (`Frame::checksum`).
+    /// The checksum of the saved frame (`Frame::checksum`). After [`SaveStore::load`] converted an older
+    /// save it is the one of the converted frame.
     pub checksum: u64,
+    /// The game version that wrote the save (older than the current one for a save that is converted).
     pub game_version: u32,
     pub players: u8,
     pub tick_rate: u32,
@@ -119,7 +129,43 @@ pub struct SaveEntry {
     pub info: Result<SaveInfo, SaveError>,
 }
 
-/// A save that was read and checked: the frame is decoded and its checksum is the saved one.
+/// One step that turns the frame of a save of game version `from` into one of version `from + 1`.
+///
+/// ```ignore
+/// fn register_v1(b: &mut ComponentRegistryBuilder) {
+///     b.register_component::<Pos>("Pos");       // unchanged: today's type
+///     b.register_component::<ScoreV1>("Score"); // the old struct, under the name it had
+/// }
+/// fn v1_to_v2(old: &Frame, new: &mut Frame) -> Result<(), String> {
+///     let (entities, scores) = old.dense::<ScoreV1>();
+///     for (&entity, score) in entities.iter().zip(scores) {
+///         new.add(entity, Score { points: score.points, lives: 3 });
+///     }
+///     Ok(())
+/// }
+/// App::<StarPick>::new().saves("star_pick", 2).migrate_saves(SaveMigration::new(1, register_v1, v1_to_v2))
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct SaveMigration {
+    from: u32,
+    register: fn(&mut ComponentRegistryBuilder),
+    convert: fn(&Frame, &mut Frame) -> Result<(), String>,
+}
+
+impl SaveMigration {
+    /// `register` is `Game::register` as it was in version `from`: the same names, sizes and order.
+    ///
+    /// `convert` gets the old frame and the new one. The new frame already has the tick, all entities,
+    /// the random generator and everything whose name and size did not change ([`Frame::carried_to`]);
+    /// `convert` fills in the rest. What it does not fill in stays empty or zero, without an error. An
+    /// `Err` refuses the save with that text.
+    pub fn new(from: u32, register: fn(&mut ComponentRegistryBuilder), convert: fn(&Frame, &mut Frame) -> Result<(), String>) -> Self {
+        Self { from, register, convert }
+    }
+}
+
+/// A save that was read and checked: the frame is decoded and its checksum is the saved one (for a save
+/// of an older game version: decoded, checked, and then converted).
 pub struct LoadedSave {
     pub info: SaveInfo,
     frame: Frame,
@@ -151,6 +197,8 @@ pub struct SaveStore {
     dir: PathBuf,
     game: String,
     game_version: u32,
+    /// In order: one step for every version from the oldest that loads up to the one before `game_version`.
+    migrations: Vec<SaveMigration>,
 }
 
 pub(crate) fn valid_game(game: &str) -> bool {
@@ -168,7 +216,8 @@ fn absolute_var(name: &str) -> Option<PathBuf> {
 impl SaveStore {
     /// The saves of `game` in the per-user data folder: [`SaveStore::default_dir`]. `game` is a
     /// stable id of 1 to 64 letters, digits, `-` or `_`. `game_version` is yours: raise it when an
-    /// old save would no longer fit the game; a save of another version is refused.
+    /// old save would no longer fit the game; a save of another version is refused unless
+    /// [`SaveStore::with_migrations`] leads from it to this one.
     pub fn new(game: &str, game_version: u32) -> Result<Self, SaveError> {
         Self::at(Self::default_dir(game)?, game, game_version)
     }
@@ -178,7 +227,43 @@ impl SaveStore {
         if !valid_game(game) {
             return Err(SaveError::Unavailable(format!("bad game id {game:?}: use 1 to {MAX_NAME} letters, digits, '-' or '_'")));
         }
-        Ok(Self { dir: dir.into(), game: game.to_string(), game_version })
+        Ok(Self { dir: dir.into(), game: game.to_string(), game_version, migrations: Vec::new() })
+    }
+
+    /// Lets saves of older game versions load. The steps (in any order) must lead without a gap to the
+    /// version of this store, for example from 1 and from 2 for version 3; anything else is an error, because
+    /// a step that can never run is a mistake in the game.
+    pub fn with_migrations(mut self, mut steps: Vec<SaveMigration>) -> Result<Self, SaveError> {
+        steps.sort_by_key(|step| step.from);
+        for (wanted, step) in (0..self.game_version).rev().zip(steps.iter().rev()) {
+            if step.from != wanted {
+                return Err(SaveError::Unavailable(format!(
+                    "the save migrations do not lead to game version {}: expected a step from version {wanted}, found one from version {}",
+                    self.game_version, step.from
+                )));
+            }
+        }
+        if steps.len() as u64 > u64::from(self.game_version) {
+            return Err(SaveError::Unavailable(format!("there are more save migrations than versions before game version {}", self.game_version)));
+        }
+        self.migrations = steps;
+        Ok(self)
+    }
+
+    /// The steps that turn a save of game version `found` into one of this version: none for the
+    /// same version, `None` when it cannot be done.
+    fn path_from(&self, found: u32) -> Option<&[SaveMigration]> {
+        let behind = self.game_version.checked_sub(found)? as usize;
+        self.migrations.len().checked_sub(behind).map(|start| &self.migrations[start..])
+    }
+
+    /// Checks the file and that a save of its game version can be used here.
+    fn decode<'a>(&self, bytes: &'a [u8], slot: &str) -> Result<(SaveInfo, &'a [u8]), SaveError> {
+        let (info, frame) = decode(bytes, slot, &self.game)?;
+        if self.path_from(info.game_version).is_none() {
+            return Err(SaveError::GameVersion { found: info.game_version, expected: self.game_version });
+        }
+        Ok((info, frame))
     }
 
     /// `%LOCALAPPDATA%\orrery\games\<game>\saves` on Windows, `$XDG_DATA_HOME/orrery/games/<game>/saves`
@@ -261,28 +346,43 @@ impl SaveStore {
         Ok(bytes)
     }
 
-    /// The header of the save in `slot`: checks the file, its version, its game and its game version,
-    /// but does not decode the frame.
+    /// The header of the save in `slot`: checks the file, its version, its game and that its game version
+    /// can be loaded, but does not decode or convert the frame.
     pub fn info(&self, slot: &str) -> Result<SaveInfo, SaveError> {
         let bytes = self.read_file(slot)?;
-        decode(&bytes, slot, &self.game, self.game_version).map(|(info, _)| info)
+        self.decode(&bytes, slot).map(|(info, _)| info)
     }
 
     /// Reads, checks and decodes the save in `slot` for game `G`. `players` and `tick_rate` are those of
     /// the run that loads it: a save of another player count or tick rate is refused. The checksum of
-    /// the decoded frame is the saved one.
+    /// the decoded frame is the saved one. A save of an older game version is then converted step by step
+    /// (see [`SaveStore::with_migrations`]); the file stays as it is.
     pub fn load<G: Game>(&self, slot: &str, players: u8, tick_rate: u32) -> Result<LoadedSave, SaveError> {
         let bytes = self.read_file(slot)?;
-        let (info, frame_bytes) = decode(&bytes, slot, &self.game, self.game_version)?;
+        let (mut info, frame_bytes) = self.decode(&bytes, slot)?;
+        let steps = self.path_from(info.game_version).unwrap_or_default();
         if info.players != players || info.tick_rate != tick_rate {
             return Err(SaveError::Mismatch(format!(
                 "the save has {} players at {} ticks per second, this run has {players} players at {tick_rate}",
                 info.players, info.tick_rate
             )));
         }
-        let frame = Frame::from_bytes(Simulation::<G>::build_registry(), frame_bytes).map_err(|e| SaveError::Corrupt(e.to_string()))?;
+        let registry = steps.first().map_or_else(Simulation::<G>::build_registry, |step| build_registry_with(step.register));
+        let mut frame = Frame::from_bytes(registry, frame_bytes).map_err(|e| {
+            SaveError::Corrupt(if steps.is_empty() { e.to_string() } else { format!("it does not decode as game version {}: {e}", info.game_version) })
+        })?;
         if frame.checksum() != info.checksum || frame.tick() != info.tick {
             return Err(SaveError::Corrupt("the frame is not the one the header describes".to_string()));
+        }
+        for (i, step) in steps.iter().enumerate() {
+            let registry = steps.get(i + 1).map_or_else(Simulation::<G>::build_registry, |next| build_registry_with(next.register));
+            let mut next = frame.carried_to(registry);
+            (step.convert)(&frame, &mut next).map_err(|why| SaveError::Migration { from: step.from, why })?;
+            next.set_tick(info.tick);
+            frame = next;
+        }
+        if !steps.is_empty() {
+            info.checksum = frame.checksum();
         }
         Ok(LoadedSave { info, frame })
     }
@@ -489,8 +589,8 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Checks the file as a whole and returns the header and the bytes of the frame.
-fn decode<'a>(bytes: &'a [u8], slot: &str, game: &str, game_version: u32) -> Result<(SaveInfo, &'a [u8]), SaveError> {
+/// Checks the file as a whole (not whether its game version can be used) and returns the header and the bytes of the frame.
+fn decode<'a>(bytes: &'a [u8], slot: &str, game: &str) -> Result<(SaveInfo, &'a [u8]), SaveError> {
     let mut cursor = Cursor { bytes, at: 0 };
     if cursor.take(4)? != MAGIC {
         return Err(SaveError::Corrupt("this is not an Orrery save file".to_string()));
@@ -512,9 +612,6 @@ fn decode<'a>(bytes: &'a [u8], slot: &str, game: &str, game_version: u32) -> Res
         return Err(SaveError::ForeignGame { found: found_game, expected: game.to_string() });
     }
     let found_version = cursor.u32()?;
-    if found_version != game_version {
-        return Err(SaveError::GameVersion { found: found_version, expected: game_version });
-    }
     let saved_at = cursor.u64()?;
     let label = cursor.text(MAX_LABEL_BYTES)?;
     let players = cursor.take(1)?[0];
@@ -586,27 +683,31 @@ mod tests {
     #[test]
     fn the_header_round_trips_and_the_checksum_of_the_file_guards_every_byte() {
         let bytes = encode("demo", &info(), &[1, 2, 3, 4]);
-        let (back, frame) = decode(&bytes, "a", "demo", 3).unwrap();
+        let (back, frame) = decode(&bytes, "a", "demo").unwrap();
         assert_eq!(back, info());
         assert_eq!(frame, &[1, 2, 3, 4]);
         for at in 0..bytes.len() {
             let mut damaged = bytes.clone();
             damaged[at] ^= 0x01;
-            assert!(decode(&damaged, "a", "demo", 3).is_err(), "a flipped bit at {at} was not noticed");
+            assert!(decode(&damaged, "a", "demo").is_err(), "a flipped bit at {at} was not noticed");
         }
         for len in 0..bytes.len() {
-            assert!(decode(&bytes[..len], "a", "demo", 3).is_err(), "a file cut at {len} was accepted");
+            assert!(decode(&bytes[..len], "a", "demo").is_err(), "a file cut at {len} was accepted");
         }
     }
 
     #[test]
     fn a_foreign_game_a_game_version_and_a_format_version_are_refused_with_their_names() {
         let bytes = encode("demo", &info(), &[1]);
-        assert_eq!(decode(&bytes, "a", "other", 3).unwrap_err(), SaveError::ForeignGame { found: "demo".into(), expected: "other".into() });
-        assert_eq!(decode(&bytes, "a", "demo", 4).unwrap_err(), SaveError::GameVersion { found: 3, expected: 4 });
+        assert_eq!(decode(&bytes, "a", "other").unwrap_err(), SaveError::ForeignGame { found: "demo".into(), expected: "other".into() });
+        let store = |version| SaveStore::at("unused", "demo", version).unwrap();
+        assert!(store(3).decode(&bytes, "a").is_ok());
+        for expected in [2, 4] {
+            assert_eq!(store(expected).decode(&bytes, "a").unwrap_err(), SaveError::GameVersion { found: 3, expected });
+        }
         let mut future = bytes.clone();
         future[4..8].copy_from_slice(&2u32.to_le_bytes());
-        let error = decode(&future, "a", "demo", 3).unwrap_err();
+        let error = decode(&future, "a", "demo").unwrap_err();
         assert_eq!(error, SaveError::UnsupportedVersion { found: 2, supported: 1 });
         assert!(error.to_string().contains("version 2") && error.to_string().contains("not migrated"));
     }

@@ -74,6 +74,16 @@ pub const fn frame_build_id(game_build_id: u64) -> u64 {
     if id == 0 { 1 } else { id }
 }
 
+/// The registry of a game that registers its types with `register`: what
+/// [`Simulation::build_registry`] makes for `G::register`. A converter of old
+/// saves uses it to describe the layout of an earlier version of a game.
+pub fn build_registry_with(register: impl FnOnce(&mut ComponentRegistryBuilder)) -> Arc<ComponentRegistry> {
+    let mut builder = ComponentRegistryBuilder::new();
+    builder.register_singleton::<FrameRng>("orr_sim::FrameRng");
+    register(&mut builder);
+    builder.build()
+}
+
 /// Computes the `build_hash` a `Simulation` with this `build_id` and
 /// `patch_generation` would report (see [`Simulation::build_hash`]),
 /// without needing a live `Simulation<G>` instance. Used by
@@ -111,10 +121,7 @@ impl<G: Game> Simulation<G> {
     /// simulation with `Frame::to_bytes`/`from_bytes` (see
     /// [`Simulation::from_frame`]).
     pub fn build_registry() -> Arc<ComponentRegistry> {
-        let mut builder = ComponentRegistryBuilder::new();
-        builder.register_singleton::<FrameRng>("orr_sim::FrameRng");
-        G::register(&mut builder);
-        builder.build()
+        build_registry_with(G::register)
     }
 
     /// Like [`Simulation::with_build_id`], but `setup` fills the fresh

@@ -186,7 +186,8 @@ fn pick_stars(ctx: &mut SimContext<StarPick>) {
 /// program carries inside itself, so the game needs no file next to it.
 pub const PICKUP_WAV: &[u8] = include_bytes!("../assets/pickup.wav");
 /// The id of the game for its save folder, and the version of its save data. Raise the version when an old
-/// save would no longer fit the game (new components, other rules): the old saves are then refused.
+/// save would no longer fit the game (new components, other rules): the old saves are then refused,
+/// unless the app converts them (`App::migrate_saves`).
 pub const GAME_ID: &str = "star_pick";
 pub const SAVE_VERSION: u32 = 1;
 /// The slot that F5 writes and F9 reads.

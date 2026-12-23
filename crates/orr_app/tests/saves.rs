@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bytemuck::{Pod, Zeroable};
-use orr_app::{EventState, SaveError, SaveNotice, SaveStore, SceneView, ViewContext, Views, SAVE_VERSION};
+use orr_app::{EventState, SaveError, SaveMigration, SaveNotice, SaveStore, SceneView, ViewContext, Views, SAVE_VERSION};
 use orr_bridge::{Bridge, BridgeConfig, InProc, PlayConfig, PlayHost, PlaySession, PlayerSlot};
 use orr_sim::{ComponentRegistryBuilder, Frame, Game, SimContext, System};
 
@@ -444,4 +444,177 @@ fn views_see_a_replaced_session_as_a_resync_and_forget_the_old_events() {
     assert_eq!((*resyncs.borrow(), *loads.borrow()), (1, 1));
     assert_eq!(events.borrow().len(), 3, "the mark at tick 50 comes again in the new timeline");
     let _ = fs::remove_dir_all(dir);
+}
+
+// ---- saves of an older version of the game ----
+
+/// Version 3 of [`Counter`]. Version 2 made `Total` larger (`best`), version 3 gave every dot a `Mood`
+/// and registers it first, so every component id moved.
+struct CounterV3;
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Pod, Zeroable)]
+struct TotalV2 {
+    value: u64,
+    noise: u64,
+    best: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Pod, Zeroable)]
+struct Mood {
+    odd: u64,
+}
+
+impl Game for CounterV3 {
+    type Input = Step;
+    type Command = ();
+    type Event = Mark;
+    type Config = ();
+
+    fn register(builder: &mut ComponentRegistryBuilder) {
+        builder.register_component::<Mood>("Mood");
+        builder.register_component::<Dot>("Dot");
+        builder.register_singleton::<TotalV2>("Total");
+    }
+
+    fn setup(_frame: &mut Frame, _config: &()) {}
+
+    fn systems() -> Vec<Box<dyn System<Self>>> {
+        vec![Box::new(TallyV3)]
+    }
+}
+
+struct TallyV3;
+
+impl System<CounterV3> for TallyV3 {
+    fn name(&self) -> &'static str {
+        "TallyV3"
+    }
+
+    fn run(&mut self, ctx: &mut SimContext<CounterV3>) {
+        let add = ctx.inputs.input(PlayerSlot(0)).add;
+        let noise = ctx.rng().next_u32();
+        let total = ctx.frame.singleton_mut::<TotalV2>();
+        total.value += u64::from(add);
+        total.noise = total.noise.wrapping_add(u64::from(noise));
+        total.best = total.best.max(total.value);
+        if ctx.tick % 7 == 0 {
+            let dot = ctx.frame.spawn();
+            ctx.frame.add(dot, Dot { born: ctx.tick });
+            ctx.frame.add(dot, Mood { odd: ctx.tick % 2 });
+        }
+    }
+}
+
+fn register_v2(builder: &mut ComponentRegistryBuilder) {
+    builder.register_component::<Dot>("Dot");
+    builder.register_singleton::<TotalV2>("Total");
+}
+
+fn v1_to_v2(old: &Frame, new: &mut Frame) -> Result<(), String> {
+    let Total { value, noise } = *old.singleton::<Total>();
+    new.set_singleton(TotalV2 { value, noise, best: value });
+    Ok(())
+}
+
+fn v2_to_v3(old: &Frame, new: &mut Frame) -> Result<(), String> {
+    let (entities, dots) = old.dense::<Dot>();
+    for (&entity, dot) in entities.iter().zip(dots) {
+        new.add(entity, Mood { odd: dot.born % 2 });
+    }
+    Ok(())
+}
+
+fn step_1() -> SaveMigration {
+    SaveMigration::new(1, Counter::register, v1_to_v2)
+}
+
+fn step_2() -> SaveMigration {
+    SaveMigration::new(2, register_v2, v2_to_v3)
+}
+
+fn run_v3(session: PlaySession<CounterV3>, ticks: u32) -> InProc<CounterV3, PlayHost<CounterV3>> {
+    let mut bridge = InProc::new(PlayHost::new(session, PlayerSlot(0)), BridgeConfig::default());
+    for _ in 0..ticks {
+        bridge.set_input(PlayerSlot(0), Step { add: 1, _pad: 0 }).unwrap();
+        bridge.step(1);
+    }
+    bridge
+}
+
+/// Saves a run of version 1 at tick 120 into the slot "old".
+fn save_v1(dir: &Path) {
+    let (mut bridge, mut views) = (new_run(), views_in(dir, "counter", 1));
+    play(&mut bridge, &mut views, 120);
+    views.save_game("old", "from version 1").unwrap();
+}
+
+#[test]
+fn a_save_two_versions_old_is_converted_and_then_plays_like_a_run_of_the_new_version() {
+    let dir = temp_dir("migrate");
+    save_v1(&dir);
+    let file = fs::read(dir.join("slot-old.orrsave")).unwrap();
+    // The order of the steps does not matter.
+    let store = SaveStore::at(&dir, "counter", 3).unwrap().with_migrations(vec![step_2(), step_1()]).unwrap();
+    let listed = store.list().unwrap().remove(0).info.expect("an old save that loads is not listed as unusable");
+    assert_eq!((listed.game_version, listed.tick, listed.label.as_str()), (1, 120, "from version 1"));
+
+    let mut views = Views::<CounterV3>::new();
+    views.enable_saves(store.clone(), 1, RATE);
+    let info = views.load_game("old").expect("the old save loads");
+    let loaded = views.take_load().expect("an accepted load");
+    assert_eq!((info.game_version, info.checksum), (1, loaded.frame().checksum()));
+    let frame = loaded.frame();
+    assert_eq!((frame.tick(), frame.singleton::<TotalV2>().value, frame.singleton::<TotalV2>().best), (120, 120, 120));
+    assert_eq!(frame.count::<Mood>(), frame.count::<Dot>());
+    assert_eq!(fs::read(dir.join("slot-old.orrsave")).unwrap(), file, "loading does not touch the file");
+
+    // The converted state is the one that version 3 reaches by itself, random numbers and entities included.
+    let straight = run_v3(PlaySession::new(PlayConfig::new(1, SEED, RATE), ()), 180);
+    let converted = run_v3(loaded.into_session::<CounterV3>(SEED).unwrap(), 60);
+    let (straight, converted) = (straight.snapshot().unwrap(), converted.snapshot().unwrap());
+    assert_eq!((converted.tick(), converted.predicted().checksum()), (180, straight.predicted().checksum()));
+
+    // Saved again, it is a save of version 3: it needs no step any more.
+    let loaded = store.load::<CounterV3>("old", 1, RATE).unwrap();
+    store.write("new", "", loaded.frame(), 1, RATE).unwrap();
+    let again = SaveStore::at(&dir, "counter", 3).unwrap().load::<CounterV3>("new", 1, RATE).unwrap();
+    assert_eq!((again.info.game_version, again.info.checksum), (3, loaded.info.checksum));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_old_save_without_a_full_path_a_wrong_layout_or_a_refusing_step_does_not_load() {
+    let dir = temp_dir("migrate_refused");
+    save_v1(&dir);
+    let store = |version, steps| SaveStore::at(&dir, "counter", version).unwrap().with_migrations(steps).unwrap();
+    let load = |store: SaveStore| store.load::<CounterV3>("old", 1, RATE).err().expect("refused");
+
+    // Only version 2 can be converted; a newer save never is.
+    let too_old = store(3, vec![step_2()]);
+    assert_eq!(load(too_old.clone()), SaveError::GameVersion { found: 1, expected: 3 });
+    assert!(too_old.list().unwrap()[0].info.is_err(), "the list says the same as the load");
+    let frame = store(3, vec![step_1(), step_2()]).load::<CounterV3>("old", 1, RATE).unwrap();
+    store(4, vec![]).write("future", "", frame.frame(), 1, RATE).unwrap();
+    assert_eq!(store(3, vec![step_1(), step_2()]).info("future").unwrap_err(), SaveError::GameVersion { found: 4, expected: 3 });
+
+    // `register` is not what version 1 registered.
+    let error = load(store(3, vec![SaveMigration::new(1, register_v2, v1_to_v2), step_2()]));
+    assert!(matches!(&error, SaveError::Corrupt(why) if why.contains("game version 1")), "{error}");
+
+    let refuse = SaveMigration::new(1, Counter::register, |_, _| Err("the old world is gone".to_string()));
+    assert_eq!(load(store(3, vec![refuse, step_2()])), SaveError::Migration { from: 1, why: "the old world is gone".to_string() });
+    // The player count of the file still has to fit.
+    assert!(matches!(store(3, vec![step_1(), step_2()]).load::<CounterV3>("old", 2, RATE), Err(SaveError::Mismatch(_))));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn migration_steps_with_a_gap_a_double_or_a_step_too_many_are_an_error_at_the_start() {
+    let with = |version, steps| SaveStore::at("unused", "counter", version).unwrap().with_migrations(steps);
+    assert!(with(3, vec![]).is_ok() && with(3, vec![step_2()]).is_ok() && with(3, vec![step_1(), step_2()]).is_ok());
+    for (version, steps) in [(3, vec![step_1()]), (4, vec![step_1(), step_2()]), (3, vec![step_2(), step_2()]), (2, vec![step_1(), step_2()]), (0, vec![step_1()])] {
+        assert!(matches!(with(version, steps), Err(SaveError::Unavailable(_))));
+    }
 }

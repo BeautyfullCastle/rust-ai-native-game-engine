@@ -203,3 +203,41 @@ fn deterministic_garbage_never_panics() {
         assert!(Frame::from_bytes(test_registry(), &junk).is_err());
     }
 }
+
+/// Same names in another order, one type with another size, one type gone and one new.
+#[test]
+fn carried_to_keeps_entities_and_every_store_with_the_same_name_and_size() {
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+    struct BigHealth([i64; 3]);
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+    struct Place([i64; 2]); // another Rust type for "Pos"
+
+    let old = build_frame();
+    let before = old.checksum();
+    let same = old.carried_to(test_registry());
+    assert_eq!(same.to_bytes(), old.to_bytes(), "the same layout carries everything");
+
+    let mut b = ComponentRegistryBuilder::new();
+    b.register_component::<BigHealth>("Health");
+    b.register_component::<Vel>("Vel");
+    b.register_component::<Tag>("Renamed");
+    b.register_component::<Place>("Pos");
+    b.register_singleton::<GameConfig>("GameConfig");
+    b.register_list::<Score>("Score");
+    let mut new = old.carried_to(b.build());
+    assert_eq!((new.tick(), old.checksum()), (42, before));
+    assert!(new.entities().eq(old.entities()));
+    let (entities, places) = new.dense::<Place>();
+    let (old_entities, positions) = old.dense::<Pos>();
+    assert_eq!(entities, old_entities);
+    assert!(places.iter().zip(positions).all(|(a, b)| a.0 == [b.x, b.y]));
+    assert_eq!(new.dense::<Vel>(), old.dense::<Vel>());
+    assert_eq!((new.count::<BigHealth>(), new.count::<Tag>()), (0, 0), "another size or name is not carried");
+    assert_eq!(new.singleton::<GameConfig>(), old.singleton::<GameConfig>());
+    // The free lists came along: the next entity and list handles are the ones of the old frame.
+    let mut old = old;
+    assert_eq!(new.spawn(), old.spawn());
+    assert_eq!(new.alloc_list::<Score>(), old.alloc_list::<Score>());
+}
