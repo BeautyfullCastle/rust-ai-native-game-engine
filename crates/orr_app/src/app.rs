@@ -31,6 +31,7 @@ use crate::input::{Device, InputContext};
 use crate::net::{self, Hosted, Join};
 use crate::pace::{Advance, Outcome, Pacer};
 use crate::models::ModelScene;
+use crate::mouse::Eye;
 use crate::player_file::Place;
 use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::screens::Screens;
@@ -1046,6 +1047,14 @@ impl Display {
         }
     }
 
+    /// The camera of the last picture.
+    fn eye(&self) -> Option<Eye> {
+        match self {
+            Display::D2(d) => Some(Eye::D2(d.camera)),
+            Display::D3(d) => d.camera.map(Eye::D3),
+        }
+    }
+
     /// The last drawn list and overlay, drawn again into a picture of exactly `size` pixels (RGBA8).
     fn capture(&mut self, size: (u32, u32), overlay: &Overlay) -> Option<Vec<u8>> {
         match self {
@@ -1124,6 +1133,9 @@ impl<G: Game> Runner<G> {
 
         let update = self.bridge.poll_view();
         let snapshot = update.snapshot.clone();
+        if snapshot.as_ref().is_some_and(|s| s.tick() > head) {
+            self.keys.ticked();
+        }
         if let Some(epoch) = snapshot.as_ref().map(|s| s.timeline().map(|t| t.epoch)) {
             if epoch != self.epoch {
                 self.epoch = epoch;
@@ -1145,6 +1157,7 @@ impl<G: Game> Runner<G> {
         if !self.display.draw(snapshot.predicted(), self.views.overlay()) {
             return;
         }
+        self.keys.see(self.display.eye(), (screen[0] as u32, screen[1] as u32));
 
         if self.pacer.frame_done(snapshot.tick()) == Outcome::Capture {
             if let (Some(path), Some(rgba)) = (&self.args.screenshot, self.display.capture(self.args.size, self.views.overlay())) {
@@ -1247,6 +1260,14 @@ impl<G: Game> ApplicationHandler for Runner<G> {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     self.key(code, event.state == ElementState::Pressed, event.repeat, event_loop);
                 }
+            }
+            // A pointer that happens to be over the window does not change a screenshot.
+            WindowEvent::CursorMoved { position, .. } if self.args.screenshot.is_none() => {
+                self.keys.move_pointer(Some([position.x as f32, position.y as f32]));
+            }
+            WindowEvent::CursorLeft { .. } => self.keys.move_pointer(None),
+            WindowEvent::MouseInput { state, button, .. } if self.args.screenshot.is_none() => {
+                self.keys.set_mouse(button, state == ElementState::Pressed);
             }
             WindowEvent::RedrawRequested => self.frame(event_loop),
             _ => {}

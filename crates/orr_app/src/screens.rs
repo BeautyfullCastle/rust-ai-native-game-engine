@@ -52,6 +52,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use orr_sim::Game;
+use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 use crate::gamepad::{PadAxis, PadButton, MAX_PADS, PRESS};
@@ -425,6 +426,8 @@ struct State {
     /// Keys and buttons that closed a screen and are still held: hidden from the game.
     masked_keys: Vec<KeyCode>,
     masked_buttons: Vec<PadButton>,
+    /// Mouse buttons that were down on a screen and are still held: hidden from the game.
+    masked_mouse: Vec<MouseButton>,
 }
 
 /// The title, pause, win, lose and restart screens of a game. Cloning gives another handle to
@@ -451,6 +454,7 @@ impl Screens {
             down: [false; ACTIONS.len()],
             masked_keys: Vec::new(),
             masked_buttons: Vec::new(),
+            masked_mouse: Vec::new(),
         })))
     }
 
@@ -609,19 +613,21 @@ impl Screens {
 
     /// The input of one local player for this frame. Polls the action keys and buttons first
     /// (one action per press). Then, while the game is playing, it returns what `read` makes
-    /// of the keys, without the keys that just closed a screen, and with the keys and buttons of
+    /// of the keys, without the keys that just closed a screen, without the mouse buttons that are
+    /// held since a screen was shown, and with the keys and buttons of
     /// [`Screens::with_keys`] in place of the ones the player chose. On any screen it returns
     /// `I::default()` and does not call `read`.
     pub fn input<I: Default>(&self, keys: &InputContext, read: impl FnOnce(&InputContext) -> I) -> I {
         let mut state = self.0.borrow_mut();
+        state.mask_mouse(keys);
         state.poll(keys);
         if state.machine.screen != Screen::Playing {
             return I::default();
         }
-        if state.masked_keys.is_empty() && state.masked_buttons.is_empty() {
+        if state.masked_keys.is_empty() && state.masked_buttons.is_empty() && state.masked_mouse.is_empty() {
             return read(state.machine.translate(keys).as_ref().unwrap_or(keys));
         }
-        let keys = keys.without(&state.masked_keys, &state.masked_buttons);
+        let keys = keys.without(&state.masked_keys, &state.masked_buttons, &state.masked_mouse);
         read(state.machine.translate(&keys).as_ref().unwrap_or(&keys))
     }
 
@@ -832,6 +838,16 @@ impl State {
         self.unmask(input);
     }
 
+    /// The screens do nothing with a click, and the game must not see one that began on a screen.
+    /// Runs before [`State::poll`], so that the frame that closes a screen still counts as shown.
+    fn mask_mouse(&mut self, input: &InputContext) {
+        if self.machine.screen == Screen::Playing {
+            self.masked_mouse.retain(|b| input.mouse_held(*b));
+        } else {
+            self.masked_mouse = input.mouse_buttons().collect();
+        }
+    }
+
     fn unmask(&mut self, input: &InputContext) {
         self.masked_keys.retain(|k| input.held(*k));
         self.masked_buttons.retain(|b| input.any_pad_button(*b));
@@ -996,6 +1012,27 @@ mod tests {
         input.apply_pad(PadEvent::Button { pad: 0, button: PadButton::Start, down: true });
         screens.input(&input, |_| ());
         assert_eq!(screens.screen(), Screen::Paused, "Start pauses");
+    }
+
+    #[test]
+    fn a_click_that_began_on_a_screen_does_not_reach_the_game_and_the_pointer_does() {
+        let screens = Screens::default();
+        let left = |k: &InputContext| (k.mouse_held(MouseButton::Left), k.pointer());
+        let mut input = InputContext::default();
+        input.move_pointer(Some([5.0, 6.0]));
+        input.set_mouse(MouseButton::Left, true);
+        screens.input(&input, left);
+        assert_eq!(screens.screen(), Screen::Title, "a click is no action of the screens");
+        input.set(KeyCode::Enter, true);
+        for _ in 0..3 {
+            assert_eq!(screens.input(&input, left), (false, Some([5.0, 6.0])), "held since the title");
+            input.ticked();
+        }
+        assert!(screens.is_playing());
+        input.set_mouse(MouseButton::Left, false);
+        assert!(!screens.input(&input, left).0);
+        input.set_mouse(MouseButton::Left, true);
+        assert!(screens.input(&input, left).0, "a new click is the game's");
     }
 
     #[test]
