@@ -351,7 +351,9 @@ impl EntityView<StarPick> for TrailView {
 
 **저장 화면.** `Screens::with_saves(&MENU_SLOTS, save_words())`를 붙이면 일시정지에서 `S`(저장하기)와 `L`(불러오기), 제목과 승리 화면에서 `L`이 저장 칸 목록을 엽니다. 파일은 뷰만 만질 수 있으므로 `Juice::on_update`가 `screens.draw(..)` 앞에서 `screens.serve_saves(ctx, "별 3개")`를 부릅니다. 이 글이 목록에 보이는 라벨입니다. 위아래로 고르고 Enter로 확인하며, 덮어쓰기와 지우기(`X`)는 두 번 눌러야 합니다. 자세한 것은 [저장 문서](../app-saves-audio.md)에 있습니다.
 
-아래 그림은 저장 화면을 넣기 전에 찍어서, 지금은 안내 글 아래에 `L: 불러오기` 같은 줄이 하나 더 있습니다.
+**소리 화면.** `Screens::with_sound(..)`를 붙이고 `Juice::on_update`에서 `screens.serve_sound(ctx)`를 부르면 제목, 일시정지, 승리 화면에서 `V`가 음량 화면을 엽니다. 좌우로 10%씩 바꾸고 Enter로 끄고 켭니다. 이 게임은 소리가 하나라서 `Volume::Master` 한 줄만 두었고, `.sample("pickup")`으로 바꿀 때마다 별 줍는 소리를 들려줍니다. `App::remember_audio(GAME_ID)`가 고른 음량을 다음 실행에도 씁니다. 자세한 것은 [저장·소리 문서](../app-saves-audio.md#소리-설정-화면)에 있습니다.
+
+아래 그림은 저장 화면과 소리 화면을 넣기 전에 찍어서, 지금은 안내 글 아래에 `L: 불러오기`, `V: 소리` 같은 줄이 더 있습니다.
 
 ![제목 화면](img/step2-title.png)
 ![일시정지 화면](img/step2-pause.png)
@@ -374,6 +376,7 @@ pub fn app() -> App<StarPick> {
         .scene_view(Juice { fx })
         .sound_wav(sound::PICKUP, PICKUP_WAV) // WAV 소리를 한 번 등록합니다
         .on_event_sound(pickup_sound)         // 별마다 소리를 켜고 끕니다
+        .remember_audio(GAME_ID)              // 플레이어가 고른 음량
         .saves(GAME_ID, SAVE_VERSION)         // 저장 슬롯
         .save_key(KeyCode::F5, QUICK_SLOT)
         .load_key(KeyCode::F9, QUICK_SLOT)
@@ -387,7 +390,7 @@ pub fn app() -> App<StarPick> {
 cargo run -p star_pick --release --bin step2
 ```
 
-Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을 고릅니다. Esc로 끝냅니다.
+Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을 고릅니다. Esc로 끝냅니다.
 
 ## 보이는 것
 
@@ -411,6 +414,7 @@ Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿�
 | `a_saved_game_comes_back_with_its_score_and_goes_on_like_the_game_that_was_never_saved` | 300틱에 저장하고 400틱을 더 달린 뒤 불러온다. 불러온 직후의 체크섬은 저장한 체크섬이고 화면 점수도 저장한 점수다. 400틱을 더 달리면 쭉 700틱을 달린 게임과 체크섬이 같다 |
 | `the_screens_start_pause_win_and_restart_a_game_that_only_sees_neutral_input` | 제목에서는 네모가 가운데에 서 있고, 시작하면 화면 글자가 사라지며, 일시정지 중에는 시계가 가지만 네모가 서 있다. 확정된 5번째 별에서 승리 화면이 뜨고, 다시 시작하면 점수가 0이 된다 |
 | `the_save_menu_saves_loads_and_erases_from_the_pause_screen` | 일시정지에서 2번 칸에 저장하고 새 판을 한 뒤 메뉴로 불러오면 저장한 체크섬과 점수로 돌아온다. 깨진 파일은 이유와 함께 거절되고 두 번 눌러 지운다. 저장 슬롯이 없는 실행에는 메뉴가 없다 |
+| `the_sound_screen_changes_what_the_player_hears_and_the_next_run_remembers_it` | 제목에서 소리 화면을 열어 다섯 칸 내리면 들려주는 소리가 절반 크기가 되고, 새 실행이 그 음량으로 시작한다. 끄면 조용하다 |
 
 ```powershell
 cargo test --release -p star_pick --test step2

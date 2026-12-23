@@ -454,3 +454,48 @@ fn the_save_menu_saves_loads_and_erases_from_the_pause_screen() {
     assert!(store.list().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_sound_screen_changes_what_the_player_hears_and_the_next_run_remembers_it() {
+    let dir = std::env::temp_dir().join(format!("star_pick_sound_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("audio.txt");
+    // One run of the program: opens the sound screen from the title, does `actions`, and gives the loudest
+    // sample that is heard once the last change settled (a volume glides for 20 ms) and the words on the screen.
+    let run = |actions: &[Action]| {
+        let (fx, screens) = (Shared::default(), screens());
+        fx.borrow_mut().screens = Some(screens.clone());
+        let (mut views, audio) = sound_views(&fx);
+        views.remember_audio(&file);
+        let session = PlaySession::<StarPick>::new(PlayConfig::new(1, SEED, TICK_RATE), ());
+        let mut bridge = InProc::new(PlayHost::new(session, PlayerSlot(0)), BridgeConfig::default());
+        let mut frame = |views: &mut Views<StarPick>| {
+            bridge.step(1);
+            let update = bridge.poll_view();
+            views.dispatch(&mut bridge, &update, &[]);
+        };
+        frame(&mut views);
+        assert!(screens.act(Action::Sound));
+        for action in actions {
+            assert!(screens.act(*action));
+            frame(&mut views);
+        }
+        let mut pcm = vec![0.0; 2 * 8_000];
+        audio.borrow_mut().render(&mut pcm).unwrap();
+        frame(&mut views);
+        views.store_audio(); // the app does it when the volume rests and when the run ends
+        let texts = views.overlay().texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+        (pcm[2 * 2_000..].iter().fold(0.0f32, |peak, s| peak.max(s.abs())), texts)
+    };
+
+    let (full, texts) = run(&[Action::Right]);
+    assert!(full > 0.05 && texts.contains(&"100%".to_string()), "the sample is heard at full volume: {full} {texts:?}");
+    let (soft, texts) = run(&[Action::Left; 5]);
+    assert!(texts.contains(&"50%".to_string()), "{texts:?}");
+    assert!((soft / full - 0.5).abs() < 0.05, "half as loud: {soft} of {full}");
+    let (after, texts) = run(&[]);
+    assert!(after == 0.0 && texts.contains(&"50%".to_string()), "a new run starts at the chosen volume: {texts:?}");
+    assert_eq!(run(&[Action::Confirm]).0, 0.0, "switched off");
+    let _ = std::fs::remove_dir_all(dir);
+}
