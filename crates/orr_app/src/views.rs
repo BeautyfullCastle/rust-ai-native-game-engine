@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
+use std::path::PathBuf;
 
 use orr_bridge::{
     Bridge, BridgeError, BridgeEvent, EventKey, EventStatus, FrameView, Lifecycle, PlayerSlot, RawPlayerSignal, Snapshot, ViewUpdate,
@@ -17,6 +18,7 @@ use orr_audio::{Bus, Clip};
 use orr_view::{RenderItem, RenderItem3, Transform2, Transform3};
 
 use crate::audio::{Audio, SoundHandle, SoundOut};
+use crate::audio_settings::{AudioFile, AudioPlace};
 use crate::font::FontHandle;
 use crate::overlay::Overlay;
 use crate::save::{LoadedSave, SaveDesk, SaveEntry, SaveError, SaveInfo, SaveNotice, SaveStore};
@@ -322,6 +324,8 @@ pub struct Views<G: Game> {
     /// What the views drew in the last frame of view calls.
     overlay: Overlay,
     audio: Audio,
+    /// Where the volumes of the player are kept (see [`Views::remember_audio`]).
+    audio_file: Option<AudioFile>,
     saves: SaveDesk,
     /// `session_replaced` was called: the next frame of view calls starts with a resync.
     replaced: bool,
@@ -459,7 +463,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), saves: SaveDesk::default(), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new() }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new() }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -496,6 +500,32 @@ impl<G: Game> Views<G> {
     /// Puts the clip registered under `name`, now or later, in the volume group `bus`.
     pub fn sound_bus(&mut self, name: &str, bus: Bus) {
         self.audio.set_named_bus(name, bus);
+    }
+
+    /// Sets the volume (0..=1) that `bus` starts with (see [`crate::Audio::set_bus_volume`]).
+    pub fn bus_volume(&mut self, bus: Bus, volume: f32) {
+        self.audio.set_bus_volume(bus, volume);
+    }
+
+    /// Gives the run the master volume, bus volumes and mutes that are in the text file `path`, and
+    /// writes the ones that change into it (see [`crate::App::remember_audio`]). A missing file changes
+    /// nothing. The owner of a window-free `Views` calls [`Views::store_audio`] to write.
+    pub fn remember_audio(&mut self, path: impl Into<PathBuf>) {
+        // Only a bad game id is an error, and there is none here.
+        let _ = self.remember_audio_in(AudioPlace::File(path.into()));
+    }
+
+    pub(crate) fn remember_audio_in(&mut self, place: AudioPlace) -> Result<(), SaveError> {
+        self.audio_file = AudioFile::open(place, &mut self.audio)?;
+        Ok(())
+    }
+
+    /// Writes the volumes now when they changed since the last write. [`crate::App`] does it half a second after
+    /// the last change and when the run ends.
+    pub fn store_audio(&mut self) {
+        if let Some(file) = &mut self.audio_file {
+            file.flush(self.audio.levels());
+        }
     }
 
     /// The output that the sounds of the views play on. Without one (the default for a window-free
@@ -569,9 +599,12 @@ impl<G: Game> Views<G> {
         self.audio.mute();
     }
 
-    /// Once per frame: drops an audio output that failed.
+    /// Once per frame: drops an audio output that failed, and remembers volumes that changed.
     pub(crate) fn poll_audio(&mut self) {
         self.audio.poll();
+        if let Some(file) = &mut self.audio_file {
+            file.tick(self.audio.levels());
+        }
     }
 
     /// `false` when no view is registered, so the caller can skip the work of building poses.

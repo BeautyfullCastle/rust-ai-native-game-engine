@@ -31,6 +31,7 @@ use crate::input::{Device, InputContext};
 use crate::net::{self, Hosted, Join};
 use crate::pace::{Advance, Outcome, Pacer};
 use crate::models::ModelScene;
+use crate::audio_settings::AudioPlace;
 use crate::save::{LoadedSave, SaveError, SaveStore};
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
@@ -238,6 +239,8 @@ pub struct App<G: Game> {
     font: FontChoice,
     /// WAV sounds that are read when the run starts.
     wavs: Vec<(String, WavSource)>,
+    /// Where the volumes are kept (see [`App::remember_audio`]).
+    audio_place: Option<AudioPlace>,
     saves: Option<SaveSetup>,
     hotkeys: Vec<(KeyCode, Hot)>,
     /// What the offline bridge was built from (set by `build_bridge`).
@@ -283,6 +286,7 @@ impl<G: Game> App<G> {
             devices: Vec::new(),
             font: FontChoice::System,
             wavs: Vec::new(),
+            audio_place: None,
             saves: None,
             hotkeys: Vec::new(),
             parts: None,
@@ -455,6 +459,29 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// The volume (0..=1) that the sounds in `bus` start with. Set the defaults of the game here and not in
+    /// `on_start` of a view: a view runs after [`App::remember_audio`] and would undo what the player chose.
+    pub fn bus_volume(mut self, bus: Bus, volume: f32) -> Self {
+        self.views.bus_volume(bus, volume);
+        self
+    }
+
+    /// Remembers the volumes of the player between runs: the master volume and the volume and mute of each
+    /// bus that the views set through `ctx.audio()`. `game` is the id of [`App::saves`] (1 to 64 letters, digits,
+    /// `-` or `_`); the file is `audio.txt` beside its `saves` folder. It is read when the run starts and
+    /// written half a second after a change and at the end of the run. A damaged file is said on stderr and the
+    /// game keeps its own volumes. Networked runs remember too; a `--screenshot` run neither reads nor writes.
+    pub fn remember_audio(mut self, game: &str) -> Self {
+        self.audio_place = Some(AudioPlace::Game(game.to_string()));
+        self
+    }
+
+    /// [`App::remember_audio`] with an explicit file instead of the one in the per-user data folder.
+    pub fn remember_audio_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.audio_place = Some(AudioPlace::File(path.into()));
+        self
+    }
+
     /// Plays the sound that `name_of` names (a sound of [`App::sound`], [`App::sound_file`] or
     /// [`App::sound_wav`]) for each event of the game: `|event| Some("pickup")`. One place does it all:
     /// a `Predicted` event starts its sound, a `Canceled` event stops it, an event that a rollback keeps
@@ -552,6 +579,14 @@ impl<G: Game> App<G> {
         Ok(())
     }
 
+    /// The remembered volumes (see [`App::remember_audio`]). A screenshot does not depend on them.
+    fn resolve_audio(&mut self, screenshot: bool) -> Result<(), Error> {
+        match self.audio_place.take() {
+            Some(place) if !screenshot => self.views.remember_audio_in(place).map_err(|e| Error(format!("remembered volumes: {e}"))),
+            _ => Ok(()),
+        }
+    }
+
     /// The save slots of an offline run (see [`App::saves`]). Errors name what is wrong.
     fn resolve_saves(&mut self, parts: &Parts<G>) -> Result<(), Error> {
         let Some(setup) = self.saves.take() else { return Ok(()) };
@@ -641,6 +676,7 @@ impl<G: Game> App<G> {
         let font = self.resolve_font()?;
         self.views.set_font(font);
         self.resolve_sounds()?;
+        self.resolve_audio(args.screenshot.is_some())?;
         let mode = args.mode()?;
         let (bridge, server) = match &mode {
             RunMode::Offline => (Driver::Offline(Box::new(self.build_bridge()?)), None),
@@ -693,7 +729,9 @@ impl<G: Game> App<G> {
             error: None,
             _server: server,
         };
-        event_loop.run_app(&mut runner).map_err(|e| Error(format!("run: {e}")))?;
+        let ran = event_loop.run_app(&mut runner).map_err(|e| Error(format!("run: {e}")));
+        runner.views.store_audio();
+        ran?;
         runner.error.map_or(Ok(()), |e| Err(Error(e)))
     }
 }
@@ -1453,6 +1491,41 @@ mod tests {
         assert!(refused.contains("broken") && refused.contains("bad.wav") && refused.contains("WAV"), "{refused}");
         let embedded = physics().sound_wav("junk", vec![1, 2, 3]).resolve_sounds().unwrap_err().to_string();
         assert!(embedded.contains("junk") && embedded.contains("embedded bytes"), "{embedded}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_run_reads_the_remembered_volumes_and_a_screenshot_does_not() {
+        let dir = std::env::temp_dir().join(format!("orr_app_volumes_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("audio.txt");
+        let chosen = "orrery-audio 1\nmaster 1\neffects 1\nmusic 0.25\nspeech 1\n";
+        std::fs::write(&path, chosen).unwrap();
+
+        // A view that reads the music volume and then turns it to 0.75.
+        struct Turn(Rc<Cell<f32>>);
+        impl crate::SceneView<PhysGame> for Turn {
+            fn on_update(&mut self, ctx: &mut crate::ViewContext<'_, PhysGame>) {
+                self.0.set(ctx.audio().bus_volume(Bus::Music));
+                ctx.audio().set_bus_volume(Bus::Music, 0.75);
+            }
+        }
+        for (screenshot, found, left) in [(true, 0.5, chosen.to_string()), (false, 0.25, chosen.replace("0.25", "0.75"))] {
+            // The default of the game loses to the file, whatever the order of the calls.
+            let mut app = physics().remember_audio_file(&path).bus_volume(Bus::Music, 0.5);
+            let seen = Rc::new(Cell::new(0.0));
+            app.views.scene_view(Turn(seen.clone()));
+            app.resolve_audio(screenshot).unwrap();
+            let mut bridge = app.build_bridge().unwrap();
+            bridge.step(1);
+            let update = bridge.poll_view();
+            app.views.dispatch(&mut bridge, &update, &[]);
+            app.views.store_audio();
+            assert_eq!(seen.get(), found, "screenshot: {screenshot}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), left, "screenshot: {screenshot}");
+        }
+        let refused = physics().remember_audio("../physics").resolve_audio(false).unwrap_err().to_string();
+        assert!(refused.contains("../physics"), "{refused}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
