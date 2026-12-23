@@ -27,6 +27,8 @@ pub(crate) struct Mouse {
     pointer: Option<[f32; 2]>,
     /// The last picture: its camera and its size in pixels.
     seen: Option<(Eye, (u32, u32))>,
+    /// How far the mouse moved since the last frame, while the window held the pointer. Right and down.
+    motion: [f32; 2],
 }
 
 impl Mouse {
@@ -77,6 +79,21 @@ impl Mouse {
         self.pointer = pointer.and_then(finite);
     }
 
+    pub fn motion(&self) -> [f32; 2] {
+        self.motion
+    }
+
+    pub fn add_motion(&mut self, by: [f64; 2]) {
+        if let Some([x, y]) = finite(by.map(|v| v as f32)) {
+            self.motion = [self.motion[0] + x, self.motion[1] + y];
+        }
+    }
+
+    /// A frame read the motion.
+    pub fn end_motion(&mut self) {
+        self.motion = [0.0; 2];
+    }
+
     pub fn see(&mut self, eye: Option<Eye>, size: (u32, u32)) {
         self.seen = eye.map(|eye| (eye, size));
     }
@@ -85,9 +102,10 @@ impl Mouse {
         self.pressed.retain(|p| !buttons.contains(&p.button));
     }
 
-    /// Lets go of the buttons. The pointer stays where it is.
+    /// Lets go of the buttons and forgets the motion. The pointer stays where it is.
     pub fn release(&mut self) {
         self.pressed.clear();
+        self.end_motion();
     }
 }
 
@@ -139,6 +157,20 @@ mod tests {
         assert_eq!(mouse.pointer(), Some([10.0, 20.0]));
         mouse.move_to(Some([f32::NAN, 0.0]));
         assert_eq!(mouse.pointer(), None, "a bad value is no value");
+    }
+
+    #[test]
+    fn the_motion_adds_up_until_a_frame_read_it() {
+        let mut mouse = Mouse::default();
+        mouse.add_motion([3.0, -1.0]);
+        mouse.add_motion([f64::NAN, 5.0]);
+        mouse.add_motion([0.5, 2.0]);
+        assert_eq!(mouse.motion(), [3.5, 1.0]);
+        mouse.end_motion();
+        assert_eq!(mouse.motion(), [0.0, 0.0]);
+        mouse.add_motion([9.0, 9.0]);
+        mouse.release();
+        assert_eq!(mouse.motion(), [0.0, 0.0], "the focus is gone");
     }
 
     #[test]

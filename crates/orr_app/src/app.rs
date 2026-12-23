@@ -19,11 +19,12 @@ use orr_sim::{Game, Players, Simulation};
 use orr_view::{RenderItem, RenderItem3, ViewConfig, ViewWorld, ViewWorld3};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::overlay::{Overlay, TextPass};
@@ -248,6 +249,8 @@ pub struct App<G: Game> {
     saves: Option<SaveSetup>,
     migrations: Vec<SaveMigration>,
     hotkeys: Vec<(KeyCode, Hot)>,
+    /// See [`App::capture_pointer`].
+    capture: Option<Wanted>,
     /// What the offline bridge was built from (set by `build_bridge`).
     parts: Option<Parts<G>>,
 }
@@ -296,6 +299,7 @@ impl<G: Game> App<G> {
             saves: None,
             migrations: Vec::new(),
             hotkeys: Vec::new(),
+            capture: None,
             parts: None,
         }
     }
@@ -503,6 +507,16 @@ impl<G: Game> App<G> {
     /// [`App::remember_keys`] with an explicit file instead of the one in the per-user data folder.
     pub fn remember_keys_file(mut self, path: impl Into<PathBuf>, screens: &Screens) -> Self {
         self.keys_place = Some((screens.clone(), Place::File(path.into())));
+        self
+    }
+
+    /// Holds the mouse pointer in the window and hides it while `wanted` returns `true` (it is asked every
+    /// frame), for a game where moving the mouse turns the view: `|| true`, or with game screens
+    /// `move || screens.is_playing()`, so that a pause gives the pointer back for the menu. The input function
+    /// then reads [`InputContext::mouse_motion`], best through [`crate::MouseLook`]. The pointer is free while
+    /// another window has the focus. A `--screenshot` run never holds it.
+    pub fn capture_pointer(mut self, wanted: impl Fn() -> bool + 'static) -> Self {
+        self.capture = Some(Box::new(wanted));
         self
     }
 
@@ -755,6 +769,7 @@ impl<G: Game> App<G> {
         for (slot, device) in &self.devices {
             keys.assign(*slot, *device);
         }
+        let capture = Capture::new(self.capture.take().filter(|_| args.screenshot.is_none()));
         let mut runner = Runner {
             bridge,
             display,
@@ -771,6 +786,7 @@ impl<G: Game> App<G> {
             parts,
             hotkeys: if networked { Vec::new() } else { std::mem::take(&mut self.hotkeys) },
             hot: Vec::new(),
+            capture,
             last_frame: Instant::now(),
             error: None,
             _server: server,
@@ -1102,6 +1118,7 @@ struct Runner<G: Game> {
     hotkeys: Vec<(KeyCode, Hot)>,
     /// The hotkeys pressed since the last frame.
     hot: Vec<Hot>,
+    capture: Capture,
     last_frame: Instant,
     error: Option<String>,
     /// The relay server of `--host`. Declared last so it stops after the bridge left the room.
@@ -1123,6 +1140,7 @@ impl<G: Game> Runner<G> {
             }
         }
         self.local.send(&self.keys, &mut self.bridge);
+        self.keys.end_motion();
 
         let head = self.bridge.snapshot().map_or(0, |s| s.tick());
         match self.pacer.advance(head) {
@@ -1151,6 +1169,10 @@ impl<G: Game> Runner<G> {
         }
         self.run_hotkeys();
         self.apply_load();
+        // Late in the frame: the input and the views may have opened or closed a screen.
+        if let Some(window) = &self.window {
+            self.capture.update(&**window, &mut self.keys);
+        }
         let Some(snapshot) = snapshot else { return };
 
         self.views.poll_audio();
@@ -1250,19 +1272,29 @@ impl<G: Game> ApplicationHandler for Runner<G> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::CursorMoved { .. } | WindowEvent::AxisMotion { .. }) {
+            self.capture.pointer_moved();
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 self.display.resize(size.width, size.height);
             }
-            WindowEvent::Focused(false) => self.keys.release_all(),
+            WindowEvent::Focused(focused) => {
+                if !focused {
+                    self.keys.release_all();
+                }
+                if let Some(window) = &self.window {
+                    self.capture.focus(focused, &**window);
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     self.key(code, event.state == ElementState::Pressed, event.repeat, event_loop);
                 }
             }
             // A pointer that happens to be over the window does not change a screenshot.
-            WindowEvent::CursorMoved { position, .. } if self.args.screenshot.is_none() => {
+            WindowEvent::CursorMoved { position, .. } if self.args.screenshot.is_none() && !self.capture.held() => {
                 self.keys.move_pointer(Some([position.x as f32, position.y as f32]));
             }
             WindowEvent::CursorLeft { .. } => self.keys.move_pointer(None),
@@ -1271,6 +1303,14 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             }
             WindowEvent::RedrawRequested => self.frame(event_loop),
             _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta: (x, y) } = event {
+            if let Some(by) = self.capture.moved([x, y]) {
+                self.keys.add_motion(by);
+            }
         }
     }
 

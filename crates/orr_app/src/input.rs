@@ -155,6 +155,16 @@ impl InputContext {
         self.mouse.on_plane(height)
     }
 
+    /// How far the mouse moved since the last frame, in steps of the device: right and down are positive.
+    /// Zero unless the window holds the pointer ([`crate::App::capture_pointer`]). The pointer itself
+    /// ([`InputContext::pointer`] and what follows from it) is `None` in that time.
+    ///
+    /// Do not put the motion into the game's `Input`: a tick can repeat an input and a frame can have no
+    /// tick. Add it up to a direction with [`crate::MouseLook`] and send that.
+    pub fn mouse_motion(&self) -> [f32; 2] {
+        self.mouse.motion()
+    }
+
     /// Gives `slot` a device by hand, instead of the one [`InputContext::device_of`] picks.
     pub fn assign(&mut self, slot: PlayerSlot, device: Device) {
         self.assigned.retain(|(s, _)| *s != slot);
@@ -253,6 +263,15 @@ impl InputContext {
 
     pub(crate) fn move_pointer(&mut self, to: Option<[f32; 2]>) {
         self.mouse.move_to(to);
+    }
+
+    pub(crate) fn add_motion(&mut self, by: [f64; 2]) {
+        self.mouse.add_motion(by);
+    }
+
+    /// The game read this frame.
+    pub(crate) fn end_motion(&mut self) {
+        self.mouse.end_motion();
     }
 
     /// The picture that the pointer is on from now on.
