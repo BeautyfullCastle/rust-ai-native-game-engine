@@ -74,6 +74,8 @@ enum Change {
     Down,
     Up,
     Mute,
+    /// This many tenths.
+    To(u8),
 }
 
 #[derive(Debug)]
@@ -125,6 +127,28 @@ impl SoundMenu {
         true
     }
 
+    /// A click on row `at`: moves the cursor there, or turns the row that has it on or off. `true` when it did something.
+    pub(crate) fn point(&mut self, at: usize) -> bool {
+        if at == self.cursor {
+            return self.act(Action::Confirm);
+        }
+        let there = at < self.rows.len();
+        if there {
+            self.cursor = at;
+        }
+        there
+    }
+
+    /// A click on the bar of row `at`, `along` (0 to 1) of its length from the left: the nearest tenth.
+    pub(crate) fn point_bar(&mut self, at: usize, along: f32) -> bool {
+        let there = at < self.rows.len();
+        if there {
+            self.cursor = at;
+            self.changes.push((at, Change::To((along * 10.0).round().clamp(0.0, 10.0) as u8)));
+        }
+        there
+    }
+
     /// Gives the presses to `audio` and reads the volumes back. The game may have changed them too.
     pub(crate) fn serve(&mut self, audio: &mut Audio) {
         for (at, change) in std::mem::take(&mut self.changes) {
@@ -141,7 +165,7 @@ impl SoundMenu {
                 (Volume::Bus(bus), _) => {
                     audio.set_bus_volume(bus, step(level.volume, change));
                     // Louder means "let me hear it". Quieter must not bring a muted bus back.
-                    if change == Change::Up {
+                    if matches!(change, Change::Up | Change::To(1..)) {
                         audio.set_bus_muted(bus, false);
                     }
                 }
@@ -169,8 +193,11 @@ fn level_of(volume: Volume, audio: &Audio) -> Level {
     }
 }
 
-/// The next tenth below or above `volume`, so that a volume between two tenths lands on one.
+/// The tenth that was asked for, or the next one below or above `volume`, so that a volume between two tenths lands on one.
 fn step(volume: f32, change: Change) -> f32 {
+    if let Change::To(tenths) = change {
+        return f32::from(tenths) / 10.0;
+    }
     const SLACK: f32 = 0.001; // 0.7 * 10 is not exactly 7
     let tenths = volume * 10.0;
     let next = if change == Change::Up { (tenths + SLACK).floor() + 1.0 } else { (tenths - SLACK).ceil() - 1.0 };
