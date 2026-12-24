@@ -151,6 +151,15 @@ impl Overlay {
         ScreenRect::new(0.0, 0.0, self.screen[0], self.screen[1])
     }
 
+    /// How much larger than in a small window text and boxes should be: 1 up to a window of 900x900 or
+    /// 1280x720, 1.5 at 1920x1080 and 3 at 3840x2160. [`crate::Screens`] is drawn this much larger. A game
+    /// multiplies the sizes and the margins of its own text with it. Only the window size counts, not the
+    /// scale factor of the display, so a `--screenshot` depends on `--size` alone. 1 without a window size.
+    pub fn ui_scale(&self) -> f32 {
+        const FULL: [f32; 2] = [900.0, 720.0];
+        (self.screen[0] / FULL[0]).min(self.screen[1] / FULL[1]).max(1.0)
+    }
+
     pub fn set_screen_size(&mut self, size: [f32; 2]) {
         self.screen = size;
     }
@@ -464,6 +473,16 @@ mod tests {
         assert_eq!(overlay.texts()[0].pos, [376.0, 293.0]);
         assert_eq!(overlay.texts()[1].pos, [742.0, 576.0]);
         assert_eq!(overlay.screen_rect(), ScreenRect::new(0.0, 0.0, 800.0, 600.0));
+    }
+
+    #[test]
+    fn the_scale_grows_with_the_shorter_side_and_never_shrinks() {
+        let mut overlay = Overlay::default();
+        assert_eq!(overlay.ui_scale(), 1.0, "no window size");
+        for (size, scale) in [([640.0, 480.0], 1.0), ([900.0, 900.0], 1.0), ([1280.0, 720.0], 1.0), ([1920.0, 1080.0], 1.5), ([3840.0, 2160.0], 3.0), ([900.0, 4000.0], 1.0), ([9000.0, 720.0], 1.0)] {
+            overlay.set_screen_size(size);
+            assert_eq!(overlay.ui_scale(), scale, "{size:?}");
+        }
     }
 
     #[test]

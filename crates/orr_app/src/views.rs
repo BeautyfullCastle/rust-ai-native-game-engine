@@ -97,6 +97,11 @@ impl<'a, G: Game> ViewContext<'a, G> {
         self.overlay.screen_size()
     }
 
+    /// How much larger than in a small window the text of the game should be (see [`Overlay::ui_scale`]).
+    pub fn ui_scale(&self) -> f32 {
+        self.overlay.ui_scale()
+    }
+
     /// Plays and stops sounds (see [`crate::Audio`]). Without an audio device the calls do nothing.
     pub fn audio(&mut self) -> &mut Audio {
         self.audio

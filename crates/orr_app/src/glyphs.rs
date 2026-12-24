@@ -3,8 +3,9 @@
 //! [`GlyphAtlas`] is the bookkeeping on the CPU: which glyph (character and size) sits where in
 //! a square picture of bounded size. A glyph is rasterized the first time a frame needs it and
 //! then reused. When the picture is full, it is cleared and the glyphs of the frame are placed
-//! again (grow, then reset), so a long run with many sizes and characters stays within one
-//! texture. [`GlyphPass`] keeps the texture on the GPU and draws one textured quad per glyph.
+//! again, so a long run with many sizes and characters stays within one texture. [`GlyphPass`] keeps
+//! the texture on the GPU and draws one textured quad per glyph. A frame that needs more than the
+//! texture holds (large text in a 4K window) gets one twice as wide, up to [`MAX_ATLAS_EXTENT`].
 
 use std::collections::BTreeMap;
 
@@ -20,8 +21,11 @@ use crate::overlay::Overlay;
 /// U+FFFF is a noncharacter, so no font has a glyph for it.
 pub(crate) const MISSING: char = '\u{FFFF}';
 
-/// Width and height of the atlas texture in pixels (4 MiB as RGBA8).
+/// Width and height of the atlas texture in pixels when a run starts (4 MiB as RGBA8).
 pub(crate) const ATLAS_EXTENT: u32 = 1024;
+
+/// The atlas does not grow past this (64 MiB as RGBA8), nor past what the device allows.
+const MAX_ATLAS_EXTENT: u32 = 4096;
 
 /// Empty pixels around every glyph, so that a neighbor never shows through.
 const PAD: u32 = 1;
@@ -157,6 +161,7 @@ pub(crate) struct GlyphPass {
     pipeline: <Wgpu as Rhi>::Pipeline,
     bind: <Wgpu as Rhi>::BindGroup,
     globals: <Wgpu as Rhi>::Buffer,
+    sampler: <Wgpu as Rhi>::Sampler,
     texture: <Wgpu as Rhi>::Texture,
     instances: <Wgpu as Rhi>::Buffer,
     capacity: usize,
@@ -171,16 +176,6 @@ pub(crate) struct GlyphPass {
 
 impl GlyphPass {
     pub(crate) fn new(rhi: Wgpu, format: TextureFormat) -> Self {
-        let texture = rhi.create_texture(&TextureDesc {
-            label: "overlay glyph atlas",
-            width: ATLAS_EXTENT,
-            height: ATLAS_EXTENT,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsage::TEXTURE_BINDING.or(TextureUsage::COPY_DST),
-            sample_count: 1,
-            view_formats: &[],
-        });
-        let view = rhi.create_texture_view(&texture, None);
         let sampler = rhi.create_sampler(&SamplerDesc { linear: false, compare: false, repeat: false, mipmaps: false });
         let globals = rhi.create_buffer(&BufferDesc { label: "overlay glyph size", size: 16, usage: BufferUsage::UNIFORM.or(BufferUsage::COPY_DST) });
         let shader = rhi.create_shader("overlay glyphs", include_str!("glyph.wgsl"));
@@ -192,14 +187,47 @@ impl GlyphPass {
             format,
             Blend::Alpha,
         ));
-        let bind = rhi.create_bind_group(
-            &pipeline,
-            0,
-            &[Binding::Uniform { binding: 0, buffer: &globals }, Binding::Texture { binding: 1, view: &view }, Binding::Sampler { binding: 2, sampler: &sampler }],
-        );
+        let (texture, bind) = Self::texture(&rhi, &pipeline, &globals, &sampler, ATLAS_EXTENT);
         let capacity = 256;
         let instances = Self::buffer(&rhi, capacity);
-        Self { rhi, pipeline, bind, globals, texture, instances, capacity, atlas: GlyphAtlas::new(ATLAS_EXTENT), font: None, keys: Vec::new(), uploads: Vec::new(), quads: Vec::new(), warned_full: false }
+        Self { rhi, pipeline, bind, globals, sampler, texture, instances, capacity, atlas: GlyphAtlas::new(ATLAS_EXTENT), font: None, keys: Vec::new(), uploads: Vec::new(), quads: Vec::new(), warned_full: false }
+    }
+
+    /// An empty atlas texture and the bind group that reads it.
+    fn texture(
+        rhi: &Wgpu,
+        pipeline: &<Wgpu as Rhi>::Pipeline,
+        globals: &<Wgpu as Rhi>::Buffer,
+        sampler: &<Wgpu as Rhi>::Sampler,
+        extent: u32,
+    ) -> (<Wgpu as Rhi>::Texture, <Wgpu as Rhi>::BindGroup) {
+        let texture = rhi.create_texture(&TextureDesc {
+            label: "overlay glyph atlas",
+            width: extent,
+            height: extent,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsage::TEXTURE_BINDING.or(TextureUsage::COPY_DST),
+            sample_count: 1,
+            view_formats: &[],
+        });
+        let view = rhi.create_texture_view(&texture, None);
+        let bind = rhi.create_bind_group(
+            pipeline,
+            0,
+            &[Binding::Uniform { binding: 0, buffer: globals }, Binding::Texture { binding: 1, view: &view }, Binding::Sampler { binding: 2, sampler }],
+        );
+        (texture, bind)
+    }
+
+    /// An empty atlas twice as wide. `false` when it is as large as it gets.
+    fn grow(&mut self) -> bool {
+        let extent = self.atlas.extent() * 2;
+        if extent > MAX_ATLAS_EXTENT.min(self.rhi.texture_format_capabilities(TextureFormat::Rgba8Unorm).max_dimension_2d) {
+            return false;
+        }
+        (self.texture, self.bind) = Self::texture(&self.rhi, &self.pipeline, &self.globals, &self.sampler, extent);
+        self.atlas = GlyphAtlas::new(extent);
+        true
     }
 
     fn buffer(rhi: &Wgpu, capacity: usize) -> <Wgpu as Rhi>::Buffer {
@@ -222,8 +250,13 @@ impl GlyphPass {
         }
         self.keys.sort_unstable();
         self.keys.dedup();
-        self.uploads.clear();
-        let unplaced = self.atlas.prepare(&self.keys, &mut |key| font.raster(key.ch, f32::from(key.em)), &mut self.uploads);
+        let unplaced = loop {
+            self.uploads.clear();
+            let unplaced = self.atlas.prepare(&self.keys, &mut |key| font.raster(key.ch, f32::from(key.em)), &mut self.uploads);
+            if unplaced == 0 || !self.grow() {
+                break unplaced;
+            }
+        };
         if unplaced > 0 && !self.warned_full {
             self.warned_full = true;
             eprintln!("overlay text: {unplaced} glyphs do not fit the {0}x{0} glyph atlas in one frame and are not drawn", self.atlas.extent());
@@ -449,5 +482,38 @@ mod tests {
 
         let second = render(&mut pass, &rhi, &overlay, (width, height));
         assert_eq!(first, second, "the glyphs of the second frame come from the atlas and look the same");
+    }
+
+    #[test]
+    fn a_frame_with_more_large_glyphs_than_the_atlas_holds_gets_a_larger_one() {
+        let Some(font) = crate::font::system_font() else {
+            eprintln!("no system font with Hangul on this machine: the GPU text check is skipped");
+            return;
+        };
+        let Ok(rhi) = Wgpu::headless(orr_render::orr_rhi::WgpuOptions::default()) else {
+            eprintln!("no GPU adapter: the GPU text check is skipped");
+            return;
+        };
+        let words = |count: usize| {
+            let mut overlay = Overlay::default();
+            overlay.set_font(Some(font.clone()));
+            // The rows of a screen in a 4K window: capitals 63 pixels high.
+            for (row, first) in (0..count).step_by(20).enumerate() {
+                let line: String = ('\u{AC00}'..).step_by(28).skip(first).take(20).collect();
+                overlay.text([0.0, 20.0 + 100.0 * row as f32], 63.0, [1.0; 4], &line);
+            }
+            overlay
+        };
+        let size = (2000, 1100);
+        let mut pass = GlyphPass::new(rhi.clone(), TextureFormat::Rgba8UnormSrgb);
+        let few = words(20);
+        let before = render(&mut pass, &rhi, &few, size);
+        assert_eq!(pass.atlas.extent(), ATLAS_EXTENT);
+
+        let many = words(200);
+        render(&mut pass, &rhi, &many, size);
+        assert_eq!(pass.atlas.extent(), 2 * ATLAS_EXTENT);
+        assert!(!pass.warned_full && pass.quads.len() == 200, "every glyph is drawn");
+        assert_eq!(render(&mut pass, &rhi, &few, size), before, "the same picture from the larger atlas");
     }
 }
