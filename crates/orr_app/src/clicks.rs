@@ -43,6 +43,16 @@ pub(crate) struct Clicks {
     /// The screen that the spots belong to.
     screen: Option<Screen>,
     spots: Vec<Spot>,
+    drag: Option<Drag>,
+}
+
+/// A bar that the left button took hold of and did not let go of yet.
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    screen: Screen,
+    row: usize,
+    /// Where the pointer was when the bar was last set.
+    x: f32,
 }
 
 impl Clicks {
@@ -86,8 +96,34 @@ impl Clicks {
         let at = self.pointer.filter(|_| self.screen == Some(screen))?;
         let spot = self.spots.iter().rev().find(|spot| contains(spot.rect, at)).copied()?;
         self.spots.clear();
-        Some((spot.hit, (at[0] - spot.rect.x) / spot.rect.w))
+        if let Hit::Bar(row) = spot.hit {
+            self.drag = Some(Drag { screen, row, x: at[0] });
+        }
+        Some((spot.hit, along(spot.rect, at[0])))
     }
+
+    /// The row whose bar the held left button pulls, and how far along it (0 to 1) the pointer is now. The
+    /// pointer may be above, below or past the ends of the bar. `None` while it does not move, so that a key
+    /// can still change the value, and before the picture that follows the last change.
+    pub(crate) fn pull(&mut self) -> Option<(usize, f32)> {
+        let drag = self.drag.as_mut()?;
+        let x = self.pointer?[0];
+        if x == drag.x || self.screen != Some(drag.screen) {
+            return None;
+        }
+        let bar = self.spots.iter().find(|spot| spot.hit == Hit::Bar(drag.row))?.rect;
+        drag.x = x;
+        Some((drag.row, along(bar, x)))
+    }
+
+    /// `true` once, when a bar was let go of: the left button is up, or `screen` is not the one it is on.
+    pub(crate) fn let_go(&mut self, screen: Screen) -> bool {
+        self.drag.take_if(|drag| !self.down[0] || drag.screen != screen).is_some()
+    }
+}
+
+fn along(rect: ScreenRect, x: f32) -> f32 {
+    ((x - rect.x) / rect.w).clamp(0.0, 1.0)
 }
 
 fn contains(rect: ScreenRect, [x, y]: [f32; 2]) -> bool {

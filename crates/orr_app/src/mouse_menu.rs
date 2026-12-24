@@ -75,11 +75,13 @@ pub(crate) struct MouseMenu {
     choice: Choice,
     cursor: usize,
     file: Option<PlayerFile>,
+    /// The bar was moved since the file was written.
+    unsaved: bool,
 }
 
 impl MouseMenu {
     pub(crate) fn new(words: MouseWords) -> Self {
-        Self { words, choice: Choice::default(), cursor: 0, file: None }
+        Self { words, choice: Choice::default(), cursor: 0, file: None, unsaved: false }
     }
 
     pub(crate) fn open(&mut self) {
@@ -113,12 +115,22 @@ impl MouseMenu {
         there
     }
 
-    /// A click on the bar of the speed, `along` (0 to 1) of its length from the left: the nearest step.
+    /// The mouse is on the bar of the speed, `along` (0 to 1) of its length from the left: the nearest step.
+    /// The file is written by [`MouseMenu::settle`], not for every step that a pulled bar passes.
     pub(crate) fn point_bar(&mut self, along: f32) -> bool {
         self.cursor = SPEED;
         let steps = (along * f32::from(MAX / STEP)).round() as u16;
-        self.choose(Choice { percent: (steps * STEP).clamp(STEP, MAX), ..self.choice });
+        let percent = (steps * STEP).clamp(STEP, MAX);
+        self.unsaved |= percent != self.choice.percent;
+        self.choice.percent = percent;
         true
+    }
+
+    /// The bar was let go of.
+    pub(crate) fn settle(&mut self) {
+        if self.unsaved {
+            self.save();
+        }
     }
 
     /// The wheel moves the cursor `rows` down. `true` when it moved.
@@ -155,8 +167,13 @@ impl MouseMenu {
             return;
         }
         self.choice = choice;
+        self.save();
+    }
+
+    fn save(&mut self) {
+        self.unsaved = false;
         if let Some(file) = &self.file {
-            if let Err(error) = file.write(&encode(choice)) {
+            if let Err(error) = file.write(&encode(self.choice)) {
                 eprintln!("the mouse settings were not remembered in {}: {error}", file.path().display());
             }
         }

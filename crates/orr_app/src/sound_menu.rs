@@ -88,6 +88,8 @@ pub(crate) struct SoundMenu {
     levels: Vec<Level>,
     /// Presses that `serve` did not carry out yet: the row and the change.
     changes: Vec<(usize, Change)>,
+    /// The tenths that the mouse last chose on a bar.
+    pointed: u8,
     /// The master volume has no mute of its own: what to bring back after Enter took it to 0.
     master_before: f32,
     playing: Option<SoundHandle>,
@@ -95,7 +97,7 @@ pub(crate) struct SoundMenu {
 
 impl SoundMenu {
     pub(crate) fn new(rows: &[SoundRow], words: SoundWords) -> Self {
-        Self { rows: rows.to_vec(), words, cursor: 0, levels: Vec::new(), changes: Vec::new(), master_before: 1.0, playing: None }
+        Self { rows: rows.to_vec(), words, cursor: 0, levels: Vec::new(), changes: Vec::new(), pointed: 0, master_before: 1.0, playing: None }
     }
 
     /// Whether there is a row to show and a view that serves the screen.
@@ -154,9 +156,15 @@ impl SoundMenu {
         let there = at < self.rows.len();
         if there {
             self.cursor = at;
-            self.changes.push((at, Change::To((along * 10.0).round().clamp(0.0, 10.0) as u8)));
+            self.pointed = tenths(along);
+            self.changes.push((at, Change::To(self.pointed)));
         }
         there
+    }
+
+    /// The mouse pulls the bar that it clicked to `along`. Within one tenth nothing changes, and no sample plays.
+    pub(crate) fn pull_bar(&mut self, at: usize, along: f32) -> bool {
+        tenths(along) != self.pointed && self.point_bar(at, along)
     }
 
     /// Gives the presses to `audio` and reads the volumes back. The game may have changed them too.
@@ -212,6 +220,10 @@ fn step(volume: f32, change: Change) -> f32 {
     let tenths = volume * 10.0;
     let next = if change == Change::Up { (tenths + SLACK).floor() + 1.0 } else { (tenths - SLACK).ceil() - 1.0 };
     next.clamp(0.0, 10.0) / 10.0
+}
+
+fn tenths(along: f32) -> u8 {
+    (along * 10.0).round().clamp(0.0, 10.0) as u8
 }
 
 #[cfg(test)]
@@ -282,6 +294,15 @@ mod tests {
         audio.set_master_volume(0.0);
         press(&mut menu, &mut audio, Action::Confirm);
         assert_eq!(audio.master_volume(), 1.0);
+    }
+
+    #[test]
+    fn a_pulled_bar_changes_only_from_one_tenth_to_the_next() {
+        let (mut menu, _) = menu();
+        menu.point_bar(1, 0.5);
+        let pulled = [0.51, 0.54, 0.56, 0.6, 1.0, 1.0, 0.5].map(|along| menu.pull_bar(1, along));
+        assert_eq!(pulled, [false, false, true, false, true, false, true]);
+        assert_eq!(menu.changes, [5, 6, 10, 5].map(|tenths| (1, Change::To(tenths))));
     }
 
     #[test]

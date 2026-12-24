@@ -57,8 +57,8 @@
 //! | [`SoundWords::menu_hint`] | Enter, back |
 //!
 //! A hint with fewer parts or with a line break is only text. In a list, a click on a row moves the cursor to
-//! it and a click on the row with the cursor is Enter. A click on the bar of a volume sets it. The right button
-//! goes back in a list, and the wheel moves the cursor of one. The game never sees these clicks. While a row of
+//! it and a click on the row with the cursor is Enter. A click on the bar of a volume sets it, and the bar follows the
+//! mouse until the button is let go. The right button goes back in a list, and the wheel moves the cursor of one. The game never sees these clicks. While a row of
 //! a key screen with a [`KeyRow::mouse`] waits, every click is its answer, except a left one on the hint.
 //!
 //! The words are centered on the window and wrap to its width. They are drawn with the overlay
@@ -457,6 +457,14 @@ impl Machine {
         match self.screen {
             Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point_bar(along)),
             _ => self.sound.as_mut().is_some_and(|menu| menu.point_bar(at, along)),
+        }
+    }
+
+    /// The mouse pulls the bar of row `at`.
+    fn pull_bar(&mut self, at: usize, along: f32) -> bool {
+        match self.screen {
+            Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point_bar(along)),
+            _ => self.sound.as_mut().is_some_and(|menu| menu.pull_bar(at, along)),
         }
     }
 
@@ -1023,6 +1031,13 @@ impl State {
     fn click(&mut self, input: &InputContext) {
         let [left, right] = self.clicks.look(input);
         let machine = &mut self.machine;
+        if self.clicks.let_go(machine.screen) {
+            if let Some(menu) = &mut machine.mouse {
+                menu.settle();
+            }
+        } else if let Some((at, along)) = self.clicks.pull() {
+            machine.pull_bar(at, along);
+        }
         if left {
             match self.clicks.take(machine.screen) {
                 Some((Hit::Do(action), _)) => machine.act(action),
@@ -1910,6 +1925,88 @@ mod tests {
         assert_eq!(audio.master_volume(), 0.0);
         click(&screens, "BACK");
         assert_eq!(screens.screen(), Screen::Paused);
+    }
+
+    /// One frame in which the mouse is at `at`, and the picture that follows.
+    fn hold(screens: &Screens, input: &mut InputContext, at: Option<[f32; 2]>) {
+        input.move_pointer(at);
+        assert_eq!(screens.input(input, |_| 1), 0, "the game must not see the drag");
+        picture(screens);
+    }
+
+    #[test]
+    fn a_held_bar_follows_the_mouse_until_it_is_let_go() {
+        let (screens, mut audio) = with_sound(Screen::Paused);
+        click(&screens, "V: SOUND");
+        let [_, bar, _, other, ..] = picture(&screens).panels().iter().map(|panel| panel.0).collect::<Vec<_>>()[..] else { panic!() };
+        let on = |along: f32, y: f32| Some([bar.x + bar.w * along, y]);
+        let mut volume = |input: &mut InputContext, at| {
+            hold(&screens, input, at);
+            serve(&screens, &mut audio);
+            [audio.master_volume(), audio.bus_volume(Bus::Music)]
+        };
+        let mut input = InputContext::default();
+        // A button that went down beside the bars pulls none.
+        hold(&screens, &mut input, on(0.5, 2.0));
+        input.set_mouse(MouseButton::Left, true);
+        assert_eq!(volume(&mut input, on(0.5, 2.0)), [1.0, 1.0]);
+        assert_eq!(volume(&mut input, on(0.5, bar.y)), [1.0, 1.0]);
+        input.ticked();
+        input.set_mouse(MouseButton::Left, false);
+        volume(&mut input, on(0.5, bar.y));
+
+        input.set_mouse(MouseButton::Left, true);
+        assert_eq!(volume(&mut input, on(0.5, bar.y)), [0.5, 1.0]);
+        assert_eq!(volume(&mut input, on(0.3, other.y)), [0.3, 1.0], "over the other row it is still the first bar");
+        assert_eq!(volume(&mut input, on(-3.0, bar.y)), [0.0, 1.0], "past the end");
+        assert_eq!(volume(&mut input, on(0.7, 700.0)), [0.7, 1.0]);
+        assert_eq!(volume(&mut input, None), [0.7, 1.0], "outside the window");
+        assert_eq!(volume(&mut input, on(9.0, bar.y)), [1.0, 1.0]);
+        screens.act(Action::Left);
+        assert_eq!(volume(&mut input, on(9.0, bar.y)), [0.9, 1.0], "a mouse at rest does not take a key press back");
+        input.ticked();
+        input.set_mouse(MouseButton::Left, false);
+        assert_eq!(volume(&mut input, on(0.2, bar.y)), [0.9, 1.0], "let go");
+        assert_eq!(volume(&mut input, on(0.4, bar.y)), [0.9, 1.0]);
+
+        // The screen closes under the held button: the next one that opens has no held bar.
+        input.set_mouse(MouseButton::Left, true);
+        assert_eq!(volume(&mut input, on(0.4, bar.y)), [0.4, 1.0]);
+        screens.act(Action::Back);
+        volume(&mut input, on(0.5, bar.y));
+        screens.act(Action::Sound);
+        volume(&mut input, on(0.6, bar.y));
+        assert_eq!(volume(&mut input, on(0.7, bar.y)), [0.4, 1.0]);
+    }
+
+    #[test]
+    fn a_pulled_mouse_speed_is_written_once_when_it_is_let_go() {
+        let path = std::env::temp_dir().join(format!("orr_app_drag_{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let screens = Screens::from_screen(Screen::Paused, Labels::default()).with_mouse(MouseWords::default());
+        screens.remember_mouse_in(Place::File(path.clone())).unwrap();
+        let speed = || std::fs::read_to_string(&path).ok().map(|text| text.lines().nth(1).unwrap().to_string());
+        for (leave, want) in [(false, "speed 240"), (true, "speed 60")] {
+            screens.act(Action::Mouse);
+            let bar = picture(&screens).panels()[1].0;
+            let before = speed();
+            let mut input = InputContext::default();
+            input.set_mouse(MouseButton::Left, true);
+            for along in [0.5, 0.6, if leave { 0.2 } else { 0.8 }] {
+                hold(&screens, &mut input, Some([bar.x + bar.w * along, bar.y]));
+                assert_eq!(speed(), before, "not for every step");
+            }
+            if leave {
+                screens.act(Action::Back);
+            } else {
+                input.ticked();
+                input.set_mouse(MouseButton::Left, false);
+            }
+            hold(&screens, &mut input, None);
+            assert_eq!(speed().as_deref(), Some(want));
+            screens.act(Action::Back);
+        }
+        let _ = std::fs::remove_file(path);
     }
 
     /// One frame of two local players in which the wheel turns by `notches`. Returns what the game saw of it.
