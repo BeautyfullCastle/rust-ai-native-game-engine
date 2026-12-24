@@ -347,7 +347,7 @@ impl EntityView<StarPick> for TrailView {
 
 게임이 연결할 곳은 세 군데입니다.
 
-1. **입력.** `.input(..)` 함수가 `screens.input(keys, read_keys)`를 부릅니다. 플레이 화면이 아니면 `Move::default()`(중립 입력)를 돌려주고 `read_keys`는 부르지 않습니다. 화면을 닫은 키는 뗄 때까지 게임에 보이지 않습니다. 그래서 Space가 "시작"이면서 게임의 동작 키여도 시작 키가 게임에 새지 않습니다. 시뮬레이션은 `Input` 값만 보므로 화면이 어떻게 떠 있었는지와 상관없이 같은 입력은 같은 체크섬을 만듭니다. 일시정지 중에도 시뮬레이션 시계는 멈추지 않습니다. 멈추는 것은 이 창의 조작입니다.
+1. **입력.** `.input(..)` 함수가 `screens.input(keys, read_keys)`를 부릅니다. 플레이 화면이 아니면 `Move::default()`(중립 입력)를 돌려주고 `read_keys`는 부르지 않습니다. 화면을 닫은 키는 뗄 때까지 게임에 보이지 않습니다. 그래서 Space가 "시작"이면서 게임의 동작 키여도 시작 키가 게임에 새지 않습니다. 시뮬레이션은 `Input` 값만 보므로 화면이 어떻게 떠 있었는지와 상관없이 같은 입력은 같은 체크섬을 만듭니다. 화면은 이 창의 조작만 막습니다. 일시정지에서 게임 시계까지 멈추는 것은 조립의 `.pause_when(move || for_pause.is_paused())` 한 줄입니다. 틱이 돌지 않을 뿐이라 시뮬레이션은 멈춘 줄 모르고, 체크섬과 리플레이는 멈추지 않은 판과 같습니다. 서버로 실행한 게임(3단계부터)은 다른 플레이어가 있으므로 멈추지 않습니다.
 2. **결과.** `Juice::on_event`가 확정(`Verified`)된 `Picked`의 `points`가 `WIN_STARS`(5) 이상이면 `screens.win()`을 부릅니다. 예측(`Predicted`) 이벤트로는 승리를 정하지 않습니다. 롤백이 되돌릴 수 있기 때문입니다.
 3. **다시 시작.** 다시 시작은 새 세션이 아니라 **리셋 명령**입니다. `Juice::on_update`가 `screens.take_restart()`가 `true`일 때 `ctx.send_command(Restart::default())`를 보내고, 시뮬레이션의 `restart` 시스템이 별을 모두 지우고 플레이어를 가운데로, 점수를 0으로 되돌립니다. 명령은 기록되는 게임의 일부라서 리플레이와 서버 대전에서도 같은 판이 같게 다시 시작합니다. 프레임의 난수는 이어서 쓰므로 같은 시드에서도 새 판은 새 별 자리를 받습니다. 같은 시드의 새 `PlaySession`이 필요하면 앱 밖에서 만들어야 합니다. 앱은 실행 중에 세션을 새로 만들지 않습니다. 제목에서 시작할 때도 같은 명령을 보내서 첫 판이 0점에서 시작하게 합니다.
 
@@ -374,9 +374,10 @@ pub fn app() -> App<StarPick> {
     let screens = screens();            // 제목 "별 줍기"
     let fx = Shared::default();
     fx.borrow_mut().screens = Some(screens.clone());
-    let for_trails = fx.clone();
+    let (for_trails, for_pause) = (fx.clone(), screens.clone());
     App::<StarPick>::new()
         .remember_keys(GAME_ID, &screens)     // 플레이어가 고른 키
+        .pause_when(move || for_pause.is_paused()) // 일시정지하면 게임 시계도 멈춥니다
         .input(move |keys, _slot| screens.input(keys, read_keys))
         .view(Look { fx: fx.clone() })
         .entity_view::<Score>(move || TrailView { fx: for_trails.clone() })
@@ -421,7 +422,7 @@ Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿�
 | `a_restart_command_empties_the_round_and_a_replay_reproduces_it` | 한참 뒤에 `Restart` 명령을 넣으면 점수가 0이 되고 별이 사라지며, 리플레이가 같은 체크섬을 만든다 |
 | `the_app_stops_the_sound_of_a_pickup_that_a_rollback_or_a_resync_took_back` | 예측된 줍기의 소리가 켜지고, `Canceled`가 오면 소리가 자연히 끝나기 전에 멈추며 고리도 지워진다. `ViewResync`가 와도 `Canceled` 없이 소리와 고리가 지워진다 |
 | `a_saved_game_comes_back_with_its_score_and_goes_on_like_the_game_that_was_never_saved` | 300틱에 저장하고 400틱을 더 달린 뒤 불러온다. 불러온 직후의 체크섬은 저장한 체크섬이고 화면 점수도 저장한 점수다. 400틱을 더 달리면 쭉 700틱을 달린 게임과 체크섬이 같다 |
-| `the_screens_start_pause_win_and_restart_a_game_that_only_sees_neutral_input` | 제목에서는 네모가 가운데에 서 있고, 시작하면 화면 글자가 사라지며, 일시정지 중에는 시계가 가지만 네모가 서 있다. 확정된 5번째 별에서 승리 화면이 뜨고, 다시 시작하면 점수가 0이 된다 |
+| `the_screens_start_pause_win_and_restart_a_game_that_only_sees_neutral_input` | 제목에서는 네모가 가운데에 서 있고, 시작하면 화면 글자가 사라지며, 일시정지 중에는 (`pause_when` 없이 시계가 가도) 네모가 서 있다. 확정된 5번째 별에서 승리 화면이 뜨고, 다시 시작하면 점수가 0이 된다 |
 | `the_save_menu_saves_loads_and_erases_from_the_pause_screen` | 일시정지에서 2번 칸에 저장하고 새 판을 한 뒤 메뉴로 불러오면 저장한 체크섬과 점수로 돌아온다. 깨진 파일은 이유와 함께 거절되고 두 번 눌러 지운다. 저장 슬롯이 없는 실행에는 메뉴가 없다 |
 | `the_sound_screen_changes_what_the_player_hears_and_the_next_run_remembers_it` | 제목에서 소리 화면을 열어 다섯 칸 내리면 들려주는 소리가 절반 크기가 되고, 새 실행이 그 음량으로 시작한다. 끄면 조용하다 |
 

@@ -375,7 +375,10 @@ fn the_save_menu_saves_loads_and_erases_from_the_pause_screen() {
         for _ in 0..ticks {
             let input = if screens.is_playing() { steer_view(bridge.snapshot().unwrap().predicted()) } else { Move::zeroed() };
             bridge.set_input(PlayerSlot(0), input).unwrap();
-            bridge.step(1);
+            // As `App::pause_when` does it: the menu must save and load while the clock stands still.
+            if !screens.is_paused() {
+                bridge.step(1);
+            }
             let update = bridge.poll_view();
             views.dispatch(bridge, &update, &[]);
         }

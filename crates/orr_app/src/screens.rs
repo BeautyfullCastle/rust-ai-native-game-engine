@@ -18,7 +18,7 @@
 //!    the game until it is let go, so a menu press never reaches the game as a move. The
 //!    simulation only sees `Input` values, so this is deterministic: the same inputs make the
 //!    same checksum, whatever menus the window showed. The simulation keeps ticking while a
-//!    screen is shown (the pause stops the local controls, not the clock).
+//!    screen is shown, unless the game stops it: `App::pause_when(move || screens.is_paused())`.
 //! 2. **Result.** A view reads the game (an event, the verified frame) and calls
 //!    [`Screens::win`] or [`Screens::lose`].
 //! 3. **Restart.** A restart is a command to the simulation, not a new session. The game
@@ -384,6 +384,15 @@ impl Machine {
         true
     }
 
+    /// The pause screen, or a screen that goes back to it.
+    fn paused(&self) -> bool {
+        match self.screen {
+            Screen::Paused => true,
+            Screen::Save | Screen::Load | Screen::Sound | Screen::Keys | Screen::Mouse => self.from == Screen::Paused,
+            Screen::Title | Screen::Playing | Screen::Win | Screen::Lose => false,
+        }
+    }
+
     /// The key screen, while a row of it waits for a new key.
     fn asking(&mut self) -> Option<&mut KeyMenu> {
         self.keys.as_mut().filter(|menu| self.screen == Screen::Keys && menu.asking())
@@ -704,6 +713,12 @@ impl Screens {
     /// `true` while the game takes input (no screen is shown).
     pub fn is_playing(&self) -> bool {
         self.screen() == Screen::Playing
+    }
+
+    /// `true` on the pause screen and on the screens opened from it (saves, volumes, keys, mouse). Give it to
+    /// [`crate::App::pause_when`] to stop the game there.
+    pub fn is_paused(&self) -> bool {
+        self.0.borrow().machine.paused()
     }
 
     /// Applies one action. `true` when it did something. [`Screens::input`] calls this for
@@ -1176,6 +1191,22 @@ mod tests {
         assert!(screens.lose());
         assert_eq!(screens.screen(), Screen::Lose);
         assert!(screens.act(Action::Confirm) && screens.is_playing() && screens.take_restart());
+    }
+
+    #[test]
+    fn a_game_is_paused_on_the_pause_screen_and_on_what_opens_from_it() {
+        let screens = Screens::new(Labels::default()).with_mouse(MouseWords::default());
+        let mut states = vec![(screens.screen(), screens.is_paused())];
+        for action in [Action::Mouse, Action::Back, Action::Confirm, Action::Pause, Action::Mouse, Action::Back, Action::Pause] {
+            assert!(screens.act(action), "{action:?}");
+            states.push((screens.screen(), screens.is_paused()));
+        }
+        assert!(screens.win());
+        states.push((screens.screen(), screens.is_paused()));
+        use Screen::{Mouse, Paused, Playing, Title, Win};
+        let expected =
+            [(Title, false), (Mouse, false), (Title, false), (Playing, false), (Paused, true), (Mouse, true), (Paused, true), (Playing, false), (Win, false)];
+        assert_eq!(states, expected);
     }
 
     #[test]

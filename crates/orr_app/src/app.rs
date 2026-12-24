@@ -258,6 +258,8 @@ pub struct App<G: Game> {
     hotkeys: Vec<(KeyCode, Hot)>,
     /// See [`App::capture_pointer`].
     capture: Option<Wanted>,
+    /// See [`App::pause_when`].
+    pause: Option<Wanted>,
     /// What the offline bridge was built from (set by `build_bridge`).
     parts: Option<Parts<G>>,
 }
@@ -311,6 +313,7 @@ impl<G: Game> App<G> {
             migrations: Vec::new(),
             hotkeys: Vec::new(),
             capture: None,
+            pause: None,
             parts: None,
         }
     }
@@ -573,6 +576,20 @@ impl<G: Game> App<G> {
     /// another window has the focus. A `--screenshot` run never holds it.
     pub fn capture_pointer(mut self, wanted: impl Fn() -> bool + 'static) -> Self {
         self.capture = Some(Box::new(wanted));
+        self
+    }
+
+    /// Stops the clock of the game while `paused` returns `true` (it is asked every frame): no tick runs and the
+    /// picture stands still, while the input function, the views and the game screens go on. With game screens it
+    /// is `move || screens.is_paused()`. Without this a pause only takes the controls away, and enemies and timers
+    /// go on.
+    ///
+    /// The simulation does not see the stop: the ticks after it follow the ones before it, so a replay and the
+    /// checksums are those of a run without a pause. A command that a view sends while it is paused waits for the
+    /// next tick. Sounds that play go on. A `--host` or `--connect` run and a run with `--ticks` do not stop: other
+    /// players are in the game, and the target tick must be reached.
+    pub fn pause_when(mut self, paused: impl Fn() -> bool + 'static) -> Self {
+        self.pause = Some(Box::new(paused));
         self
     }
 
@@ -866,6 +883,7 @@ impl<G: Game> App<G> {
             hotkeys: if networked { Vec::new() } else { std::mem::take(&mut self.hotkeys) },
             hot: Vec::new(),
             capture,
+            pause: self.pause.take(),
             wheel_echo: WheelEcho::default(),
             last_frame: Instant::now(),
             error: None,
@@ -1200,6 +1218,8 @@ struct Runner<G: Game> {
     /// The hotkeys pressed since the last frame.
     hot: Vec<Hot>,
     capture: Capture,
+    /// Whether the game wants to stand still (see [`App::pause_when`]).
+    pause: Option<Wanted>,
     wheel_echo: WheelEcho,
     last_frame: Instant,
     error: Option<String>,
@@ -1226,11 +1246,12 @@ impl<G: Game> Runner<G> {
         self.keys.end_motion();
 
         let head = self.bridge.snapshot().map_or(0, |s| s.tick());
-        let advance = self.pacer.advance(head);
+        // After the input function: it may just have opened or closed the pause screen.
+        let advance = self.pacer.advance(head, self.pause.as_ref().is_some_and(|paused| paused()));
         match advance {
             Advance::Realtime => self.bridge.update(real),
             Advance::Steps(n) => self.bridge.step(n),
-            Advance::Frozen => {}
+            Advance::Frozen | Advance::Paused => {}
         }
 
         let update = self.bridge.poll_view();
@@ -1244,7 +1265,7 @@ impl<G: Game> Runner<G> {
                 self.display.reset();
             }
         }
-        self.display.advance(self.pacer.view_dt(real.as_secs_f32(), self.bridge.tick_rate()), &update);
+        self.display.advance(self.pacer.view_dt(advance, real.as_secs_f32(), self.bridge.tick_rate()), &update);
 
         let screen = self.screen_size();
         self.views.set_screen_size(screen);
@@ -1583,6 +1604,47 @@ mod tests {
             }
         }
         assert_eq!(sent, [false, false, false, true, true, false], "down until one tick ran with it");
+    }
+
+    #[test]
+    fn a_paused_game_stands_still_and_ends_like_one_that_never_paused() {
+        // Frames of one tick time with the keys held, as the window runs them, until 60 ticks ran.
+        let run = |pauses: bool| {
+            let screens = Screens::playing(Labels::default());
+            let for_input = screens.clone();
+            let mut bridge = physics().players(1).build_bridge().unwrap();
+            let mut local = LocalInput::<PhysGame>::new(Box::new(move |keys, _| for_input.input(keys, walk)), bridge.local_slots());
+            let mut keys = InputContext::default();
+            keys.set(KeyCode::KeyD, true);
+            let pacer = Pacer::new(&Args::default());
+            let mut stopped = 0;
+            for frame in 0..200 {
+                // Taps of P that are shorter than a frame: the second one must work too.
+                if pauses && (frame == 20 || frame == 90) {
+                    keys.set(KeyCode::KeyP, true);
+                    keys.set(KeyCode::KeyP, false);
+                }
+                local.send(&keys, &mut bridge);
+                let head = bridge.snapshot().unwrap().tick();
+                if head == 60 {
+                    break;
+                }
+                let advance = pacer.advance(head, screens.is_paused());
+                if advance == Advance::Realtime {
+                    bridge.update(Duration::from_secs(1) / TICK_RATE + Duration::from_nanos(1));
+                }
+                let after = bridge.snapshot().unwrap().tick();
+                stopped += u32::from(after == head);
+                if presses_seen(advance, head, Some(after)) {
+                    keys.ticked();
+                }
+            }
+            let snapshot = bridge.snapshot().unwrap();
+            (snapshot.tick(), stopped, snapshot.predicted().checksum())
+        };
+        let (tick, stopped, paused_sum) = run(true);
+        assert_eq!((tick, stopped), (60, 70), "no tick while the pause screen was shown, and no burst after it");
+        assert_eq!(run(false), (60, 0, paused_sum), "the simulation did not notice the pause");
     }
 
     fn walk(keys: &InputContext) -> PhysInput {

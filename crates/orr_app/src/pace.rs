@@ -17,13 +17,15 @@ pub(crate) enum Advance {
     Steps(u32),
     /// The target tick is reached: no more ticks.
     Frozen,
+    /// The game asked for a stop (see [`crate::App::pause_when`]): no ticks, and the picture stands still.
+    Paused,
 }
 
 /// Could the simulation see what is pressed in this frame? `before` and `after` are its ticks around the frame.
-/// A run that is held at its target tick, or that has no game yet, sees nothing ever: `true`, so that a short
-/// press ends there too and the menus get the next one.
+/// A run that is held at its target tick or paused, or that has no game yet, sees nothing: `true`, so that a
+/// short press ends there too and the menus get the next one.
 pub(crate) fn presses_seen(advance: Advance, before: u64, after: Option<u64>) -> bool {
-    advance == Advance::Frozen || after.is_none_or(|tick| tick > before)
+    matches!(advance, Advance::Frozen | Advance::Paused) || after.is_none_or(|tick| tick > before)
 }
 
 /// What to do after a frame is drawn.
@@ -54,8 +56,11 @@ impl Pacer {
         self
     }
 
-    pub fn advance(&self, head_tick: u64) -> Advance {
+    /// `paused`: the game wants no ticks now. Only a run that follows the clock of this machine can stop: a server
+    /// goes on, and a run to a target tick must reach it.
+    pub fn advance(&self, head_tick: u64, paused: bool) -> Advance {
         match self.target {
+            None if paused && !self.follow_clock => Advance::Paused,
             None => Advance::Realtime,
             Some(_) if self.follow_clock => Advance::Realtime,
             Some(target) if head_tick < target => Advance::Steps((target - head_tick).min(MAX_STEPS_PER_FRAME) as u32),
@@ -63,10 +68,11 @@ impl Pacer {
         }
     }
 
-    /// The time the view moves forward this frame. With a target tick it is exactly one
+    /// The time the view moves forward this frame: none while paused. With a target tick it is exactly one
     /// tick per frame, so a picture does not depend on the speed of the machine.
-    pub fn view_dt(&self, real_secs: f32, tick_rate: u32) -> f32 {
+    pub fn view_dt(&self, advance: Advance, real_secs: f32, tick_rate: u32) -> f32 {
         match self.target {
+            _ if advance == Advance::Paused => 0.0,
             Some(_) if !self.follow_clock => 1.0 / tick_rate.max(1) as f32,
             _ => real_secs.clamp(0.0, MAX_VIEW_DT),
         }
@@ -96,8 +102,8 @@ mod tests {
     #[test]
     fn without_a_target_ticks_follow_the_clock() {
         let mut p = pacer("");
-        assert_eq!(p.advance(0), Advance::Realtime);
-        assert_eq!(p.advance(10_000), Advance::Realtime);
+        assert_eq!(p.advance(0, false), Advance::Realtime);
+        assert_eq!(p.advance(10_000, false), Advance::Realtime);
         for _ in 0..100 {
             assert_eq!(p.frame_done(5), Outcome::Continue);
         }
@@ -106,20 +112,29 @@ mod tests {
     #[test]
     fn a_target_is_reached_in_capped_steps_then_held() {
         let p = pacer("--ticks 500");
-        assert_eq!(p.advance(0), Advance::Steps(240));
-        assert_eq!(p.advance(240), Advance::Steps(240));
-        assert_eq!(p.advance(480), Advance::Steps(20));
-        assert_eq!(p.advance(500), Advance::Frozen);
+        assert_eq!(p.advance(0, false), Advance::Steps(240));
+        assert_eq!(p.advance(240, false), Advance::Steps(240));
+        assert_eq!(p.advance(480, false), Advance::Steps(20));
+        assert_eq!(p.advance(500, false), Advance::Frozen);
     }
 
     #[test]
     fn on_a_server_a_target_tick_is_waited_for_not_run() {
         let mut p = pacer("--ticks 100 --screenshot a.png --frames 1").following_clock();
-        assert_eq!(p.advance(0), Advance::Realtime);
-        assert_eq!(p.advance(100), Advance::Realtime);
-        assert_eq!(p.view_dt(0.02, 60), 0.02);
+        assert_eq!(p.advance(0, false), Advance::Realtime);
+        assert_eq!(p.advance(100, false), Advance::Realtime);
+        assert_eq!(p.view_dt(Advance::Realtime, 0.02, 60), 0.02);
         assert_eq!(p.frame_done(99), Outcome::Continue);
         assert_eq!(p.frame_done(100), Outcome::Capture);
+    }
+
+    #[test]
+    fn a_pause_stops_the_clock_of_this_machine_only() {
+        let p = pacer("");
+        assert_eq!(p.advance(7, true), Advance::Paused);
+        assert_eq!(p.view_dt(Advance::Paused, 0.016, 60), 0.0, "the picture stands still");
+        assert_eq!(pacer("").following_clock().advance(7, true), Advance::Realtime, "a server goes on");
+        assert_eq!(pacer("--ticks 10").advance(7, true), Advance::Steps(3), "a target tick is still reached");
     }
 
     #[test]
@@ -127,6 +142,7 @@ mod tests {
         assert!(!presses_seen(Advance::Realtime, 7, Some(7)), "a frame between two ticks");
         assert!(presses_seen(Advance::Realtime, 7, Some(8)));
         assert!(presses_seen(Advance::Frozen, 7, Some(7)), "held at the target tick");
+        assert!(presses_seen(Advance::Paused, 7, Some(7)), "paused: the key that paused must be free to resume");
         assert!(presses_seen(Advance::Realtime, 0, None), "the network game did not start");
     }
 
@@ -155,8 +171,8 @@ mod tests {
 
     #[test]
     fn view_time_is_the_frame_time_capped_or_one_tick_with_a_target() {
-        assert_eq!(pacer("").view_dt(0.016, 60), 0.016);
-        assert_eq!(pacer("").view_dt(2.0, 60), MAX_VIEW_DT);
-        assert_eq!(pacer("--ticks 10").view_dt(0.5, 50), 0.02);
+        assert_eq!(pacer("").view_dt(Advance::Realtime, 0.016, 60), 0.016);
+        assert_eq!(pacer("").view_dt(Advance::Realtime, 2.0, 60), MAX_VIEW_DT);
+        assert_eq!(pacer("--ticks 10").view_dt(Advance::Realtime, 0.5, 50), 0.02);
     }
 }
