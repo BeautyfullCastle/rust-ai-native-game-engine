@@ -125,6 +125,7 @@ App::<StarPick>::new()
 | `set_master_volume(음량)`, `master_volume()` | 모든 소리의 음량입니다. 아직 열리지 않은 출력에도 열릴 때 적용됩니다 |
 | `set_bus_volume(Bus::Music, 음량)`, `bus_volume(버스)` | 한 묶음(버스)의 음량입니다. 재생 중인 소리는 20 ms에 걸쳐 바뀌고, 나중에 켜는 소리와 나중에 열리는 출력에도 적용됩니다 |
 | `set_bus_muted(버스, 참/거짓)`, `is_bus_muted(버스)` | 버스를 음소거합니다. 음량 값은 남아 있어 풀면 그대로 돌아옵니다 |
+| `set_bus_paused(버스, 참/거짓)` | 지금 재생 중인 그 버스의 소리를 그 자리에 세우고, 풀면 거기서 이어집니다. 세운 뒤에 켠 소리는 들립니다. 세운 소리도 `is_playing`은 참이고 동시 소리 수(32개)에 듭니다. `App::pause_when`을 쓴 게임은 멈출 때 효과음과 음성을 저절로 세웁니다(음악은 계속) |
 | `has_sound("이름")` | 그 이름의 소리가 등록되어 있는지 |
 
 낮은 층에는 `Clip::volume(0~1)`, `Clip::looped()`, `EventAudio::set_volume(id, 음량)`이 있습니다(`orr_audio`). 범위 밖 값은 자르고 숫자가 아닌 값은 0으로 읽습니다. 자리(`Clip::at`)가 있는 소리는 거리에 따른 음량에 클립 음량이 더해집니다(듣는 이가 움직여도 유지됩니다).
@@ -304,7 +305,7 @@ App::<Burst>::new()
 | `crates/orr_app/src/audio_settings.rs`(단위) | 음량 파일 왕복, 잘린·틀린 파일은 통째로 거절, 바뀐 값은 멈춘 뒤 한 번만 쓰기, 깨진 파일과 쓰기 실패에도 계속 실행 |
 | `crates/orr_app/src/save_menu.rs`, `screens.rs`(단위), `tutorial/star_pick/tests/step2.rs` | 저장 화면: 목록 내용과 순서, 두 번 눌러야 덮어쓰기·지우기, 한 번 누름은 한 동작만, 패드만으로 조작, 불러온 키가 게임에 새지 않음, 창 안에 그려짐. 실제 파일로 저장 → 불러오기 → 깨진 파일 거절 → 지우기 |
 | `crates/orr_app/src/sound_menu.rs`, `screens.rs`(단위), `tutorial/star_pick/tests/step2.rs` | 소리 화면: 10%씩 끝에서 끝까지, 끄기/켜기, 키보드만·패드만으로 조작, 열었던 화면으로 돌아감, 작은 창 안에 겹치지 않게 그려짐. 고른 음량이 오프라인 PCM에 들리고 다음 실행에 남음 |
-| `crates/orr_audio/tests/bus.rs` | 버스 음량이 그 버스의 재생 중·나중 소리에만 적용되고, 클립·소리·거리·마스터 음량과 곱해지고, 듣는 이가 움직여도 유지되고, 음량 0이면 잔향도 없다. 범위 밖·NaN |
+| `crates/orr_audio/tests/bus.rs` | 버스 음량이 그 버스의 재생 중·나중 소리에만 적용되고, 클립·소리·거리·마스터 음량과 곱해지고, 듣는 이가 움직여도 유지되고, 음량 0이면 잔향도 없다. 범위 밖·NaN. 세운 버스는 재생 중이던 소리만 그 자리에 멈췄다 이어진다 |
 | `crates/orr_audio/tests/volume_loop.rs` | 클립 음량, 범위 밖·NaN, 반복과 `stop`, `set_volume`, 자리 있는 클립이 듣는 이가 움직여도 음량을 유지. 10초를 넘는 클립이 끝까지 들리고 처음부터 반복, 길이 한도 |
 | `tutorial/star_pick/tests/step2.rs` | 앱이 롤백·리싱크로 취소된 소리를 멈춘다. 저장한 2단계 게임이 점수와 함께 돌아오고 쭉 달린 게임과 같은 길을 걷는다 |
 

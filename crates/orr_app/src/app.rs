@@ -589,8 +589,10 @@ impl<G: Game> App<G> {
     ///
     /// The simulation does not see the stop: the ticks after it follow the ones before it, so a replay and the
     /// checksums are those of a run without a pause. A command that a view sends while it is paused waits for the
-    /// next tick. Sounds that play go on. A `--host` or `--connect` run and a run with `--ticks` do not stop: other
-    /// players are in the game, and the target tick must be reached.
+    /// next tick. The effects and the speech that play stand still too and go on after the pause; the music goes on
+    /// (see [`crate::Audio::set_bus_paused`]), and a sound that starts in the pause is heard. A `--host` or
+    /// `--connect` run and a run with `--ticks` do not stop: other players are in the game, and the target tick must
+    /// be reached.
     pub fn pause_when(mut self, paused: impl Fn() -> bool + 'static) -> Self {
         self.pause = Some(Box::new(paused));
         self
@@ -1274,6 +1276,7 @@ impl<G: Game> Runner<G> {
         let head = self.bridge.snapshot().map_or(0, |s| s.tick());
         // After the input function: it may just have opened or closed the pause screen.
         let advance = self.pacer.advance(head, self.pause.as_ref().is_some_and(|paused| paused()));
+        self.views.game_paused(advance == Advance::Paused);
         match advance {
             Advance::Realtime => self.bridge.update(real),
             Advance::Steps(n) => self.bridge.step(n),

@@ -617,6 +617,11 @@ impl<G: Game> Views<G> {
         self.audio.mute();
     }
 
+    /// Once per frame, before the views run: whether the clock of the game stands still.
+    pub(crate) fn game_paused(&mut self, paused: bool) {
+        self.audio.game_paused(paused);
+    }
+
     /// Once per frame: drops an audio output that failed, and remembers volumes that changed.
     pub(crate) fn poll_audio(&mut self) {
         self.audio.poll();

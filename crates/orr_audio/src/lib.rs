@@ -352,6 +352,8 @@ struct Voice {
     /// The amplitude of the clip (and of [`EventAudio::set_volume`]) in decibels, added to what a placed voice hears.
     gain_db: f32,
     bus: Bus,
+    /// Stands still since [`EventAudio::set_bus_paused`].
+    held: bool,
 }
 
 /// The reverb send track and the parameters its effect reads.
@@ -390,6 +392,8 @@ pub struct EventAudio<B: Backend> {
     bus: Option<ReverbBus>,
     /// Decibels of each [`Bus`], indexed by `Bus as usize`.
     bus_db: [f32; Bus::ALL.len()],
+    /// Which buses [`EventAudio::set_bus_paused`] paused, indexed by `Bus as usize`.
+    bus_paused: [bool; Bus::ALL.len()],
 }
 pub type OfflineAudio = EventAudio<OfflineBackend>;
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
@@ -525,6 +529,7 @@ impl<B: Backend> EventAudio<B> {
             current: ReverbParams::OUTDOOR,
             bus: None,
             bus_db: [0.0; Bus::ALL.len()],
+            bus_paused: [false; Bus::ALL.len()],
             history: BTreeMap::new(),
             retired_through: None,
             source: None,
@@ -950,6 +955,27 @@ impl<B: Backend> EventAudio<B> {
         }
     }
 
+    /// Holds the sounds of `bus` that play now where they are, for a game that stands still, and lets them go
+    /// on from there with `false`, both over the cancel fade. A sound that starts in between is heard: a menu
+    /// can click. A held sound still counts as playing and against [`AudioConfig::max_voices`], and
+    /// [`EventAudio::stop`] ends it. A call that changes nothing does nothing.
+    /// [`EventAudio::set_paused`] is another thing: it ends the sounds and starts no new ones.
+    pub fn set_bus_paused(&mut self, bus: Bus, paused: bool) {
+        if std::mem::replace(&mut self.bus_paused[bus as usize], paused) == paused {
+            return;
+        }
+        let tween = self.fade();
+        // A voice that fades out has no owner any more: pausing or resuming it would bring it back.
+        for voice in self.voices.iter_mut().filter(|v| v.bus == bus && (v.key.is_some() || v.sound.is_some())) {
+            if paused {
+                voice.handle.pause(tween);
+            } else if voice.held {
+                voice.handle.resume(tween);
+            }
+            voice.held = paused;
+        }
+    }
+
     /// Turns the voices that `which` picks toward the volume that their clip, distance and bus give, over 20 ms.
     fn refresh_volumes(&mut self, which: impl Fn(&Voice) -> bool) {
         let (listener, bus_db) = (self.listener, self.bus_db);
@@ -960,7 +986,7 @@ impl<B: Backend> EventAudio<B> {
         }
     }
 
-    /// Whether the sound that [`EventAudio::play`] started is still playing.
+    /// Whether the sound that [`EventAudio::play`] started is still playing. A held one is ([`EventAudio::set_bus_paused`]).
     pub fn is_playing(&self, id: SoundId) -> bool {
         self.voices.iter().any(|v| v.sound == Some(id) && v.handle.state() != PlaybackState::Stopped)
     }
@@ -1000,7 +1026,7 @@ impl<B: Backend> EventAudio<B> {
         };
         match played {
             Ok((handle, track)) => {
-                self.voices.push(Voice { key, sound, handle, emitter: clip.emitter, track, send, gain_db, bus: clip.bus });
+                self.voices.push(Voice { key, sound, handle, emitter: clip.emitter, track, send, gain_db, bus: clip.bus, held: false });
                 self.stats.started = self.stats.started.saturating_add(1);
                 true
             }
