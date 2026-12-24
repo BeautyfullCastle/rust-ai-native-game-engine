@@ -483,9 +483,10 @@ pub fn app() -> App<StarPick> {
     let screens = screens();
     let fx = Shared::default();
     fx.borrow_mut().screens = Some(screens.clone());
-    let for_trails = fx.clone();
+    let (for_trails, for_pause) = (fx.clone(), screens.clone());
     App::<StarPick>::new()
         .remember_keys(GAME_ID, &screens)
+        .pause_when(move || for_pause.is_paused())
         .input(move |keys, _slot| screens.input(keys, read_keys))
         .view(Look { fx: fx.clone() })
         .entity_view::<Score>(move || TrailView { fx: for_trails.clone() })
