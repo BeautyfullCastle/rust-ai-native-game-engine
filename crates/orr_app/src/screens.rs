@@ -76,6 +76,7 @@ use crate::clicks::{draw_hint, Clicks, Hit, HOVER};
 use crate::gamepad::{PadAxis, PadButton, MAX_PADS, PRESS};
 use crate::input::InputContext;
 use crate::key_menu::{Bind, KeyMenu, KeyRow, KeyWords};
+use crate::mouse_menu::{MouseMenu, MouseWords};
 use crate::overlay::Overlay;
 use crate::player_file::Place;
 use crate::save::SaveError;
@@ -101,6 +102,8 @@ pub enum Screen {
     Sound,
     /// The keys of the game (see [`Screens::with_keys`]).
     Keys,
+    /// The speed of the mouse (see [`Screens::with_mouse`]).
+    Mouse,
 }
 
 /// What a player asks of the screens.
@@ -126,15 +129,17 @@ pub enum Action {
     Back,
     /// Open the volumes, from any screen but the game itself.
     Sound,
-    /// Turn a volume down.
+    /// Turn a volume or the speed of the mouse down.
     Left,
-    /// Turn a volume up.
+    /// Turn a volume or the speed of the mouse up.
     Right,
     /// Open the keys of the game, from any screen but the game itself.
     Keys,
+    /// Open the speed of the mouse, from any screen but the game itself.
+    Mouse,
 }
 
-const ACTIONS: [Action; 13] = [
+const ACTIONS: [Action; 14] = [
     Action::Confirm,
     Action::Pause,
     Action::Restart,
@@ -148,6 +153,7 @@ const ACTIONS: [Action; 13] = [
     Action::Left,
     Action::Right,
     Action::Keys,
+    Action::Mouse,
 ];
 
 impl Action {
@@ -187,6 +193,9 @@ pub struct ActionMap {
     pub right_buttons: Vec<PadButton>,
     pub keys_keys: Vec<KeyCode>,
     pub keys_buttons: Vec<PadButton>,
+    /// Open the mouse screen.
+    pub mouse_screen_keys: Vec<KeyCode>,
+    pub mouse_screen_buttons: Vec<PadButton>,
 }
 
 impl Default for ActionMap {
@@ -195,7 +204,7 @@ impl Default for ActionMap {
     /// a list: the arrow keys, W and S, the D-pad or the left stick move; X, Delete or the west
     /// button erase; Backspace or the east button go back. V or the right bumper opens the volumes, where
     /// the left and right arrow keys, A and D, the D-pad or the left stick turn one down and up.
-    /// C or the left bumper opens the keys of the game. A key may serve two actions that belong to different
+    /// C or the left bumper opens the keys of the game. M opens the speed of the mouse; no pad button does. A key may serve two actions that belong to different
     /// screens: one press does one of them.
     fn default() -> Self {
         Self {
@@ -225,6 +234,8 @@ impl Default for ActionMap {
             right_buttons: vec![PadButton::DPadRight],
             keys_keys: vec![KeyCode::KeyC],
             keys_buttons: vec![PadButton::LeftBumper],
+            mouse_screen_keys: vec![KeyCode::KeyM],
+            mouse_screen_buttons: Vec::new(),
         }
     }
 }
@@ -245,6 +256,7 @@ impl ActionMap {
             Action::Left => &self.left_keys,
             Action::Right => &self.right_keys,
             Action::Keys => &self.keys_keys,
+            Action::Mouse => &self.mouse_screen_keys,
         }
     }
 
@@ -263,6 +275,7 @@ impl ActionMap {
             Action::Left => &self.left_buttons,
             Action::Right => &self.right_buttons,
             Action::Keys => &self.keys_buttons,
+            Action::Mouse => &self.mouse_screen_buttons,
         }
     }
 
@@ -315,11 +328,12 @@ impl Default for Labels {
 struct Machine {
     screen: Screen,
     restart: bool,
-    /// The screen that a list of saves, the volumes or the keys go back to.
+    /// The screen that a list of saves, the volumes, the keys or the mouse go back to.
     from: Screen,
     saves: Option<SaveMenu>,
     sound: Option<SoundMenu>,
     keys: Option<KeyMenu>,
+    mouse: Option<MouseMenu>,
 }
 
 impl Machine {
@@ -360,6 +374,15 @@ impl Machine {
         true
     }
 
+    /// Opens the speed of the mouse, when the game asked for the screen.
+    fn open_mouse(&mut self) -> bool {
+        let Some(menu) = &mut self.mouse else { return false };
+        menu.open();
+        self.from = self.screen;
+        self.screen = Screen::Mouse;
+        true
+    }
+
     /// The key screen, while a row of it waits for a new key.
     fn asking(&mut self) -> Option<&mut KeyMenu> {
         self.keys.as_mut().filter(|menu| self.screen == Screen::Keys && menu.asking())
@@ -378,12 +401,15 @@ impl Machine {
             }
             return true;
         }
-        if self.screen == Screen::Sound {
+        if matches!(self.screen, Screen::Sound | Screen::Mouse) {
             if matches!(action, Action::Back | Action::Pause) {
                 self.screen = self.from;
                 return true;
             }
-            return self.sound.as_mut().is_some_and(|menu| menu.act(action));
+            return match self.screen {
+                Screen::Sound => self.sound.as_mut().is_some_and(|menu| menu.act(action)),
+                _ => self.mouse.as_mut().is_some_and(|menu| menu.act(action)),
+            };
         }
         if let Some((mode, menu)) = self.list() {
             if !matches!(action, Action::Back | Action::Pause) {
@@ -400,6 +426,7 @@ impl Machine {
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Load) => return self.open(Screen::Load),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Sound) => return self.open_sound(),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Keys) => return self.open_keys(),
+            (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Mouse) => return self.open_mouse(),
             _ => {}
         }
         let (next, restart) = match (self.screen, action) {
@@ -420,7 +447,16 @@ impl Machine {
         match self.screen {
             Screen::Sound => self.sound.as_mut().is_some_and(|menu| menu.point(at)),
             Screen::Keys => self.keys.as_mut().is_some_and(|menu| menu.point(at)),
+            Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point(at)),
             _ => self.list().is_some_and(|(mode, menu)| menu.point(mode, at)),
+        }
+    }
+
+    /// A click on the bar of row `at`, `along` (0 to 1) of its length.
+    fn point_bar(&mut self, at: usize, along: f32) -> bool {
+        match self.screen {
+            Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point_bar(along)),
+            _ => self.sound.as_mut().is_some_and(|menu| menu.point_bar(at, along)),
         }
     }
 
@@ -429,12 +465,16 @@ impl Machine {
         match self.screen {
             Screen::Sound => self.sound.as_mut().is_some_and(|menu| menu.roll(rows)),
             Screen::Keys => self.keys.as_mut().is_some_and(|menu| menu.roll(rows)),
+            Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.roll(rows)),
             _ => self.list().is_some_and(|(_, menu)| menu.roll(rows)),
         }
     }
 
-    fn translate(&self, keys: &InputContext) -> Option<InputContext> {
-        self.keys.as_ref()?.translate(keys)
+    /// What the game sees with the keys and the mouse of the player. `None`: the same as `input`.
+    fn translate(&self, input: &InputContext) -> Option<InputContext> {
+        let keys = self.keys.as_ref().and_then(|menu| menu.translate(input));
+        let mouse = self.mouse.as_ref().and_then(|menu| menu.translate(keys.as_ref().unwrap_or(input)));
+        mouse.or(keys)
     }
 
     /// Plays on from the state the game is in: no screen, and no new round.
@@ -487,7 +527,7 @@ impl Screens {
 
     fn from_screen(screen: Screen, labels: Labels) -> Self {
         Self(Rc::new(RefCell::new(State {
-            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None, keys: None },
+            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None, keys: None, mouse: None },
             map: ActionMap::default(),
             labels,
             down: [false; ACTIONS.len()],
@@ -629,6 +669,24 @@ impl Screens {
         }
     }
 
+    /// Adds a screen where the player sets the speed of the mouse, from 10% to 300% of what the game has, and
+    /// flips up and down. It changes what [`InputContext::mouse_motion`] (and so [`crate::MouseLook`]) gives the
+    /// input function that [`Screens::input`] calls: the game does not change. Only for a game that reads the
+    /// motion ([`crate::App::capture_pointer`]): a pointer that moves over the window has the speed of the
+    /// system. The choice lasts for the run; [`crate::App::remember_mouse`] keeps it for the next one.
+    pub fn with_mouse(self, words: MouseWords) -> Self {
+        self.0.borrow_mut().machine.mouse = Some(MouseMenu::new(words));
+        self
+    }
+
+    /// See [`crate::App::remember_mouse`].
+    pub(crate) fn remember_mouse_in(&self, place: Place) -> Result<(), SaveError> {
+        match &mut self.0.borrow_mut().machine.mouse {
+            Some(menu) => menu.remember(place),
+            None => Err(SaveError::Unavailable("the screens have no mouse screen, call Screens::with_mouse first".to_string())),
+        }
+    }
+
     pub fn screen(&self) -> Screen {
         self.0.borrow().machine.screen
     }
@@ -669,8 +727,9 @@ impl Screens {
     /// The input of one local player for this frame. Polls the action keys, the buttons and the mouse first
     /// (one action per press). Then, while the game is playing, it returns what `read` makes
     /// of the keys, without the keys that just closed a screen, without the mouse buttons that are
-    /// held since a screen was shown or what the wheel turned there, and with the keys and buttons of
-    /// [`Screens::with_keys`] in place of the ones the player chose. On any screen it returns
+    /// held since a screen was shown or what the wheel turned there, with the keys and buttons of
+    /// [`Screens::with_keys`] in place of the ones the player chose, and with the mouse as fast as in
+    /// [`Screens::with_mouse`]. On any screen it returns
     /// `I::default()` and does not call `read`.
     pub fn input<I: Default>(&self, keys: &InputContext, read: impl FnOnce(&InputContext) -> I) -> I {
         let mut state = self.0.borrow_mut();
@@ -726,6 +785,12 @@ impl Screens {
                 }
                 return;
             }
+            Screen::Mouse => {
+                if let Some(menu) = &machine.mouse {
+                    draw_mouse(overlay, clicks, menu);
+                }
+                return;
+            }
         };
         const HEAD: f32 = 56.0;
         let screen = overlay.screen_rect();
@@ -745,6 +810,9 @@ impl Screens {
         }
         if let Some(menu) = machine.keys.as_ref().filter(|menu| menu.enabled()) {
             hints.push((&menu.words.open_hint, &[Action::Keys]));
+        }
+        if let Some(menu) = &machine.mouse {
+            hints.push((&menu.words.open_hint, &[Action::Mouse]));
         }
         let mut y = below;
         for (hint, does) in hints {
@@ -794,15 +862,44 @@ fn row_color(on: bool, hover: bool) -> [f32; 4] {
     }
 }
 
-/// The heading, then a name, a bar and a percentage per row, and the keys below the last row.
 fn draw_sound(overlay: &mut Overlay, clicks: &mut Clicks, menu: &SoundMenu) {
+    let words = &menu.words;
+    let rows = menu.rows().map(|(name, level, on)| BarRow {
+        name,
+        bar: Some(level.volume),
+        faint: level.muted,
+        value: if level.muted { words.muted.clone() } else { format!("{:.0}%", level.volume * 100.0) },
+        on,
+    });
+    draw_bars(overlay, clicks, &words.heading, &["100%", &words.muted], rows, (&words.menu_hint, &[Action::Confirm, Action::Back]));
+}
+
+fn draw_mouse(overlay: &mut Overlay, clicks: &mut Clicks, menu: &MouseMenu) {
+    let words = &menu.words;
+    let rows = menu.rows().into_iter().map(|(name, bar, value, on)| BarRow { name, bar, faint: false, value, on });
+    draw_bars(overlay, clicks, &words.heading, &["100%", &words.on, &words.off], rows, (&words.menu_hint, &[Action::Erase, Action::Back]));
+}
+
+struct BarRow<'a> {
+    name: &'a str,
+    /// The part of the bar that is full. `None`: only a name and a value.
+    bar: Option<f32>,
+    /// The full part is only hinted at.
+    faint: bool,
+    value: String,
+    on: bool,
+}
+
+/// The heading, then a name, a bar and a value per row, and the keys below the last row. `values` are the widest
+/// ones there can be, so that the bars do not move when a value changes.
+fn draw_bars<'a>(overlay: &mut Overlay, clicks: &mut Clicks, heading: &str, values: &[&str], rows: impl Iterator<Item = BarRow<'a>>, hint: (&str, &[Action])) {
     const HEAD: f32 = 40.0;
     const PITCH: f32 = 36.0;
     const GAP: f32 = 14.0;
     const WIDEST: f32 = 620.0;
     let screen = overlay.screen_rect();
     let area = ScreenRect::new(MARGIN, (screen.h * 0.2).max(48.0), (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
-    let [_, used] = overlay.text_box(area, HEAD, WHITE, &menu.words.heading, Align::Center);
+    let [_, used] = overlay.text_box(area, HEAD, WHITE, heading, Align::Center);
     let mut y = area.y + used + PITCH * 0.75;
     // The game goes on behind the screen: dimmed, so that nothing in it is taken for a row or a bar.
     overlay.panel(screen, [0.0, 0.0, 0.0, 0.6]);
@@ -811,31 +908,32 @@ fn draw_sound(overlay: &mut Overlay, clicks: &mut Clicks, menu: &SoundMenu) {
     let wide = if area.w > 0.0 { area.w.min(WIDEST) } else { WIDEST };
     let left = area.x + (area.w - wide).max(0.0) / 2.0;
     let mark = overlay.measure("- ", HINT)[0];
-    let value = ["100%", &menu.words.muted].map(|text| overlay.measure(text, HINT)[0]).into_iter().fold(0.0, f32::max);
+    let value = values.iter().map(|text| overlay.measure(text, HINT)[0]).fold(0.0, f32::max);
     let bar = ((wide - mark - value - 2.0 * GAP) * 0.5).max(0.0);
     let name = (wide - mark - value - 2.0 * GAP - bar).max(1.0);
     let bar_at = left + mark + name + GAP;
-    for (at, (text, level, on)) in menu.rows().enumerate() {
+    for (at, BarRow { name: text, bar: full, faint, value, on }) in rows.enumerate() {
         let row = ScreenRect::new(left, y - (PITCH - HINT) * 0.5, wide, PITCH);
         let hover = clicks.add(row, Hit::Row(at));
-        clicks.add(ScreenRect { x: bar_at, w: bar, ..row }, Hit::Bar(at));
         let color = row_color(on, hover);
         if on {
             overlay.text([left, y], HINT, color, "-");
         }
         let text = one_line(overlay, text.to_string(), name);
         overlay.text([left + mark, y], HINT, color, &text);
-        overlay.panel(ScreenRect::new(bar_at, y, bar, HINT), [1.0, 1.0, 1.0, 0.15]);
-        if level.volume > 0.0 {
-            let fill = if level.muted { [color[0], color[1], color[2], 0.3] } else { color };
-            overlay.panel(ScreenRect::new(bar_at, y, bar * level.volume, HINT), fill);
+        if let Some(full) = full {
+            clicks.add(ScreenRect { x: bar_at, w: bar, ..row }, Hit::Bar(at));
+            overlay.panel(ScreenRect::new(bar_at, y, bar, HINT), [1.0, 1.0, 1.0, 0.15]);
+            if full > 0.0 {
+                let fill = if faint { [color[0], color[1], color[2], 0.3] } else { color };
+                overlay.panel(ScreenRect::new(bar_at, y, bar * full, HINT), fill);
+            }
         }
-        let text = if level.muted { menu.words.muted.clone() } else { format!("{:.0}%", level.volume * 100.0) };
-        let at = left + wide - overlay.measure(&text, HINT)[0];
-        overlay.text([at, y], HINT, color, &text);
+        let value_at = left + wide - overlay.measure(&value, HINT)[0];
+        overlay.text([value_at, y], HINT, color, &value);
         y += PITCH;
     }
-    draw_hint(overlay, clicks, ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, SOFT, &menu.words.menu_hint, &[Action::Confirm, Action::Back]);
+    draw_hint(overlay, clicks, ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, SOFT, hint.0, hint.1);
 }
 
 /// The heading, then a name and its key per row, and the keys below the last row. As many rows as fit the window.
@@ -929,7 +1027,7 @@ impl State {
             match self.clicks.take(machine.screen) {
                 Some((Hit::Do(action), _)) => machine.act(action),
                 Some((Hit::Row(at), _)) => machine.point(at),
-                Some((Hit::Bar(at), along)) => machine.sound.as_mut().is_some_and(|menu| menu.point_bar(at, along)),
+                Some((Hit::Bar(at), along)) => machine.point_bar(at, along),
                 None => false,
             };
         } else if right && !machine.asking().is_some_and(|menu| menu.asks_for_click()) {
@@ -939,7 +1037,7 @@ impl State {
 
     /// Moves the cursor of the list that is shown.
     fn wheel(&mut self, input: &InputContext) {
-        let shown = matches!(self.machine.screen, Screen::Save | Screen::Load | Screen::Sound | Screen::Keys);
+        let shown = matches!(self.machine.screen, Screen::Save | Screen::Load | Screen::Sound | Screen::Keys | Screen::Mouse);
         let rows = self.clicks.wheel(input, shown);
         if rows != 0 {
             self.machine.roll(rows);
@@ -1456,6 +1554,74 @@ mod tests {
             assert!(name.pos[0] + overlay.measure(&name.text, name.size)[0] < back.x && back.x + back.w < value.pos[0], "{size:?}");
             assert!(back.x == fill.x && (fill.w / back.w - 0.4).abs() < 0.001, "{fill:?} in {back:?}");
         }
+    }
+
+    #[test]
+    fn the_mouse_screen_opens_and_changes_what_the_game_reads() {
+        let with_mouse = |start| Screens::from_screen(start, Labels::default()).with_mouse(MouseWords::default());
+        for start in [Screen::Title, Screen::Paused, Screen::Win, Screen::Lose] {
+            for leave in [Action::Back, Action::Pause] {
+                let screens = with_mouse(start);
+                assert!(screens.act(Action::Mouse) && screens.screen() == Screen::Mouse);
+                assert!(!screens.act(Action::Restart) && !screens.act(Action::Confirm), "{start:?}");
+                assert!(screens.act(leave));
+                assert_eq!((screens.screen(), screens.take_restart()), (start, false));
+            }
+        }
+        assert!(!with_mouse(Screen::Playing).act(Action::Mouse), "M is a free key in the game");
+        assert!(!Screens::from_screen(Screen::Paused, Labels::default()).act(Action::Mouse), "no screen was asked for");
+
+        // The keys of the player change at the same time, and a held key that is hidden takes the other way through `input`.
+        let screens = with_mouse(Screen::Paused).with_keys(&[KeyRow::new(KeyCode::KeyW, "UP"), KeyRow::new(KeyCode::KeyI, "USE")], KeyWords::default());
+        for key in [KeyCode::KeyC, KeyCode::Enter, KeyCode::KeyI, KeyCode::Backspace, KeyCode::KeyM, KeyCode::ArrowRight, KeyCode::KeyD] {
+            screens.input(&keys(&[key]), |_| ());
+            screens.input(&keys(&[]), |_| ());
+        }
+        assert_eq!(screens.screen(), Screen::Mouse);
+        screens.act(Action::Back);
+        let mut input = keys(&[KeyCode::KeyP, KeyCode::KeyI]);
+        input.add_motion([10.0, 5.0]);
+        let read = || screens.input(&input, |input| (input.mouse_motion(), input.held(KeyCode::KeyW)));
+        assert_eq!(read(), ([12.0, 6.0], true), "the frame that closes the pause");
+        assert_eq!(read(), ([12.0, 6.0], true));
+    }
+
+    #[test]
+    fn clicks_and_the_wheel_change_the_mouse_and_it_is_drawn_inside_the_window() {
+        let screens = Screens::from_screen(Screen::Paused, Labels::default()).with_mouse(MouseWords::default());
+        let shown = |screens: &Screens| picture(screens).texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+        click(&screens, "M: MOUSE");
+        let text = shown(&screens);
+        assert_eq!(text[..6], ["MOUSE", "-", "SPEED", "100%", "FLIP UP DOWN", "OFF"]);
+        let bar = picture(&screens).panels()[1].0;
+        press(&screens, [bar.x + bar.w * 0.5, bar.y + 2.0], MouseButton::Left);
+        assert_eq!(shown(&screens)[3], "150%");
+        click(&screens, "FLIP UP DOWN");
+        assert_eq!(shown(&screens)[5], "OFF", "the first click chooses the row");
+        click(&screens, "FLIP UP DOWN");
+        assert_eq!(shown(&screens)[5], "ON");
+        click(&screens, "X: DEFAULTS");
+        assert_eq!(shown(&screens)[1..6], ["SPEED", "100%", "-", "FLIP UP DOWN", "OFF"]);
+        click(&screens, "BACKSPACE: BACK");
+        assert_eq!(screens.screen(), Screen::Paused);
+        screens.act(Action::Mouse);
+        screens.act(Action::Down);
+        let mut input = InputContext::default();
+        wheel(&screens, &mut input, 1.0);
+        assert_eq!(shown(&screens)[1..3], ["-", "SPEED"]);
+        assert_eq!(shown(&screens)[3], "100%", "the wheel chooses a row, it changes no value");
+        for size in [[1280.0, 720.0], [360.0, 480.0]] {
+            let mut overlay = Overlay::default();
+            overlay.set_screen_size(size);
+            screens.draw(&mut overlay);
+            assert!(overlay.missing_glyphs().is_empty(), "{:?}", overlay.missing_glyphs());
+            for item in overlay.texts() {
+                let [w, h] = overlay.measure(&item.text, item.size);
+                assert!(item.pos[0] >= 0.0 && item.pos[0] + w <= size[0] && item.pos[1] + h <= size[1], "{item:?} in {size:?}");
+            }
+        }
+        screens.act(Action::Pause);
+        assert_eq!(screens.screen(), Screen::Paused);
     }
 
     #[test]

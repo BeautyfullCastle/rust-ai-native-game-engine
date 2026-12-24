@@ -299,6 +299,11 @@ impl InputContext {
         copy
     }
 
+    /// This state with another motion of the mouse.
+    pub(crate) fn with_motion(&self, motion: [f32; 2]) -> Self {
+        Self { mouse: self.mouse.with_motion(motion), ..self.clone() }
+    }
+
     /// The game read this frame.
     pub(crate) fn end_motion(&mut self) {
         self.mouse.end_motion();

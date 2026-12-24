@@ -22,7 +22,7 @@ pub(crate) enum Hit {
     Do(Action),
     /// The row of a list, counted from the first one (also when that is scrolled away).
     Row(usize),
-    /// The bar of a row of the sound screen, from no volume at the left edge to full at the right one.
+    /// The bar of a row of the sound or the mouse screen, from nothing at the left edge to full at the right one.
     Bar(usize),
 }
 

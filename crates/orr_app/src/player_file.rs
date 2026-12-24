@@ -1,4 +1,4 @@
-//! A small text file of what a player chose in one game, kept between runs: the volumes and the keys.
+//! A small text file of what a player chose in one game, kept between runs: the volumes, the keys and the mouse.
 //!
 //! None of it is worth stopping a game for: the callers say a failure once on stderr and play on.
 
