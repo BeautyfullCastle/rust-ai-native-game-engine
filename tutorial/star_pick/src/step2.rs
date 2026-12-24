@@ -363,6 +363,7 @@ impl SceneView<StarPick> for Juice {
         }
     }
 
+    #[allow(clippy::float_arithmetic)]
     fn on_update(&mut self, ctx: &mut ViewContext<'_, StarPick>) {
         let mut fx = self.fx.borrow_mut();
         fx.now = ctx.tick();
@@ -372,9 +373,11 @@ impl SceneView<StarPick> for Juice {
         }
         // The score in the top left corner and the goal at the top middle, but not behind the title.
         // The overlay text is drawn with the system Korean font (or the font of `App::font`), so Hangul works.
+        // `ui_scale` is 1 in a small window and grows with a large one, as the text of the screens does.
+        let scale = ctx.ui_scale();
         if fx.screens.as_ref().is_none_or(|screens| screens.screen() != Screen::Title) {
-            ctx.draw().text([16.0, 14.0], 21.0, STAR, &format!("점수 {}", fx.score));
-            ctx.draw().text_anchored(Anchor::Top, [0.0, 14.0], 21.0, [1.0, 1.0, 1.0, 0.85], &format!("별 {WIN_STARS}개를 모으세요"));
+            ctx.draw().text([16.0 * scale, 14.0 * scale], 21.0 * scale, STAR, &format!("점수 {}", fx.score));
+            ctx.draw().text_anchored(Anchor::Top, [0.0, 14.0 * scale], 21.0 * scale, [1.0, 1.0, 1.0, 0.85], &format!("별 {WIN_STARS}개를 모으세요"));
         }
         // What F5 and F9 did, for 2.5 seconds, at the bottom of the window.
         if let Some(notice) = ctx.save_notice() {
@@ -383,7 +386,7 @@ impl SceneView<StarPick> for Juice {
                 SaveNotice::Loaded { .. } => ("불러왔습니다".to_string(), [0.6, 1.0, 0.6, 1.0]),
                 SaveNotice::Failed(why) => (format!("저장이나 불러오기에 실패했습니다: {why}"), [1.0, 0.55, 0.45, 1.0]),
             };
-            ctx.draw().text_anchored(Anchor::Bottom, [0.0, -18.0], 19.0, color, &text);
+            ctx.draw().text_anchored(Anchor::Bottom, [0.0, -18.0 * scale], 19.0 * scale, color, &text);
         }
         if let Some(screens) = &fx.screens {
             // A new round (the start, a restart) is a command to the game.

@@ -222,9 +222,11 @@ impl SceneView<StarPick> for Juice {
         }
         // 점수를 왼쪽 위에, 목표를 위쪽 가운데에 글자로 그립니다 (화면 좌표: 픽셀, 왼쪽 위가 원점).
         // 제목 화면 뒤에는 그리지 않습니다.
+        // ui_scale은 작은 창에서 1이고, 큰 창에서는 화면 글자처럼 함께 커집니다.
+        let scale = ctx.ui_scale();
         if fx.screens.as_ref().is_none_or(|screens| screens.screen() != Screen::Title) {
-            ctx.draw().text([16.0, 14.0], 21.0, STAR, &format!("점수 {}", fx.score));
-            ctx.draw().text_anchored(Anchor::Top, [0.0, 14.0], 21.0, [1.0, 1.0, 1.0, 0.85], &format!("별 {WIN_STARS}개를 모으세요"));
+            ctx.draw().text([16.0 * scale, 14.0 * scale], 21.0 * scale, STAR, &format!("점수 {}", fx.score));
+            ctx.draw().text_anchored(Anchor::Top, [0.0, 14.0 * scale], 21.0 * scale, [1.0, 1.0, 1.0, 0.85], &format!("별 {WIN_STARS}개를 모으세요"));
         }
         // F5와 F9가 한 일을 아래쪽에 2.5초 보여 줍니다 ("저장" 절)
         // ... 오래된 고리를 지웁니다
@@ -248,7 +250,7 @@ impl SceneView<StarPick> for Juice {
 | `line(a, b, 색)`, `rect(min, max, 색)` | 세계 좌표의 선과 채운 사각형입니다. 카메라를 따라 움직입니다. |
 | `line3(a, b, 색)`, `aabb3(min, max, 색)` | 3D 실행용 선과 상자 모서리입니다. 2D에서는 `x`와 `y`만 씁니다. |
 
-**글자는 진짜 글꼴로 그립니다.** 앱은 시스템의 한글 글꼴(Windows는 `malgun.ttf`)을 찾아 쓰고, `App::font_file(경로)`나 `App::font(이름, 바이트)`로 다른 글꼴을 줄 수 있습니다. 글꼴 파일은 저장소에 없습니다. 시스템에 글꼴이 없으면 5 x 7 점 글꼴(ASCII만)로 돌아가고, 이때 한글은 속이 빈 네모 상자로 그려집니다. 글꼴에 없는 글자는 언제나 네모 상자로 그려지고, 그 글자가 처음 나올 때 터미널에 한 번 알립니다(`Overlay::missing_glyphs()`로도 읽습니다). 창 크기는 `ctx.screen_size()`로 읽습니다. 자세한 내용은 [orr_app README](../../crates/orr_app/README.md)의 "글꼴과 글자 상자"입니다.
+**글자는 진짜 글꼴로 그립니다.** 앱은 시스템의 한글 글꼴(Windows는 `malgun.ttf`)을 찾아 쓰고, `App::font_file(경로)`나 `App::font(이름, 바이트)`로 다른 글꼴을 줄 수 있습니다. 글꼴 파일은 저장소에 없습니다. 시스템에 글꼴이 없으면 5 x 7 점 글꼴(ASCII만)로 돌아가고, 이때 한글은 속이 빈 네모 상자로 그려집니다. 글꼴에 없는 글자는 언제나 네모 상자로 그려지고, 그 글자가 처음 나올 때 터미널에 한 번 알립니다(`Overlay::missing_glyphs()`로도 읽습니다). 창 크기는 `ctx.screen_size()`로, 큰 창에서 글자를 키울 배율은 `ctx.ui_scale()`로 읽습니다. 자세한 내용은 [orr_app README](../../crates/orr_app/README.md)의 "글꼴과 글자 상자"입니다.
 
 `ctx.audio()`는 소리를 켜고 끕니다.
 
@@ -303,7 +305,7 @@ if let Some(notice) = ctx.save_notice() {
         SaveNotice::Loaded { .. } => ("불러왔습니다".to_string(), [0.6, 1.0, 0.6, 1.0]),
         SaveNotice::Failed(why) => (format!("저장이나 불러오기에 실패했습니다: {why}"), [1.0, 0.55, 0.45, 1.0]),
     };
-    ctx.draw().text_anchored(Anchor::Bottom, [0.0, -18.0], 19.0, color, &text);
+    ctx.draw().text_anchored(Anchor::Bottom, [0.0, -18.0 * scale], 19.0 * scale, color, &text);
 }
 ```
 

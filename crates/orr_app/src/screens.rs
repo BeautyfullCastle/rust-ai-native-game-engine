@@ -63,7 +63,8 @@
 //!
 //! The words are centered on the window and wrap to its width. They are drawn with the overlay
 //! font: any text the font has glyphs for (Korean with the default system font). Without a font
-//! the 5x7 bitmap font draws ASCII capitals, digits and a few signs.
+//! the 5x7 bitmap font draws ASCII capitals, digits and a few signs. In a large window they grow with
+//! it (see [`Overlay::ui_scale`]).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -800,12 +801,12 @@ impl Screens {
                 return;
             }
         };
-        const HEAD: f32 = 56.0;
         let screen = overlay.screen_rect();
-        let top = if screen.h > 0.0 { screen.h * 0.38 - HEAD } else { 150.0 };
-        let area = ScreenRect::new(MARGIN, top, (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
-        let [_, used] = overlay.text_box(area, HEAD, color, head, Align::Center);
-        let below = top + used + HEAD * 0.4;
+        let [head_size, hint_size, margin] = [56.0, HINT, MARGIN].map(|size| size * overlay.ui_scale());
+        let top = if screen.h > 0.0 { screen.h * 0.38 - head_size } else { 150.0 };
+        let area = ScreenRect::new(margin, top, (screen.w - 2.0 * margin).max(0.0), 0.0);
+        let [_, used] = overlay.text_box(area, head_size, color, head, Align::Center);
+        let below = top + used + head_size * 0.4;
         let mut hints: Vec<(&str, &[Action])> = vec![(hint, does)];
         if let Some(menu) = machine.saves.as_ref().filter(|menu| menu.enabled) {
             hints.push(match machine.screen {
@@ -824,7 +825,7 @@ impl Screens {
         }
         let mut y = below;
         for (hint, does) in hints {
-            y += draw_hint(overlay, clicks, ScreenRect { y, ..area }, HINT, SOFT, hint, does) + HINT * 0.5;
+            y += draw_hint(overlay, clicks, ScreenRect { y, ..area }, hint_size, SOFT, hint, does) + hint_size * 0.5;
         }
     }
 }
@@ -835,31 +836,55 @@ const GOLD: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
 const MARGIN: f32 = 48.0;
 /// Capital height of the hints and of the rows of a list.
 const HINT: f32 = 21.0;
+/// The widest that the columns of the sound, the mouse and the key screen get.
+const WIDEST: f32 = 620.0;
+
+/// The sizes of a list in the pixels of this window: the constants times [`Overlay::ui_scale`].
+struct Sizes {
+    scale: f32,
+    margin: f32,
+    head: f32,
+    /// Capital height of a row.
+    row: f32,
+    /// From one row to the next.
+    pitch: f32,
+}
+
+impl Sizes {
+    fn of(overlay: &Overlay) -> Self {
+        let scale = overlay.ui_scale();
+        Self { scale, margin: MARGIN * scale, head: 40.0 * scale, row: HINT * scale, pitch: 36.0 * scale }
+    }
+
+    /// Where the heading of a list goes, `down` of the window height from the top.
+    fn area(&self, screen: ScreenRect, down: f32) -> ScreenRect {
+        ScreenRect::new(self.margin, (screen.h * down).max(48.0 * self.scale), (screen.w - 2.0 * self.margin).max(0.0), 0.0)
+    }
+}
 
 /// The heading, one line per row, and the keys below the last row. As many rows as fit the window.
 fn draw_list(overlay: &mut Overlay, clicks: &mut Clicks, menu: &SaveMenu, save: bool) {
-    const HEAD: f32 = 40.0;
-    const PITCH: f32 = 36.0;
     /// Room below the rows: the hint, and the notice a game draws at the bottom edge.
     const FOOT: f32 = 150.0;
     let screen = overlay.screen_rect();
-    let area = ScreenRect::new(MARGIN, (screen.h * 0.14).max(48.0), (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
+    let sizes = Sizes::of(overlay);
+    let area = sizes.area(screen, 0.14);
     let head = if save { &menu.words.save } else { &menu.words.load };
-    let [_, used] = overlay.text_box(area, HEAD, WHITE, head, Align::Center);
-    let mut y = area.y + used + PITCH * 0.5;
+    let [_, used] = overlay.text_box(area, sizes.head, WHITE, head, Align::Center);
+    let mut y = area.y + used + sizes.pitch * 0.5;
     if let Some(text) = menu.nothing() {
-        y += overlay.text_box(ScreenRect { y, ..area }, HINT, SOFT, text, Align::Center)[1];
+        y += overlay.text_box(ScreenRect { y, ..area }, sizes.row, SOFT, text, Align::Center)[1];
     }
-    let fit = if screen.h > 0.0 { ((screen.h - FOOT - y) / PITCH).max(1.0) as usize } else { 8 };
+    let fit = if screen.h > 0.0 { ((screen.h - FOOT * sizes.scale - y) / sizes.pitch).max(1.0) as usize } else { 8 };
     let rows = menu.visible(fit);
     for (at, (text, on)) in (menu.first()..).zip(rows) {
-        let hover = clicks.add(ScreenRect { y, h: PITCH, ..area }, Hit::Row(at));
-        let line = one_line(overlay, if on { format!("- {text} -") } else { text.to_string() }, area.w);
-        overlay.text_box(ScreenRect { y, ..area }, HINT, row_color(on, hover), &line, Align::Center);
-        y += PITCH;
+        let hover = clicks.add(ScreenRect { y, h: sizes.pitch, ..area }, Hit::Row(at));
+        let line = one_line(overlay, if on { format!("- {text} -") } else { text.to_string() }, sizes.row, area.w);
+        overlay.text_box(ScreenRect { y, ..area }, sizes.row, row_color(on, hover), &line, Align::Center);
+        y += sizes.pitch;
     }
     let (hint, does, asks) = menu.hint();
-    draw_hint(overlay, clicks, ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, does);
+    draw_hint(overlay, clicks, ScreenRect { y: y + sizes.pitch * 0.5, ..area }, sizes.row * 0.8, if asks { GOLD } else { SOFT }, hint, does);
 }
 
 fn row_color(on: bool, hover: bool) -> [f32; 4] {
@@ -901,91 +926,89 @@ struct BarRow<'a> {
 /// The heading, then a name, a bar and a value per row, and the keys below the last row. `values` are the widest
 /// ones there can be, so that the bars do not move when a value changes.
 fn draw_bars<'a>(overlay: &mut Overlay, clicks: &mut Clicks, heading: &str, values: &[&str], rows: impl Iterator<Item = BarRow<'a>>, hint: (&str, &[Action])) {
-    const HEAD: f32 = 40.0;
-    const PITCH: f32 = 36.0;
-    const GAP: f32 = 14.0;
-    const WIDEST: f32 = 620.0;
     let screen = overlay.screen_rect();
-    let area = ScreenRect::new(MARGIN, (screen.h * 0.2).max(48.0), (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
-    let [_, used] = overlay.text_box(area, HEAD, WHITE, heading, Align::Center);
-    let mut y = area.y + used + PITCH * 0.75;
+    let sizes = Sizes::of(overlay);
+    let area = sizes.area(screen, 0.2);
+    let [_, used] = overlay.text_box(area, sizes.head, WHITE, heading, Align::Center);
+    let mut y = area.y + used + sizes.pitch * 0.75;
     // The game goes on behind the screen: dimmed, so that nothing in it is taken for a row or a bar.
     overlay.panel(screen, [0.0, 0.0, 0.0, 0.6]);
 
     // Three columns in the middle of the window: the mark and the name, the bar, the value.
-    let wide = if area.w > 0.0 { area.w.min(WIDEST) } else { WIDEST };
+    let widest = WIDEST * sizes.scale;
+    let wide = if area.w > 0.0 { area.w.min(widest) } else { widest };
     let left = area.x + (area.w - wide).max(0.0) / 2.0;
-    let mark = overlay.measure("- ", HINT)[0];
-    let value = values.iter().map(|text| overlay.measure(text, HINT)[0]).fold(0.0, f32::max);
-    let bar = ((wide - mark - value - 2.0 * GAP) * 0.5).max(0.0);
-    let name = (wide - mark - value - 2.0 * GAP - bar).max(1.0);
-    let bar_at = left + mark + name + GAP;
+    let gap = 14.0 * sizes.scale;
+    let mark = overlay.measure("- ", sizes.row)[0];
+    let value = values.iter().map(|text| overlay.measure(text, sizes.row)[0]).fold(0.0, f32::max);
+    let bar = ((wide - mark - value - 2.0 * gap) * 0.5).max(0.0);
+    let name = (wide - mark - value - 2.0 * gap - bar).max(1.0);
+    let bar_at = left + mark + name + gap;
     for (at, BarRow { name: text, bar: full, faint, value, on }) in rows.enumerate() {
-        let row = ScreenRect::new(left, y - (PITCH - HINT) * 0.5, wide, PITCH);
+        let row = ScreenRect::new(left, y - (sizes.pitch - sizes.row) * 0.5, wide, sizes.pitch);
         let hover = clicks.add(row, Hit::Row(at));
         let color = row_color(on, hover);
         if on {
-            overlay.text([left, y], HINT, color, "-");
+            overlay.text([left, y], sizes.row, color, "-");
         }
-        let text = one_line(overlay, text.to_string(), name);
-        overlay.text([left + mark, y], HINT, color, &text);
+        let text = one_line(overlay, text.to_string(), sizes.row, name);
+        overlay.text([left + mark, y], sizes.row, color, &text);
         if let Some(full) = full {
             clicks.add(ScreenRect { x: bar_at, w: bar, ..row }, Hit::Bar(at));
-            overlay.panel(ScreenRect::new(bar_at, y, bar, HINT), [1.0, 1.0, 1.0, 0.15]);
+            overlay.panel(ScreenRect::new(bar_at, y, bar, sizes.row), [1.0, 1.0, 1.0, 0.15]);
             if full > 0.0 {
                 let fill = if faint { [color[0], color[1], color[2], 0.3] } else { color };
-                overlay.panel(ScreenRect::new(bar_at, y, bar * full, HINT), fill);
+                overlay.panel(ScreenRect::new(bar_at, y, bar * full, sizes.row), fill);
             }
         }
-        let value_at = left + wide - overlay.measure(&value, HINT)[0];
-        overlay.text([value_at, y], HINT, color, &value);
-        y += PITCH;
+        let value_at = left + wide - overlay.measure(&value, sizes.row)[0];
+        overlay.text([value_at, y], sizes.row, color, &value);
+        y += sizes.pitch;
     }
-    draw_hint(overlay, clicks, ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, SOFT, hint.0, hint.1);
+    draw_hint(overlay, clicks, ScreenRect { y: y + sizes.pitch * 0.5, ..area }, sizes.row * 0.8, SOFT, hint.0, hint.1);
 }
 
 /// The heading, then a name and its key per row, and the keys below the last row. As many rows as fit the window.
 fn draw_keys(overlay: &mut Overlay, clicks: &mut Clicks, menu: &KeyMenu) {
-    const HEAD: f32 = 40.0;
-    const PITCH: f32 = 36.0;
     const FOOT: f32 = 110.0;
-    const WIDEST: f32 = 620.0;
     let screen = overlay.screen_rect();
-    let area = ScreenRect::new(MARGIN, (screen.h * 0.14).max(48.0), (screen.w - 2.0 * MARGIN).max(0.0), 0.0);
-    let [_, used] = overlay.text_box(area, HEAD, WHITE, &menu.words.heading, Align::Center);
-    let mut y = area.y + used + PITCH * 0.75;
+    let sizes = Sizes::of(overlay);
+    let area = sizes.area(screen, 0.14);
+    let [_, used] = overlay.text_box(area, sizes.head, WHITE, &menu.words.heading, Align::Center);
+    let mut y = area.y + used + sizes.pitch * 0.75;
     // Dimmed like the volumes: the game goes on behind the screen.
     overlay.panel(screen, [0.0, 0.0, 0.0, 0.6]);
 
-    let wide = if area.w > 0.0 { area.w.min(WIDEST) } else { WIDEST };
+    let widest = WIDEST * sizes.scale;
+    let wide = if area.w > 0.0 { area.w.min(widest) } else { widest };
     let left = area.x + (area.w - wide).max(0.0) / 2.0;
-    let mark = overlay.measure("- ", HINT)[0];
-    let fit = if screen.h > 0.0 { ((screen.h - FOOT - y) / PITCH).max(1.0) as usize } else { 8 };
+    let mark = overlay.measure("- ", sizes.row)[0];
+    let fit = if screen.h > 0.0 { ((screen.h - FOOT * sizes.scale - y) / sizes.pitch).max(1.0) as usize } else { 8 };
     let rows = menu.visible(fit);
     for (at, (name, key, on)) in (menu.first()..).zip(rows) {
-        let hover = clicks.add(ScreenRect::new(left, y - (PITCH - HINT) * 0.5, wide, PITCH), Hit::Row(at));
+        let hover = clicks.add(ScreenRect::new(left, y - (sizes.pitch - sizes.row) * 0.5, wide, sizes.pitch), Hit::Row(at));
         let color = row_color(on, hover);
         if on {
-            overlay.text([left, y], HINT, color, "-");
+            overlay.text([left, y], sizes.row, color, "-");
         }
         // The key is on the right. The name gets what the key leaves, and at least a quarter of the row.
-        let key = one_line(overlay, key, (wide - mark) * 0.75);
-        let key_at = left + wide - overlay.measure(&key, HINT)[0];
-        let name = one_line(overlay, name.to_string(), (key_at - left - mark - HINT * 0.5).max(1.0));
-        overlay.text([left + mark, y], HINT, color, &name);
-        overlay.text([key_at, y], HINT, color, &key);
-        y += PITCH;
+        let key = one_line(overlay, key, sizes.row, (wide - mark) * 0.75);
+        let key_at = left + wide - overlay.measure(&key, sizes.row)[0];
+        let name = one_line(overlay, name.to_string(), sizes.row, (key_at - left - mark - sizes.row * 0.5).max(1.0));
+        overlay.text([left + mark, y], sizes.row, color, &name);
+        overlay.text([key_at, y], sizes.row, color, &key);
+        y += sizes.pitch;
     }
     let (hint, does, asks) = menu.hint();
-    draw_hint(overlay, clicks, ScreenRect { y: y + PITCH * 0.5, ..area }, HINT * 0.8, if asks { GOLD } else { SOFT }, hint, does);
+    draw_hint(overlay, clicks, ScreenRect { y: y + sizes.pitch * 0.5, ..area }, sizes.row * 0.8, if asks { GOLD } else { SOFT }, hint, does);
 }
 
-/// `text` cut to one line of `width` pixels. A window without a size cuts nothing.
-fn one_line(overlay: &Overlay, mut text: String, width: f32) -> String {
-    if width <= 0.0 || overlay.measure(&text, HINT)[0] <= width {
+/// `text` with capitals `size` pixels high, cut to one line of `width` pixels. A window without a size cuts nothing.
+fn one_line(overlay: &Overlay, mut text: String, size: f32, width: f32) -> String {
+    if width <= 0.0 || overlay.measure(&text, size)[0] <= width {
         return text;
     }
-    while text.pop().is_some() && overlay.measure(&format!("{text}.."), HINT)[0] > width {}
+    while text.pop().is_some() && overlay.measure(&format!("{text}.."), size)[0] > width {}
     format!("{}..", text.trim_end())
 }
 
@@ -1805,6 +1828,58 @@ mod tests {
         overlay.set_screen_size(WINDOW);
         screens.draw(&mut overlay);
         overlay
+    }
+
+    #[test]
+    fn a_window_twice_as_large_shows_every_screen_twice_as_large_and_a_small_one_keeps_the_sizes() {
+        let drawn = |screens: &Screens, size: [f32; 2]| {
+            let mut overlay = Overlay::default();
+            overlay.set_screen_size(size);
+            screens.draw(&mut overlay);
+            overlay
+        };
+        let list = with_saves(Screen::Paused);
+        list.act(Action::Save);
+        fill(&list);
+        let (sound, mut audio) = with_sound(Screen::Paused);
+        serve(&sound, &mut audio);
+        sound.act(Action::Sound);
+        let mouse = Screens::from_screen(Screen::Paused, Labels::default()).with_mouse(MouseWords::default());
+        mouse.act(Action::Mouse);
+        for screens in [with_saves(Screen::Title), with_keys(Screen::Paused), list, sound, with_keys(Screen::Keys), mouse] {
+            let [one, two] = [1.0, 2.0].map(|by| drawn(&screens, WINDOW.map(|side| side * by)));
+            assert!(!one.texts().is_empty() && one.texts().len() == two.texts().len());
+            let near = |a: f32, b: f32| (a * 2.0 - b).abs() < 0.01;
+            for (a, b) in one.texts().iter().zip(two.texts()) {
+                assert!(a.text == b.text && near(a.size, b.size) && near(a.pos[0], b.pos[0]) && near(a.pos[1], b.pos[1]), "{a:?} {b:?}");
+            }
+            for ((a, _), (b, _)) in one.panels().iter().zip(two.panels()) {
+                assert!(near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h), "{a:?} {b:?}");
+            }
+            let small = drawn(&screens, [640.0, 480.0]);
+            assert_eq!(small.texts()[0].size, one.texts()[0].size, "a small window has the sizes of a middle one");
+        }
+    }
+
+    #[test]
+    fn a_click_in_a_large_window_finds_the_larger_words_and_bars() {
+        let (screens, mut audio) = with_sound(Screen::Paused);
+        let large = |screens: &Screens| {
+            let mut overlay = Overlay::default();
+            overlay.set_screen_size([3840.0, 2160.0]);
+            screens.draw(&mut overlay);
+            overlay
+        };
+        serve(&screens, &mut audio);
+        let hint = large(&screens).texts().last().unwrap().clone();
+        assert_eq!((hint.text.as_str(), hint.size), ("V: SOUND", 63.0));
+        press(&screens, [hint.pos[0] + 5.0, hint.pos[1] + 60.0], MouseButton::Left);
+        assert_eq!(screens.screen(), Screen::Sound);
+        let bar = large(&screens).panels()[1].0;
+        assert_eq!(bar.h, 63.0);
+        press(&screens, [bar.x + bar.w * 0.3, bar.y + 60.0], MouseButton::Left);
+        serve(&screens, &mut audio);
+        assert_eq!(audio.master_volume(), 0.3);
     }
 
     /// The middle of `part` in the picture of `screens`.
