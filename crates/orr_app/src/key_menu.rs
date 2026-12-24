@@ -146,6 +146,10 @@ pub fn button_label(button: PadButton) -> String {
         PadButton::DPadDown => "PAD DOWN",
         PadButton::DPadLeft => "PAD LEFT",
         PadButton::DPadRight => "PAD RIGHT",
+        PadButton::LeftTrigger => "LEFT TRIGGER",
+        PadButton::RightTrigger => "RIGHT TRIGGER",
+        PadButton::LeftStick => "LEFT STICK",
+        PadButton::RightStick => "RIGHT STICK",
     }
     .to_string()
 }

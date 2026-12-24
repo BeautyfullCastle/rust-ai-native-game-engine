@@ -32,10 +32,18 @@ pub enum PadButton {
     DPadDown,
     DPadLeft,
     DPadRight,
+    /// The left trigger, pulled most of the way. [`PadAxis::LeftTrigger`] says how far.
+    LeftTrigger,
+    /// The right trigger, pulled most of the way. [`PadAxis::RightTrigger`] says how far.
+    RightTrigger,
+    /// The left stick, pressed in.
+    LeftStick,
+    /// The right stick, pressed in.
+    RightStick,
 }
 
 impl PadButton {
-    pub(crate) const ALL: [PadButton; 12] = [
+    pub(crate) const ALL: [PadButton; 16] = [
         PadButton::South,
         PadButton::East,
         PadButton::West,
@@ -48,14 +56,23 @@ impl PadButton {
         PadButton::DPadDown,
         PadButton::DPadLeft,
         PadButton::DPadRight,
+        PadButton::LeftTrigger,
+        PadButton::RightTrigger,
+        PadButton::LeftStick,
+        PadButton::RightStick,
     ];
 }
 
-/// An analog axis of the left stick. `LeftY` is positive when the stick goes up.
+/// An analog axis. `LeftY` and `RightY` are positive when the stick goes up. A trigger goes from 0.0 (let go)
+/// to 1.0; its button is a separate event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadAxis {
     LeftX,
     LeftY,
+    RightX,
+    RightY,
+    LeftTrigger,
+    RightTrigger,
 }
 
 /// One thing that happened to a pad. `pad` is the index of the pad (below [`MAX_PADS`]).
@@ -73,8 +90,8 @@ pub enum PadEvent {
 pub(crate) struct PadState {
     connected: bool,
     buttons: Presses<PadButton>,
-    x: f32,
-    y: f32,
+    /// The raw value of each [`PadAxis`], in the order of the enum.
+    axes: [f32; 6],
 }
 
 impl PadState {
@@ -107,10 +124,7 @@ impl PadState {
 
     /// The axis with the dead zone applied: 0.0 inside it, the raw value outside.
     pub(crate) fn axis(&self, axis: PadAxis) -> f32 {
-        let value = match axis {
-            PadAxis::LeftX => self.x,
-            PadAxis::LeftY => self.y,
-        };
+        let value = self.axes[axis as usize];
         if value.abs() < DEADZONE {
             0.0
         } else {
@@ -118,12 +132,28 @@ impl PadState {
         }
     }
 
+    /// The right stick (right and up are positive) with a round dead zone: it starts at 0.0 on the edge of the
+    /// zone, keeps its direction, and is never longer than 1.0.
+    pub(crate) fn aim(&self) -> [f32; 2] {
+        let [x, y] = [PadAxis::RightX, PadAxis::RightY].map(|axis| self.axes[axis as usize]);
+        let length = x.hypot(y);
+        if length <= DEADZONE {
+            return [0.0; 2];
+        }
+        let scale = ((length - DEADZONE) / (1.0 - DEADZONE)).min(1.0) / length;
+        [x * scale, y * scale]
+    }
+
+    /// The left stick or the D-pad as digital steps: right and up are positive.
+    pub(crate) fn steps(&self) -> [i32; 2] {
+        [
+            self.step(PadAxis::LeftX, PadButton::DPadLeft, PadButton::DPadRight),
+            self.step(PadAxis::LeftY, PadButton::DPadDown, PadButton::DPadUp),
+        ]
+    }
+
     /// One digital step of an axis, or of the two D-pad buttons of its side (they win).
-    pub(crate) fn step(&self, axis: PadAxis) -> i32 {
-        let (negative, positive) = match axis {
-            PadAxis::LeftX => (PadButton::DPadLeft, PadButton::DPadRight),
-            PadAxis::LeftY => (PadButton::DPadDown, PadButton::DPadUp),
-        };
+    fn step(&self, axis: PadAxis, negative: PadButton, positive: PadButton) -> i32 {
         let pad = i32::from(self.button(positive)) - i32::from(self.button(negative));
         if pad != 0 {
             return pad;
@@ -149,11 +179,8 @@ impl PadState {
             }
             PadEvent::Axis { axis, value, .. } => {
                 self.connected = true;
-                let value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
-                match axis {
-                    PadAxis::LeftX => self.x = value,
-                    PadAxis::LeftY => self.y = value,
-                }
+                let least = if matches!(axis, PadAxis::LeftTrigger | PadAxis::RightTrigger) { 0.0 } else { -1.0 };
+                self.axes[axis as usize] = if value.is_finite() { value.clamp(least, 1.0) } else { 0.0 };
             }
         }
     }
@@ -246,6 +273,11 @@ mod device {
             Button::DPadDown => PadButton::DPadDown,
             Button::DPadLeft => PadButton::DPadLeft,
             Button::DPadRight => PadButton::DPadRight,
+            // `gilrs` calls the bumpers `Trigger` and the triggers `Trigger2`.
+            Button::LeftTrigger2 => PadButton::LeftTrigger,
+            Button::RightTrigger2 => PadButton::RightTrigger,
+            Button::LeftThumb => PadButton::LeftStick,
+            Button::RightThumb => PadButton::RightStick,
             _ => return None,
         })
     }
@@ -254,6 +286,17 @@ mod device {
         match axis {
             Axis::LeftStickX => Some(PadAxis::LeftX),
             Axis::LeftStickY => Some(PadAxis::LeftY),
+            Axis::RightStickX => Some(PadAxis::RightX),
+            Axis::RightStickY => Some(PadAxis::RightY),
+            _ => None,
+        }
+    }
+
+    /// The triggers are buttons with a value for `gilrs`, not axes.
+    fn trigger(button: Button) -> Option<PadAxis> {
+        match button {
+            Button::LeftTrigger2 => Some(PadAxis::LeftTrigger),
+            Button::RightTrigger2 => Some(PadAxis::RightTrigger),
             _ => None,
         }
     }
@@ -264,6 +307,7 @@ mod device {
             EventType::Disconnected => Some(PadEvent::Disconnected { pad }),
             EventType::ButtonPressed(b, _) => button(b).map(|button| PadEvent::Button { pad, button, down: true }),
             EventType::ButtonReleased(b, _) => button(b).map(|button| PadEvent::Button { pad, button, down: false }),
+            EventType::ButtonChanged(b, value, _) => trigger(b).map(|axis| PadEvent::Axis { pad, axis, value }),
             EventType::AxisChanged(a, value, _) => axis(a).map(|axis| PadEvent::Axis { pad, axis, value }),
             _ => None,
         }
@@ -280,7 +324,11 @@ mod device {
             assert_eq!(button(Button::DPadUp), Some(PadButton::DPadUp));
             assert_eq!(button(Button::Mode), None);
             assert_eq!(axis(Axis::LeftStickY), Some(PadAxis::LeftY));
-            assert_eq!(axis(Axis::RightStickX), None, "only the left stick is read");
+            assert_eq!((axis(Axis::RightStickX), axis(Axis::RightStickY)), (Some(PadAxis::RightX), Some(PadAxis::RightY)));
+            assert_eq!(axis(Axis::LeftZ), None);
+            assert_eq!((button(Button::RightTrigger2), trigger(Button::RightTrigger2)), (Some(PadButton::RightTrigger), Some(PadAxis::RightTrigger)));
+            assert_eq!(trigger(Button::RightTrigger), None, "a bumper has no travel");
+            assert_eq!(button(Button::RightThumb), Some(PadButton::RightStick));
             assert_eq!(translate(2, &EventType::Disconnected), Some(PadEvent::Disconnected { pad: 2 }));
             assert_eq!(translate(1, &EventType::Connected), Some(PadEvent::Connected { pad: 1 }));
         }

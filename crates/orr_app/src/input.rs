@@ -66,6 +66,8 @@ pub struct InputContext {
     held: Presses<KeyCode>,
     pads: [PadState; MAX_PADS],
     mouse: Mouse,
+    /// See [`InputContext::frame_seconds`].
+    frame_seconds: f32,
     /// Slots that were given a device by hand (see [`InputContext::assign`]).
     assigned: Vec<(PlayerSlot, Device)>,
 }
@@ -118,7 +120,8 @@ impl InputContext {
         self.pads.iter().any(|p| p.button(button))
     }
 
-    /// An axis of pad `pad` from -1.0 to 1.0, 0.0 inside the dead zone (up and right are positive).
+    /// An axis of pad `pad` from -1.0 to 1.0, 0.0 inside the dead zone (up and right are positive). A trigger
+    /// goes from 0.0 to 1.0. For both axes of the right stick at once use [`InputContext::pad_aim`].
     pub fn pad_axis(&self, pad: u8, axis: PadAxis) -> f32 {
         self.pads.get(usize::from(pad)).map_or(0.0, |p| p.axis(axis))
     }
@@ -126,7 +129,31 @@ impl InputContext {
     /// Pad `pad` as a stick (the left stick or the D-pad, one step per axis) and a button
     /// (`South`: A on an Xbox pad). A pad that is not there reads as idle.
     pub fn pad_stick(&self, pad: u8) -> Stick {
-        self.pads.get(usize::from(pad)).map_or_else(Stick::default, |p| Stick { x: p.step(PadAxis::LeftX), y: p.step(PadAxis::LeftY), action: p.button(PadButton::South) })
+        self.pads.get(usize::from(pad)).map_or_else(Stick::default, |p| {
+            let [x, y] = p.steps();
+            Stick { x, y, action: p.button(PadButton::South) }
+        })
+    }
+
+    /// The right stick of pad `pad`: right and up are positive, the length is at most 1.0. The dead zone is
+    /// round, so a small push keeps its direction. `[0.0, 0.0]` without the pad.
+    ///
+    /// Round it to whole steps for the game's `Input`, for example the direction of a shot. To turn a view use
+    /// [`crate::MouseLook::turn_by_pad`].
+    pub fn pad_aim(&self, pad: u8) -> [f32; 2] {
+        self.pads.get(usize::from(pad)).map_or([0.0; 2], PadState::aim)
+    }
+
+    /// Seconds since the last frame, at most 0.1: after a hitch nothing that turns with it jumps. A stick that
+    /// is held says a speed, and this makes a distance of it. Zero before the first frame.
+    pub fn frame_seconds(&self) -> f32 {
+        self.frame_seconds
+    }
+
+    /// Sets [`InputContext::frame_seconds`]. The window does this every frame; a program that feeds
+    /// [`InputContext::apply_pad`] itself can too.
+    pub fn set_frame_seconds(&mut self, seconds: f32) {
+        self.frame_seconds = if seconds.is_finite() { seconds.clamp(0.0, 0.1) } else { 0.0 };
     }
 
     /// `true` while `button` of the mouse is down. A short click counts like a short key press ([`InputContext::held`]).
@@ -422,6 +449,31 @@ mod tests {
         assert_eq!(keys.pad_stick(0).x, -1, "both D-pad sides cancel, the stick decides");
         keys.apply_pad(button(0, PadButton::DPadUp, true));
         assert_eq!(keys.pad_stick(0).y, 1);
+    }
+
+    #[test]
+    fn the_right_stick_has_a_round_dead_zone_and_a_trigger_only_pulls() {
+        let mut keys = InputContext::default();
+        let aim = |keys: &mut InputContext, x, y| {
+            keys.apply_pad(axis(0, PadAxis::RightX, x));
+            keys.apply_pad(axis(0, PadAxis::RightY, y));
+            keys.pad_aim(0).map(|v| (v * 1000.0).round() / 1000.0)
+        };
+        assert_eq!(aim(&mut keys, 0.12, -0.16), [0.0, 0.0], "on the edge of the zone");
+        assert_eq!(aim(&mut keys, 0.6, 0.0), [0.5, 0.0], "from zero at the edge");
+        assert_eq!(aim(&mut keys, 0.15, 0.36), [0.091, 0.219], "a small side stays: no cross along the axes");
+        assert_eq!(aim(&mut keys, 1.0, -1.0), [0.707, -0.707], "a corner is not faster");
+        assert_eq!(keys.pad_stick(0), Stick::default(), "the right stick does not walk");
+        assert_eq!(keys.pad_aim(1), [0.0, 0.0]);
+        assert_eq!(keys.pad_aim(9), [0.0, 0.0]);
+
+        keys.apply_pad(axis(0, PadAxis::RightTrigger, 0.6));
+        assert_eq!((keys.pad_axis(0, PadAxis::RightTrigger), keys.pad_axis(0, PadAxis::LeftTrigger)), (0.6, 0.0));
+        assert!(!keys.pad_button(0, PadButton::RightTrigger), "the button is an event of its own");
+        keys.apply_pad(axis(0, PadAxis::RightTrigger, -1.0));
+        assert_eq!(keys.pad_axis(0, PadAxis::RightTrigger), 0.0);
+        keys.release_all();
+        assert_eq!(keys.pad_aim(0), [0.0, 0.0]);
     }
 
     #[test]
