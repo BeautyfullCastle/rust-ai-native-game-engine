@@ -385,6 +385,8 @@ pub fn app() -> App<StarPick> {
         .saves(GAME_ID, SAVE_VERSION)         // 저장 슬롯
         .save_key(KeyCode::F5, QUICK_SLOT)
         .load_key(KeyCode::F9, QUICK_SLOT)
+        .fullscreen_key(KeyCode::F11)         // 전체 화면과 창을 바꿉니다
+        .remember_window(GAME_ID)             // 고른 쪽을 다음 실행에도 씁니다
         .title("Star Pick 2")
 }
 ```
@@ -395,7 +397,7 @@ pub fn app() -> App<StarPick> {
 cargo run -p star_pick --release --bin step2
 ```
 
-Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을, C를 누르면 이동 키를 고릅니다. Esc로 끝냅니다.
+Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을, C를 누르면 이동 키를 고릅니다. F11은 전체 화면과 창을 바꿉니다. Esc로 끝냅니다.
 
 ## 보이는 것
 
