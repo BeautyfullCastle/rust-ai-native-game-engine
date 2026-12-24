@@ -291,6 +291,12 @@ impl InputContext {
         }
     }
 
+    /// Does `event` take away a pad that the player used? Ask before [`InputContext::apply_pad`].
+    #[cfg_attr(not(feature = "gamepad"), allow(dead_code))]
+    pub(crate) fn loses_used_pad(&self, event: PadEvent) -> bool {
+        matches!(event, PadEvent::Disconnected { pad } if self.pads.get(usize::from(pad)).is_some_and(PadState::used))
+    }
+
     pub(crate) fn set(&mut self, key: KeyCode, down: bool) {
         self.held.set(key, down);
     }
@@ -481,6 +487,28 @@ mod tests {
         assert_eq!(keys.pad_axis(0, PadAxis::RightTrigger), 0.0);
         keys.release_all();
         assert_eq!(keys.pad_aim(0), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn only_a_pad_that_was_used_is_missed_when_it_goes_away() {
+        let gone = PadEvent::Disconnected { pad: 1 };
+        let mut keys = InputContext::default();
+        keys.apply_pad(PadEvent::Connected { pad: 1 });
+        keys.apply_pad(PadEvent::Axis { pad: 1, axis: PadAxis::LeftX, value: 0.1 });
+        keys.apply_pad(PadEvent::Button { pad: 0, button: PadButton::South, down: true });
+        assert!(!keys.loses_used_pad(gone), "a loose stick is no use, and pad 0 is another pad");
+        assert!(!keys.loses_used_pad(PadEvent::Disconnected { pad: 200 }));
+
+        for used in [
+            PadEvent::Axis { pad: 1, axis: PadAxis::LeftX, value: -0.9 },
+            PadEvent::Button { pad: 1, button: PadButton::South, down: true },
+        ] {
+            keys.apply_pad(used);
+            keys.release_all();
+            assert!(!keys.loses_used_pad(used) && keys.loses_used_pad(gone), "{used:?}, also after a lost focus");
+            keys.apply_pad(gone);
+            assert!(!keys.loses_used_pad(gone), "it is gone already");
+        }
     }
 
     #[test]

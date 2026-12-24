@@ -260,6 +260,8 @@ pub struct App<G: Game> {
     capture: Option<Wanted>,
     /// See [`App::pause_when`].
     pause: Option<Wanted>,
+    /// See [`App::on_leave`].
+    leave: Option<Leave>,
     /// What the offline bridge was built from (set by `build_bridge`).
     parts: Option<Parts<G>>,
 }
@@ -314,6 +316,7 @@ impl<G: Game> App<G> {
             hotkeys: Vec::new(),
             capture: None,
             pause: None,
+            leave: None,
             parts: None,
         }
     }
@@ -593,6 +596,19 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Calls `left` when the player leaves a running game: another window gets the focus, or a pad that was used
+    /// is gone (unplugged, or its battery is empty). With game screens it is `move || { screens.pause(); }`,
+    /// which shows the pause screen; together with [`App::pause_when`] the game then waits for the player.
+    /// Coming back calls nothing: the player goes on from the pause screen.
+    ///
+    /// A pad that is connected but was not touched does not count. A `--host` or `--connect` run does not call
+    /// it, because the game goes on for the other players there, and neither does a run with `--ticks` or
+    /// `--screenshot`.
+    pub fn on_leave(mut self, left: impl FnMut() + 'static) -> Self {
+        self.leave = Some(Box::new(left));
+        self
+    }
+
     /// Plays the sound that `name_of` names (a sound of [`App::sound`], [`App::sound_file`] or
     /// [`App::sound_wav`]) for each event of the game: `|event| Some("pickup")`. One place does it all:
     /// a `Predicted` event starts its sound, a `Canceled` event stops it, an event that a rollback keeps
@@ -865,6 +881,7 @@ impl<G: Game> App<G> {
             keys.assign(*slot, *device);
         }
         let capture = Capture::new(self.capture.take().filter(|_| args.screenshot.is_none()));
+        let leave = self.leave.take().filter(|_| may_leave(&args, networked));
         let mut runner = Runner {
             bridge,
             display,
@@ -884,6 +901,8 @@ impl<G: Game> App<G> {
             hot: Vec::new(),
             capture,
             pause: self.pause.take(),
+            leave,
+            focus: Focus::default(),
             wheel_echo: WheelEcho::default(),
             last_frame: Instant::now(),
             error: None,
@@ -1220,6 +1239,9 @@ struct Runner<G: Game> {
     capture: Capture,
     /// Whether the game wants to stand still (see [`App::pause_when`]).
     pause: Option<Wanted>,
+    /// What to do when the player leaves (see [`App::on_leave`]).
+    leave: Option<Leave>,
+    focus: Focus,
     wheel_echo: WheelEcho,
     last_frame: Instant,
     error: Option<String>,
@@ -1238,7 +1260,11 @@ impl<G: Game> Runner<G> {
             let mut events = Vec::new();
             self.pads.poll(&mut events);
             for event in events {
+                let lost = self.keys.loses_used_pad(event);
                 self.keys.apply_pad(event);
+                if lost {
+                    self.player_left();
+                }
             }
         }
         self.keys.set_frame_seconds(real.as_secs_f32());
@@ -1297,6 +1323,12 @@ impl<G: Game> Runner<G> {
         }
     }
 
+    fn player_left(&mut self) {
+        if let Some(left) = &mut self.leave {
+            left();
+        }
+    }
+
     /// Does the saves and loads that keys asked for since the last frame.
     fn run_hotkeys(&mut self) {
         for hot in std::mem::take(&mut self.hot) {
@@ -1352,6 +1384,26 @@ impl<G: Game> Runner<G> {
             self.keys.set(code, down);
         }
     }
+}
+
+/// See [`App::on_leave`].
+type Leave = Box<dyn FnMut()>;
+
+/// Whether the window has the focus. A new window is told that it has none before it gets it, and that is not
+/// a player who leaves.
+#[derive(Default)]
+struct Focus(bool);
+
+impl Focus {
+    /// Takes the news of the window: `true` when it had the focus and has it no more.
+    fn lost(&mut self, focused: bool) -> bool {
+        std::mem::replace(&mut self.0, focused) && !focused
+    }
+}
+
+/// Is this a run that waits for its player (see [`App::on_leave`])?
+fn may_leave(args: &Args, networked: bool) -> bool {
+    !networked && args.ticks.is_none() && args.screenshot.is_none()
 }
 
 fn borderless(fullscreen: bool) -> Option<Fullscreen> {
@@ -1419,6 +1471,9 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             WindowEvent::Focused(focused) => {
                 if !focused {
                     self.keys.release_all();
+                }
+                if self.focus.lost(focused) {
+                    self.player_left();
                 }
                 if let Some(window) = &self.window {
                     self.capture.focus(focused, &**window);
@@ -1494,6 +1549,22 @@ mod tests {
     fn a_notch_of_the_wheel_is_a_line_or_its_pixels() {
         assert_eq!(notches(MouseScrollDelta::LineDelta(3.0, -1.0), 2.0), -1.0, "only up and down count");
         assert_eq!(notches(MouseScrollDelta::PixelDelta((0.0, 120.0).into()), 1.5), 2.0);
+    }
+
+    #[test]
+    fn a_window_loses_only_a_focus_that_it_had() {
+        let mut focus = Focus::default();
+        let lost = [false, true, true, false, false, true, false].map(|focused| focus.lost(focused));
+        assert_eq!(lost, [false, false, false, true, false, false, true], "the first news comes before the window has it");
+    }
+
+    #[test]
+    fn only_an_offline_run_without_a_target_waits_for_its_player() {
+        let args = Args::default();
+        assert!(may_leave(&args, false));
+        assert!(!may_leave(&args, true), "the other players go on");
+        assert!(!may_leave(&Args { ticks: Some(60), ..Args::default() }, false));
+        assert!(!may_leave(&Args { screenshot: Some("a.png".into()), ..Args::default() }, false));
     }
 
     #[test]

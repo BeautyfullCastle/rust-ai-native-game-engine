@@ -385,10 +385,13 @@ pub fn app() -> App<StarPick> {
     let screens = screens();            // 제목 "별 줍기"
     let fx = Shared::default();
     fx.borrow_mut().screens = Some(screens.clone());
-    let (for_trails, for_pause) = (fx.clone(), screens.clone());
+    let (for_trails, for_pause, for_leave) = (fx.clone(), screens.clone(), screens.clone());
     App::<StarPick>::new()
         .remember_keys(GAME_ID, &screens)     // 플레이어가 고른 키
         .pause_when(move || for_pause.is_paused()) // 일시정지하면 게임 시계도 멈춥니다
+        .on_leave(move || {                   // 다른 창으로 가거나 쓰던 패드가 빠지면 일시정지합니다
+            for_leave.pause();
+        })
         .input(move |keys, _slot| screens.input(keys, read_keys))
         .view(Look { fx: fx.clone() })
         .entity_view::<Score>(move || TrailView { fx: for_trails.clone() })
@@ -411,7 +414,7 @@ pub fn app() -> App<StarPick> {
 cargo run -p star_pick --release --bin step2
 ```
 
-Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지, R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을, C를 누르면 이동 키를 고릅니다. F11은 전체 화면과 창을 바꿉니다. Esc로 끝냅니다.
+Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지(다른 창으로 가도 일시정지합니다), R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을, C를 누르면 이동 키를 고릅니다. F11은 전체 화면과 창을 바꿉니다. Esc로 끝냅니다.
 
 ## 보이는 것
 
