@@ -721,6 +721,12 @@ impl Screens {
         self.0.borrow().machine.paused()
     }
 
+    /// Shows the pause screen. Only from `Playing`; `true` when it did. Unlike [`Action::Pause`] it never goes
+    /// back to the game, so it fits [`crate::App::on_leave`].
+    pub fn pause(&self) -> bool {
+        self.is_playing() && self.act(Action::Pause)
+    }
+
     /// Applies one action. `true` when it did something. [`Screens::input`] calls this for
     /// the presses it sees; a program with its own controls can call it directly.
     pub fn act(&self, action: Action) -> bool {
@@ -1207,6 +1213,22 @@ mod tests {
         let expected =
             [(Title, false), (Mouse, false), (Title, false), (Playing, false), (Paused, true), (Mouse, true), (Paused, true), (Playing, false), (Win, false)];
         assert_eq!(states, expected);
+    }
+
+    #[test]
+    fn a_player_who_leaves_pauses_the_game_and_changes_no_other_screen() {
+        let screens = Screens::new(Labels::default()).with_mouse(MouseWords::default());
+        assert!(!screens.pause() && screens.screen() == Screen::Title);
+        screens.act(Action::Confirm);
+        screens.take_restart();
+        assert!(screens.pause() && screens.is_paused());
+        assert!(!screens.pause() && screens.screen() == Screen::Paused, "leaving twice does not resume");
+        screens.act(Action::Mouse);
+        assert!(!screens.pause() && screens.screen() == Screen::Mouse);
+        screens.act(Action::Back);
+        assert!(screens.act(Action::Confirm) && screens.is_playing() && !screens.take_restart(), "the same round goes on");
+        screens.win();
+        assert!(!screens.pause() && screens.screen() == Screen::Win);
     }
 
     #[test]

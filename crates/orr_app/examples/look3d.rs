@@ -170,11 +170,14 @@ impl SceneView<LookGame> for Hud {
 
 fn main() -> Result<(), orr_app::Error> {
     let screens = Screens::playing(Labels::default()).with_mouse(MouseWords::with_stick());
-    let (for_input, for_pointer, for_pause) = (screens.clone(), screens.clone(), screens.clone());
+    let (for_input, for_pointer, for_pause, for_leave) = (screens.clone(), screens.clone(), screens.clone(), screens.clone());
     let mut look = MouseLook::new(0.1);
     App::<LookGame>::new()
         .capture_pointer(move || for_pointer.is_playing())
         .pause_when(move || for_pause.is_paused())
+        .on_leave(move || {
+            for_leave.pause();
+        })
         .input(move |input, _slot| for_input.input(input, |input| steer(input, &mut look)))
         .view3d(Look)
         .scene_view(Hud(screens))

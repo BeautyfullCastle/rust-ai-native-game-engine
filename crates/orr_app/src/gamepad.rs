@@ -89,6 +89,8 @@ pub enum PadEvent {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PadState {
     connected: bool,
+    /// A button was pressed or a stick or trigger left its dead zone since the pad was connected.
+    used: bool,
     buttons: Presses<PadButton>,
     /// The raw value of each [`PadAxis`], in the order of the enum.
     axes: [f32; 6],
@@ -97,7 +99,7 @@ pub(crate) struct PadState {
 impl PadState {
     /// Lets go of every button and axis, like a window that lost the focus. The pad stays connected.
     pub(crate) fn release(&mut self) {
-        *self = Self { connected: self.connected, ..Self::default() };
+        *self = Self { connected: self.connected, used: self.used, ..Self::default() };
     }
 
     pub(crate) fn hide(&mut self, buttons: &[PadButton]) {
@@ -116,6 +118,10 @@ impl PadState {
 
     pub(crate) fn connected(&self) -> bool {
         self.connected
+    }
+
+    pub(crate) fn used(&self) -> bool {
+        self.used
     }
 
     pub(crate) fn button(&self, button: PadButton) -> bool {
@@ -175,12 +181,14 @@ impl PadState {
             // A pad that was never announced is connected as soon as it speaks.
             PadEvent::Button { button, down, .. } => {
                 self.connected = true;
+                self.used |= down;
                 self.buttons.set(button, down);
             }
             PadEvent::Axis { axis, value, .. } => {
                 self.connected = true;
                 let least = if matches!(axis, PadAxis::LeftTrigger | PadAxis::RightTrigger) { 0.0 } else { -1.0 };
                 self.axes[axis as usize] = if value.is_finite() { value.clamp(least, 1.0) } else { 0.0 };
+                self.used |= self.axis(axis) != 0.0;
             }
         }
     }
