@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::{chase, SEED, TICK_RATE};
 use bytemuck::Zeroable;
-use orr_app::{clip_from_wav, Action, AudioConfig, FrameView, OfflineAudio, SaveStore, Screen, Views};
+use orr_app::{clip_from_wav, fp_to_f32, solid_quad, Action, AudioConfig, FrameView, OfflineAudio, SaveStore, Screen, Views};
 use orr_bridge::{Bridge, BridgeConfig, BridgeEvent, EventKey, EventStatus, InProc, PlayHost, ViewResync};
 use orr_session::{PlayConfig, PlaySession};
 use orr_sim::{Frame, PlayerSlot};
@@ -312,6 +312,58 @@ fn a_saved_game_comes_back_with_its_score_and_goes_on_like_the_game_that_was_nev
     run(&mut straight, &mut scratch, 300 + 400);
     assert_eq!(bridge.snapshot().unwrap().tick(), straight.snapshot().unwrap().tick());
     assert_eq!(bridge.snapshot().unwrap().verified().unwrap().checksum(), straight.snapshot().unwrap().verified().unwrap().checksum());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_load_leaves_no_trail_of_the_game_before_it() {
+    let dir = std::env::temp_dir().join(format!("star_pick_trail_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let fx = Shared::default();
+    let mut views = Views::<StarPick>::new();
+    let for_trails = fx.clone();
+    views.entity_view::<Score>(move || TrailView { fx: for_trails.clone() });
+    views.scene_view(Juice { fx: fx.clone() });
+    views.enable_saves(SaveStore::at(&dir, GAME_ID, SAVE_VERSION).unwrap(), 1, TICK_RATE);
+    let new_bridge = |session: PlaySession<StarPick>| InProc::new(PlayHost::new(session, PlayerSlot(0)), BridgeConfig::default());
+    // Walks and gives the views the pose of the square, as the window does.
+    let walk = |bridge: &mut InProc<StarPick, PlayHost<StarPick>>, views: &mut Views<StarPick>, dx: i32, ticks: u32| {
+        for _ in 0..ticks {
+            bridge.set_input(PlayerSlot(0), Move { dx, dy: 0 }).unwrap();
+            bridge.step(1);
+            let update = bridge.poll_view();
+            let snapshot = bridge.snapshot().expect("a snapshot");
+            let view = snapshot.predicted();
+            let poses: Vec<_> = view
+                .iter::<Score>()
+                .map(|(entity, _)| {
+                    let pos = view.get::<Pos>(entity).expect("the player has a place");
+                    let mut item = solid_quad([fp_to_f32(pos.x), fp_to_f32(pos.y)], [0.4, 0.4], [1.0; 4]);
+                    item.entity = entity;
+                    item
+                })
+                .collect();
+            views.dispatch(bridge, &update, &poses);
+        }
+    };
+    let mut bridge = new_bridge(PlaySession::<StarPick>::new(PlayConfig::new(1, SEED, TICK_RATE), ()));
+    walk(&mut bridge, &mut views, 1, 5);
+    views.save_game(QUICK_SLOT, "").expect("F5");
+    walk(&mut bridge, &mut views, 1, 35);
+    assert!(fx.borrow().trails[0].dots.iter().any(|dot| dot.x > 3.0), "the square left dots far away");
+
+    views.load_game(QUICK_SLOT).expect("F9");
+    let mut bridge = new_bridge(views.take_load().expect("an accepted load").into_session::<StarPick>(SEED).unwrap());
+    views.session_replaced();
+    walk(&mut bridge, &mut views, 0, 1);
+    {
+        let fx = fx.borrow();
+        assert_eq!(fx.trails.len(), 1, "the player still has its trail");
+        assert_eq!(fx.trails[0].dots.len(), 1, "only the dot at the loaded place");
+        assert!((fx.trails[0].dots[0].x - 0.5).abs() < 0.01, "five steps from the middle: {}", fx.trails[0].dots[0].x);
+    }
+    walk(&mut bridge, &mut views, -1, 20);
+    assert!(fx.borrow().trails[0].dots.len() > 1, "the trail grows again");
     let _ = std::fs::remove_dir_all(dir);
 }
 

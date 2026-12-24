@@ -214,6 +214,17 @@ impl SceneView<StarPick> for Juice {
         self.fx.borrow_mut().rings.clear();
     }
 
+    fn on_load(&mut self, _ctx: &mut ViewContext<'_, StarPick>) {
+        // 저장을 불러왔습니다. 옛 자리의 꼬리 점을 지우고, 제목이나 승리 화면을 닫습니다 ("저장" 절)
+        let mut fx = self.fx.borrow_mut();
+        for trail in &mut fx.trails {
+            trail.dots.clear();
+        }
+        if let Some(screens) = &fx.screens {
+            screens.resume();
+        }
+    }
+
     fn on_update(&mut self, ctx: &mut ViewContext<'_, StarPick>) {
         let mut fx = self.fx.borrow_mut();
         fx.now = ctx.tick();
@@ -294,7 +305,7 @@ App::<StarPick>::new()
     .load_key(KeyCode::F9, QUICK_SLOT)   // F9: 슬롯 "quick"에서 불러오기
 ```
 
-`F5`는 **확정된 프레임**을 `%LOCALAPPDATA%\orrery\games\star_pick\saves\slot-quick.orrsave`에 씁니다(Linux와 macOS는 [저장 문서](../app-saves-audio.md)). 틱, 모든 컴포넌트, 점수, 난수 상태가 들어 있고, 파일은 임시 파일에 쓴 뒤 이름을 바꿔서 덮어쓰므로 쓰다 실패해도 옛 저장이 남습니다. `F9`는 파일을 끝까지 검사한 뒤에야 현재 판을 버리고 그 프레임에서 **새 세션**을 시작합니다. 불러온 직후의 체크섬은 저장한 체크섬이고, 같은 입력이면 저장하지 않고 계속 달린 게임과 같은 길을 걷습니다. 점수와 별과 꼬리가 저장한 때로 돌아가고, 고리 효과는 새 세션에서 다시 시작합니다(`on_resync`).
+`F5`는 **확정된 프레임**을 `%LOCALAPPDATA%\orrery\games\star_pick\saves\slot-quick.orrsave`에 씁니다(Linux와 macOS는 [저장 문서](../app-saves-audio.md)). 틱, 모든 컴포넌트, 점수, 난수 상태가 들어 있고, 파일은 임시 파일에 쓴 뒤 이름을 바꿔서 덮어쓰므로 쓰다 실패해도 옛 저장이 남습니다. `F9`는 파일을 끝까지 검사한 뒤에야 현재 판을 버리고 그 프레임에서 **새 세션**을 시작합니다. 불러온 직후의 체크섬은 저장한 체크섬이고, 같은 입력이면 저장하지 않고 계속 달린 게임과 같은 길을 걷습니다. 점수와 별과 네모가 저장한 때로 돌아가고, 고리 효과는 새 세션에서 다시 시작합니다(`on_resync`). 꼬리는 저장에 없는 뷰의 기억입니다. 플레이어는 불러온 뒤에도 같은 엔티티라서 `TrailView`가 그대로 이어지므로, `on_load`에서 점을 비우지 않으면 옛 자리에 꼬리가 남습니다.
 
 파일이 없거나 깨졌거나 다른 게임, 다른 버전의 것이면 불러오지 않고 판은 그대로 이어집니다. 이유는 화면 아래에 2.5초 보입니다. 이 글자는 `Juice::on_update`가 `ctx.save_notice()`를 읽어 한글로 그립니다(`저장했습니다`, `불러왔습니다`, 실패는 이유와 함께).
 

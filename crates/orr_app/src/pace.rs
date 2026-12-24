@@ -68,11 +68,18 @@ impl Pacer {
         }
     }
 
-    /// The time the view moves forward this frame: none while paused. With a target tick it is exactly one
-    /// tick per frame, so a picture does not depend on the speed of the machine.
+    /// The time the view moves forward this frame: [`Pacer::frame_dt`], or none while paused.
     pub fn view_dt(&self, advance: Advance, real_secs: f32, tick_rate: u32) -> f32 {
+        match advance {
+            Advance::Paused => 0.0,
+            _ => self.frame_dt(real_secs, tick_rate),
+        }
+    }
+
+    /// How long this frame is for what the player reads, which goes on in a pause. With a target tick it is
+    /// exactly one tick per frame, so a picture does not depend on the speed of the machine.
+    pub fn frame_dt(&self, real_secs: f32, tick_rate: u32) -> f32 {
         match self.target {
-            _ if advance == Advance::Paused => 0.0,
             Some(_) if !self.follow_clock => 1.0 / tick_rate.max(1) as f32,
             _ => real_secs.clamp(0.0, MAX_VIEW_DT),
         }
@@ -133,6 +140,7 @@ mod tests {
         let p = pacer("");
         assert_eq!(p.advance(7, true), Advance::Paused);
         assert_eq!(p.view_dt(Advance::Paused, 0.016, 60), 0.0, "the picture stands still");
+        assert_eq!(p.frame_dt(0.016, 60), 0.016, "but a notice still runs out");
         assert_eq!(pacer("").following_clock().advance(7, true), Advance::Realtime, "a server goes on");
         assert_eq!(pacer("--ticks 10").advance(7, true), Advance::Steps(3), "a target tick is still reached");
     }

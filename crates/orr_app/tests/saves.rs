@@ -389,6 +389,35 @@ fn a_view_saves_loads_lists_and_reads_the_notice() {
     let _ = fs::remove_dir_all(dir);
 }
 
+/// Counts the frames in which the notice is there.
+struct NoticeFrames(Rc<RefCell<u32>>);
+
+impl SceneView<Counter> for NoticeFrames {
+    fn on_update(&mut self, ctx: &mut ViewContext<'_, Counter>) {
+        *self.0.borrow_mut() += u32::from(ctx.save_notice().is_some());
+    }
+}
+
+#[test]
+fn a_notice_stays_as_long_on_a_fast_screen_as_on_a_slow_one() {
+    let dir = temp_dir("notice_time");
+    // `None`: nobody says how long a frame is, as in a window-free run.
+    for (rate, about) in [(None, 150u32), (Some(30.0f32), 75), (Some(60.0), 150), (Some(144.0), 360), (Some(1000.0), 2500)] {
+        let shown = Rc::new(RefCell::new(0));
+        let (mut bridge, mut views) = (new_run(), views_in(&dir, "counter", 1));
+        views.scene_view(NoticeFrames(shown.clone()));
+        if let Some(rate) = rate {
+            views.set_frame_seconds(1.0 / rate);
+        }
+        play(&mut bridge, &mut views, 1);
+        views.save_game("slot", "").unwrap();
+        play(&mut bridge, &mut views, about * 2);
+        // The frame in which the time runs out does not show the notice.
+        assert!(shown.borrow().abs_diff(about) <= 1, "{rate:?}: {} frames, not about {about}", shown.borrow());
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_checkpoint_event_saves_into_its_slot_with_the_label_of_the_game() {
     let dir = temp_dir("checkpoint");

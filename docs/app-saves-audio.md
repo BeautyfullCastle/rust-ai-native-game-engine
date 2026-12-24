@@ -14,7 +14,7 @@ App::<StarPick>::new()
     .checkpoint_on("checkpoint", |e: &Mark| Some(format!("{}단계", e.level)))  // 확정 이벤트가 저장을 부른다
 ```
 
-뷰 코드에서는 `ctx.save_game("슬롯", "라벨")`, `ctx.load_game("슬롯")`, `ctx.list_saves()`, `ctx.delete_save("슬롯")`, `ctx.save_notice()`를 씁니다. `save_notice()`는 마지막 저장·불러오기·체크포인트의 결과(`SaveNotice::Saved`, `Loaded`, `Failed`)를 2.5초 동안 줍니다. 말은 게임이 자기 언어로 정합니다. 폴더를 직접 정하려면 `.save_folder(경로)`(`.saves(..)` 다음에 부릅니다)입니다.
+뷰 코드에서는 `ctx.save_game("슬롯", "라벨")`, `ctx.load_game("슬롯")`, `ctx.list_saves()`, `ctx.delete_save("슬롯")`, `ctx.save_notice()`를 씁니다. `save_notice()`는 마지막 저장·불러오기·체크포인트의 결과(`SaveNotice::Saved`, `Loaded`, `Failed`)를 화면 속도와 상관없이 2.5초 동안 줍니다(일시정지 중에도 시간이 갑니다. `--ticks`·`--screenshot` 실행과 창 없는 `Views`는 실제 시계 대신 프레임마다 정해진 시간을 셉니다). 말은 게임이 자기 언어로 정합니다. 폴더를 직접 정하려면 `.save_folder(경로)`(`.saves(..)` 다음에 부릅니다)입니다.
 
 - **무엇을 저장하나.** `ctx.verified()`의 프레임입니다(오프라인에서는 예측과 같습니다). 체크포인트는 확정된(`Verified`) 이벤트에서 부르고, 그 순간의 가장 새 확정 프레임을 저장합니다. 게임이 체크포인트를 원하면 이벤트를 하나 내보내고 `.checkpoint_on`에 그 이름을 줍니다.
 - **불러오기는 검사가 먼저입니다.** 파일을 끝까지 읽고 검사하고 프레임을 풀어서 체크섬까지 맞춘 뒤에야 "받아들인 불러오기"가 됩니다. 어느 하나라도 틀리면 오류를 돌려주고, 달리는 세션은 건드리지 않습니다. 받아들인 불러오기는 그 프레임이 끝날 때 실행됩니다: 새 `PlaySession`이 `InProc` 브리지를 갈아 끼우고, 씬 뷰는 `on_resync`와 `on_load`를 한 번씩 받고(`on_load`는 불러오기에만 옵니다. 화면을 저장한 상태에 맞출 때 쓰고, `Screens::resume()`이 타이틀·일시정지·결과 화면에서 새 라운드 `Restart` 없이 바로 플레이로 돌아갑니다), 이전 세션의 이벤트 기억과 이벤트 소리는 지워집니다. 선수 등록(`Added` 신호)은 다시 하지 않습니다. 프레임에 이미 있습니다.
@@ -30,7 +30,7 @@ let screens = Screens::new(labels).with_saves(&[("slot1", "1번 칸"), ("slot2",
 screens.serve_saves(ctx, "목록에 보일 라벨");
 ```
 
-`SceneView::on_load`에서 `screens.resume()`도 불러야 불러온 뒤 화면이 닫힙니다.
+`SceneView::on_load`에서 `screens.resume()`도 불러야 불러온 뒤 화면이 닫힙니다. 두 세션에 다 있는 개체는 `EntityView`가 `on_destroy` 없이 이어지므로, 꼬리처럼 지나온 길을 기억하는 뷰도 여기서 비웁니다.
 
 | 하는 일 | 키 | 패드 |
 | --- | --- | --- |
