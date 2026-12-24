@@ -5,6 +5,7 @@ use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 use crate::gamepad::{PadAxis, PadButton, PadEvent, PadState, MAX_PADS};
+use crate::key_menu::Bind;
 use crate::mouse::{Eye, Mouse};
 use crate::presses::Presses;
 
@@ -215,18 +216,30 @@ impl InputContext {
         self.held.iter()
     }
 
-    /// This state with every key that is down replaced by what `to` makes of it (`None`: up).
-    pub(crate) fn map_keys(&self, to: impl Fn(KeyCode) -> Option<KeyCode>) -> Self {
-        Self { held: self.held.map(to), ..self.clone() }
-    }
-
-    /// This state with every pad button that is down replaced by what `to` makes of it (`None`: up), on
-    /// every pad. The sticks stay.
-    pub(crate) fn map_buttons(mut self, to: impl Fn(PadButton) -> Option<PadButton>) -> Self {
-        for pad in &mut self.pads {
-            pad.map_buttons(&to);
+    /// This state with everything that is down replaced by what `to` makes of it (`None`: up). A key can become
+    /// a mouse button and the other way round. A pad button stays on its pad, and the sticks and the pointer stay.
+    pub(crate) fn map(&self, to: impl Fn(Bind) -> Option<Bind>) -> Self {
+        let key = |bind| match to(bind) {
+            Some(Bind::Key(key)) => Some(key),
+            _ => None,
+        };
+        let click = |bind| match to(bind) {
+            Some(Bind::Mouse(button)) => Some(button),
+            _ => None,
+        };
+        let mouse = self.mouse.presses();
+        let mut mapped = Self {
+            held: self.held.map(|k| key(Bind::Key(k))).and(mouse.map(|b| key(Bind::Mouse(b)))),
+            mouse: self.mouse.with_presses(mouse.map(|b| click(Bind::Mouse(b))).and(self.held.map(|k| click(Bind::Key(k))))),
+            ..self.clone()
+        };
+        for pad in &mut mapped.pads {
+            pad.map_buttons(|button| match to(Bind::Button(button)) {
+                Some(Bind::Button(button)) => Some(button),
+                _ => None,
+            });
         }
-        self
+        mapped
     }
 
     /// This state without the keys, pad buttons and mouse buttons given. A game screen uses it to hide the

@@ -40,7 +40,7 @@
 //! **Sound.** [`Screens::with_sound`] adds a screen with the volumes, opened with `V` from every screen
 //! but the game itself. The view calls [`Screens::serve_sound`] before [`Screens::draw`].
 //!
-//! **Keys.** [`Screens::with_keys`] adds a screen where the player gives other keys and pad buttons to the actions of the
+//! **Keys.** [`Screens::with_keys`] adds a screen where the player gives other keys, mouse buttons and pad buttons to the actions of the
 //! game, opened with `C` from every screen but the game itself. The input function of the game does not
 //! change: [`Screens::input`] shows it the chosen key as the one it was written with.
 //!
@@ -58,7 +58,8 @@
 //!
 //! A hint with fewer parts or with a line break is only text. In a list, a click on a row moves the cursor to
 //! it and a click on the row with the cursor is Enter. A click on the bar of a volume sets it. The right button
-//! goes back in a list, and the wheel moves the cursor of one. The game never sees these clicks.
+//! goes back in a list, and the wheel moves the cursor of one. The game never sees these clicks. While a row of
+//! a key screen with a [`KeyRow::mouse`] waits, every click is its answer, except a left one on the hint.
 //!
 //! The words are centered on the window and wrap to its width. They are drawn with the overlay
 //! font: any text the font has glyphs for (Korean with the default system font). Without a font
@@ -566,6 +567,9 @@ impl Screens {
     /// [`KeyRow::pad`] makes the row of a pad button in the same way. It waits for a button of any pad, and the
     /// button that pauses the game (Start) keeps the old one. The left stick cannot be changed.
     ///
+    /// [`KeyRow::mouse`] makes the row of a mouse button. On a screen with one, the rows of keys and of mouse
+    /// buttons take both: a key can fire and a click can jump. The wheel cannot be chosen.
+    ///
     /// # Panics
     ///
     /// When two rows have the same key or button, or a row has one that a player cannot choose (Escape, Backspace, the
@@ -575,16 +579,27 @@ impl Screens {
         self
     }
 
-    /// The key that the player presses for the key `key` of the game, for a text such as "press E".
+    /// The key that the player presses for the key `key` of the game. With a [`KeyRow::mouse`] on the screen the
+    /// player can choose a mouse button for it, and this is `key` itself then: for a text such as "press E"
+    /// use [`Screens::key_name`], which names that button.
     pub fn key(&self, key: KeyCode) -> KeyCode {
         self.0.borrow().machine.keys.as_ref().map_or(key, |menu| menu.chosen(key))
     }
 
-    /// The name of [`Screens::key`], in the words of [`Screens::with_keys`].
+    /// The name of what the player presses for the key `key` of the game, in the words of [`Screens::with_keys`].
     pub fn key_name(&self, key: KeyCode) -> String {
         match &self.0.borrow().machine.keys {
-            Some(menu) => (menu.words.key_name)(menu.chosen(key)),
+            Some(menu) => menu.name_for(Bind::Key(key)),
             None => crate::key_menu::key_label(key),
+        }
+    }
+
+    /// The name of what the player presses for the mouse button `button` of the game, in the words of
+    /// [`Screens::with_keys`].
+    pub fn mouse_name(&self, button: MouseButton) -> String {
+        match &self.0.borrow().machine.keys {
+            Some(menu) => menu.name_for(Bind::Mouse(button)),
+            None => crate::key_menu::mouse_label(button),
         }
     }
 
@@ -596,7 +611,7 @@ impl Screens {
     /// The name of [`Screens::button`], in the words of [`Screens::with_keys`].
     pub fn button_name(&self, button: PadButton) -> String {
         match &self.0.borrow().machine.keys {
-            Some(menu) => (menu.words.button_name)(menu.chosen_button(button)),
+            Some(menu) => menu.name_for(Bind::Button(button)),
             None => crate::key_menu::button_label(button),
         }
     }
@@ -917,7 +932,7 @@ impl State {
                 Some((Hit::Bar(at), along)) => machine.sound.as_mut().is_some_and(|menu| menu.point_bar(at, along)),
                 None => false,
             };
-        } else if right {
+        } else if right && !machine.asking().is_some_and(|menu| menu.asks_for_click()) {
             machine.act(Action::Back);
         }
     }
@@ -956,12 +971,12 @@ impl State {
             match menu.answer_button(input, &self.map.back_keys, &self.map.pause_buttons) {
                 Some(Bind::Key(key)) => self.masked_keys.push(key),
                 Some(Bind::Button(button)) => self.masked_buttons.push(button),
-                None => {}
+                Some(Bind::Mouse(_)) | None => {}
             }
         } else if back && !self.down[Action::Back.index()] {
             // A pad cannot answer with a key, but it can take the question back.
             menu.cancel();
-        } else if let Some(key) = menu.answer(input, &self.map.back_keys, &self.map.pause_keys) {
+        } else if let Some(Bind::Key(key)) = menu.answer(input, &self.map.back_keys, &self.map.pause_keys) {
             self.masked_keys.push(key);
         }
         for action in ACTIONS {
@@ -1822,6 +1837,48 @@ mod tests {
         screens.input(&keys(&[]), |_| 0);
         click(&screens, "ALL DEFAULTS");
         assert_eq!(screens.key(KeyCode::Space), KeyCode::Space);
+    }
+
+    #[test]
+    fn a_click_is_the_answer_on_a_screen_with_a_mouse_row() {
+        let rows = [KeyRow::mouse(MouseButton::Left, "FIRE"), KeyRow::new(KeyCode::Space, "JUMP")];
+        let screens = Screens::from_screen(Screen::Paused, Labels::default()).with_keys(&rows, KeyWords::default());
+        let asks = || screens.0.borrow_mut().machine.asking().is_some();
+        let names = || (screens.mouse_name(MouseButton::Left), screens.key_name(KeyCode::Space));
+        let named = |fire: &str, jump: &str| (fire.to_string(), jump.to_string());
+        click(&screens, "C: KEYS");
+        click(&screens, "FIRE");
+        assert!(asks(), "the click that asked is no answer");
+        assert_eq!(picture(&screens).texts()[3].text, "PRESS A KEY OR CLICK");
+        click(&screens, "KEEP THE OLD KEY");
+        assert!(!asks() && screens.screen() == Screen::Keys);
+        assert_eq!(names(), named("LEFT CLICK", "SPACE"));
+
+        click(&screens, "FIRE");
+        press(&screens, [1.0, 1.0], MouseButton::Right);
+        assert!(!asks() && screens.screen() == Screen::Keys, "the right button is an answer and does not go back");
+        assert_eq!(names(), named("RIGHT CLICK", "SPACE"));
+        click(&screens, "JUMP");
+        click(&screens, "JUMP");
+        click(&screens, "FIRE");
+        assert!(!asks(), "a click on another row is an answer too");
+        assert_eq!(names(), named("RIGHT CLICK", "LEFT CLICK"));
+        press(&screens, [1.0, 1.0], MouseButton::Right);
+        assert_eq!(screens.screen(), Screen::Paused, "without a question the right button goes back");
+
+        // The click that resumes is the jump button now. The game sees only the next one.
+        let at = place(&screens, "RESUME");
+        let jumps = |input: &InputContext| screens.input(input, |i| (i.held(KeyCode::Space), i.mouse_held(MouseButton::Left)));
+        let mut input = InputContext::default();
+        input.move_pointer(Some(at));
+        input.set_mouse(MouseButton::Left, true);
+        assert_eq!([(); 2].map(|_| jumps(&input)), [(false, false); 2]);
+        assert!(screens.is_playing());
+        input.ticked();
+        input.set_mouse(MouseButton::Left, false);
+        jumps(&input);
+        input.set_mouse(MouseButton::Left, true);
+        assert_eq!(jumps(&input), (true, false));
     }
 
     #[test]

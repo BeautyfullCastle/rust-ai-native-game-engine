@@ -51,8 +51,14 @@ impl<T: Copy + PartialEq> Presses<T> {
     }
 
     /// Everything that is down replaced by what `to` makes of it (`None`: up).
-    pub fn map(&self, to: impl Fn(T) -> Option<T>) -> Self {
-        Self(self.0.iter().filter_map(|p| Some(Press { what: to(p.what)?, ..*p })).collect())
+    pub fn map<U>(&self, to: impl Fn(T) -> Option<U>) -> Presses<U> {
+        Presses(self.0.iter().filter_map(|p| Some(Press { what: to(p.what)?, fresh: p.fresh, released: p.released })).collect())
+    }
+
+    /// These presses and then the ones of `other`. Nothing may be in both.
+    pub fn and(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
     }
 
     /// Lets go of everything at once, also of what no tick saw.

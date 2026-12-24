@@ -53,7 +53,7 @@ pub use typeset::{Align, Anchor, ScreenRect};
 pub use overlay::{text_size, LineItem, Overlay, RectItem, TextItem};
 pub use gamepad::{PadAxis, PadButton, PadEvent, DEADZONE, MAX_PADS, PRESS};
 pub use input::{Device, InputContext, KeyLayout, Stick};
-pub use key_menu::{button_label, key_label, KeyRow, KeyWords};
+pub use key_menu::{button_label, key_label, mouse_label, KeyRow, KeyWords};
 pub use dial::WheelDial;
 pub use look::MouseLook;
 pub use save_menu::SaveWords;

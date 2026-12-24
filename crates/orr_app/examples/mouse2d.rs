@@ -1,11 +1,12 @@
 //! The mouse on `orr_app`: `cargo run -p orr_app --release --example mouse2d`.
 //! The ship flies to the pointer. The left button drops a flag, the right button picks all flags up.
 //! The wheel picks the color of the next flag.
-//! P pauses: a click on the pause screen does not reach the game. Escape quits.
+//! P pauses: a click on the pause screen does not reach the game. C on the pause screen gives the two actions
+//! other mouse buttons or keys. Escape quits.
 #![allow(clippy::float_arithmetic)]
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, InputContext, InterpMode, Labels, MouseButton, PlayerSlot, RenderItem, SceneView, ScreenRect,
+    fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, InputContext, InterpMode, KeyRow, KeyWords, Labels, MouseButton, PlayerSlot, RenderItem, SceneView, ScreenRect,
     Screens, Shape, Style, Transform2, Vec2, View2D, ViewContext, WheelDial,
 };
 use orr_sim::{fn_systems, ComponentRegistryBuilder, Frame, Game, SimContext, System, FP};
@@ -164,7 +165,8 @@ impl SceneView<Mouse2d> for Hud {
 }
 
 fn main() -> Result<(), orr_app::Error> {
-    let screens = Screens::playing(Labels::default());
+    let screens = Screens::playing(Labels::default())
+        .with_keys(&[KeyRow::mouse(MouseButton::Left, "DROP A FLAG"), KeyRow::mouse(MouseButton::Right, "PICK ALL UP")], KeyWords::default());
     let for_input = screens.clone();
     let mut dial = WheelDial::new(0..=COLORS.len() as i32 - 1).wrapping();
     App::<Mouse2d>::new()

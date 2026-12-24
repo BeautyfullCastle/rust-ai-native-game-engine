@@ -37,6 +37,15 @@ impl Mouse {
         self.pressed.iter()
     }
 
+    pub fn presses(&self) -> &Presses<MouseButton> {
+        &self.pressed
+    }
+
+    /// The same mouse with other buttons down.
+    pub fn with_presses(&self, pressed: Presses<MouseButton>) -> Self {
+        Self { pressed, ..self.clone() }
+    }
+
     pub fn pointer(&self) -> Option<[f32; 2]> {
         self.pointer
     }
