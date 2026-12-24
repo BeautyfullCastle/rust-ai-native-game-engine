@@ -22,7 +22,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
@@ -41,6 +41,7 @@ use crate::shot::{render_rgba, render_rgba3, write_png};
 use crate::view2d::{fill_draw_list, SharedView, View2D};
 use crate::view3d::{fill_draw_list3, ModelDraw, SharedView3, View3D};
 use crate::views::{EntityFactory, SceneView, Views};
+use crate::window_mode::WindowMode;
 
 /// Why a run could not start or ended badly.
 #[derive(Debug)]
@@ -248,6 +249,10 @@ pub struct App<G: Game> {
     keys_place: Option<(Screens, Place)>,
     /// The same for the mouse (see [`App::remember_mouse`]).
     mouse_place: Option<(Screens, Place)>,
+    /// See [`App::fullscreen_key`], [`App::fullscreen`] and [`App::remember_window`].
+    fullscreen_key: Option<KeyCode>,
+    fullscreen: bool,
+    window_place: Option<Place>,
     saves: Option<SaveSetup>,
     migrations: Vec<SaveMigration>,
     hotkeys: Vec<(KeyCode, Hot)>,
@@ -299,6 +304,9 @@ impl<G: Game> App<G> {
             audio_place: None,
             keys_place: None,
             mouse_place: None,
+            fullscreen_key: None,
+            fullscreen: false,
+            window_place: None,
             saves: None,
             migrations: Vec::new(),
             hotkeys: Vec::new(),
@@ -528,6 +536,35 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// `key` switches between the window and the whole screen (without a border, at the resolution of the
+    /// desktop): `fullscreen_key(KeyCode::F11)`. The game does not see this key, a save or load key on it does
+    /// nothing, and with [`App::remember_keys`] a player cannot choose it for something else. Escape cannot be it.
+    pub fn fullscreen_key(mut self, key: KeyCode) -> Self {
+        self.fullscreen_key = Some(key);
+        self
+    }
+
+    /// Opens the game on the whole screen, unless the player chose the window ([`App::remember_window`]).
+    /// Give the player a way back with [`App::fullscreen_key`]. A `--screenshot` run stays in a window.
+    pub fn fullscreen(mut self) -> Self {
+        self.fullscreen = true;
+        self
+    }
+
+    /// Keeps what the player chose with [`App::fullscreen_key`] for the next run, in `window.txt` beside the
+    /// `saves` folder of `game` (the id of [`App::saves`]). A damaged file is said once on stderr and not used.
+    /// Networked runs remember too; a `--screenshot` run neither reads nor writes.
+    pub fn remember_window(mut self, game: &str) -> Self {
+        self.window_place = Some(Place::Game(game.to_string()));
+        self
+    }
+
+    /// [`App::remember_window`] with an explicit file instead of the one in the per-user data folder.
+    pub fn remember_window_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.window_place = Some(Place::File(path.into()));
+        self
+    }
+
     /// Holds the mouse pointer in the window and hides it while `wanted` returns `true` (it is asked every
     /// frame), for a game where moving the mouse turns the view: `|| true`, or with game screens
     /// `move || screens.is_playing()`, so that a pause gives the pointer back for the menu. The input function
@@ -735,7 +772,7 @@ impl<G: Game> App<G> {
     fn resolve_keys(&mut self, screenshot: bool) -> Result<(), Error> {
         match self.keys_place.take() {
             Some((screens, place)) if !screenshot => {
-                let taken = self.hotkeys.iter().map(|(key, _)| *key).collect();
+                let taken = self.hotkeys.iter().map(|(key, _)| *key).chain(self.fullscreen_key).collect();
                 screens.remember_keys_in(place, taken).map_err(|e| Error(format!("remembered keys: {e}")))
             }
             _ => Ok(()),
@@ -748,6 +785,18 @@ impl<G: Game> App<G> {
             Some((screens, place)) if !screenshot => screens.remember_mouse_in(place).map_err(|e| Error(format!("remembered mouse settings: {e}"))),
             _ => Ok(()),
         }
+    }
+
+    /// Window or whole screen (see [`App::fullscreen_key`]). A screenshot is always made in a window.
+    fn resolve_window(&mut self, screenshot: bool) -> Result<WindowMode, Error> {
+        if screenshot {
+            return Ok(WindowMode::default());
+        }
+        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen);
+        if let Some(place) = self.window_place.take() {
+            mode.remember(place).map_err(|e| Error(format!("remembered window settings: {e}")))?;
+        }
+        Ok(mode)
     }
 
     fn run_window(mut self, args: Args) -> Result<(), Error> {
@@ -764,6 +813,7 @@ impl<G: Game> App<G> {
         self.resolve_audio(args.screenshot.is_some())?;
         self.resolve_keys(args.screenshot.is_some())?;
         self.resolve_mouse(args.screenshot.is_some())?;
+        let window_mode = self.resolve_window(args.screenshot.is_some())?;
         let mode = args.mode()?;
         let (bridge, server) = match &mode {
             RunMode::Offline => (Driver::Offline(Box::new(self.build_bridge()?)), None),
@@ -808,6 +858,7 @@ impl<G: Game> App<G> {
             args,
             title: self.title,
             window: None,
+            window_mode,
             epoch: None,
             views: self.views,
             parts,
@@ -1138,6 +1189,7 @@ struct Runner<G: Game> {
     args: Args,
     title: String,
     window: Option<Arc<Window>>,
+    window_mode: WindowMode,
     /// The last timeline epoch shown (a change means a jump, not a movement).
     epoch: Option<u64>,
     views: Views<G>,
@@ -1264,6 +1316,11 @@ impl<G: Game> Runner<G> {
     fn key(&mut self, code: KeyCode, down: bool, repeat: bool, event_loop: &ActiveEventLoop) {
         if code == KeyCode::Escape && down {
             event_loop.exit();
+        } else if self.window_mode.is_key(code) {
+            if let Some(window) = self.window.as_ref().filter(|_| down && !repeat) {
+                let fullscreen = self.window_mode.toggle(window.fullscreen().is_some());
+                window.set_fullscreen(borderless(fullscreen));
+            }
         } else {
             if down && !repeat {
                 self.hot.extend(self.hotkeys.iter().filter(|(key, _)| *key == code).map(|(_, hot)| hot.clone()));
@@ -1271,6 +1328,10 @@ impl<G: Game> Runner<G> {
             self.keys.set(code, down);
         }
     }
+}
+
+fn borderless(fullscreen: bool) -> Option<Fullscreen> {
+    fullscreen.then_some(Fullscreen::Borderless(None))
 }
 
 /// The turn of the wheel in notches, away from the player positive. A touchpad reports the pixels that a page
@@ -1290,7 +1351,10 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             return;
         }
         let (w, h) = self.args.size;
-        let attributes = Window::default_attributes().with_title(self.title.as_str()).with_inner_size(LogicalSize::new(w, h));
+        let attributes = Window::default_attributes()
+            .with_title(self.title.as_str())
+            .with_inner_size(LogicalSize::new(w, h))
+            .with_fullscreen(borderless(self.window_mode.fullscreen));
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -1747,6 +1811,27 @@ mod tests {
         let screens = Screens::default().with_mouse(crate::MouseWords::default());
         assert!(physics().remember_mouse("../physics", &screens).resolve_mouse(false).is_err());
         assert!(physics().remember_mouse("physics", &Screens::default()).resolve_mouse(false).is_err(), "no mouse screen");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_run_opens_as_the_player_left_it_and_a_screenshot_stays_in_a_window() {
+        let path = std::env::temp_dir().join(format!("orr_app_run_window_{}", std::process::id()));
+        std::fs::write(&path, "orrery-window 1\nfullscreen on\n").unwrap();
+        let app = || physics().fullscreen_key(KeyCode::F11).remember_window_file(&path);
+        assert!(app().resolve_window(false).unwrap().fullscreen);
+        for app in [app(), physics().fullscreen_key(KeyCode::F11).fullscreen()] {
+            let shot = { app }.resolve_window(true).unwrap();
+            assert!(!shot.fullscreen && !shot.is_key(KeyCode::F11));
+        }
+        assert!(physics().fullscreen().resolve_window(false).unwrap().fullscreen);
+        assert!(physics().remember_window("../physics").resolve_window(false).is_err());
+
+        // The player cannot give this key to an action of the game.
+        std::fs::write(&path, "orrery-keys 1\nKeyW KeyI\n").unwrap();
+        let screens = Screens::default().with_keys(&[crate::KeyRow::new(KeyCode::KeyW, "UP")], crate::KeyWords::default());
+        physics().remember_keys_file(&path, &screens).fullscreen_key(KeyCode::KeyI).resolve_keys(false).unwrap();
+        assert_eq!(screens.key(KeyCode::KeyW), KeyCode::KeyW);
         let _ = std::fs::remove_file(path);
     }
 

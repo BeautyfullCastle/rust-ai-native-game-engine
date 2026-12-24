@@ -43,6 +43,7 @@ mod view2d;
 mod view3d;
 mod views;
 mod wav;
+mod window_mode;
 
 pub use app::{App, Error};
 pub use audio::{Audio, SoundHandle, SoundOut};

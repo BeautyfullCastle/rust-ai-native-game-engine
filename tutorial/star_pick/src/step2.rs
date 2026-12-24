@@ -493,5 +493,7 @@ pub fn app() -> App<StarPick> {
         .saves(GAME_ID, SAVE_VERSION)
         .save_key(KeyCode::F5, QUICK_SLOT)
         .load_key(KeyCode::F9, QUICK_SLOT)
+        .fullscreen_key(KeyCode::F11)
+        .remember_window(GAME_ID)
         .title("Star Pick 2")
 }
