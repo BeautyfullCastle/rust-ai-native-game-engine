@@ -87,6 +87,11 @@ impl Mouse {
         }
     }
 
+    /// This mouse with another motion in this frame.
+    pub fn with_motion(&self, motion: [f32; 2]) -> Self {
+        Self { motion, ..self.clone() }
+    }
+
     pub fn wheel(&self) -> f32 {
         self.wheel
     }

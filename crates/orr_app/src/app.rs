@@ -246,6 +246,8 @@ pub struct App<G: Game> {
     audio_place: Option<Place>,
     /// Where the keys of the player are kept, and the screens that change them (see [`App::remember_keys`]).
     keys_place: Option<(Screens, Place)>,
+    /// The same for the mouse (see [`App::remember_mouse`]).
+    mouse_place: Option<(Screens, Place)>,
     saves: Option<SaveSetup>,
     migrations: Vec<SaveMigration>,
     hotkeys: Vec<(KeyCode, Hot)>,
@@ -296,6 +298,7 @@ impl<G: Game> App<G> {
             wavs: Vec::new(),
             audio_place: None,
             keys_place: None,
+            mouse_place: None,
             saves: None,
             migrations: Vec::new(),
             hotkeys: Vec::new(),
@@ -507,6 +510,21 @@ impl<G: Game> App<G> {
     /// [`App::remember_keys`] with an explicit file instead of the one in the per-user data folder.
     pub fn remember_keys_file(mut self, path: impl Into<PathBuf>, screens: &Screens) -> Self {
         self.keys_place = Some((screens.clone(), Place::File(path.into())));
+        self
+    }
+
+    /// Keeps the speed of the mouse and the flip of up and down that the player chose ([`Screens::with_mouse`] of
+    /// `screens`) for the next run, in `mouse.txt` beside the `saves` folder of `game` (the id of [`App::saves`]).
+    /// A file that is damaged or of another version is said once on stderr, and the game starts with its own
+    /// speed. Networked runs remember too; a `--screenshot` run neither reads nor writes.
+    pub fn remember_mouse(mut self, game: &str, screens: &Screens) -> Self {
+        self.mouse_place = Some((screens.clone(), Place::Game(game.to_string())));
+        self
+    }
+
+    /// [`App::remember_mouse`] with an explicit file instead of the one in the per-user data folder.
+    pub fn remember_mouse_file(mut self, path: impl Into<PathBuf>, screens: &Screens) -> Self {
+        self.mouse_place = Some((screens.clone(), Place::File(path.into())));
         self
     }
 
@@ -724,6 +742,14 @@ impl<G: Game> App<G> {
         }
     }
 
+    /// The remembered mouse settings (see [`App::remember_mouse`]). A screenshot does not depend on them.
+    fn resolve_mouse(&mut self, screenshot: bool) -> Result<(), Error> {
+        match self.mouse_place.take() {
+            Some((screens, place)) if !screenshot => screens.remember_mouse_in(place).map_err(|e| Error(format!("remembered mouse settings: {e}"))),
+            _ => Ok(()),
+        }
+    }
+
     fn run_window(mut self, args: Args) -> Result<(), Error> {
         let display = match (self.view.take(), self.view3.take()) {
             (Some(view), None) => Display::D2(Box::new(Display2::new(view))),
@@ -737,6 +763,7 @@ impl<G: Game> App<G> {
         self.resolve_sounds()?;
         self.resolve_audio(args.screenshot.is_some())?;
         self.resolve_keys(args.screenshot.is_some())?;
+        self.resolve_mouse(args.screenshot.is_some())?;
         let mode = args.mode()?;
         let (bridge, server) = match &mode {
             RunMode::Offline => (Driver::Offline(Box::new(self.build_bridge()?)), None),
@@ -1703,6 +1730,23 @@ mod tests {
         }
         assert!(physics().remember_keys("../physics", &screens()).resolve_keys(false).is_err());
         assert!(physics().remember_keys("physics", &Screens::default()).resolve_keys(false).is_err(), "no key screen");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_run_reads_the_remembered_mouse_settings_and_a_screenshot_does_not() {
+        let path = std::env::temp_dir().join(format!("orr_app_run_mouse_{}", std::process::id()));
+        std::fs::write(&path, "orrery-mouse 1\nspeed 200\nflip on\n").unwrap();
+        let mut moved = InputContext::default();
+        moved.add_motion([3.0, 4.0]);
+        for (screenshot, found) in [(true, [3.0, 4.0]), (false, [6.0, -8.0])] {
+            let screens = Screens::playing(crate::Labels::default()).with_mouse(crate::MouseWords::default());
+            physics().remember_mouse_file(&path, &screens).resolve_mouse(screenshot).unwrap();
+            assert_eq!(screens.input(&moved, |input| input.mouse_motion()), found, "screenshot: {screenshot}");
+        }
+        let screens = Screens::default().with_mouse(crate::MouseWords::default());
+        assert!(physics().remember_mouse("../physics", &screens).resolve_mouse(false).is_err());
+        assert!(physics().remember_mouse("physics", &Screens::default()).resolve_mouse(false).is_err(), "no mouse screen");
         let _ = std::fs::remove_file(path);
     }
 

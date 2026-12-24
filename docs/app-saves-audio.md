@@ -234,6 +234,21 @@ App::<Game>::new()
 - 고를 수 있는 것은 왼쪽·오른쪽·가운데·뒤로·앞으로 단추입니다. 휠과 그 밖의 단추는 고를 수 없습니다. 메뉴를 누르는 단추는 그대로입니다.
 - 이름은 `screens.mouse_name(MouseButton::Left)`로 얻습니다. 키 대신 단추를 골랐으면 `key_name`도 단추 이름을 줍니다(`KeyWords::mouse_name`, 묻는 글은 `press_or_click`). `keys.txt`에는 `MouseLeft KeyF`처럼 적히고, 이를 모르는 옛 빌드는 파일을 통째로 쓰지 않습니다.
 
+## 마우스 화면
+
+마우스로 시점을 돌리는 게임(`App::capture_pointer`)에서 플레이어가 속도와 위아래 뒤집기를 고릅니다(이슈 #106). 게임의 `MouseLook::new(0.1)`은 그대로 둡니다. `screens.input(..)`을 지난 `mouse_motion()`에 플레이어의 값이 이미 곱해져 있습니다.
+
+```rust
+let screens = Screens::playing(labels).with_mouse(MouseWords::default());
+App::<Game>::new()
+    .remember_mouse("star_pick", &screens)   // 다음 실행에도 쓴다. 없으면 이번 실행에만
+```
+
+- 제목·일시정지·승리·패배 화면에서 `M`이나 안내 글 클릭으로 엽니다. 패드 단추는 정해 두지 않았습니다(`ActionMap::mouse_screen_buttons`).
+- 속도는 게임이 정한 감도의 10%부터 300%까지 10%씩입니다. 좌우 방향키·A·D나 막대 클릭으로 바꿉니다. 뒤집기는 좌우나 Enter, `X`는 둘 다 처음대로입니다.
+- 가두지 않은 포인터(`pointer()` 계열)의 속도는 운영체제가 정하므로 바뀌지 않습니다. 그런 게임에는 이 화면을 넣지 마세요.
+- `remember_mouse`는 `saves` 폴더 옆 `mouse.txt`에 적습니다. 깨진 파일은 쓰지 않고 stderr에 알리며, `--screenshot` 실행은 읽지도 쓰지도 않습니다. 예제: `look3d`.
+
 ## 이벤트 소리
 
 ```rust

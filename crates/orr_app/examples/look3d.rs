@@ -1,10 +1,10 @@
 //! First person on `orr_app`: `cargo run -p orr_app --release --example look3d`.
 //! The mouse turns the view, W A S D walk, a left click paints the post under the cross.
-//! P pauses and gives the pointer back for the menu, Escape quits.
+//! P pauses and gives the pointer back for the menu, M there sets the speed of the mouse, Escape quits.
 #![allow(clippy::float_arithmetic)]
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, App, Camera3D, Extracted3, Extractor3, FrameView, InputContext, InterpMode, KeyLayout, Labels, MouseButton, MouseLook, PlayerSlot, SceneView,
+    fp_to_f32, App, Camera3D, Extracted3, Extractor3, FrameView, InputContext, InterpMode, KeyLayout, Labels, MouseButton, MouseLook, MouseWords, PlayerSlot, SceneView,
     Screens, Shape3, Style3, Transform3, View3D, ViewContext,
 };
 use orr_sim::{fn_systems, ComponentRegistryBuilder, Frame, Game, SimContext, System, FP};
@@ -164,7 +164,7 @@ impl SceneView<LookGame> for Hud {
 }
 
 fn main() -> Result<(), orr_app::Error> {
-    let screens = Screens::playing(Labels::default());
+    let screens = Screens::playing(Labels::default()).with_mouse(MouseWords::default());
     let (for_input, for_pointer) = (screens.clone(), screens.clone());
     let mut look = MouseLook::new(0.1);
     App::<LookGame>::new()
