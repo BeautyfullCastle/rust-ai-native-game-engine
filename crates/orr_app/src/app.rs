@@ -521,8 +521,8 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Keeps the speed of the mouse and the flip of up and down that the player chose ([`Screens::with_mouse`] of
-    /// `screens`) for the next run, in `mouse.txt` beside the `saves` folder of `game` (the id of [`App::saves`]).
+    /// Keeps the speed and the flip of up and down that the player chose for the mouse, and for the right stick if
+    /// the screen has it ([`Screens::with_mouse`] of `screens`), for the next run, in `mouse.txt` beside the `saves` folder of `game` (the id of [`App::saves`]).
     /// A file that is damaged or of another version is said once on stderr, and the game starts with its own
     /// speed. Networked runs remember too; a `--screenshot` run neither reads nor writes.
     pub fn remember_mouse(mut self, game: &str, screens: &Screens) -> Self {

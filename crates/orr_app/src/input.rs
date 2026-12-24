@@ -68,6 +68,8 @@ pub struct InputContext {
     mouse: Mouse,
     /// See [`InputContext::frame_seconds`].
     frame_seconds: f32,
+    /// How much faster than the game says the right stick turns a view, right and up. `None`: as the game says.
+    pad_look: Option<[f32; 2]>,
     /// Slots that were given a device by hand (see [`InputContext::assign`]).
     assigned: Vec<(PlayerSlot, Device)>,
 }
@@ -326,9 +328,14 @@ impl InputContext {
         copy
     }
 
-    /// This state with another motion of the mouse.
-    pub(crate) fn with_motion(&self, motion: [f32; 2]) -> Self {
-        Self { mouse: self.mouse.with_motion(motion), ..self.clone() }
+    /// This state with another motion of the mouse, and with the right stick of every pad turning a view
+    /// `pad_look` times as fast (see [`crate::MouseLook::turn_by_pad`]).
+    pub(crate) fn with_look(&self, motion: [f32; 2], pad_look: [f32; 2]) -> Self {
+        Self { mouse: self.mouse.with_motion(motion), pad_look: Some(pad_look), ..self.clone() }
+    }
+
+    pub(crate) fn pad_look(&self) -> [f32; 2] {
+        self.pad_look.unwrap_or([1.0; 2])
     }
 
     /// The game read this frame.

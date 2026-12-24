@@ -1,7 +1,8 @@
 //! First person on `orr_app`: `cargo run -p orr_app --release --example look3d`.
 //! The mouse turns the view, W A S D walk, a left click paints the post under the cross.
 //! On a pad the right stick turns, the left stick or the D-pad walks and the right trigger paints.
-//! P (Start) pauses and gives the pointer back for the menu, M there sets the speed of the mouse, Escape quits.
+//! P (Start) pauses and gives the pointer back for the menu, M (or the right stick, pressed in) there sets the
+//! speed of the mouse and the stick, Escape quits.
 #![allow(clippy::float_arithmetic)]
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
@@ -168,7 +169,7 @@ impl SceneView<LookGame> for Hud {
 }
 
 fn main() -> Result<(), orr_app::Error> {
-    let screens = Screens::playing(Labels::default()).with_mouse(MouseWords::default());
+    let screens = Screens::playing(Labels::default()).with_mouse(MouseWords::with_stick());
     let (for_input, for_pointer) = (screens.clone(), screens.clone());
     let mut look = MouseLook::new(0.1);
     App::<LookGame>::new()

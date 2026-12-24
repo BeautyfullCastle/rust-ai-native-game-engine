@@ -52,11 +52,12 @@ impl MouseLook {
     /// Turns by the right stick of pad `pad` ([`InputContext::pad_aim`]) for the time of this frame. The full
     /// stick turns `degrees_per_second` (180 is a common start); half of the way turns a quarter as fast, to
     /// aim finely. Call it once per frame, also next to [`MouseLook::turn`]: the player then uses either.
-    /// The speed that a player chose on the mouse screen is not for the stick.
+    /// The speed and the flip that a player chose for the stick ([`crate::MouseWords::with_stick`]) are in it.
     pub fn turn_by_pad(&mut self, input: &InputContext, pad: u8, degrees_per_second: f32) {
         let [right, up] = input.pad_aim(pad);
         let step = sanitize(degrees_per_second).max(0.0) * right.hypot(up) * input.frame_seconds();
-        self.set(self.yaw + right * step, self.pitch + up * step);
+        let [across, along] = input.pad_look();
+        self.set(self.yaw + right * step * across, self.pitch + up * step * along);
     }
 
     /// Degrees from `0.0` up to `360.0`. It grows when the mouse moves right.
