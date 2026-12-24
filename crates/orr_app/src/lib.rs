@@ -58,7 +58,7 @@ pub use input::{Device, InputContext, KeyLayout, Stick};
 pub use key_menu::{button_label, key_label, mouse_label, KeyRow, KeyWords};
 pub use dial::WheelDial;
 pub use look::MouseLook;
-pub use mouse_menu::MouseWords;
+pub use mouse_menu::{MouseWords, StickWords};
 pub use save_menu::SaveWords;
 pub use sound_menu::{SoundRow, SoundWords, Volume};
 pub use screens::{Action, ActionMap, Labels, Screen, Screens};

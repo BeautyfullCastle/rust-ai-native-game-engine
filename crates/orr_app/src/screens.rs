@@ -205,7 +205,7 @@ impl Default for ActionMap {
     /// a list: the arrow keys, W and S, the D-pad or the left stick move; X, Delete or the west
     /// button erase; Backspace or the east button go back. V or the right bumper opens the volumes, where
     /// the left and right arrow keys, A and D, the D-pad or the left stick turn one down and up.
-    /// C or the left bumper opens the keys of the game. M opens the speed of the mouse; no pad button does. A key may serve two actions that belong to different
+    /// C or the left bumper opens the keys of the game. M or the right stick, pressed in, opens the speed of the mouse. A key may serve two actions that belong to different
     /// screens: one press does one of them.
     fn default() -> Self {
         Self {
@@ -236,7 +236,7 @@ impl Default for ActionMap {
             keys_keys: vec![KeyCode::KeyC],
             keys_buttons: vec![PadButton::LeftBumper],
             mouse_screen_keys: vec![KeyCode::KeyM],
-            mouse_screen_buttons: Vec::new(),
+            mouse_screen_buttons: vec![PadButton::RightStick],
         }
     }
 }
@@ -456,7 +456,7 @@ impl Machine {
     /// A click on the bar of row `at`, `along` (0 to 1) of its length.
     fn point_bar(&mut self, at: usize, along: f32) -> bool {
         match self.screen {
-            Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point_bar(along)),
+            Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point_bar(at, along)),
             _ => self.sound.as_mut().is_some_and(|menu| menu.point_bar(at, along)),
         }
     }
@@ -464,7 +464,7 @@ impl Machine {
     /// The mouse pulls the bar of row `at`.
     fn pull_bar(&mut self, at: usize, along: f32) -> bool {
         match self.screen {
-            Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point_bar(along)),
+            Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point_bar(at, along)),
             _ => self.sound.as_mut().is_some_and(|menu| menu.pull_bar(at, along)),
         }
     }
@@ -682,7 +682,8 @@ impl Screens {
     /// flips up and down. It changes what [`InputContext::mouse_motion`] (and so [`crate::MouseLook`]) gives the
     /// input function that [`Screens::input`] calls: the game does not change. Only for a game that reads the
     /// motion ([`crate::App::capture_pointer`]): a pointer that moves over the window has the speed of the
-    /// system. The choice lasts for the run; [`crate::App::remember_mouse`] keeps it for the next one.
+    /// system. With [`MouseWords::with_stick`] the screen has the same two rows for the right stick of a pad
+    /// ([`crate::MouseLook::turn_by_pad`]). The choice lasts for the run; [`crate::App::remember_mouse`] keeps it for the next one.
     pub fn with_mouse(self, words: MouseWords) -> Self {
         self.0.borrow_mut().machine.mouse = Some(MouseMenu::new(words));
         self
@@ -951,7 +952,9 @@ fn draw_bars<'a>(overlay: &mut Overlay, clicks: &mut Clicks, heading: &str, valu
         if on {
             overlay.text([left, y], sizes.row, color, "-");
         }
-        let text = one_line(overlay, text.to_string(), sizes.row, name);
+        // A name without a bar has the room of the bar too.
+        let room = if full.is_some() { name } else { name + gap + bar };
+        let text = one_line(overlay, text.to_string(), sizes.row, room);
         overlay.text([left + mark, y], sizes.row, color, &text);
         if let Some(full) = full {
             clicks.add(ScreenRect { x: bar_at, w: bar, ..row }, Hit::Bar(at));
@@ -1622,6 +1625,49 @@ mod tests {
         let read = || screens.input(&input, |input| (input.mouse_motion(), input.held(KeyCode::KeyW)));
         assert_eq!(read(), ([12.0, 6.0], true), "the frame that closes the pause");
         assert_eq!(read(), ([12.0, 6.0], true));
+    }
+
+    #[test]
+    fn a_pad_alone_opens_the_rows_of_the_stick_and_changes_them() {
+        use crate::gamepad::PadEvent;
+        let screens = Screens::from_screen(Screen::Paused, Labels::default()).with_mouse(MouseWords::with_stick());
+        let shown = |screens: &Screens| picture(screens).texts().iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+        let push = |button| {
+            let mut input = InputContext::default();
+            for down in [true, false] {
+                input.apply_pad(PadEvent::Button { pad: 0, button, down });
+                screens.input(&input, |_| ());
+                input.ticked();
+            }
+            screens.input(&input, |_| ());
+        };
+        push(PadButton::RightStick);
+        assert_eq!(screens.screen(), Screen::Mouse);
+        let rows = ["MOUSE AND STICK", "-", "MOUSE SPEED", "100%", "MOUSE: FLIP UP DOWN", "OFF", "STICK SPEED", "100%", "STICK: FLIP UP DOWN", "OFF"];
+        assert_eq!(shown(&screens)[..10], rows, "no name is cut");
+        for button in [PadButton::DPadDown, PadButton::DPadDown, PadButton::DPadLeft, PadButton::DPadDown, PadButton::South] {
+            push(button);
+        }
+        assert_eq!(shown(&screens)[5..10], ["STICK SPEED", "90%", "-", "STICK: FLIP UP DOWN", "ON"]);
+        // The bar of the stick is not the bar of the mouse.
+        let bar = picture(&screens).panels()[3].0;
+        press(&screens, [bar.x + bar.w * 0.5, bar.y + 2.0], MouseButton::Left);
+        let text = shown(&screens);
+        assert_eq!((text[2].as_str(), text[7].as_str()), ("100%", "150%"), "{text:?}");
+        push(PadButton::East);
+        assert_eq!(screens.screen(), Screen::Paused);
+        for size in [[1280.0, 720.0], [640.0, 480.0]] {
+            for action in [Action::Mouse, Action::Back] {
+                let mut overlay = Overlay::default();
+                overlay.set_screen_size(size);
+                screens.draw(&mut overlay);
+                for item in overlay.texts() {
+                    let [w, h] = overlay.measure(&item.text, item.size);
+                    assert!(item.pos[0] >= 0.0 && item.pos[0] + w <= size[0] && item.pos[1] + h <= size[1], "{item:?} in {size:?}");
+                }
+                screens.act(action);
+            }
+        }
     }
 
     #[test]
