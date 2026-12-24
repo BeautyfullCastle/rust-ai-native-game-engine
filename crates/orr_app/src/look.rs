@@ -1,8 +1,8 @@
-//! Turning a view with the mouse.
+//! Turning a view with the mouse or the right stick of a pad.
 
 use crate::input::InputContext;
 
-/// The direction that a player looks in, turned by the mouse. The input function of the game keeps one,
+/// The direction that a player looks in, turned by the mouse and by a pad ([`MouseLook::turn_by_pad`]). The input function of the game keeps one,
 /// feeds it every frame and puts the two whole numbers into the game's `Input`:
 ///
 /// ```text
@@ -47,6 +47,16 @@ impl MouseLook {
     pub fn turn(&mut self, input: &InputContext) {
         let [right, down] = input.mouse_motion();
         self.set(self.yaw + right * self.sensitivity, self.pitch - down * self.sensitivity);
+    }
+
+    /// Turns by the right stick of pad `pad` ([`InputContext::pad_aim`]) for the time of this frame. The full
+    /// stick turns `degrees_per_second` (180 is a common start); half of the way turns a quarter as fast, to
+    /// aim finely. Call it once per frame, also next to [`MouseLook::turn`]: the player then uses either.
+    /// The speed that a player chose on the mouse screen is not for the stick.
+    pub fn turn_by_pad(&mut self, input: &InputContext, pad: u8, degrees_per_second: f32) {
+        let [right, up] = input.pad_aim(pad);
+        let step = sanitize(degrees_per_second).max(0.0) * right.hypot(up) * input.frame_seconds();
+        self.set(self.yaw + right * step, self.pitch + up * step);
     }
 
     /// Degrees from `0.0` up to `360.0`. It grows when the mouse moves right.
@@ -103,6 +113,31 @@ mod tests {
         look.turn(&moved([-360.0, 180.0]));
         assert_eq!((look.yaw(), look.pitch()), (270.0, -45.0));
         assert_eq!((look.yaw_units(), look.pitch_units()), (49152, -8192));
+    }
+
+    #[test]
+    fn the_right_stick_turns_by_time_and_finely_near_the_middle() {
+        use crate::gamepad::{PadAxis, PadEvent};
+        let turned = |x: f32, y: f32, frames: u32, seconds: f32| {
+            let mut input = InputContext::default();
+            input.apply_pad(PadEvent::Axis { pad: 0, axis: PadAxis::RightX, value: x });
+            input.apply_pad(PadEvent::Axis { pad: 0, axis: PadAxis::RightY, value: y });
+            input.set_frame_seconds(seconds);
+            let mut look = MouseLook::new(0.1);
+            for _ in 0..frames {
+                look.turn(&input);
+                look.turn_by_pad(&input, 0, 180.0);
+                look.turn_by_pad(&input, 1, 180.0);
+            }
+            [look.yaw(), look.pitch()].map(|degrees| (degrees * 100.0).round() / 100.0)
+        };
+        assert_eq!(turned(1.0, 0.0, 30, 1.0 / 60.0), [90.0, 0.0], "half a second to the right");
+        assert_eq!(turned(1.0, 0.0, 60, 1.0 / 120.0), [90.0, 0.0], "the frame rate does not matter");
+        assert_eq!(turned(0.0, 1.0, 15, 1.0 / 60.0), [0.0, 45.0], "up is up");
+        assert_eq!(turned(0.6, 0.0, 30, 1.0 / 60.0), [22.5, 0.0], "half of the way: a quarter of the speed");
+        assert_eq!(turned(0.1, 0.1, 30, 1.0 / 60.0), [0.0, 0.0], "a loose stick");
+        assert_eq!(turned(1.0, 0.0, 1, 5.0), [18.0, 0.0], "a hitch does not spin the view");
+        assert_eq!(turned(1.0, 0.0, 1, f32::NAN), [0.0, 0.0]);
     }
 
     #[test]

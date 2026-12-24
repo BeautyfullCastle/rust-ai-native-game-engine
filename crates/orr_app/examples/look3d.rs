@@ -1,10 +1,11 @@
 //! First person on `orr_app`: `cargo run -p orr_app --release --example look3d`.
 //! The mouse turns the view, W A S D walk, a left click paints the post under the cross.
-//! P pauses and gives the pointer back for the menu, M there sets the speed of the mouse, Escape quits.
+//! On a pad the right stick turns, the left stick or the D-pad walks and the right trigger paints.
+//! P (Start) pauses and gives the pointer back for the menu, M there sets the speed of the mouse, Escape quits.
 #![allow(clippy::float_arithmetic)]
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, App, Camera3D, Extracted3, Extractor3, FrameView, InputContext, InterpMode, KeyLayout, Labels, MouseButton, MouseLook, MouseWords, PlayerSlot, SceneView,
+    fp_to_f32, App, Camera3D, Extracted3, Extractor3, FrameView, InputContext, InterpMode, KeyLayout, Labels, MouseButton, MouseLook, MouseWords, PadButton, PlayerSlot, SceneView,
     Screens, Shape3, Style3, Transform3, View3D, ViewContext,
 };
 use orr_sim::{fn_systems, ComponentRegistryBuilder, Frame, Game, SimContext, System, FP};
@@ -23,10 +24,13 @@ struct Steer {
 }
 
 fn steer(input: &InputContext, look: &mut MouseLook) -> Steer {
+    // The mouse and the first pad work side by side.
     look.turn(input);
-    let walk = input.stick(&KeyLayout::WASD);
-    let fire = u8::from(input.mouse_held(MouseButton::Left));
-    Steer { yaw: look.yaw_units(), pitch: look.pitch_units(), right: walk.x as i8, ahead: walk.y as i8, fire, playing: 1 }
+    look.turn_by_pad(input, 0, 180.0);
+    let (keys, pad) = (input.stick(&KeyLayout::WASD), input.pad_stick(0));
+    let [right, ahead] = [keys.x + pad.x, keys.y + pad.y].map(|step| step.signum() as i8);
+    let fire = u8::from(input.mouse_held(MouseButton::Left) || input.pad_button(0, PadButton::RightTrigger));
+    Steer { yaw: look.yaw_units(), pitch: look.pitch_units(), right, ahead, fire, playing: 1 }
 }
 
 #[repr(C)]

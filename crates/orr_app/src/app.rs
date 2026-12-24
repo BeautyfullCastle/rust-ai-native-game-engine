@@ -1221,6 +1221,7 @@ impl<G: Game> Runner<G> {
                 self.keys.apply_pad(event);
             }
         }
+        self.keys.set_frame_seconds(real.as_secs_f32());
         self.local.send(&self.keys, &mut self.bridge);
         self.keys.end_motion();
 
