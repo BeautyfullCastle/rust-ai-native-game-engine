@@ -31,6 +31,8 @@ pub struct Args {
     pub frames: u32,
     pub ticks: Option<u64>,
     pub size: (u32, u32),
+    /// `size` came from `--size`; a remembered window size is not used then.
+    pub size_given: bool,
     pub vsync: bool,
     pub help: bool,
     /// `--host`: the address text after it (empty for the default).
@@ -59,6 +61,7 @@ impl Default for Args {
             frames: DEFAULT_FRAMES,
             ticks: None,
             size: DEFAULT_SIZE,
+            size_given: false,
             vsync: true,
             help: false,
             host: None,
@@ -82,7 +85,10 @@ impl Args {
                 "--screenshot" => out.screenshot = Some(PathBuf::from(value(&mut args, "--screenshot")?)),
                 "--frames" => out.frames = whole("--frames", &value(&mut args, "--frames")?)?,
                 "--ticks" => out.ticks = Some(whole("--ticks", &value(&mut args, "--ticks")?)?),
-                "--size" => out.size = size(&value(&mut args, "--size")?)?,
+                "--size" => {
+                    out.size = size(&value(&mut args, "--size")?)?;
+                    out.size_given = true;
+                }
                 "--no-vsync" => out.vsync = false,
                 // The address is optional: the next word is one unless it is another option.
                 "--host" => out.host = Some(args.next_if(|next| !next.starts_with("--")).unwrap_or_default()),
@@ -159,7 +165,7 @@ mod tests {
     fn every_option_is_read() {
         let a = parse("--screenshot out.png --frames 12 --ticks 90 --size 640x480 --no-vsync").unwrap();
         assert_eq!(a.screenshot, Some(PathBuf::from("out.png")));
-        assert_eq!((a.frames, a.ticks, a.size, a.vsync), (12, Some(90), (640, 480), false));
+        assert_eq!((a.frames, a.ticks, a.size, a.size_given, a.vsync), (12, Some(90), (640, 480), true, false));
     }
 
     #[test]

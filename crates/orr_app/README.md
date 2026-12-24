@@ -58,7 +58,7 @@ App::<PhysGame>::with_config(PhysConfig::new(600, SceneMode::Rain))
 | `.local_players(n)` | 한 화면을 같이 쓰는 플레이어 수 (기본 1). 슬롯 `0..n`이 로컬이다. 시뮬레이션 플레이어 수는 `max(players, n)`이다 |
 | `.input(f)` | `f(&InputContext, PlayerSlot) -> G::Input`. 매 프레임 **로컬 슬롯마다 한 번씩** 그 슬롯 번호와 함께 부른다. `InputContext`는 `held(key)`, `any_held(keys)`, `axis(neg, pos)`, `stick_for_slot(slot)`, `stick(&KeyLayout)`, 패드와 마우스(`mouse_held`, `pointer_world`, `mouse_motion`, `mouse_wheel`)를 준다 |
 | `.capture_pointer(f)` | `f()`가 `true`인 동안 커서를 숨기고 창에 가둔다 (위 "마우스로 시점 돌리기") |
-| `.fullscreen_key(key)`, `.fullscreen()`, `.remember_window(game)` | 전체 화면과 창을 바꾸는 키, 처음부터 전체 화면, 고른 쪽 기억하기 ([전체 화면](../../docs/app-saves-audio.md#전체-화면)) |
+| `.fullscreen_key(key)`, `.fullscreen()`, `.remember_window(game)` | 전체 화면과 창을 바꾸는 키, 처음부터 전체 화면, 고른 쪽과 창 크기 기억하기 ([전체 화면](../../docs/app-saves-audio.md#전체-화면)) |
 | `.bot(f)` | 로컬이 아닌 슬롯마다 매 틱 `f(slot, tick)`을 부른다 |
 | `.view(v)` | `v`는 `View2D`: `Extractor`(엔티티 읽기) + `camera(frame)` + `backdrop(frame, out)` |
 | `.view3d(v)` | `v`는 `View3D`: `Extractor3` + `camera(frame)` + `lighting(frame)`. 기본은 `Look3D::default()`. `.view(v)`와 같이 쓸 수 없다 |

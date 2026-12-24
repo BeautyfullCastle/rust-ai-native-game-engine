@@ -551,7 +551,8 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Keeps what the player chose with [`App::fullscreen_key`] for the next run, in `window.txt` beside the
+    /// Keeps what the player chose with [`App::fullscreen_key`], the size of the window that the player resized and
+    /// whether it was maximized for the next run (`--size` wins over the remembered size), in `window.txt` beside the
     /// `saves` folder of `game` (the id of [`App::saves`]). A damaged file is said once on stderr and not used.
     /// Networked runs remember too; a `--screenshot` run neither reads nor writes.
     pub fn remember_window(mut self, game: &str) -> Self {
@@ -788,11 +789,11 @@ impl<G: Game> App<G> {
     }
 
     /// Window or whole screen (see [`App::fullscreen_key`]). A screenshot is always made in a window.
-    fn resolve_window(&mut self, screenshot: bool) -> Result<WindowMode, Error> {
-        if screenshot {
+    fn resolve_window(&mut self, args: &Args) -> Result<WindowMode, Error> {
+        if args.screenshot.is_some() {
             return Ok(WindowMode::default());
         }
-        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen);
+        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen, args.size_given);
         if let Some(place) = self.window_place.take() {
             mode.remember(place).map_err(|e| Error(format!("remembered window settings: {e}")))?;
         }
@@ -813,7 +814,7 @@ impl<G: Game> App<G> {
         self.resolve_audio(args.screenshot.is_some())?;
         self.resolve_keys(args.screenshot.is_some())?;
         self.resolve_mouse(args.screenshot.is_some())?;
-        let window_mode = self.resolve_window(args.screenshot.is_some())?;
+        let window_mode = self.resolve_window(&args)?;
         let mode = args.mode()?;
         let (bridge, server) = match &mode {
             RunMode::Offline => (Driver::Offline(Box::new(self.build_bridge()?)), None),
@@ -1350,11 +1351,16 @@ impl<G: Game> ApplicationHandler for Runner<G> {
         if self.window.is_some() {
             return;
         }
-        let (w, h) = self.args.size;
+        let screen = event_loop.primary_monitor().map(|monitor| {
+            let size = monitor.size().to_logical::<u32>(monitor.scale_factor());
+            (size.width, size.height)
+        });
+        let (w, h) = self.window_mode.size(screen).unwrap_or(self.args.size);
         let attributes = Window::default_attributes()
             .with_title(self.title.as_str())
             .with_inner_size(LogicalSize::new(w, h))
-            .with_fullscreen(borderless(self.window_mode.fullscreen));
+            .with_maximized(self.window_mode.maximized())
+            .with_fullscreen(borderless(self.window_mode.fullscreen()));
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -1368,6 +1374,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             Ok(()) => {
                 self.window = Some(window);
                 self.last_frame = Instant::now();
+                self.window_mode.resized(self.last_frame);
             }
             Err(e) => {
                 self.error = Some(e);
@@ -1384,6 +1391,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 self.display.resize(size.width, size.height);
+                self.window_mode.resized(Instant::now());
             }
             WindowEvent::Focused(focused) => {
                 if !focused {
@@ -1431,6 +1439,13 @@ impl<G: Game> ApplicationHandler for Runner<G> {
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(window) = &self.window {
+            if self.window_mode.has_settled(Instant::now())
+                && window.fullscreen().is_none()
+                && window.is_minimized() != Some(true)
+            {
+                let size = window.inner_size().to_logical::<u32>(window.scale_factor());
+                self.window_mode.settled((size.width, size.height), window.is_maximized());
+            }
             window.request_redraw();
         }
     }
@@ -1817,15 +1832,19 @@ mod tests {
     #[test]
     fn a_run_opens_as_the_player_left_it_and_a_screenshot_stays_in_a_window() {
         let path = std::env::temp_dir().join(format!("orr_app_run_window_{}", std::process::id()));
-        std::fs::write(&path, "orrery-window 1\nfullscreen on\n").unwrap();
+        std::fs::write(&path, "orrery-window 1\nfullscreen on\nsize 1200x700\n").unwrap();
         let app = || physics().fullscreen_key(KeyCode::F11).remember_window_file(&path);
-        assert!(app().resolve_window(false).unwrap().fullscreen);
+        assert!(app().resolve_window(&Args::default()).unwrap().fullscreen());
+        assert_eq!(app().resolve_window(&Args::default()).unwrap().size(None), Some((1200, 700)));
+        let sized = Args::parse(["--size", "640x480"].map(String::from)).unwrap();
+        assert_eq!(app().resolve_window(&sized).unwrap().size(None), None);
+        let shot = Args { screenshot: Some("a.png".into()), ..Args::default() };
         for app in [app(), physics().fullscreen_key(KeyCode::F11).fullscreen()] {
-            let shot = { app }.resolve_window(true).unwrap();
-            assert!(!shot.fullscreen && !shot.is_key(KeyCode::F11));
+            let opened = { app }.resolve_window(&shot).unwrap();
+            assert!(!opened.fullscreen() && !opened.is_key(KeyCode::F11));
         }
-        assert!(physics().fullscreen().resolve_window(false).unwrap().fullscreen);
-        assert!(physics().remember_window("../physics").resolve_window(false).is_err());
+        assert!(physics().fullscreen().resolve_window(&Args::default()).unwrap().fullscreen());
+        assert!(physics().remember_window("../physics").resolve_window(&Args::default()).is_err());
 
         // The player cannot give this key to an action of the game.
         std::fs::write(&path, "orrery-keys 1\nKeyW KeyI\n").unwrap();

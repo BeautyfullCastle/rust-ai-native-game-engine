@@ -388,7 +388,7 @@ pub fn app() -> App<StarPick> {
         .save_key(KeyCode::F5, QUICK_SLOT)
         .load_key(KeyCode::F9, QUICK_SLOT)
         .fullscreen_key(KeyCode::F11)         // 전체 화면과 창을 바꿉니다
-        .remember_window(GAME_ID)             // 고른 쪽을 다음 실행에도 씁니다
+        .remember_window(GAME_ID)             // 고른 쪽과 창 크기를 다음 실행에도 씁니다
         .title("Star Pick 2")
 }
 ```
