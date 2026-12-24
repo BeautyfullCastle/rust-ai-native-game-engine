@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use orr_bridge::{
     Bridge, BridgeError, BridgeEvent, EventKey, EventStatus, FrameView, Lifecycle, PlayerSlot, RawPlayerSignal, Snapshot, ViewUpdate,
@@ -226,7 +227,9 @@ pub trait SceneView<G: Game> {
 
     /// A load of a save replaced the session. Called once with the first frame of the new session,
     /// right after `on_resync` (which a load also calls). A plain resync does not call it. Use it
-    /// to put the screens of the game in line with the loaded state, for example to leave the title.
+    /// to put the screens of the game in line with the loaded state, for example to leave the title, and
+    /// to drop what the entity views remember of the way here (a trail): an entity that is in both
+    /// sessions keeps its view, without `on_destroy` and `on_create`.
     fn on_load(&mut self, ctx: &mut ViewContext<'_, G>) {
         let _ = ctx;
     }
@@ -333,6 +336,8 @@ pub struct Views<G: Game> {
     /// Where the volumes of the player are kept (see [`Views::remember_audio`]).
     audio_file: Option<AudioFile>,
     saves: SaveDesk,
+    /// How long a call of [`Views::dispatch`] stands for (see [`Views::set_frame_seconds`]).
+    frame_time: Duration,
     /// `session_replaced` was called: the next frame of view calls starts with a resync.
     replaced: bool,
     sounds: EventSounds<G>,
@@ -469,7 +474,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new() }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new() }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -496,6 +501,13 @@ impl<G: Game> Views<G> {
     /// The window size in pixels that `ctx.screen_size()` reports. [`crate::App`] sets it every frame.
     pub fn set_screen_size(&mut self, size: [f32; 2]) {
         self.overlay.set_screen_size(size);
+    }
+
+    /// How long the frames of the next [`Views::dispatch`] calls are: [`ViewContext::save_notice`] counts
+    /// its 2.5 seconds with it. [`crate::App`] sets it every frame; without this call it is a 60th of a
+    /// second, so a window-free run does not depend on the clock.
+    pub fn set_frame_seconds(&mut self, seconds: f32) {
+        self.frame_time = Duration::try_from_secs_f32(seconds).unwrap_or_default();
     }
 
     /// Registers a clip under `name` for `ctx.audio().play_named(name)`. Replaces a clip of the same name.
@@ -637,7 +649,7 @@ impl<G: Game> Views<G> {
 
     fn dispatch_poses(&mut self, bridge: &mut dyn Bridge<G>, update: &ViewUpdate<G::Event>, poses: Poses<'_>) {
         self.overlay.clear();
-        self.saves.tick_notice();
+        self.saves.tick_notice(self.frame_time);
         if let Some(snapshot) = &update.snapshot {
             self.snapshot = Some(snapshot.clone());
         }

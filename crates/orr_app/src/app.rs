@@ -1269,6 +1269,7 @@ impl<G: Game> Runner<G> {
 
         let screen = self.screen_size();
         self.views.set_screen_size(screen);
+        self.views.set_frame_seconds(self.pacer.frame_dt(real.as_secs_f32(), self.bridge.tick_rate()));
         if !self.views.is_empty() {
             self.display.dispatch(&mut self.views, &mut self.bridge, &update);
         }

@@ -356,9 +356,14 @@ impl SceneView<StarPick> for Juice {
     }
 
     /// A loaded save is a game in progress: leave the title or the win screen and play on from the saved
-    /// state, without the new-round `Restart` that Enter would send.
+    /// state, without the new-round `Restart` that Enter would send. The player is the same entity as before
+    /// the load, so its `TrailView` stays: empty the trail, or the old dots stay where the square was.
     fn on_load(&mut self, _ctx: &mut ViewContext<'_, StarPick>) {
-        if let Some(screens) = &self.fx.borrow().screens {
+        let mut fx = self.fx.borrow_mut();
+        for trail in &mut fx.trails {
+            trail.dots.clear();
+        }
+        if let Some(screens) = &fx.screens {
             screens.resume();
         }
     }

@@ -32,7 +32,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orr_ecs::Frame;
 use orr_session::{PlayConfig, PlaySession};
@@ -428,8 +428,8 @@ pub enum SaveNotice {
     Failed(String),
 }
 
-/// How many frames a [`SaveNotice`] stays (2.5 seconds at 60 frames per second).
-pub const NOTICE_FRAMES: u32 = 150;
+/// How long a [`SaveNotice`] stays, whatever the frame rate is.
+pub const NOTICE_TIME: Duration = Duration::from_millis(2500);
 
 /// The save state of a run, owned by `Views`: the folder, what a load must match, the load that waits
 /// for the end of the frame, and the last notice.
@@ -439,7 +439,8 @@ pub(crate) struct SaveDesk {
     players: u8,
     tick_rate: u32,
     pending: Option<LoadedSave>,
-    notice: Option<(SaveNotice, u32)>,
+    /// The notice and how long it still stays.
+    notice: Option<(SaveNotice, Duration)>,
 }
 
 impl SaveDesk {
@@ -462,7 +463,7 @@ impl SaveDesk {
             Ok(value) => notice(value),
             Err(error) => SaveNotice::Failed(error.to_string()),
         };
-        self.notice = Some((shown, NOTICE_FRAMES));
+        self.notice = Some((shown, NOTICE_TIME));
         result
     }
 
@@ -498,25 +499,25 @@ impl SaveDesk {
     pub(crate) fn delete(&mut self, slot: &str) -> Result<(), SaveError> {
         let result = self.store().and_then(|store| store.delete(slot));
         if let Err(error) = &result {
-            self.notice = Some((SaveNotice::Failed(error.to_string()), NOTICE_FRAMES));
+            self.notice = Some((SaveNotice::Failed(error.to_string()), NOTICE_TIME));
         }
         result
     }
 
     /// A load that was accepted could not start its session.
     pub(crate) fn fail(&mut self, error: &SaveError) {
-        self.notice = Some((SaveNotice::Failed(error.to_string()), NOTICE_FRAMES));
+        self.notice = Some((SaveNotice::Failed(error.to_string()), NOTICE_TIME));
     }
 
     pub(crate) fn notice(&self) -> Option<&SaveNotice> {
         self.notice.as_ref().map(|(notice, _)| notice)
     }
 
-    /// One frame passes: a notice that was shown for [`NOTICE_FRAMES`] frames goes away.
-    pub(crate) fn tick_notice(&mut self) {
-        if let Some((_, frames)) = &mut self.notice {
-            *frames = frames.saturating_sub(1);
-            if *frames == 0 {
+    /// A frame of the length `frame` passes: a notice that was shown for [`NOTICE_TIME`] goes away.
+    pub(crate) fn tick_notice(&mut self, frame: Duration) {
+        if let Some((_, left)) = &mut self.notice {
+            *left = left.saturating_sub(frame);
+            if left.is_zero() {
                 self.notice = None;
             }
         }
