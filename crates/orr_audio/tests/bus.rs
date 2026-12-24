@@ -111,3 +111,57 @@ fn a_bus_volume_out_of_range_is_bounded_and_a_reset_keeps_it() {
     audio.play(&flat()).unwrap();
     assert_level(&mut audio, 0.25);
 }
+
+#[test]
+fn a_paused_bus_holds_its_playing_sounds_and_no_others() {
+    // A ramp, so the level tells where in the clip a sound is.
+    let ramp = Clip::from_stereo(RATE, (0..RATE).map(|i| [i as f32 / RATE as f32 * 0.5; 2]).collect()).unwrap();
+    let mut audio = mixer();
+    let held = audio.play(&ramp).unwrap();
+    assert_level(&mut audio, 0.05); // 0.1 of its 1 second
+    audio.set_bus_paused(Bus::Effects, true);
+    for _ in 0..20 {
+        level(&mut audio); // 2 seconds, longer than the clip
+    }
+    assert_level(&mut audio, 0.0);
+    assert!(audio.is_playing(held), "it waits");
+
+    let music = audio.play(&flat().bus(Bus::Music)).unwrap();
+    let click = audio.play(&flat().volume(0.2)).unwrap(); // the paused bus, but a new sound
+    assert_level(&mut audio, 0.6);
+    audio.set_bus_paused(Bus::Effects, true); // again: the click goes on
+    assert_level(&mut audio, 0.6);
+    audio.stop(music);
+    audio.stop(click);
+    assert_level(&mut audio, 0.0);
+
+    audio.set_bus_paused(Bus::Effects, false);
+    // 0.1 s before the pause, its 15 ms fade, and 0.1 s now.
+    assert_level(&mut audio, 0.1075);
+    for _ in 0..9 {
+        level(&mut audio);
+    }
+    assert!(!audio.is_playing(held), "it ends as usual");
+}
+
+#[test]
+fn a_held_sound_can_be_stopped_and_a_stopped_one_does_not_come_back() {
+    let mut audio = mixer();
+    let held = audio.play(&flat()).unwrap();
+    level(&mut audio);
+    audio.set_bus_paused(Bus::Effects, true);
+    level(&mut audio);
+    audio.stop(held);
+    assert_level(&mut audio, 0.0);
+    assert_eq!(audio.voice_count(), 0, "its place is free");
+
+    // Stopped just before a pause that ends at once: the sound still fades out.
+    let faded = audio.play(&flat()).unwrap();
+    audio.set_bus_paused(Bus::Effects, false);
+    level(&mut audio);
+    audio.stop(faded);
+    audio.set_bus_paused(Bus::Effects, true);
+    audio.set_bus_paused(Bus::Effects, false);
+    assert_level(&mut audio, 0.0);
+    assert_eq!(audio.voice_count(), 0);
+}

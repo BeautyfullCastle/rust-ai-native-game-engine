@@ -38,6 +38,11 @@ pub trait SoundOut {
     fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
         let _ = (bus, volume);
     }
+    /// Holds the sounds of `bus` that play now, or lets them go on. A sound that starts in between is heard.
+    /// Does nothing by default.
+    fn set_bus_paused(&mut self, bus: Bus, paused: bool) {
+        let _ = (bus, paused);
+    }
     /// Where placed clips ([`Clip::at`]) are heard from.
     fn set_listener(&mut self, listener: Listener);
     /// A device error since the last call, as text. After it the app drops this output.
@@ -65,6 +70,9 @@ impl SoundOut for OfflineAudio {
     fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
         OfflineAudio::set_bus_volume(self, bus, volume);
     }
+    fn set_bus_paused(&mut self, bus: Bus, paused: bool) {
+        OfflineAudio::set_bus_paused(self, bus, paused);
+    }
     fn set_listener(&mut self, listener: Listener) {
         OfflineAudio::set_listener(self, listener);
     }
@@ -89,6 +97,9 @@ impl SoundOut for orr_audio::NativeAudio {
     }
     fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
         orr_audio::NativeAudio::set_bus_volume(self, bus, volume);
+    }
+    fn set_bus_paused(&mut self, bus: Bus, paused: bool) {
+        orr_audio::NativeAudio::set_bus_paused(self, bus, paused);
     }
     fn set_listener(&mut self, listener: Listener) {
         orr_audio::NativeAudio::set_listener(self, listener);
@@ -117,6 +128,9 @@ impl<S: SoundOut> SoundOut for Rc<RefCell<S>> {
     }
     fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
         self.borrow_mut().set_bus_volume(bus, volume);
+    }
+    fn set_bus_paused(&mut self, bus: Bus, paused: bool) {
+        self.borrow_mut().set_bus_paused(bus, paused);
     }
     fn set_listener(&mut self, listener: Listener) {
         self.borrow_mut().set_listener(listener);
@@ -148,6 +162,8 @@ pub struct Audio {
     levels: Levels,
     /// The bus of a registered name ([`crate::App::sound_bus`]), over the bus of its clip.
     named_bus: BTreeMap<String, Bus>,
+    /// Whether the clock of the game stands still (see [`Audio::game_paused`]).
+    game_paused: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,7 +180,7 @@ impl BusLevel {
 
 impl Default for Audio {
     fn default() -> Self {
-        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), levels: Levels { master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()] }, named_bus: BTreeMap::new() }
+        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), levels: Levels { master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()] }, named_bus: BTreeMap::new(), game_paused: false }
     }
 }
 
@@ -345,6 +361,26 @@ impl Audio {
         }
     }
 
+    /// Holds the sounds of `bus` that play now where they are, and lets them go on from there with `false`.
+    /// A sound that starts in between is heard. [`crate::App::pause_when`] does it for [`Bus::Effects`] and
+    /// [`Bus::Speech`]. For music that stops too, a view calls `set_bus_paused(Bus::Music, screens.is_paused())`
+    /// every frame.
+    pub fn set_bus_paused(&mut self, bus: Bus, paused: bool) {
+        if let Port::Out(out) = &mut self.port {
+            out.set_bus_paused(bus, paused);
+        }
+    }
+
+    /// Called every frame with whether the clock of the game stands still: the sounds of the game world stand
+    /// still with it, and the music goes on.
+    pub(crate) fn game_paused(&mut self, paused: bool) {
+        // Only on a change, so that a view can decide otherwise.
+        if std::mem::replace(&mut self.game_paused, paused) != paused {
+            self.set_bus_paused(Bus::Effects, paused);
+            self.set_bus_paused(Bus::Speech, paused);
+        }
+    }
+
     /// Fades the sound out. Use it when a rollback canceled the event that started it.
     pub fn stop(&mut self, handle: SoundHandle) {
         if let Some(out) = self.out() {
@@ -378,4 +414,51 @@ fn open_device() -> Result<Box<dyn SoundOut>, String> {
 #[cfg(not(feature = "audio-native"))]
 fn open_device() -> Result<Box<dyn SoundOut>, String> {
     Err("built without the audio-native feature".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The level at the end of the next 0.1 seconds.
+    fn level(mixer: &Rc<RefCell<OfflineAudio>>) -> f32 {
+        let mut samples = vec![0.0; 9600];
+        for block in samples.chunks_mut(256) {
+            mixer.borrow_mut().render(block).unwrap();
+        }
+        samples[8600..].iter().fold(0.0f32, |peak, v| peak.max(v.abs()))
+    }
+
+    #[test]
+    fn a_pause_of_the_game_holds_the_effects_and_the_speech_but_not_the_music() {
+        let loop_at = |volume: f32, bus| Clip::from_stereo(48_000, vec![[volume; 2]; 2400]).unwrap().bus(bus).looped();
+        let mixer = Rc::new(RefCell::new(OfflineAudio::new_offline(Default::default(), 48_000).unwrap()));
+        let mut audio = Audio::default();
+        audio.game_paused(true); // no output yet
+        audio.game_paused(false);
+        audio.set_out(Box::new(mixer.clone()));
+        for (volume, bus) in [(0.4, Bus::Effects), (0.2, Bus::Speech), (0.1, Bus::Music)] {
+            audio.play(&loop_at(volume, bus)).unwrap();
+        }
+        #[track_caller]
+        fn hears(mixer: &Rc<RefCell<OfflineAudio>>, expected: f32) {
+            let heard = level(mixer);
+            assert!((heard - expected).abs() < 0.005, "heard {heard}, expected {expected}");
+        }
+        hears(&mixer, 0.7);
+        for _ in 0..3 {
+            audio.game_paused(true); // every frame
+            hears(&mixer, 0.1);
+        }
+        // The sample sound of the sound screen, and a view that stops the music too.
+        let sample = audio.play(&loop_at(0.3, Bus::Effects)).unwrap();
+        audio.set_bus_paused(Bus::Music, true);
+        audio.game_paused(true);
+        hears(&mixer, 0.3);
+        audio.stop(sample);
+        audio.game_paused(false);
+        hears(&mixer, 0.6);
+        audio.set_bus_paused(Bus::Music, false);
+        hears(&mixer, 0.7);
+    }
 }
