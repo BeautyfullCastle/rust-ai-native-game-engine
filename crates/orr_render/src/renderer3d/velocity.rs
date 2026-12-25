@@ -1,6 +1,7 @@
-//! Motion vectors of the built-in meshes of a composed frame. Surface shader
+//! Motion vectors of the built-in meshes and hulls of a composed frame. Surface shader
 //! instances and debug lines are not drawn; the effects reproject them with the camera alone.
 use super::*;
+use crate::list3d::HullInstance;
 use crate::velocity;
 
 /// Where the previous frame's instance sits, read next to the current one: position, rotation and scale.
@@ -14,11 +15,14 @@ const BEFORE_ATTRS: [VertexAttr; 3] = [
 pub(crate) struct MeshVelocity<B: Rhi> {
     gpu: velocity::Gpu<B>,
     bind: B::BindGroup,
-    /// The frame's instances and the last frame's, in list order, kind after kind.
+    /// The frame's instances and the last frame's: kind after kind, then the hulls grouped by hull.
     current: Growing<B>,
     before: Growing<B>,
     trails: [velocity::Trail<Instance3D>; 4],
     ranges: [std::ops::Range<u32>; 4],
+    hull_trail: velocity::Trail<HullInstance>,
+    hull_order: Vec<u32>,
+    hull_draws: Vec<hulls::HullDraw>,
 }
 
 impl<B: Rhi> MeshVelocity<B> {
@@ -35,6 +39,9 @@ impl<B: Rhi> MeshVelocity<B> {
             before: Growing::new(rhi, "3d motion vector previous instances", std::mem::size_of::<Instance3D>()),
             trails: Default::default(),
             ranges: Default::default(),
+            hull_trail: Default::default(),
+            hull_order: Vec::new(),
+            hull_draws: Vec::new(),
         }
     }
 }
@@ -44,8 +51,8 @@ impl<B: Rhi> Renderer3D<B> {
     pub(crate) fn write_velocity(&mut self, list: &RenderList3D, frame: &velocity::Frame) {
         let rhi = &self.rhi;
         let state = self.velocity.get_or_insert_with(|| MeshVelocity::new(rhi));
-        let total: usize = MeshKind::ALL.iter().map(|&kind| list.instances(kind).len()).sum();
-        let (mut current, mut before) = (Vec::with_capacity(total), Vec::with_capacity(total));
+        let count = list.instance_count();
+        let (mut current, mut before) = (Vec::with_capacity(count), Vec::with_capacity(count));
         for kind in MeshKind::ALL {
             let instances = list.instances(kind);
             let start = current.len() as u32;
@@ -54,7 +61,14 @@ impl<B: Rhi> Renderer3D<B> {
             before.extend_from_slice(&earlier);
             state.ranges[kind as usize] = start..current.len() as u32;
         }
+        let earlier = state.hull_trail.advance(frame.number, &list.hulls);
+        self.hulls.group(&list.hulls, |_| true, current.len() as u32, &mut state.hull_order, &mut state.hull_draws);
+        for &i in &state.hull_order {
+            current.push(list.hulls[i as usize].instance);
+            before.push(earlier[i as usize].instance);
+        }
         state.gpu.write_camera(rhi, frame);
+        let total = current.len();
         if total > 0 {
             state.current.reserve(rhi, total);
             state.before.reserve(rhi, total);
@@ -66,7 +80,7 @@ impl<B: Rhi> Renderer3D<B> {
     /// Draws the written instances into the motion vector target.
     pub(crate) fn velocity_commands<'a>(&'a self, commands: &mut Vec<Command<'a, B>>) {
         let Some(state) = &self.velocity else { return };
-        if state.ranges.iter().all(|range| range.is_empty()) {
+        if state.ranges.iter().all(|range| range.is_empty()) && state.hull_draws.is_empty() {
             return;
         }
         commands.extend([
@@ -84,5 +98,6 @@ impl<B: Rhi> Renderer3D<B> {
                 commands.push(Command::DrawIndexed { indices, base_vertex, instances });
             }
         }
+        self.hulls.all_commands(&state.hull_draws, commands);
     }
 }
