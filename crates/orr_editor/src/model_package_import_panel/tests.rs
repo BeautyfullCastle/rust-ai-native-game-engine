@@ -11,6 +11,7 @@ fn report(root: &str) -> Report {
         kind: ModelKind::Static,
         source_sha256: "source-digest".into(),
         license_sha256: "license-digest".into(),
+        notes: Vec::new(),
     }
 }
 

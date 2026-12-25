@@ -48,6 +48,7 @@ fn report() -> Report {
         kind: ModelKind::Static,
         source_sha256: "a".repeat(64),
         license_sha256: "b".repeat(64),
+        notes: Vec::new(),
     }
 }
 fn queue(p: &mut Panel, result: Result<Report, String>) {

@@ -278,9 +278,15 @@ impl Panel {
             self.preview = None;
             self.model_request = None;
             self.status = format!(
-                "Imported raw package {}/{}; not installed or assigned. Preview and add it explicitly. Source SHA-256: {}; license SHA-256: {}.",
+                "Imported raw package {}/{}; not installed or assigned. Preview and add it explicitly. Model SHA-256: {}; license SHA-256: {}.",
                 report.package, report.asset, report.source_sha256, report.license_sha256
             );
+            if !report.notes.is_empty() {
+                self.status.push_str(&format!(
+                    " Ignored or approximated: {} (listed under Import a model package).",
+                    report.notes.len()
+                ));
+            }
         }
         if !self.open {
             return;

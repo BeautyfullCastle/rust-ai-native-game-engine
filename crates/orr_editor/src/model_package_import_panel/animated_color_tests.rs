@@ -115,6 +115,7 @@ fn changed_exact_color_spec_rejects_completed_worker_and_busy_disables_controls(
                 kind: ModelKind::Animated,
                 source_sha256: "asset".into(),
                 license_sha256: "license".into(),
+                notes: Vec::new(),
             }),
         })
         .unwrap();
