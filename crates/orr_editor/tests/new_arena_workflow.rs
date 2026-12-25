@@ -408,7 +408,7 @@ fn save_scene(h: &mut Harness<'_, EditorApp>) {
         node.role() == Role::Button
             && node
                 .label()
-                .is_some_and(|label| label.starts_with("Save ") && !label.starts_with("Save As"))
+                .is_some_and(|label| label == "Save" || label.starts_with("Save Ctrl"))
     })
     .click();
     ui::settle(h);
