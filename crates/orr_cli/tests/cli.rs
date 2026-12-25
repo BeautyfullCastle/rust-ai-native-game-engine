@@ -734,3 +734,24 @@ fn early_error_json_selection_respects_global_option_value_boundaries() {
         }
     }
 }
+
+#[test]
+fn profile_says_what_to_do_then_prints_the_systems() {
+    let host = TestHost::start();
+    let none = host.orr(&["profile"]);
+    assert_eq!(none.code, 0, "{}", none.err);
+    assert!(none.out.contains("no play session") && none.out.contains("orr sim start"), "{}", none.out);
+
+    assert_eq!(host.orr(&["sim", "step", "30"]).code, 0);
+    let table = host.orr(&["profile"]);
+    assert_eq!(table.code, 0, "{}", table.err);
+    for want in ["30 ticks measured (play session paused)", "system", "share", "PhysicsSystem", "PaddleSystem", "ticks/s"] {
+        assert!(table.out.contains(want), "{want}: {}", table.out);
+    }
+    let report = host.orr(&["profile", "--json"]).json();
+    assert_eq!((report["enabled"].as_bool(), report["ticks"].as_u64()), (Some(true), Some(30)));
+    assert_eq!(report["mode"], "play");
+
+    assert_eq!(host.orr(&["profile", "--off"]).out.trim(), "Profiling is off.");
+    assert_eq!(host.orr(&["profile", "--nope"]).code, 2);
+}

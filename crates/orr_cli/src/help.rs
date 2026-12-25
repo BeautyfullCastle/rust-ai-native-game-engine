@@ -25,6 +25,7 @@ Other
   gameplay describe|control|act|capture  registered game contract, lifecycle, semantic action
   sim start|stop|input|play|pause|step|seek|speed|state
   activity [-f]                what agents did on the host (a live feed with -f)
+  profile [--ticks N] [--off]  time of each simulation system of the play session
   save [--write]               scene YAML, or write the host's scene file
   agents-md                    the guide for AI agents, generated from the host
   help [command]
@@ -305,6 +306,23 @@ The host's activity feed: what every client's requests did, one line each, with 
 Examples:
   orr activity
   orr activity -f --reads",
+    ),
+    (
+        "profile",
+        "orr profile [--ticks N] [--off]",
+        "orr profile [--ticks N] [--off]
+
+Switches profiling on, waits for ticks while the play session runs, and prints the time of
+each simulation system, slowest average first. The host keeps the last 120 ticks and stays
+on until `orr profile --off`. Without a measured tick it says what to do.
+  --ticks N   wait for N ticks, 1..120 (default 120)
+  --off       switch profiling off
+
+Examples:
+  orr sim start
+  orr sim play
+  orr profile
+See docs/profiler.md for what is measured.",
     ),
     (
         "save",

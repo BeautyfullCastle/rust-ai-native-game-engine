@@ -144,6 +144,7 @@ pub fn render(discover: &J, types: &J, schema: &J, groups: ToolGroups) -> String
         line("| `orr sim stop --replay-out <path> [--force]` | stop and write the recording locally; replacement requires `--force` | `sim_control` |");
     }
     line("| `orr activity [--since seq] [--reads] [-f]` | the activity feed of the host | `read` |");
+    line("| `orr profile [--ticks N] [--off]` | time of each simulation system of the play session | `read` |");
     line("| `orr save [--write]` | scene YAML to stdout, or write the host's scene file | `read` / `scene_edit` |");
     line("| `orr agents-md` | this guide, generated from the host | `read` |");
     line("");
