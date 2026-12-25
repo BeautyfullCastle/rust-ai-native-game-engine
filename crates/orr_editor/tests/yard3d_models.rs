@@ -61,6 +61,13 @@ fn settle(h: &mut Harness<'_, EditorApp>) {
         h.state_mut().editor.sync();
         h.run_steps(2);
     }
+    // A late reply can make the rows old again, and they answer for bound models.
+    let end = Instant::now() + Duration::from_secs(3);
+    while !h.state().editor.yard_rows_coherent() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+        h.step();
+    }
+    assert!(h.state().editor.yard_rows_coherent(), "Yard3D rows settle");
     assert!(
         h.state().editor.down().is_none(),
         "local Yard3D host stays connected"
@@ -924,3 +931,6 @@ mod batch;
 
 #[path = "yard3d_models/batch_remove.rs"]
 mod batch_remove;
+
+#[path = "yard3d_models/edit_gap.rs"]
+mod edit_gap;
