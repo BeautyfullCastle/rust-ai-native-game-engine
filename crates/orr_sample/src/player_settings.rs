@@ -2,9 +2,9 @@
 //!
 //! Schema 1 is the first format. There is deliberately no legacy migration and
 //! no project/build identity here. Discovery and loading never create files.
-//! The Linux writer uses a stable nonblocking advisory lock and fd-relative,
-//! no-follow operations. Cooperating writers serialize commits; files owned by
-//! another user, symlinks, hard links and special files are refused.
+//! Cooperating writers serialize commits through a nonblocking lock; links,
+//! hard links and special files are refused. Linux also refuses files owned by
+//! another user; Windows relies on the inherited access list of the folder.
 //!
 //! Publication has one commit point: replacing `settings.json`. The old valid
 //! primary is staged as a backup before that point, but the backup name is only
@@ -23,8 +23,12 @@ use std::{
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as platform;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod snapshot;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as platform;
 
 pub const PROFILE: &str = "arena-controls-v1";
 pub const SCHEMA: u32 = 1;
@@ -105,24 +109,37 @@ impl SettingsPaths {
         Ok(Self { directory })
     }
 
-    /// Absolute XDG_CONFIG_HOME first, then absolute HOME/.config. No fallback
+    /// Linux: absolute XDG_CONFIG_HOME, then absolute HOME/.config. Windows:
+    /// absolute LOCALAPPDATA, then absolute USERPROFILE\AppData\Local. No fallback
     /// to cwd, project, export, executable or `.orr` directories is permitted.
     pub fn from_environment() -> Result<Self, String> {
+        let (data, home) = if cfg!(windows) {
+            ("LOCALAPPDATA", "USERPROFILE")
+        } else {
+            ("XDG_CONFIG_HOME", "HOME")
+        };
         Self::from_environment_values(
-            std::env::var_os("XDG_CONFIG_HOME").as_deref(),
-            std::env::var_os("HOME").as_deref(),
+            std::env::var_os(data).as_deref(),
+            std::env::var_os(home).as_deref(),
         )
     }
 
     /// Pure resolver also used by sandboxed tests without changing process env.
+    /// `data` is the first variable and `home` the second one named above.
     pub fn from_environment_values(
-        xdg: Option<&OsStr>,
+        data: Option<&OsStr>,
         home: Option<&OsStr>,
     ) -> Result<Self, String> {
-        let base = if let Some(path) = xdg.map(Path::new).filter(|path| path.is_absolute()) {
+        let base = if let Some(path) = data.map(Path::new).filter(|path| path.is_absolute()) {
             path.to_path_buf()
         } else if let Some(path) = home.map(Path::new).filter(|path| path.is_absolute()) {
-            path.join(".config")
+            if cfg!(windows) {
+                path.join("AppData").join("Local")
+            } else {
+                path.join(".config")
+            }
+        } else if cfg!(windows) {
+            return Err("player settings need an absolute LOCALAPPDATA, absolute USERPROFILE, or explicit settings directory".into());
         } else {
             return Err("player settings need an absolute XDG_CONFIG_HOME, absolute HOME, or explicit settings directory".into());
         };
@@ -143,6 +160,12 @@ impl SettingsPaths {
     }
 }
 
+#[cfg(windows)]
+fn validate_directory_path(path: &Path) -> Result<(), String> {
+    crate::windows_store::validate_disk_directory(path, "settings")
+}
+
+#[cfg(not(windows))]
 fn validate_directory_path(path: &Path) -> Result<(), String> {
     use std::path::Component;
     if !path.is_absolute() || path.parent().is_none() {
@@ -220,11 +243,11 @@ impl SettingsStore {
     }
 
     pub fn load(&self) -> LoadedSettings {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             platform::load(&self.paths)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             LoadedSettings::read_only(UNSUPPORTED_PLATFORM)
         }
@@ -234,21 +257,21 @@ impl SettingsStore {
         if let Err(error) = settings.action_map() {
             return CommitOutcome::NotPublished(error);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             platform::commit(&self.paths, settings, |_| Ok(()))
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             CommitOutcome::NotPublished(UNSUPPORTED_PLATFORM.into())
         }
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 const UNSUPPORTED_PLATFORM: &str =
-    "persistent player settings are supported only on Linux";
+    "persistent player settings are supported only on Linux and Windows";
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 #[path = "player_settings_store_tests.rs"]
 mod tests;
