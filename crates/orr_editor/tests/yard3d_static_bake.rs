@@ -1066,6 +1066,7 @@ fn terrain_attachment_suspends_baked_receipts_without_mutating_probes_and_detach
     use orr_editor::terrain_document::NewTerrain;
     use orr_terrain::Edit;
     use orr_fp::FP;
+    let _serial = GPU_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let mut app = plain_app(&root);
