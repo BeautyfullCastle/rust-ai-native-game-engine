@@ -1082,6 +1082,6 @@ pub fn run_project_restartable<B: Bridge<Arena> + 'static>(
 #[path = "app_project_ui_tests.rs"]
 mod project_ui_tests;
 
-#[cfg(all(test, feature = "player-settings", target_os = "linux"))]
+#[cfg(all(test, feature = "player-settings", any(target_os = "linux", windows)))]
 #[path = "app_player_settings_tests.rs"]
 mod player_settings_tests;

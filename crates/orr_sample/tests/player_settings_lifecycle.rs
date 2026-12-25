@@ -3,7 +3,7 @@
 //! The child harness uses the production store, admitted project and input
 //! adapter. Actual widget dispatch and App restart are separate App unit tests;
 //! this harness does not claim native-window mouse or keyboard automation.
-#![cfg(all(feature = "player-settings", target_os = "linux"))]
+#![cfg(all(feature = "player-settings", any(target_os = "linux", windows)))]
 #![allow(clippy::disallowed_types)]
 
 use orr_input::{Button, Key};
@@ -189,11 +189,20 @@ fn settings_survive_distinct_processes_and_no_destructor_shutdown() {
     assert_eq!(fs::read_dir(cwd).unwrap().count(), 0);
 }
 
-#[cfg(all(feature = "project-export", target_arch = "x86_64"))]
+// The relocated read-only export evidence uses the Linux exporter.
+#[cfg(all(
+    feature = "project-export",
+    target_arch = "x86_64",
+    target_os = "linux"
+))]
 #[path = "common/project.rs"]
 mod project_fixture;
 
-#[cfg(all(feature = "project-export", target_arch = "x86_64"))]
+#[cfg(all(
+    feature = "project-export",
+    target_arch = "x86_64",
+    target_os = "linux"
+))]
 mod exported {
     use super::*;
     use orr_sample::project_export::{export, ExportOptions};

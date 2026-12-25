@@ -1,7 +1,7 @@
 //! Actual settings widgets rendered over the admitted authored project.
 //! Set ORR_REQUIRE_GPU=1 for mandatory software-GPU readback and
 //! ORR_PLAYER_SETTINGS_CAPTURE_DIR to an existing directory to retain PNGs.
-#![cfg(all(feature = "player-settings", target_os = "linux"))]
+#![cfg(all(feature = "player-settings", any(target_os = "linux", windows)))]
 #![allow(clippy::float_arithmetic)]
 
 use egui::{pos2, vec2, Event, FullOutput, Pos2, RawInput, Rect};
