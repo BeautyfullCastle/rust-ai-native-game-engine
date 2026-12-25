@@ -36,6 +36,7 @@ use crate::mouse::{Eye, WheelEcho};
 use crate::player_file::Place;
 use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::screens::Screens;
+use crate::ogg_vorbis::{clip_from_ogg, is_ogg};
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
 use crate::view2d::{fill_draw_list, SharedView, View2D};
@@ -146,8 +147,8 @@ struct SceneSource {
     register: fn(&mut TypeRegistry),
 }
 
-/// Where the bytes of a WAV sound come from (see [`App::sound_file`] and [`App::sound_wav`]).
-enum WavSource {
+/// Where the bytes of a sound file come from (see [`App::sound_file`] and [`App::sound_bytes`]).
+enum SoundSource {
     File(PathBuf),
     Bytes(Vec<u8>),
 }
@@ -241,8 +242,8 @@ pub struct App<G: Game> {
     /// Devices given to slots by hand (see [`App::assign_device`]).
     devices: Vec<(PlayerSlot, Device)>,
     font: FontChoice,
-    /// WAV sounds that are read when the run starts.
-    wavs: Vec<(String, WavSource)>,
+    /// Sound files that are read when the run starts.
+    sound_files: Vec<(String, SoundSource)>,
     /// Where the volumes are kept (see [`App::remember_audio`]).
     audio_place: Option<Place>,
     /// Where the keys of the player are kept, and the screens that change them (see [`App::remember_keys`]).
@@ -304,7 +305,7 @@ impl<G: Game> App<G> {
             player_data: Vec::new(),
             devices: Vec::new(),
             font: FontChoice::System,
-            wavs: Vec::new(),
+            sound_files: Vec::new(),
             audio_place: None,
             keys_place: None,
             mouse_place: None,
@@ -462,22 +463,27 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Registers the WAV file `path` under `name` for `ctx.audio().play_named(name)` and for
-    /// [`App::on_event_sound`]. 16-bit PCM or 32-bit float, mono or stereo, 8000 to 192000 Hz,
-    /// at most 10 minutes at 48000 Hz (see [`crate::clip_from_wav`]); the mixer resamples it to the output
-    /// rate. The decoded sound stays in memory: 23 MB per minute at 48000 Hz.
+    /// Registers the WAV or Ogg Vorbis file `path` under `name` for `ctx.audio().play_named(name)` and
+    /// for [`App::on_event_sound`]. The content tells the format, not the extension. Mono or stereo,
+    /// 8000 to 192000 Hz, at most 10 minutes at 48000 Hz (see [`crate::clip_from_wav`] and
+    /// [`crate::clip_from_ogg`]); the mixer resamples it to the output rate. The decoded sound stays in memory: 23 MB per minute at 48000 Hz.
     /// The file is read when the run starts (a relative path is relative to the working directory).
     /// A file that is missing or refused stops the run with an error that names the sound and the file.
     pub fn sound_file(mut self, name: &str, path: impl Into<PathBuf>) -> Self {
-        self.wavs.push((name.to_string(), WavSource::File(path.into())));
+        self.sound_files.push((name.to_string(), SoundSource::File(path.into())));
         self
     }
 
-    /// Like [`App::sound_file`] with the bytes of a WAV file, which the game embeds with
+    /// Like [`App::sound_file`] with the bytes of a WAV or Ogg Vorbis file, which the game embeds with
     /// `include_bytes!`: the run needs no file next to the program.
-    pub fn sound_wav(mut self, name: &str, bytes: impl Into<Vec<u8>>) -> Self {
-        self.wavs.push((name.to_string(), WavSource::Bytes(bytes.into())));
+    pub fn sound_bytes(mut self, name: &str, bytes: impl Into<Vec<u8>>) -> Self {
+        self.sound_files.push((name.to_string(), SoundSource::Bytes(bytes.into())));
         self
+    }
+
+    /// [`App::sound_bytes`] under its older name.
+    pub fn sound_wav(self, name: &str, bytes: impl Into<Vec<u8>>) -> Self {
+        self.sound_bytes(name, bytes)
     }
 
     /// Puts the sound registered under `name` in the volume group `bus`, however it is played
@@ -698,12 +704,12 @@ impl<G: Game> App<G> {
         }
     }
 
-    /// Reads the WAV sounds and registers their clips. The first file that fails stops the run.
+    /// Reads the sound files and registers their clips. The first file that fails stops the run.
     fn resolve_sounds(&mut self) -> Result<(), Error> {
-        for (name, source) in std::mem::take(&mut self.wavs) {
+        for (name, source) in std::mem::take(&mut self.sound_files) {
             let (bytes, origin) = match source {
-                WavSource::Bytes(bytes) => (bytes, "embedded bytes".to_string()),
-                WavSource::File(path) => {
+                SoundSource::Bytes(bytes) => (bytes, "embedded bytes".to_string()),
+                SoundSource::File(path) => {
                     let origin = path.display().to_string();
                     let file = std::fs::File::open(&path).map_err(|e| Error(format!("sound {name:?}: cannot open {origin}: {e}")))?;
                     let mut bytes = Vec::new();
@@ -711,7 +717,14 @@ impl<G: Game> App<G> {
                     (bytes, origin)
                 }
             };
-            let clip = clip_from_wav(&bytes).map_err(|e| Error(format!("sound {name:?} ({origin}): {e}")))?;
+            let clip = if is_ogg(&bytes) {
+                clip_from_ogg(&bytes).map_err(|e| e.to_string())
+            } else if bytes.starts_with(b"RIFF") {
+                clip_from_wav(&bytes).map_err(|e| e.to_string())
+            } else {
+                Err("not a WAV or Ogg Vorbis file (other formats are not supported)".to_string())
+            };
+            let clip = clip.map_err(|e| Error(format!("sound {name:?} ({origin}): {e}")))?;
             self.views.sound(&name, clip);
         }
         Ok(())
@@ -1896,6 +1909,22 @@ mod tests {
         assert!(refused.contains("broken") && refused.contains("bad.wav") && refused.contains("WAV"), "{refused}");
         let embedded = physics().sound_wav("junk", vec![1, 2, 3]).resolve_sounds().unwrap_err().to_string();
         assert!(embedded.contains("junk") && embedded.contains("embedded bytes"), "{embedded}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_ogg_sound_is_known_by_its_content_and_a_cut_one_stops_the_run_with_its_name() {
+        const BLIP: &[u8] = include_bytes!("../tests/assets/blip_mono.ogg");
+        let dir = std::env::temp_dir().join(format!("orr_app_ogg_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (good, cut) = (dir.join("theme.music"), dir.join("cut.ogg"));
+        std::fs::write(&good, BLIP).unwrap();
+        std::fs::write(&cut, &BLIP[..BLIP.len() - 9]).unwrap();
+        physics().sound_file("theme", &good).sound_bytes("blip", BLIP).resolve_sounds().unwrap();
+        let refused = physics().sound_file("broken", &cut).resolve_sounds().unwrap_err().to_string();
+        assert!(refused.contains("broken") && refused.contains("cut.ogg") && refused.contains("cut off"), "{refused}");
+        let mp3 = physics().sound_bytes("song", b"ID3\x04".to_vec()).resolve_sounds().unwrap_err().to_string();
+        assert!(mp3.contains("song") && mp3.contains("Ogg Vorbis"), "{mp3}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

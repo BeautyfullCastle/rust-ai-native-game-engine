@@ -39,6 +39,9 @@ orr_reflect = { path = "../orr_reflect" }
 # `--host` and `--connect`: the relay server (without its binary's dependencies) and a socket link to it.
 orr_server = { path = "../orr_server", default-features = false }
 orr_relay_net = { path = "../orr_relay_net" }
+# Ogg Vorbis sounds: the decoder (MIT OR Apache-2.0) and its container reader (BSD-3-Clause), in Rust only.
+lewton = "0.10.2"
+ogg = "0.8"
 # Window (view layer only): winit 0.30 (raw-window-handle 0.6, same as wgpu 30).
 winit = "0.30"
 # Game controllers (feature `gamepad`). Default features are the Windows Gaming Input backend; Linux uses udev, macOS IOKit.
