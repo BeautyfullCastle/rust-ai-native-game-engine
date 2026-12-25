@@ -31,7 +31,7 @@
 use std::sync::Arc;
 
 use orr_ecs::{Frame, FrameDecodeError, FrameRing};
-use orr_sim::{DebugCommand, DebugError, Game, PlayerSlot, RawPlayerSignal, SignalKind, SimEvent, Simulation, TickInputs};
+use orr_sim::{DebugCommand, DebugError, Game, PlayerSlot, RawPlayerSignal, SignalKind, SimEvent, Simulation, StepObserver, TickInputs};
 
 use crate::events::{EventBatch, EventStatus};
 use crate::replay::{ReplayError, ReplayHeader, ReplayReader, ReplayWriter};
@@ -403,6 +403,10 @@ impl<G: Game> PlaySession<G> {
     }
     pub fn simulation(&self) -> &Simulation<G> {
         &self.sim
+    }
+    /// See [`Simulation::set_step_observer`]. Covers live, playback and seek ticks.
+    pub fn set_step_observer(&mut self, observer: Option<Arc<dyn StepObserver>>) {
+        self.sim.set_step_observer(observer);
     }
     /// The frame at the head.
     pub fn frame(&self) -> &Frame {
