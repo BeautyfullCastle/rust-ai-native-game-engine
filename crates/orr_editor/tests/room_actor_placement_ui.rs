@@ -165,7 +165,7 @@ fn corner(h: &mut Harness<'_, EditorApp>, world: [f32; 3]) {
     let size = h.state().ui.viewport_px;
     let camera = h.state().editor.presentation_camera3d(size).unwrap();
     let pixel = camera.world_to_screen(world, size).unwrap();
-    let point = rect.min + egui::vec2(pixel[0], pixel[1]) * (rect.width() / size.0 as f32);
+    let point = rect.min + egui::vec2(pixel[0], pixel[1]) / h.ctx.pixels_per_point();
     assert!(rect.contains(point));
     h.event(Event::PointerMoved(point));
     h.run_steps(2);

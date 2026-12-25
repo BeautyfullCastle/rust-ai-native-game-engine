@@ -447,11 +447,7 @@ fn edit_sprite_follow(h: &mut Harness<'_, EditorApp>, target: &str) {
     h.run_steps(2);
     ui::click(h, "Idle / walk");
     for (label, clip) in [("Idle clip", "walk"), ("Walk clip", "idle")] {
-        h.get_by_role_and_label(Role::ComboBox, label)
-            .scroll_to_me();
-        h.run_steps(2);
-        h.get_by_role_and_label(Role::ComboBox, label).click();
-        h.run_steps(2);
+        ui::click_role(h, Role::ComboBox, label);
         ui::click(h, clip);
     }
     let slider = h.get_by_role_and_label(Role::Slider, "world units/pixel");
