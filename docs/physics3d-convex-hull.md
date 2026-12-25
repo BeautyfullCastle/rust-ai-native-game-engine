@@ -76,6 +76,19 @@ to 126 x 126 edge pairs, most of them rejected by two sign tests. Narrow phase
 work uses stack arrays only. Box, sphere and capsule pairs run the code they ran
 before.
 
+Measured per tick with 500 bodies (`cargo bench -p orr_physics3d`, one
+performance core of an i7-14700, lowest of five runs with other builds running):
+
+| Case | Time |
+|---|---|
+| boxes, spheres, capsules, settled (`mixed_settled_500`) | 0.86 ms |
+| half small hulls, settling (`hull_mixed_settling_500`) | 2.5 ms |
+| small hulls, settling and settled (`hull_settling_500`, `hull_settled_500`) | 6.2 and 7.0 ms |
+| 62 face hulls, settled (`hull_round_settled_500`) | 59 ms |
+
+A round hull near the face limit is too slow to use in large numbers. `orr hull`
+makes such hulls from round models, so use a sphere or capsule shape there.
+
 ## Other limits
 
 - `Game::systems` takes no configuration, so the set has to come from a static
