@@ -1,5 +1,7 @@
 //! Yard3D's main viewport. All transforms come from the host snapshot.
 //! Selection uses nearest oriented collider bounds, not imported mesh picking.
+pub mod gizmo;
+
 use crate::model::{EntityRow, Target};
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
