@@ -1,10 +1,11 @@
 //! `orr`: the Orrery command line.
 //!
 //! A thin ERP client for shell agents (Claude Code, Codex, scripts, CI) and
-//! people. Except for `new`, which writes a game project by itself, it holds no scene and runs no simulation: every command is one or
+//! people. It holds no scene and runs no simulation: every command is one or
 //! a few calls to a running host (the editor started with `--erp`, or the
 //! headless `orr_remote_host`), through the same call logic, texts and op
 //! format the MCP adapter `orr_mcp` uses. `orr help` documents the commands.
+//! `orr new` is the exception: it writes a game project and needs no host.
 //!
 //! Exit codes: 0 ok, 1 the command failed (an ERP error), 2 usage error,
 //! 3 connection or authentication error, 4 checks failed (`verify`, `apply`).

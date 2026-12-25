@@ -146,18 +146,21 @@ orr_sim = {{ path = "{engine}/crates/orr_sim" }}
     )
 }
 
-/// Writes the files into a new or empty folder and returns their names. Nothing is overwritten or removed.
-fn write_project(folder: &Path, name: &str, engine: &Path) -> Result<Vec<&'static str>, CliErr> {
+/// Refuses a folder that holds anything; a missing one is fine.
+fn refuse_filled(folder: &Path) -> Result<(), CliErr> {
     let shown = folder.display();
     match fs::read_dir(folder) {
-        Ok(mut entries) => {
-            if entries.next().is_some() {
-                return Err(CliErr::Erp(format!("{shown} is not empty; choose a new or empty folder")));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(CliErr::Erp(format!("cannot use {shown} as a folder: {e}"))),
+        Ok(mut entries) => match entries.next() {
+            Some(_) => Err(CliErr::Erp(format!("{shown} is not empty; choose a new or empty folder"))),
+            None => Ok(()),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(CliErr::Erp(format!("cannot use {shown} as a folder: {e}"))),
     }
+}
+
+/// The names and contents of the project's files.
+fn project_files(name: &str, engine: &Path) -> Result<Vec<(&'static str, Vec<u8>)>, CliErr> {
     let mut files = vec![
         ("Cargo.toml", cargo_toml(name, &toml_path(engine)?).into_bytes()),
         ("src/main.rs", MAIN_RS.replace("{{name}}", name).into_bytes()),
@@ -170,6 +173,14 @@ fn write_project(folder: &Path, name: &str, engine: &Path) -> Result<Vec<&'stati
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(CliErr::Erp(format!("cannot read the engine's Cargo.lock: {e}"))),
     }
+    Ok(files)
+}
+
+/// Writes the files into a new or empty folder and returns their names. Nothing is overwritten or removed.
+fn write_project(folder: &Path, name: &str, engine: &Path) -> Result<Vec<&'static str>, CliErr> {
+    refuse_filled(folder)?;
+    let files = project_files(name, engine)?;
+    let shown = folder.display();
     let incomplete = |path: &Path, e: std::io::Error| {
         CliErr::Erp(format!("cannot write {}: {e}. The project in {shown} is incomplete; files already written were left there", path.display()))
     };
