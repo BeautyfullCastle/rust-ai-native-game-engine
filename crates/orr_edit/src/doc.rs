@@ -398,12 +398,23 @@ impl EditorDoc {
             return Err(e);
         }
         self.redo.clear();
-        let step = Step {
+        let mut steps = vec![Step {
             forward: done.forward,
             inverse: done.inverse,
-        };
+        }];
+        for op in self.follow_ups(&steps[0]) {
+            let applied = scene_ops::apply(&mut self.scene, &self.types, &op).and_then(|next| {
+                // Kept when unchanged too, so that each edit of a drag has the same steps to merge.
+                steps.push(Step { forward: next.forward, inverse: next.inverse });
+                self.sync(std::slice::from_ref(&next.effect))
+            });
+            if let Err(error) = applied {
+                self.revert(&steps)?;
+                return Err(error);
+            }
+        }
         match &mut self.tx {
-            Some(tx) => push_coalescing(&mut tx.steps, step),
+            Some(tx) => push_coalescing(&mut tx.steps, steps),
             None => {
                 let id = self.next_id;
                 self.next_id += 1;
@@ -411,9 +422,9 @@ impl EditorDoc {
                 #[cfg(feature = "linked-prefabs")]
                 prefab_metadata: None,
                     id,
-                    label: step.forward.describe(),
+                    label: steps[0].forward.describe(),
                     origin,
-                    steps: vec![step],
+                    steps,
                 });
             }
         }
@@ -421,6 +432,27 @@ impl EditorDoc {
             guid: done.guid,
             changed: true,
         })
+    }
+
+    /// The edits that [`orr_reflect::FollowUp`] adds to a just applied field edit.
+    fn follow_ups(&self, step: &Step) -> Vec<Op> {
+        let (Op::SetField { guid, component, .. }, Op::SetField { value: old, .. }) = (&step.forward, &step.inverse) else {
+            return Vec::new();
+        };
+        let Some(follow_up) = self.types.get(component).and_then(|t| t.follow_up()) else {
+            return Vec::new();
+        };
+        let Some(entity) = self.scene.entities.get(guid) else {
+            return Vec::new();
+        };
+        let Some((_, new)) = entity.components.iter().find(|(name, _)| name == component) else {
+            return Vec::new();
+        };
+        follow_up(old, new)
+            .into_iter()
+            .filter(|(other, _, _)| entity.components.iter().any(|(name, _)| name == other))
+            .map(|(other, path, value)| Op::SetField { guid: guid.clone(), component: other.into(), path: path.into(), value })
+            .collect()
     }
 
     /// Applies several ops as one transaction: all or nothing, one undo step.
@@ -833,32 +865,26 @@ fn new_instance_id() -> u128 {
     (u128::from(seed.hash_one(0_u8)) << 64) | u128::from(seed.hash_one(1_u8))
 }
 
-/// Adds `step`, merging it into the last one when both set the same field.
-fn push_coalescing(steps: &mut Vec<Step>, step: Step) {
-    if let (
-        Some(last),
-        Op::SetField {
-            guid,
-            component,
-            path,
-            ..
-        },
-    ) = (steps.last_mut(), &step.forward)
-    {
-        if let Op::SetField {
-            guid: g,
-            component: c,
-            path: p,
-            ..
-        } = &last.forward
-        {
-            if g == guid && c == component && p == path {
-                last.forward = step.forward;
-                return;
-            }
+/// Adds the steps of one edit, merging them into the last ones when both set the same fields.
+fn push_coalescing(steps: &mut Vec<Step>, edit: Vec<Step>) {
+    let start = steps.len().saturating_sub(edit.len());
+    let last = &mut steps[start..];
+    if last.len() == edit.len() && last.iter().zip(&edit).all(|(old, new)| sets_same_field(&old.forward, &new.forward)) {
+        for (old, new) in last.iter_mut().zip(edit) {
+            old.forward = new.forward;
         }
+    } else {
+        steps.extend(edit);
     }
-    steps.push(step);
+}
+
+fn sets_same_field(a: &Op, b: &Op) -> bool {
+    match (a, b) {
+        (Op::SetField { guid, component, path, .. }, Op::SetField { guid: g, component: c, path: p, .. }) => {
+            (guid, component, path) == (g, c, p)
+        }
+        _ => false,
+    }
 }
 
 fn bake(

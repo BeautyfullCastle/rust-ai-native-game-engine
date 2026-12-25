@@ -12,7 +12,7 @@ use orr_reflect::{
 };
 
 use crate::{
-    BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, Body, Collider, ContactCache, JOINT_BALL, JOINT_HINGE,
+    HullSet, SHAPE_HULL, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, Body, Collider, ContactCache, JOINT_BALL, JOINT_HINGE,
     JOINT_LIMIT, JOINT_MOTOR, JOINT_PRISMATIC, JOINT_ROD, JOINT_ROPE, JOINT_SPRING, Joint, PhysicsConfig, PhysicsState, SHAPE_BOX,
     SHAPE_CAPSULE, SHAPE_SPHERE, Shape,
 };
@@ -149,6 +149,79 @@ fn write_shape(bytes: &mut [u8], value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// The hulls an editor may choose for a collider, with their names.
+pub trait HullCatalog: 'static {
+    /// Name of each hull, by index in [`HullCatalog::hulls`].
+    const NAMES: &'static [&'static str];
+    /// The same set the physics system collides with.
+    fn hulls() -> &'static HullSet;
+}
+
+fn read_hull_shape<C: HullCatalog>(bytes: &[u8]) -> Value {
+    let shape: Shape = bytemuck::pod_read_unaligned(bytes);
+    let known = C::hulls()
+        .shape(shape.hull)
+        .filter(|canonical| bytemuck::bytes_of(canonical) == bytemuck::bytes_of(&shape));
+    match known.and(C::NAMES.get(shape.hull as usize)) {
+        Some(name) => Value::Variant("hull".into(), vec![("hull".into(), Value::Enum((*name).into()))]),
+        None => read_shape(bytes),
+    }
+}
+
+fn write_hull_shape<C: HullCatalog>(bytes: &mut [u8], value: &Value) -> Result<(), String> {
+    let Value::Variant(kind, fields) = value else {
+        return Err("expected a collision shape".into());
+    };
+    if kind != "hull" {
+        return write_shape(bytes, value);
+    }
+    let Some(Value::Enum(name)) = field(fields, "hull") else {
+        return Err("hull: expected a hull name".into());
+    };
+    let shape = C::NAMES
+        .iter()
+        .position(|known| known == name)
+        .and_then(|index| C::hulls().shape(index as u32))
+        .ok_or_else(|| format!("hull: '{name}' is not in the hull set ({})", C::NAMES.join(", ")))?;
+    bytes.copy_from_slice(bytemuck::bytes_of(&shape));
+    Ok(())
+}
+
+/// A changed shape gives the body the mass and inertia of that shape at density 1.
+fn shape_mass<C: HullCatalog>(old: &Value, new: &Value) -> Vec<(&'static str, &'static str, Value)> {
+    let shape_of = |value: &Value| match value {
+        Value::Struct(fields) => field(fields, "shape").cloned(),
+        _ => None,
+    };
+    let Some(changed) = shape_of(new).filter(|shape| shape_of(old).as_ref() != Some(shape)) else {
+        return Vec::new();
+    };
+    let mut bytes = [0; size_of::<Shape>()];
+    if write_hull_shape::<C>(&mut bytes, &changed).is_err() {
+        return Vec::new();
+    }
+    let shape: Shape = bytemuck::pod_read_unaligned(&bytes);
+    let mass = match shape.kind {
+        SHAPE_HULL => match C::hulls().get(shape.hull) {
+            Some(hull) => hull.mass_data(FP::ONE),
+            None => return Vec::new(),
+        },
+        _ => shape.mass_data(FP::ONE),
+    };
+    // Clamped to the reflected ranges of `Body`.
+    let body = Body::from_mass(FPVec3::ZERO, mass);
+    let inertia = body.inv_inertia;
+    let limit = fp!(100000);
+    vec![
+        ("orr_physics3d::Body", "inv_mass", fixed(body.inv_mass.min(fp!(1000)))),
+        (
+            "orr_physics3d::Body",
+            "inv_inertia",
+            vec3(FPVec3::new(inertia.x.min(limit), inertia.y.min(limit), inertia.z.min(limit))),
+        ),
+    ]
+}
+
 fn read_quat(bytes: &[u8]) -> Value {
     let q: FPQuat = bytemuck::pod_read_unaligned(bytes);
     Value::Variant(
@@ -187,9 +260,27 @@ fn write_quat(bytes: &mut [u8], value: &Value) -> Result<(), String> {
 }
 
 fn shape_desc() -> TypeDesc {
+    TypeDesc::tagged(shape_view()).with_doc("Collision geometry in body-local space; derived solver fields are kept internal.")
+}
+
+fn hull_shape_desc<C: HullCatalog>() -> TypeDesc {
+    let names: Vec<(&str, u64)> = C::NAMES.iter().copied().zip(0..).collect();
+    let mut view = shape_view();
+    view.variants.push(VariantDesc {
+        name: "hull".into(),
+        doc: "A convex hull of the game's hull set.".into(),
+        fields: vec![ViewField::new("hull", TypeDesc::enumeration(4, &names), "Name of the hull.")],
+        default: C::NAMES.first().map(|name| ("hull".into(), Value::Enum((*name).into()))).into_iter().collect(),
+    });
+    view.read = read_hull_shape::<C>;
+    view.write = write_hull_shape::<C>;
+    TypeDesc::tagged(view).with_doc("Collision geometry in body-local space; derived solver fields are kept internal.")
+}
+
+fn shape_view() -> TaggedDesc {
     let size = || TypeDesc::fixed().with_range_str(SHAPE_RANGE);
     let half_extents = TypeDesc::vec3().with_range_str(SHAPE_HALF_RANGE);
-    TypeDesc::tagged(TaggedDesc {
+    TaggedDesc {
         size: size_of::<Shape>(),
         variants: vec![
             VariantDesc {
@@ -234,8 +325,7 @@ fn shape_desc() -> TypeDesc {
         ],
         read: read_shape,
         write: write_shape,
-    })
-    .with_doc("Collision geometry in body-local space; derived solver fields are kept internal.")
+    }
 }
 
 fn quat_desc() -> TypeDesc {
@@ -346,40 +436,44 @@ impl Reflect for Body {
     }
 }
 
+fn collider_desc(shape: TypeDesc) -> TypeDesc {
+    TypeDesc::structure(
+        size_of::<Collider>(),
+        vec![
+            FieldDesc::new("shape", offset_of!(Collider, shape), shape)
+                .with_doc("Local collision geometry."),
+            FieldDesc::new(
+                "restitution",
+                offset_of!(Collider, restitution),
+                TypeDesc::fixed().with_range_str("0..=1"),
+            )
+            .with_doc("Bounciness."),
+            FieldDesc::new(
+                "friction",
+                offset_of!(Collider, friction),
+                TypeDesc::fixed().with_range_str("0..=100"),
+            )
+            .with_doc("Coulomb friction coefficient."),
+            FieldDesc::new(
+                "layer",
+                offset_of!(Collider, layer),
+                TypeDesc::int(IntKind::U32),
+            )
+            .with_doc("Collision layer bits."),
+            FieldDesc::new(
+                "mask",
+                offset_of!(Collider, mask),
+                TypeDesc::int(IntKind::U32),
+            )
+            .with_doc("Collision mask bits."),
+        ],
+    )
+    .with_doc("Collision shape and material. Reserved flags and padding are kept internal.")
+}
+
 impl Reflect for Collider {
     fn describe() -> TypeDesc {
-        TypeDesc::structure(
-            size_of::<Collider>(),
-            vec![
-                FieldDesc::new("shape", offset_of!(Collider, shape), shape_desc())
-                    .with_doc("Local collision geometry."),
-                FieldDesc::new(
-                    "restitution",
-                    offset_of!(Collider, restitution),
-                    TypeDesc::fixed().with_range_str("0..=1"),
-                )
-                .with_doc("Bounciness."),
-                FieldDesc::new(
-                    "friction",
-                    offset_of!(Collider, friction),
-                    TypeDesc::fixed().with_range_str("0..=100"),
-                )
-                .with_doc("Coulomb friction coefficient."),
-                FieldDesc::new(
-                    "layer",
-                    offset_of!(Collider, layer),
-                    TypeDesc::int(IntKind::U32),
-                )
-                .with_doc("Collision layer bits."),
-                FieldDesc::new(
-                    "mask",
-                    offset_of!(Collider, mask),
-                    TypeDesc::int(IntKind::U32),
-                )
-                .with_doc("Collision mask bits."),
-            ],
-        )
-        .with_doc("Collision shape and material. Reserved flags and padding are kept internal.")
+        collider_desc(shape_desc())
     }
 
     fn default_value() -> Self {
@@ -591,6 +685,14 @@ pub fn register_reflect(types: &mut TypeRegistry) {
         "orr_physics3d::PhysicsState",
         init_physics_state,
     );
+}
+
+/// [`register_reflect`] for a game with convex hulls: `Collider.shape` also offers
+/// `{kind: hull, hull: <name>}`, and a changed shape sets the body's mass and inertia.
+/// Only the schema of a game that calls this differs.
+pub fn register_reflect_with_hulls<C: HullCatalog>(types: &mut TypeRegistry) {
+    register_reflect(types);
+    types.override_desc("orr_physics3d::Collider", collider_desc(hull_shape_desc::<C>()), shape_mass::<C>);
 }
 
 #[cfg(test)]

@@ -3287,6 +3287,7 @@ impl EditorApp {
         let point_light = self.point_light_settings_for_frame();
         if let Some(rs)=&self.render_state {
             let gpu=self.gpu3d.get_or_insert_with(||crate::viewport3d::GpuViewport3d::with_hdr_support(rs,px,!self.viewport_hdr_disabled));
+            gpu.set_game_hulls(self.editor.game());
             // Model entities with a material are drawn by their shader too.
             #[cfg(feature = "models")]
             gpu.set_model_surfaces(choices.clone(), list.time);
@@ -3458,7 +3459,7 @@ impl EditorApp {
             overlay.add(egui::Label::new(egui::RichText::new(text)
                 .strong().size(14.0).color(Color32::from_rgb(255, 180, 90))).wrap());
         }
-        let viewport_hint = if self.editor.game().has_mesh_view() { "Static mesh · point agent · right-drag orbit · middle-drag pan" } else { "Yard3D · collider-proxy picking · right-drag orbit · middle-drag pan" };
+        let viewport_hint = if self.editor.game().has_mesh_view() { "Static mesh · point agent · right-drag orbit · middle-drag pan".to_owned() } else { format!("{} · collider-proxy picking · right-drag orbit · middle-drag pan", self.editor.game().name()) };
         #[cfg(feature="mesh-navigation")]
         let mesh_hud_visible = if self.editor.game().has_mesh_view() && frame_drawn && !self.mesh_navigation.geometry_preview_active() {
             match (self.mesh_hud.applied_document(&self.editor), self.editor.snapshot()) {

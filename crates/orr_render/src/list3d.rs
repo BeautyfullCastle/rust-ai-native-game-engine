@@ -271,7 +271,7 @@ impl RenderList3D {
 
     /// The convex hull mesh `hull`, with the origin of the mesh at `pos`.
     /// [`crate::Renderer3D`] draws nothing for an index it has no mesh for.
-    /// Surface shaders do not apply to hulls, and composed frames do not draw them.
+    /// Surface shaders do not apply to hulls.
     pub fn hull(&mut self, pos: [f32; 3], rot: [f32; 4], hull: u32, m: &Material) {
         self.hulls.push(HullInstance { hull, instance: Instance3D::new(pos, rot, [1.0; 3], 0.0, m) });
     }

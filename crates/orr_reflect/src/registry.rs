@@ -22,6 +22,10 @@ pub enum TypeKind {
 /// it to allocate `FrameList`s or to fill in defaults.
 pub type SingletonInit = fn(&mut Frame, bool);
 
+/// Fields of other components of the same entity that follow from an edited component,
+/// as `(component, path, value)`. It gets the component's value before and after the edit.
+pub type FollowUp = fn(&Value, &Value) -> Vec<(&'static str, &'static str, Value)>;
+
 #[derive(Clone, Copy)]
 struct Ops {
     /// Is the type registered in the frame's `ComponentRegistry`?
@@ -47,6 +51,7 @@ pub struct TypeInfo {
     desc: TypeDesc,
     size: usize,
     init: Option<SingletonInit>,
+    follow_up: Option<FollowUp>,
     ops: Ops,
 }
 
@@ -54,6 +59,10 @@ impl TypeInfo {
     /// The stable name (`"Transform"`, `"orr_physics::Body"`).
     pub fn name(&self) -> &'static str {
         self.name
+    }
+    /// The hook an editor runs after a field edit of this component, if it has one.
+    pub fn follow_up(&self) -> Option<FollowUp> {
+        self.follow_up
     }
     /// Component or singleton.
     pub fn kind(&self) -> TypeKind {
@@ -130,7 +139,7 @@ impl TypeRegistry {
         if let Err(e) = desc.check_layout(core::mem::size_of::<T>()) {
             panic!("orr_reflect: bad descriptor for '{name}': {e}");
         }
-        self.types.insert(name, TypeInfo { name, kind, desc, size: core::mem::size_of::<T>(), init, ops });
+        self.types.insert(name, TypeInfo { name, kind, desc, size: core::mem::size_of::<T>(), init, follow_up: None, ops });
     }
 
     /// Registers `T` as a component under a stable name. The type must also
@@ -181,6 +190,19 @@ impl TypeRegistry {
             default_bytes: || bytemuck::bytes_of(&T::default_value()).to_vec(),
         };
         self.add::<T>(name, TypeKind::Singleton, init, ops);
+        self
+    }
+
+    /// Replaces the descriptor of a registered type and sets its [`FollowUp`], for a game
+    /// whose view of a shared type carries more than the type's own. Panics if `name` is not
+    /// registered or `desc` does not fit it.
+    pub fn override_desc(&mut self, name: &str, desc: TypeDesc, follow_up: FollowUp) -> &mut Self {
+        let info = self.types.get_mut(name).unwrap_or_else(|| panic!("orr_reflect: '{name}' is not registered"));
+        if let Err(e) = desc.check_layout(info.size) {
+            panic!("orr_reflect: bad descriptor for '{name}': {e}");
+        }
+        info.desc = desc;
+        info.follow_up = Some(follow_up);
         self
     }
 

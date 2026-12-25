@@ -93,6 +93,9 @@ pub mod yard3d;
 #[cfg(feature = "sample-host")]
 pub mod view_yard3d;
 
+#[cfg(feature = "sample-host")]
+pub mod hull_yard;
+
 pub use activity::{
     ActivityEntry, ActivityKind, ClientInfo, ValueChange, VerifyDetail, DEFAULT_ACTIVITY_CAPACITY,
 };

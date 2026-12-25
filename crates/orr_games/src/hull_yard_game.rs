@@ -10,7 +10,8 @@ use std::sync::{Arc, LazyLock};
 
 use orr_ecs::{ComponentRegistryBuilder, Frame};
 use orr_fp::{fp, FPQuat, FPVec3, FrameRng, FP};
-use orr_physics3d::{init, register, spawn_body, Body, Collider, Hull, HullSet, PhysicsConfig, PhysicsSystem, Shape};
+use orr_physics3d::{init, register, spawn_body, Body, Collider, Hull, HullCatalog, HullSet, PhysicsConfig, PhysicsSystem, Shape};
+use orr_reflect::TypeRegistry;
 use orr_sim::{Game, System};
 
 pub use crate::yard3d_game::{NoCommand, NoEvent};
@@ -33,6 +34,21 @@ static HULLS: LazyLock<Arc<HullSet>> = LazyLock::new(|| Arc::new(HullSet::new(ve
 /// The hulls of the scene. `Game::systems` takes no configuration, so they live in a static.
 pub fn hulls() -> &'static Arc<HullSet> {
     &HULLS
+}
+
+struct Names;
+
+impl HullCatalog for Names {
+    const NAMES: &'static [&'static str] = &["wedge", "rock", "crate"];
+
+    fn hulls() -> &'static HullSet {
+        &HULLS
+    }
+}
+
+/// Registers the types of a `HullYard` scene file. Its colliders can name a hull.
+pub fn register_reflect(types: &mut TypeRegistry) {
+    orr_physics3d::register_reflect_with_hulls::<Names>(types);
 }
 
 /// The value for `SessionConfig::build_id`: peers with other hulls are refused at join.
