@@ -5,18 +5,17 @@
 
 use orr_fp::{fp, FPMat3, FPVec3, FP};
 
+use super::edge_axis::{edge_axis, EdgeAxis};
 use super::polytope::{BoxPolytope, Edge, Face, Polytope};
 use super::{HullSet, MAX_HULL_FACES, MAX_HULL_VERTICES};
 use crate::collide::{clip_poly, reduce_points, Manifold, Poly, MAX_CLIPPED_CORNERS};
-use crate::fastmath::{sqrt, unit, vdiv};
-use crate::geom::{closest_seg_seg, dotr, Xf};
+use crate::fastmath::unit;
+use crate::geom::{closest_seg_seg, Xf};
 use crate::types::{Shape, SHAPE_BOX, SHAPE_HULL};
 
 /// Faces are preferred over edges, and the first shape over the second, by
 /// this much separation.
 const PREFERENCE: FP = fp!(0.01);
-/// Edge pairs with a smaller squared sine are parallel.
-const PARALLEL: FP = fp!(0.0025);
 /// Face contact ids of one reference face start at a multiple of this.
 const FACE_ID_STRIDE: u32 = 1024;
 /// Edge contact ids are `EDGE_ID + first * EDGE_ID_STRIDE + second`.
@@ -24,8 +23,11 @@ const EDGE_ID_STRIDE: u32 = 256;
 /// Id of an edge contact, above every face contact id.
 const EDGE_ID: u32 = 1 << 24;
 
-/// The second hull moved into the frame of the first, on the stack.
+/// The second hull moved into the frame of the first, on the stack. Vertices
+/// are placed first; faces and edges only for pairs that are still close.
 struct Placed {
+    rotation: FPMat3,
+    offset: FPVec3,
     vertices: [FPVec3; MAX_HULL_VERTICES],
     faces: [Face; MAX_HULL_FACES],
     edges: [Edge; MAX_HULL_VERTICES + MAX_HULL_FACES],
@@ -34,6 +36,8 @@ struct Placed {
 impl Placed {
     fn new(source: &Polytope, rotation: FPMat3, offset: FPVec3) -> Placed {
         let mut placed = Placed {
+            rotation,
+            offset,
             vertices: [FPVec3::ZERO; MAX_HULL_VERTICES],
             faces: [Face::default(); MAX_HULL_FACES],
             edges: [Edge::default(); MAX_HULL_VERTICES + MAX_HULL_FACES],
@@ -41,15 +45,22 @@ impl Placed {
         for (to, &vertex) in placed.vertices.iter_mut().zip(source.vertices) {
             *to = offset + rotation.mul_vec(vertex);
         }
-        for (to, face) in placed.faces.iter_mut().zip(source.faces) {
-            let normal = rotation.mul_vec(face.normal);
-            let center = offset + rotation.mul_vec(face.center);
-            *to = Face { normal, offset: face.offset + normal.dot(offset), center, ..*face };
-        }
-        for (to, edge) in placed.edges.iter_mut().zip(source.edges) {
-            *to = Edge { direction: rotation.mul_vec(edge.direction), ..*edge };
-        }
         placed
+    }
+
+    fn point(&self, local: FPVec3) -> FPVec3 {
+        self.offset + self.rotation.mul_vec(local)
+    }
+
+    /// Face centers stay local: only a reference face needs one, see [`Placed::point`].
+    fn place_faces_and_edges(&mut self, source: &Polytope) {
+        for (to, face) in self.faces.iter_mut().zip(source.faces) {
+            let normal = self.rotation.mul_vec(face.normal);
+            *to = Face { normal, offset: face.offset + normal.dot(self.offset), ..*face };
+        }
+        for (to, edge) in self.edges.iter_mut().zip(source.edges) {
+            *to = Edge { direction: self.rotation.mul_vec(edge.direction), ..*edge };
+        }
     }
 
     fn view<'a>(&'a self, source: &Polytope<'a>) -> Polytope<'a> {
@@ -81,8 +92,12 @@ pub(super) fn polytopes(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: &Xf
     let rotation = transform_a.r.transpose().mul_mat(&transform_b.r);
     let offset = transform_a.r.tmul_vec(transform_b.p - transform_a.p);
     let source = second.view();
-    let placed = Placed::new(&source, rotation, offset);
-    let mut manifold = contacts(&first, &placed.view(&source), margin);
+    let mut placed = Placed::new(&source, rotation, offset);
+    // Most pairs that do not touch are separated by a face of the first shape.
+    let placed_vertices = &placed.vertices[..source.vertices.len()];
+    let Some(face_a) = face_axis(&first, placed_vertices, margin, FP::MIN) else { return Manifold::default() };
+    placed.place_faces_and_edges(&source);
+    let mut manifold = contacts(&first, &placed, &source, face_a, margin);
     manifold.normal = transform_a.r.mul_vec(manifold.normal);
     for point in &mut manifold.pts[..manifold.count] {
         point.point = transform_a.to_world(point.point);
@@ -90,82 +105,49 @@ pub(super) fn polytopes(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: &Xf
     manifold
 }
 
-/// The face of `of` that `other` is farthest outside of, unless some face
-/// separates them by more than `margin`.
-fn face_axis(of: &Polytope, other: &Polytope, margin: FP) -> Option<(FP, usize)> {
-    let mut best = (FP::MIN, 0);
+/// The face of `of` that `points` are farthest outside of, unless some face
+/// separates them by more than `margin`. Only faces above `floor` are told
+/// apart; with none, the result is `(floor, 0)`. `floor` is at most `margin`.
+fn face_axis(of: &Polytope, points: &[FPVec3], margin: FP, floor: FP) -> Option<(FP, usize)> {
+    let mut best = (floor, 0);
+    let mut lowest = 0;
     for (i, face) in of.faces.iter().enumerate() {
-        let separation = Polytope::clearance(face, other.vertices);
+        let Some((separation, support)) = clearance_above(face, points, lowest, best.0) else { continue };
         if separation > margin {
             return None;
         }
-        if separation > best.0 {
-            best = (separation, i);
-        }
+        best = (separation, i);
+        lowest = support;
     }
     Some(best)
 }
 
-#[derive(Clone, Copy)]
-struct EdgeAxis {
-    separation: FP,
-    /// From the first shape to the second.
-    normal: FPVec3,
-    first: usize,
-    second: usize,
-}
-
-/// True if the arcs of the two edges cross on the Gauss map, so the pair
-/// spans a face of the Minkowski difference.
-fn spans_face(a: &Polytope, edge_a: &Edge, b: &Polytope, edge_b: &Edge) -> bool {
-    let normal = |shape: &Polytope, face: u8| shape.faces[usize::from(face)].normal;
-    let sign = |u: FPVec3, v: FPVec3| dotr(u, v).signum();
-    let c = -normal(b, edge_b.face0);
-    let d = -normal(b, edge_b.face1);
-    let cba = sign(c, edge_a.direction);
-    let dba = sign(d, edge_a.direction);
-    if cba * dba >= 0 {
-        return false;
+/// [`Polytope::clearance`] with the index of the lowest point, or `None` as
+/// soon as a point shows it is not above `floor`. `first` is tried first.
+fn clearance_above(face: &Face, points: &[FPVec3], first: usize, floor: FP) -> Option<(FP, usize)> {
+    let height = |point: FPVec3| face.normal.dot(point) - face.offset;
+    let mut lowest = (height(points[first]), first);
+    if lowest.0 <= floor {
+        return None;
     }
-    let adc = sign(normal(a, edge_a.face0), edge_b.direction);
-    let bdc = sign(normal(a, edge_a.face1), edge_b.direction);
-    adc * bdc < 0 && cba * bdc > 0
-}
-
-/// The best edge pair axis, or `Err` if one separates by more than `margin`.
-fn edge_axis(a: &Polytope, b: &Polytope, margin: FP) -> Result<Option<EdgeAxis>, ()> {
-    let mut best: Option<EdgeAxis> = None;
-    for (i, edge_a) in a.edges.iter().enumerate() {
-        let on_a = a.vertices[usize::from(edge_a.v0)];
-        for (j, edge_b) in b.edges.iter().enumerate() {
-            if !spans_face(a, edge_a, b, edge_b) {
-                continue;
+    for (i, &point) in points.iter().enumerate() {
+        let here = height(point);
+        if here < lowest.0 {
+            if here <= floor {
+                return None;
             }
-            let cross = edge_a.direction.cross(edge_b.direction);
-            let square = cross.length_sq();
-            if square < PARALLEL {
-                continue;
-            }
-            let mut normal = vdiv(cross, sqrt(square));
-            // The first shape surrounds the origin of this frame.
-            if normal.dot(on_a) < FP::ZERO {
-                normal = -normal;
-            }
-            let separation = normal.dot(b.vertices[usize::from(edge_b.v0)] - on_a);
-            if separation > margin {
-                return Err(());
-            }
-            if best.is_none_or(|axis| separation > axis.separation) {
-                best = Some(EdgeAxis { separation, normal, first: i, second: j });
-            }
+            lowest = (here, i);
         }
     }
-    Ok(best)
+    Some(lowest)
 }
 
-fn contacts(a: &Polytope, b: &Polytope, margin: FP) -> Manifold {
+fn contacts(a: &Polytope, placed: &Placed, source: &Polytope, face_a: (FP, usize), margin: FP) -> Manifold {
     let mut manifold = Manifold::default();
-    let (Some(face_a), Some(face_b)) = (face_axis(a, b, margin), face_axis(b, a, margin)) else { return manifold };
+    let b = &placed.view(source);
+    // A face of `b` only matters if it beats `face_a` by the preference.
+    let floor = (face_a.0 + PREFERENCE).min(margin);
+    let Some(face_b) = face_axis(b, a.vertices, margin, floor) else { return manifold };
     let Ok(edge) = edge_axis(a, b, margin) else { return manifold };
     let use_second = face_b.0 > face_a.0 + PREFERENCE;
     let face_separation = if use_second { face_b.0 } else { face_a.0 };
@@ -174,10 +156,11 @@ fn contacts(a: &Polytope, b: &Polytope, margin: FP) -> Manifold {
         return manifold;
     }
     if use_second {
-        face_contacts(&mut manifold, b, a, face_b.1, face_b.1 as u32 * 2 + 1, margin);
+        let center = placed.point(source.faces[face_b.1].center);
+        face_contacts(&mut manifold, b, a, (face_b.1, center), face_b.1 as u32 * 2 + 1, margin);
         manifold.normal = -b.faces[face_b.1].normal;
     } else {
-        face_contacts(&mut manifold, a, b, face_a.1, face_a.1 as u32 * 2, margin);
+        face_contacts(&mut manifold, a, b, (face_a.1, a.faces[face_a.1].center), face_a.1 as u32 * 2, margin);
         manifold.normal = a.faces[face_a.1].normal;
     }
     if let (0, Some(edge)) = (manifold.count, edge) {
@@ -205,8 +188,9 @@ fn edge_contact(manifold: &mut Manifold, a: &Polytope, b: &Polytope, axis: EdgeA
 }
 
 /// Clips the face of `incident` that faces the reference face by the prism
-/// over the reference face, and keeps the points within `margin`.
-fn face_contacts(manifold: &mut Manifold, reference: &Polytope, incident: &Polytope, index: usize, code: u32, margin: FP) {
+/// over the reference face, and keeps the points within `margin`. The
+/// reference face is given by its index and center.
+fn face_contacts(manifold: &mut Manifold, reference: &Polytope, incident: &Polytope, (index, center): (usize, FPVec3), code: u32, margin: FP) {
     let face = &reference.faces[index];
     let normal = face.normal;
     let Some(facing) = incident.faces.iter().min_by_key(|other| other.normal.dot(normal)) else { return };
@@ -232,5 +216,9 @@ fn face_contacts(manifold: &mut Manifold, reference: &Polytope, incident: &Polyt
     }
     let (from, to) = reference.side(face, 0);
     let first = unit(to - from);
-    reduce_points(manifold, &points[..count], face.center, (first, normal.cross(first)), FACE_ID_STRIDE * code);
+    reduce_points(manifold, &points[..count], center, (first, normal.cross(first)), FACE_ID_STRIDE * code);
 }
+
+#[cfg(test)]
+#[path = "collide_tests.rs"]
+mod tests;

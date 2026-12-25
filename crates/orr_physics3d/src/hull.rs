@@ -5,6 +5,7 @@
 
 mod build;
 mod collide;
+mod edge_axis;
 mod file;
 mod integer;
 mod mass;
