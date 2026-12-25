@@ -58,6 +58,8 @@ rejects, and so does a repeated JSON key.
 
 ### `import::common` (renderable static model)
 
+The editor uses it when a static GLB fails the strict import; see
+[the editor guide](../../docs/editor-model-import.md#static-files-with-common-export-settings).
 Returns a `StaticModel` and a `Vec<ImportNote>`. The renderer draws opaque,
 single-sided diffuse surfaces, so the rest is approximated or ignored:
 
