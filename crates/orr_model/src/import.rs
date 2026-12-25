@@ -15,6 +15,12 @@ const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_DEPTH: usize = 64;
 const MAX_RESOURCES: usize = 256;
 
+pub mod common;
+pub mod geometry;
+mod notes;
+mod sanitize;
+pub use notes::{ImportNote, Item, MaterialMap, Owner};
+
 // Names/extras are non-semantic exporter metadata. All other unknown fields
 // (including unsupported extensions, sparse accessors and skin data) reject.
 #[derive(Deserialize)]
@@ -544,8 +550,21 @@ pub(crate) struct Loaded {
 pub(crate) fn load_resources(
     asset_id: &str,
     bytes: &[u8],
+    resolver: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+    animated: bool,
+) -> Result<Loaded, Error> {
+    load_document(asset_id, bytes, resolver, animated, |json| {
+        serde_json::from_slice(json).map_err(|e| invalid(format!("glTF subset: {e}")))
+    })
+}
+
+/// [`load_resources`] with a caller-provided JSON reader, under the same byte budgets.
+fn load_document(
+    asset_id: &str,
+    bytes: &[u8],
     mut resolver: impl FnMut(&str) -> Result<Vec<u8>, Error>,
     animated: bool,
+    parse: impl FnOnce(&[u8]) -> Result<Document, Error>,
 ) -> Result<Loaded, Error> {
     valid_path(asset_id)?;
     if bytes.len() > MAX_FILE_BYTES {
@@ -555,8 +574,7 @@ pub(crate) fn load_resources(
     if json.len() > MAX_JSON_BYTES {
         return Err(invalid("glTF JSON exceeds byte budget"));
     }
-    let mut doc: Document =
-        serde_json::from_slice(json).map_err(|e| invalid(format!("glTF subset: {e}")))?;
+    let mut doc = parse(json)?;
     if !animated
         && (doc.accessors.iter().any(|a| a.sparse.is_some())
             || doc.skins.is_some()
@@ -856,13 +874,17 @@ pub fn import_with_resolver(
     bytes: &[u8],
     resolver: impl FnMut(&str) -> Result<Vec<u8>, Error>,
 ) -> Result<StaticModel, Error> {
+    build_static(asset_id, load_resources(asset_id, bytes, resolver, false)?)
+}
+
+fn build_static(asset_id: &str, loaded: Loaded) -> Result<StaticModel, Error> {
     let Loaded {
         doc,
         buffers,
         dependencies,
         materials,
         images,
-    } = load_resources(asset_id, bytes, resolver, false)?;
+    } = loaded;
     // Validate every source mesh before allocating any decoded geometry.
     let mut primitive_count = 0usize;
     let mut normalized_uv_count = 0usize;
@@ -893,6 +915,37 @@ pub fn import_with_resolver(
             }
         }
     }
+    let (_, locals) = node_graph(&doc)?;
+    let scene = at(&doc.scenes, doc.scene.unwrap_or(0), "default scene")?;
+    let mut builder = Builder {
+        doc: &doc,
+        buffers: &buffers,
+        locals: &locals,
+        asset_id,
+        primitives: Vec::new(),
+        vertices: 0,
+        indices: 0,
+    };
+    for &i in &scene.nodes {
+        builder.visit(i, IDENTITY, 0)?;
+    }
+    if builder.primitives.is_empty() {
+        return Err(invalid("no mesh in the default scene"));
+    }
+    StaticModel::new(ModelSource {
+        format: "orr_static_model".into(),
+        version: 1,
+        asset_id: asset_id.into(),
+        dependencies,
+        primitives: builder.primitives,
+        materials,
+        images,
+    })
+}
+type NodeGraph = (Vec<u32>, Vec<[[f32; 4]; 4]>);
+
+/// Checks the node tree and scene roots; returns each node's parent count and local matrix.
+fn node_graph(doc: &Document) -> Result<NodeGraph, Error> {
     let mut parents = vec![0u32; doc.nodes.len()];
     let mut locals = Vec::new();
     for n in &doc.nodes {
@@ -932,11 +985,11 @@ pub fn import_with_resolver(
     // over-deep unused tree whose node indices happen to be reverse-ordered.
     for (i, &count) in parents.iter().enumerate() {
         if count == 0 {
-            check(i, &doc, &mut state, 0)?;
+            check(i, doc, &mut state, 0)?;
         }
     }
     for i in 0..doc.nodes.len() {
-        check(i, &doc, &mut state, 0)?;
+        check(i, doc, &mut state, 0)?;
     }
     for scene in &doc.scenes {
         let mut roots = BTreeSet::new();
@@ -946,31 +999,7 @@ pub fn import_with_resolver(
             }
         }
     }
-    let scene = at(&doc.scenes, doc.scene.unwrap_or(0), "default scene")?;
-    let mut builder = Builder {
-        doc: &doc,
-        buffers: &buffers,
-        locals: &locals,
-        asset_id,
-        primitives: Vec::new(),
-        vertices: 0,
-        indices: 0,
-    };
-    for &i in &scene.nodes {
-        builder.visit(i, IDENTITY, 0)?;
-    }
-    if builder.primitives.is_empty() {
-        return Err(invalid("no mesh in the default scene"));
-    }
-    StaticModel::new(ModelSource {
-        format: "orr_static_model".into(),
-        version: 1,
-        asset_id: asset_id.into(),
-        dependencies,
-        primitives: builder.primitives,
-        materials,
-        images,
-    })
+    Ok((parents, locals))
 }
 pub(crate) fn at<'a, T>(items: &'a [T], i: usize, label: &str) -> Result<&'a T, Error> {
     items
@@ -1258,6 +1287,29 @@ pub(crate) fn primitive_index(
         5123 => u32::from(u16::from_le_bytes(bytes.try_into().expect("u16 index"))),
         _ => u32::from_le_bytes(bytes.try_into().expect("u32 index")),
     }
+}
+
+/// POSITION bounds (when declared) and index range of a primitive that the geometry reader admits.
+fn validate_values(doc: &Document, buffers: &[Vec<u8>], p: &PrimitiveDef) -> Result<(), Error> {
+    let pos = &doc.accessors[p.attributes["POSITION"]];
+    for v in 0..pos.count {
+        let position = pos.floats::<3>(doc, buffers, v);
+        let outside = |bound: &Option<Vec<f32>>, wrong: fn(f32, f32) -> bool| {
+            bound.as_ref().is_some_and(|bound| (0..3).any(|a| wrong(position[a], bound[a])))
+        };
+        if !position.iter().all(|x| x.is_finite())
+            || outside(&pos.min, |x, min| x < min)
+            || outside(&pos.max, |x, max| x > max)
+        {
+            return Err(invalid("invalid POSITION bounds/value"));
+        }
+    }
+    for n in 0..primitive_index_count(doc, p) {
+        if primitive_index(doc, buffers, p, n) as usize >= pos.count {
+            return Err(invalid("index out of bounds"));
+        }
+    }
+    Ok(())
 }
 
 struct Builder<'a> {

@@ -191,7 +191,7 @@ fn hierarchy(doc: &Document) -> Result<Hierarchy, Error> {
     Ok((nodes, parents, active))
 }
 
-fn read_skins(
+pub(crate) fn read_skins(
     doc: &Document,
     buffers: &[Vec<u8>],
     parents: &[Option<usize>],
@@ -542,21 +542,7 @@ fn validate_primitive(doc: &Document, p: &PrimitiveDef) -> Result<bool, Error> {
         return Err(invalid("POSITION bounds required"));
     }
     if has_skin {
-        for name in ["JOINTS_0", "WEIGHTS_0"] {
-            let a = at(&doc.accessors, p.attributes[name], name)?;
-            vertex_accessor(doc, a)?;
-            let valid = if name == "JOINTS_0" {
-                matches!(a.component_type, 5121 | 5123) && !a.normalized
-            } else {
-                (a.component_type == 5126 && !a.normalized)
-                    || (matches!(a.component_type, 5121 | 5123) && a.normalized)
-            };
-            if !valid || a.kind != "VEC4" || a.count != pos.count {
-                return Err(invalid(
-                    "JOINTS_0/WEIGHTS_0 type/normalization/count mismatch",
-                ));
-            }
-        }
+        validate_skin_attributes(doc, p, pos.count)?;
     }
     let Some(index) = p.indices else {
         import::validate_sequential_count(pos.count)?;
@@ -575,6 +561,26 @@ fn validate_primitive(doc: &Document, p: &PrimitiveDef) -> Result<bool, Error> {
     }
     Ok(has_skin)
 }
+pub(crate) fn validate_skin_attributes(doc: &Document, p: &PrimitiveDef, vertices: usize) -> Result<(), Error> {
+    for name in ["JOINTS_0", "WEIGHTS_0"] {
+        let index = *p.attributes.get(name).ok_or_else(|| invalid("node skin and primitive influences must agree"))?;
+        let a = at(&doc.accessors, index, name)?;
+        vertex_accessor(doc, a)?;
+        let valid = if name == "JOINTS_0" {
+            matches!(a.component_type, 5121 | 5123) && !a.normalized
+        } else {
+            (a.component_type == 5126 && !a.normalized)
+                || (matches!(a.component_type, 5121 | 5123) && a.normalized)
+        };
+        if !valid || a.kind != "VEC4" || a.count != vertices {
+            return Err(invalid(
+                "JOINTS_0/WEIGHTS_0 type/normalization/count mismatch",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn vertex_accessor(doc: &Document, a: &Accessor) -> Result<(), Error> {
     let view = &doc.buffer_views[a.view_index()];
     // Vertex attributes are four-byte aligned, even u8/u16 influence streams.
@@ -588,7 +594,7 @@ fn vertex_accessor(doc: &Document, a: &Accessor) -> Result<(), Error> {
     Ok(())
 }
 
-fn influences(
+pub(crate) fn influences(
     doc: &Document,
     buffers: &[Vec<u8>],
     primitive: &PrimitiveDef,
