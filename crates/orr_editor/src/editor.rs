@@ -1860,14 +1860,29 @@ impl Editor {
     pub(crate) fn mesh_workspace_source_stamp(
         &mut self,
     ) -> Result<(EditorGame, PathBuf, u64), String> {
+        self.mesh_switch_source_stamp(false)
+    }
+
+    /// The stamp for a workspace switch. `unsaved_accepted` allows a document
+    /// whose edits the user chose to lose.
+    #[cfg(feature = "mesh-navigation")]
+    pub(crate) fn mesh_switch_source_stamp(
+        &mut self,
+        unsaved_accepted: bool,
+    ) -> Result<(EditorGame, PathBuf, u64), String> {
         if !matches!(self.game(), EditorGame::PhysGame | EditorGame::MeshNavigation) {
             return Err("Mesh workspace changes require a Physics or legacy MeshNavigation profile".into());
         }
-        self.mesh_creation_source_stamp()
+        self.mesh_source_stamp(unsaved_accepted)
     }
 
     #[cfg(feature = "mesh-navigation")]
     pub(crate) fn mesh_creation_source_stamp(&mut self) -> Result<(EditorGame, PathBuf, u64), String> {
+        self.mesh_source_stamp(false)
+    }
+
+    #[cfg(feature = "mesh-navigation")]
+    fn mesh_source_stamp(&mut self, unsaved_accepted: bool) -> Result<(EditorGame, PathBuf, u64), String> {
         let game = self.game();
         if !(game == EditorGame::PhysGame || game.has_mesh_view())
             || !self.spec().is_local()
@@ -1892,7 +1907,7 @@ impl Editor {
         let state = self.call("sim.state", J::Null)?;
         self.apply_state(&state);
         if state.get("mode").and_then(J::as_str) != Some("edit")
-            || state.get("dirty").and_then(J::as_bool) != Some(false)
+            || (!unsaved_accepted && state.get("dirty").and_then(J::as_bool) != Some(false))
             || state.get("in_tx").and_then(J::as_bool) != Some(false)
         {
             return Err(

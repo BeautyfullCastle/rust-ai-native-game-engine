@@ -11,6 +11,9 @@ pub(super) struct State {
     last_close_only: Vec<DomainId>,
 }
 
+/// The row of the scene itself, apart from the sidecar domains.
+pub(super) const SCENE_ITEM: &str = "Scene · unsaved";
+
 pub(super) struct Item {
     pub(super) name: &'static str,
     pub(super) action: &'static str,
@@ -111,7 +114,7 @@ impl EditorApp {
         }
         if self.editor.spec().is_local() && self.editor.is_dirty() {
             items.push(Item {
-                name: "Scene · unsaved",
+                name: SCENE_ITEM,
                 action: "Use File → Save / Save As, or the scene's Undo controls.",
                 last_close: false,
             });

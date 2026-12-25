@@ -108,13 +108,8 @@ fn double_click(h: &mut Harness<'_, EditorApp>, label: &str) {
     h.run_steps(4);
 }
 
-/// Whether the editor said so: later stream messages may follow it.
-fn said(h: &Harness<'_, EditorApp>, text: &str) -> bool {
-    h.state().editor.log().iter().any(|m| m.text.contains(text))
-}
-
 #[test]
-fn files_are_listed_filtered_previewed_and_scenes_open_without_losing_edits() {
+fn files_are_listed_filtered_previewed_and_scenes_open_after_asking() {
     let shot = std::env::var_os("ORR_FILES_SHOT");
     let dir = tempfile::tempdir().unwrap();
     let (root, main) = project(dir.path());
@@ -183,13 +178,14 @@ fn files_are_listed_filtered_previewed_and_scenes_open_without_losing_edits() {
     assert!(edited);
     double_click(&mut h, OTHER_SCENE);
     assert_eq!(h.state().editor.path(), Some(main.clone()));
+    h.get_by_label("Cancel").click();
+    h.run_steps(4);
+    assert_eq!(h.state().editor.path(), Some(main.clone()));
     assert!(h.state().editor.is_dirty());
-    assert!(said(&h, "unsaved or running work"));
     assert!(h.state().ui.dialog.is_none());
 
-    assert!(h.state_mut().editor.undo());
-    wait_for(&mut h, "a clean document", |h| !h.state().editor.is_dirty());
     double_click(&mut h, OTHER_SCENE);
+    h.get_by_label("Open without saving").click();
     wait_for(&mut h, "the other scene", |h| {
         h.state().editor.path() == Some(other.clone())
     });

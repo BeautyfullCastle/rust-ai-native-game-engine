@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Align, Layout, Response, TextWrapMode, Ui};
 
+use super::close_review::SCENE_ITEM;
 use super::{Dialog, DialogKind, EditorApp};
 use crate::asset_files::{reveal_in_explorer, Asset, Kind, CAN_REVEAL};
 use crate::theme::{self, space};
@@ -95,10 +96,10 @@ impl EditorApp {
         });
     }
 
-    /// Opens through the File > Open scene dialog, so its checks apply. That
-    /// dialog does not protect unsaved scene edits, so they are refused here.
+    /// Opens through the File > Open scene dialog, so its checks and its
+    /// question about unsaved scene edits apply.
     fn open_scene_file(&mut self, path: PathBuf, ctx: &egui::Context) {
-        if let Err(reason) = self.files_open_blocker() {
+        if let Some(reason) = self.files_open_blocker() {
             self.editor.error(reason);
             return;
         }
@@ -110,25 +111,15 @@ impl EditorApp {
         ctx.request_repaint();
     }
 
-    fn files_open_blocker(&mut self) -> Result<(), String> {
+    fn files_open_blocker(&self) -> Option<&'static str> {
         if !self.can_open_scene() || self.ui.dialog.is_some() {
-            return Err("Finish the current operation before opening a scene from Files".into());
+            return Some("Finish the current operation before opening a scene from Files");
         }
-        // Asked now: the editor's own copy of the flag can lag behind an edit.
-        let state = self
-            .editor
-            .host_call("sim.state", serde_json::Value::Null)
-            .map_err(|error| format!("cannot ask for unsaved changes: {error}"))?;
-        let scene_dirty = state.get("dirty").and_then(serde_json::Value::as_bool) != Some(false);
-        if scene_dirty
-            || self
-                .close_review_items()
-                .iter()
-                .any(|item| !item.last_close)
-        {
-            return Err("Not opened: there is unsaved or running work. Save or undo it first (see Unsaved work details)".into());
-        }
-        Ok(())
+        let other_work = self
+            .close_review_items()
+            .iter()
+            .any(|item| !item.last_close && item.name != SCENE_ITEM);
+        other_work.then_some("Not opened: there is unsaved or running work. Save or undo it first (see Unsaved work details)")
     }
 }
 
