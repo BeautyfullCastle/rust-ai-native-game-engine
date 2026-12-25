@@ -342,7 +342,11 @@ pub struct Views<G: Game> {
     replaced: bool,
     sounds: EventSounds<G>,
     checkpoints: Vec<Checkpoint<G>>,
+    /// The label of the autosave now (see [`Views::autosave`]).
+    autosave: Option<AutosaveLabel>,
 }
+
+type AutosaveLabel = Box<dyn Fn() -> Option<String>>;
 
 type EventName<G> = Box<dyn Fn(&<G as Game>::Event) -> Option<String>>;
 
@@ -474,7 +478,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new() }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -570,6 +574,21 @@ impl<G: Game> Views<G> {
         self.checkpoints.push(Checkpoint { slot: slot.to_string(), label: Box::new(label_of) });
     }
 
+    /// Saves to `slot` after every `every` of game time in which `label` says `Some` (see [`crate::App::autosave`]).
+    /// Needs [`Views::enable_saves`]. [`Views::dispatch`] looks at the time.
+    pub fn autosave(&mut self, slot: &str, every: Duration, label: impl Fn() -> Option<String> + 'static) {
+        self.saves.set_autosave(slot, every);
+        self.autosave = Some(Box::new(label));
+    }
+
+    /// The run ends: writes the autosave once more, so that the time since the last one is not lost, and waits
+    /// for the file. Does nothing when `label` says `None`, or when the slot holds another game and this one
+    /// has not been autosaved yet.
+    pub fn finish_autosave(&mut self) -> Result<(), SaveError> {
+        let label = self.autosave.as_ref().and_then(|label| label());
+        self.saves.last_autosave(self.snapshot.as_ref().and_then(Snapshot::verified), label)
+    }
+
     /// Gives the run save slots in `store`. A load must match `players` and `tick_rate`. [`crate::App`]
     /// does this for offline runs only: a networked run does not save or load.
     pub fn enable_saves(&mut self, store: SaveStore, players: u8, tick_rate: u32) {
@@ -606,6 +625,7 @@ impl<G: Game> Views<G> {
         self.announced.clear();
         self.announced_signals.clear();
         self.replaced = true;
+        self.saves.session_replaced();
         self.sounds.cleared(&mut self.audio);
     }
 
@@ -749,6 +769,10 @@ impl<G: Game> Views<G> {
         self.overlay = overlay;
         self.audio = audio;
         self.saves = saves;
+        // After the views: they may just have opened a screen, or gone on from a load.
+        if let Some(label) = &self.autosave {
+            self.saves.autosave(snapshot.verified(), label());
+        }
     }
 
     fn checkpoint(&mut self, ctx: &mut ViewContext<'_, G>, payload: &G::Event) {

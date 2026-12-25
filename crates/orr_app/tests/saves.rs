@@ -1,9 +1,10 @@
 //! Save slots against a real offline bridge: save the verified frame, load it into a new session,
 //! and refuse damaged, foreign and mismatched files without touching the run. No window.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{EventState, SaveError, SaveMigration, SaveNotice, SaveStore, SceneView, ViewContext, Views, SAVE_VERSION};
@@ -436,6 +437,127 @@ fn a_checkpoint_event_saves_into_its_slot_with_the_label_of_the_game() {
     let mut loaded = load_into_new_bridge(&mut views, "checkpoint");
     assert_eq!(loaded.poll_view().snapshot.expect("a first snapshot").tick(), 50);
     let _ = fs::remove_dir_all(dir);
+}
+
+// ---- the autosave ----
+
+/// Views that autosave every second of game time into "auto" while `on` is true.
+fn autosaving(dir: &Path, on: &Rc<Cell<bool>>) -> Views<Counter> {
+    let mut views = views_in(dir, "counter", 1);
+    let on = on.clone();
+    views.autosave("auto", Duration::from_secs(1), move || on.get().then(|| "AUTOSAVE".to_string()));
+    views
+}
+
+/// The tick of the save in "auto" when no write is on its way. Any call that touches the slots waits for the
+/// writer, also one that fails.
+fn auto_tick(views: &mut Views<Counter>, dir: &Path) -> Option<u64> {
+    let _ = views.load_game("no-such-slot");
+    SaveStore::at(dir, "counter", 1).unwrap().info("auto").ok().map(|info| info.tick)
+}
+
+#[test]
+fn the_autosave_follows_the_time_that_is_played_and_says_nothing() {
+    let dir = temp_dir("auto");
+    let on = Rc::new(Cell::new(false));
+    let (mut bridge, mut views) = (new_run(), autosaving(&dir, &on));
+    let shown = Rc::new(RefCell::new(0));
+    views.scene_view(NoticeFrames(shown.clone()));
+    play(&mut bridge, &mut views, 200); // the title screen
+    on.set(true);
+    play(&mut bridge, &mut views, 60);
+    assert!(!dir.exists(), "one second starts with the first frame of the game, tick 201");
+    play(&mut bridge, &mut views, 1);
+    let saved = checksum(&bridge);
+    play(&mut bridge, &mut views, 30);
+    assert_eq!(*shown.borrow(), 0, "a save that nobody asked for is no news");
+    assert_eq!(auto_tick(&mut views, &dir), Some(261));
+    let info = SaveStore::at(&dir, "counter", 1).unwrap().info("auto").unwrap();
+    assert_eq!((info.label.as_str(), info.checksum), ("AUTOSAVE", saved));
+    // Frames without a tick (a pause) do not count.
+    for _ in 0..300 {
+        let update = bridge.poll_view();
+        views.dispatch(&mut bridge, &update, &[]);
+    }
+    assert_eq!(auto_tick(&mut views, &dir), Some(261));
+    play(&mut bridge, &mut views, 30);
+    assert_eq!(auto_tick(&mut views, &dir), Some(321));
+    // It loads like any save.
+    let mut loaded = load_into_new_bridge(&mut views, "auto");
+    assert_eq!(loaded.poll_view().snapshot.expect("a first snapshot").tick(), 321);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_end_of_the_run_saves_once_more_but_not_a_new_game_over_an_older_one() {
+    let dir = temp_dir("auto_end");
+    let on = Rc::new(Cell::new(true));
+    // The slot is empty: also a short game is kept.
+    let (mut bridge, mut views) = (new_run(), autosaving(&dir, &on));
+    play(&mut bridge, &mut views, 20);
+    views.finish_autosave().unwrap();
+    assert_eq!(auto_tick(&mut views, &dir), Some(20));
+
+    // The next run starts a new game and ends before its first autosave: the older game stays.
+    let (mut bridge, mut views) = (new_run(), autosaving(&dir, &on));
+    play(&mut bridge, &mut views, 40);
+    views.finish_autosave().unwrap();
+    assert_eq!(auto_tick(&mut views, &dir), Some(20));
+    // After the first autosave the slot holds this game, so its end counts.
+    play(&mut bridge, &mut views, 50);
+    views.finish_autosave().unwrap();
+    assert_eq!(auto_tick(&mut views, &dir), Some(90));
+    // On the title or a result screen there is nothing to keep, and the game after it is a new one.
+    on.set(false);
+    play(&mut bridge, &mut views, 100);
+    views.finish_autosave().unwrap();
+    on.set(true);
+    play(&mut bridge, &mut views, 10);
+    views.finish_autosave().unwrap();
+    assert_eq!(auto_tick(&mut views, &dir), Some(90));
+
+    // A run that goes on from the autosave plays the game of the slot, one from another slot does not.
+    views.save_game("other", "").unwrap();
+    for (slot, end) in [("other", 90), ("auto", 95)] {
+        let mut views = autosaving(&dir, &on);
+        let mut bridge = load_into_new_bridge(&mut views, slot);
+        views.session_replaced();
+        play(&mut bridge, &mut views, 5);
+        views.finish_autosave().unwrap();
+        assert_eq!(auto_tick(&mut views, &dir), Some(end), "from {slot}");
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_autosave_that_fails_is_news_and_a_run_without_slots_has_none() {
+    let dir = temp_dir("auto_fail");
+    fs::write(&dir, b"a file where the folder should be").unwrap();
+    let on = Rc::new(Cell::new(true));
+    let (mut bridge, mut views) = (new_run(), autosaving(&dir, &on));
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    struct Notices(Rc<RefCell<Seen>>);
+    impl SceneView<Counter> for Notices {
+        fn on_update(&mut self, ctx: &mut ViewContext<'_, Counter>) {
+            self.0.borrow_mut().notices.extend(ctx.save_notice().cloned());
+        }
+    }
+    views.scene_view(Notices(seen.clone()));
+    play(&mut bridge, &mut views, 61);
+    for _ in 0..500 {
+        if !seen.borrow().notices.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        play(&mut bridge, &mut views, 1);
+    }
+    assert!(matches!(seen.borrow().notices.first(), Some(SaveNotice::Failed(_))), "the player is told");
+    fs::remove_file(&dir).unwrap();
+
+    let mut views = Views::<Counter>::new();
+    views.autosave("auto", Duration::from_secs(1), || Some(String::new()));
+    play(&mut new_run(), &mut views, 200);
+    assert_eq!(views.finish_autosave(), Ok(()));
 }
 
 #[test]

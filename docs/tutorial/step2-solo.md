@@ -320,7 +320,7 @@ if let Some(notice) = ctx.save_notice() {
 }
 ```
 
-게임이 저장하는 모양(컴포넌트)을 바꾸면 옛 저장은 맞지 않으므로 `SAVE_VERSION`을 올립니다. 개발 단계라서 옛 저장을 옮기지 않고 "다른 버전"이라며 거절합니다. 체크포인트(게임이 이벤트를 내면 자동 저장)는 `.checkpoint_on("checkpoint", |event| Some("라벨".to_string()))`입니다. 서버로 실행(`--host`, `--connect`)하면 저장 슬롯이 없습니다. 네트워크 게임은 저장을 불러오지 않습니다.
+게임이 저장하는 모양(컴포넌트)을 바꾸면 옛 저장은 맞지 않으므로 `SAVE_VERSION`을 올립니다. 개발 단계라서 옛 저장을 옮기지 않고 "다른 버전"이라며 거절합니다. 체크포인트(게임이 이벤트를 내면 자동 저장)는 `.checkpoint_on("checkpoint", |event| Some("라벨".to_string()))`입니다. 시간마다 하는 자동 저장은 아래 "조립"의 `.autosave(..)`입니다. 판이 이어지는 동안 30초마다, 그리고 창을 닫을 때 `auto` 슬롯에 쓰고, 불러오기 화면(`L`)의 목록에 나옵니다. 서버로 실행(`--host`, `--connect`)하면 저장 슬롯이 없습니다. 네트워크 게임은 저장을 불러오지 않습니다.
 
 ### EntityView: 꼬리
 
@@ -386,6 +386,7 @@ pub fn app() -> App<StarPick> {
     let fx = Shared::default();
     fx.borrow_mut().screens = Some(screens.clone());
     let (for_trails, for_pause, for_leave) = (fx.clone(), screens.clone(), screens.clone());
+    let (for_autosave, score) = (screens.clone(), fx.clone());
     App::<StarPick>::new()
         .remember_keys(GAME_ID, &screens)     // 플레이어가 고른 키
         .pause_when(move || for_pause.is_paused()) // 일시정지하면 게임 시계도 멈춥니다
@@ -402,6 +403,10 @@ pub fn app() -> App<StarPick> {
         .saves(GAME_ID, SAVE_VERSION)         // 저장 슬롯
         .save_key(KeyCode::F5, QUICK_SLOT)
         .load_key(KeyCode::F9, QUICK_SLOT)
+        .autosave(AUTO_SLOT, Duration::from_secs(30), move || { // 30초마다, 그리고 창을 닫을 때
+            let round = for_autosave.is_playing() || for_autosave.is_paused();
+            round.then(|| format!("별 {}개", score.borrow().score))
+        })
         .fullscreen_key(KeyCode::F11)         // 전체 화면과 창을 바꿉니다
         .remember_window(GAME_ID)             // 고른 쪽과 창 크기를 다음 실행에도 씁니다
         .title("Star Pick 2")
@@ -414,7 +419,7 @@ pub fn app() -> App<StarPick> {
 cargo run -p star_pick --release --bin step2
 ```
 
-Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지(다른 창으로 가도 일시정지합니다), R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을, C를 누르면 이동 키를 고릅니다. F11은 전체 화면과 창을 바꿉니다. Esc로 끝냅니다.
+Enter로 시작하고, W A S D 또는 방향키로 움직입니다. 별에 닿으면 짧은 "딩" 소리가 납니다. P는 일시정지(다른 창으로 가도 일시정지합니다), R은 일시정지 화면에서 다시 시작, 별 5개를 모으면 승리 화면이 나옵니다. F5는 저장, F9는 불러오기이고, 일시정지에서 S와 L을 누르면 저장 칸을, V를 누르면 음량을, C를 누르면 이동 키를 고릅니다. F11은 전체 화면과 창을 바꿉니다. 하던 판은 30초마다, 그리고 끝낼 때 저절로 저장되어 다음 실행의 제목 화면에서 L로 이어 할 수 있습니다. Esc로 끝냅니다.
 
 ## 보이는 것
 

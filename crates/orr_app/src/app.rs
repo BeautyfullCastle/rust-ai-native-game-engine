@@ -160,6 +160,9 @@ struct SaveSetup {
     folder: Option<PathBuf>,
 }
 
+/// What [`App::autosave`] asked for: the slot, the time between two saves, and the label.
+type AutosaveSetup = (String, Duration, Box<dyn Fn() -> Option<String>>);
+
 /// What a key does for the saves of an offline run (see [`App::save_key`], [`App::load_key`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Hot {
@@ -257,6 +260,8 @@ pub struct App<G: Game> {
     saves: Option<SaveSetup>,
     migrations: Vec<SaveMigration>,
     hotkeys: Vec<(KeyCode, Hot)>,
+    /// See [`App::autosave`].
+    autosave: Option<AutosaveSetup>,
     /// See [`App::capture_pointer`].
     capture: Option<Wanted>,
     /// See [`App::pause_when`].
@@ -315,6 +320,7 @@ impl<G: Game> App<G> {
             saves: None,
             migrations: Vec::new(),
             hotkeys: Vec::new(),
+            autosave: None,
             capture: None,
             pause: None,
             leave: None,
@@ -676,6 +682,21 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Saves into `slot` after every `every` of game time, and once more when the run ends, so that a player who
+    /// closes the window or whose computer stops loses little (needs [`App::saves`]). `label` is asked every
+    /// frame: the text for the save list while there is a game to keep, `None` on a title or result screen. With
+    /// game screens: `move || (screens.is_playing() || screens.is_paused()).then(|| "AUTOSAVE".to_string())`.
+    /// The pause belongs to it: a `None` ends the game that is kept, and the next `Some` starts the time again.
+    ///
+    /// Give it a slot of its own: it replaces what is there without a question. A game that was just started
+    /// replaces the older one only after the first `every`, not when the window is closed before that. The file
+    /// is written on another thread, and only a failure becomes a `ctx.save_notice()`. A run with `--host`,
+    /// `--connect`, `--ticks` or `--screenshot` does not autosave.
+    pub fn autosave(mut self, slot: &str, every: Duration, label: impl Fn() -> Option<String> + 'static) -> Self {
+        self.autosave = Some((slot.to_string(), every, Box::new(label)));
+        self
+    }
+
     /// Reads the command line (see `--help`) and runs until the window closes,
     /// Escape is pressed, or the requested screenshot is saved.
     pub fn run(self) -> Result<(), Error> {
@@ -896,7 +917,10 @@ impl<G: Game> App<G> {
             keys.assign(*slot, *device);
         }
         let capture = Capture::new(self.capture.take().filter(|_| args.screenshot.is_none()));
-        let leave = self.leave.take().filter(|_| may_leave(&args, networked));
+        let leave = self.leave.take().filter(|_| is_played(&args, networked));
+        if let Some((slot, every, label)) = self.autosave.take().filter(|_| is_played(&args, networked)) {
+            self.views.autosave(&slot, every, label);
+        }
         let mut runner = Runner {
             bridge,
             display,
@@ -925,6 +949,9 @@ impl<G: Game> App<G> {
         };
         let ran = event_loop.run_app(&mut runner).map_err(|e| Error(format!("run: {e}")));
         runner.views.store_audio();
+        if let Err(error) = runner.views.finish_autosave() {
+            eprintln!("the last autosave was not written: {error}");
+        }
         ran?;
         runner.error.map_or(Ok(()), |e| Err(Error(e)))
     }
@@ -1417,8 +1444,9 @@ impl Focus {
     }
 }
 
-/// Is this a run that waits for its player (see [`App::on_leave`])?
-fn may_leave(args: &Args, networked: bool) -> bool {
+/// Is this an offline run that a player plays (see [`App::on_leave`] and [`App::autosave`]), not one that goes
+/// to a tick or makes a picture?
+fn is_played(args: &Args, networked: bool) -> bool {
     !networked && args.ticks.is_none() && args.screenshot.is_none()
 }
 
@@ -1577,10 +1605,10 @@ mod tests {
     #[test]
     fn only_an_offline_run_without_a_target_waits_for_its_player() {
         let args = Args::default();
-        assert!(may_leave(&args, false));
-        assert!(!may_leave(&args, true), "the other players go on");
-        assert!(!may_leave(&Args { ticks: Some(60), ..Args::default() }, false));
-        assert!(!may_leave(&Args { screenshot: Some("a.png".into()), ..Args::default() }, false));
+        assert!(is_played(&args, false));
+        assert!(!is_played(&args, true), "the other players go on");
+        assert!(!is_played(&Args { ticks: Some(60), ..Args::default() }, false));
+        assert!(!is_played(&Args { screenshot: Some("a.png".into()), ..Args::default() }, false));
     }
 
     #[test]
