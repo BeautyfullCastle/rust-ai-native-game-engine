@@ -259,7 +259,9 @@ fn real_main() -> Result<(), String> {
             // discovery is permitted on those deterministic admission routes.
             #[cfg(feature = "player-settings")]
             if let Some(ui) = &mut ui {
-                use orr_sample::player_controls::{resolve_paths, PlayerSettingsSession};
+                use orr_sample::player_controls::{
+                    is_same_folder, resolve_paths, PlayerSettingsSession,
+                };
                 let session = if let Some(map) = &opts.input_map {
                     PlayerSettingsSession::external(map.clone())
                 } else {
@@ -281,7 +283,7 @@ fn real_main() -> Result<(), String> {
                             protected.push(bundle.to_path_buf());
                         }
                         let paths = resolve_paths(player_settings_dir, &protected)?;
-                        if paths.directory() == cwd {
+                        if is_same_folder(paths.directory(), &cwd) {
                             return Err(
                                 "settings directory must not be the working directory".into()
                             );

@@ -83,11 +83,11 @@ fn explicit_profile_directory_requires_the_default_off_feature() {
     }
 }
 
-#[cfg(all(feature = "player-settings", target_os = "linux"))]
+#[cfg(all(feature = "player-settings", any(target_os = "linux", windows)))]
 #[path = "common/project.rs"]
 mod project_fixture;
 
-#[cfg(all(feature = "player-settings", target_os = "linux"))]
+#[cfg(all(feature = "player-settings", any(target_os = "linux", windows)))]
 mod enabled {
     use super::*;
     use crate::project_fixture::ProjectFixture;
@@ -144,7 +144,16 @@ mod enabled {
                 .arg(&self.project.root);
             command
         }
-        fn fifo(&self) -> PathBuf {
+        /// A plain file where a folder is expected: any profile access is reported.
+        #[cfg(windows)]
+        fn trap(&self) -> PathBuf {
+            let path = self.root().join("profile directory must not be opened");
+            fs::write(&path, b"trap").unwrap();
+            path
+        }
+        /// A FIFO: opening it blocks, so any profile access times out.
+        #[cfg(target_os = "linux")]
+        fn trap(&self) -> PathBuf {
             let path = self.root().join("profile directory must not be opened");
             rustix::fs::mkfifoat(
                 rustix::fs::CWD,
@@ -218,7 +227,7 @@ mod enabled {
         baseline.args(["--headless", "--ticks", "3", "--hold", "right,fire"]);
         let baseline = success(run(baseline));
         assert!(String::from_utf8_lossy(&baseline.stdout).contains("project tick: 3"));
-        let fifo = fixture.fifo();
+        let fifo = fixture.trap();
         let mut reordered = Command::new(env!("CARGO_BIN_EXE_arena"));
         reordered
             .env_clear()
@@ -291,20 +300,25 @@ mod enabled {
         );
         assert!(!profile.exists());
 
-        let fifo = fixture.fifo();
-        let mut command = fixture.arena();
-        command
-            .env("HOME", &fifo)
-            .env("XDG_CONFIG_HOME", &fifo)
-            .args(["--bridge", "inproc", "--audio", "off"]);
-        let output = run(command);
-        assert!(!output.status.success());
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(error.contains("event loop"), "{error}");
-        assert!(
-            !error.contains("player settings:"),
-            "plain project should not discover a profile: {error}"
-        );
+        // Without a display the Linux run stops at window creation. Windows would
+        // open a real window, so this half stays on Linux.
+        #[cfg(target_os = "linux")]
+        {
+            let fifo = fixture.trap();
+            let mut command = fixture.arena();
+            command
+                .env("HOME", &fifo)
+                .env("XDG_CONFIG_HOME", &fifo)
+                .args(["--bridge", "inproc", "--audio", "off"]);
+            let output = run(command);
+            assert!(!output.status.success());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("event loop"), "{error}");
+            assert!(
+                !error.contains("player settings:"),
+                "plain project should not discover a profile: {error}"
+            );
+        }
         fixture.assert_empty_cwd();
     }
 
@@ -328,7 +342,7 @@ mod enabled {
         drop(gpu);
         let fixture = Fixture::new();
         let before = snapshot(&fixture.project.root);
-        let fifo = fixture.fifo();
+        let fifo = fixture.trap();
         let capture = fixture.root().join("requested capture.png");
         let mut command = fixture.arena();
         command
@@ -345,10 +359,12 @@ mod enabled {
         assert_eq!(snapshot(&fixture.project.root), before);
     }
 
+    // Ends at window creation, which only fails without a display on Linux.
+    #[cfg(target_os = "linux")]
     #[test]
     fn external_input_bindings_bypass_profile_before_window_creation() {
         let fixture = Fixture::new();
-        let fifo = fixture.fifo();
+        let fifo = fixture.trap();
         let input = fixture.root().join("session-only bindings.json");
         orr_sample::arena_input::default_map()
             .save_new(&input)
@@ -391,7 +407,11 @@ mod enabled {
         fixture.assert_empty_cwd();
     }
 
-    #[cfg(all(feature = "project-export", target_arch = "x86_64"))]
+    #[cfg(all(
+        feature = "project-export",
+        target_arch = "x86_64",
+        target_os = "linux"
+    ))]
     #[test]
     fn exporter_smoke_runs_with_no_home_or_xdg_and_no_player_profile() {
         use sha2::{Digest, Sha256};

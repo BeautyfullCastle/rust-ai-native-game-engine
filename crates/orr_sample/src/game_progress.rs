@@ -4,8 +4,11 @@
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
+
+#[cfg(not(windows))]
+use std::path::Component;
 
 pub const PROFILE: &str = "collect-dodge-highscore-v1";
 pub const MAX_PROGRESS_BYTES: usize = 4096;
@@ -154,40 +157,7 @@ pub(crate) fn require_external(directory: &Path, protected: &[&Path]) -> Result<
 
 #[cfg(windows)]
 fn validate_directory_path(path: &Path) -> Result<(), String> {
-    let mut components = path.components();
-    let disk = matches!(
-        components.next(),
-        Some(Component::Prefix(prefix))
-            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
-    ) && matches!(components.next(), Some(Component::RootDir));
-    if !disk || path.file_name().is_none() {
-        return Err("progress directory must be an absolute non-root disk path".into());
-    }
-    if path.components().count() > 128 || path.as_os_str().as_encoded_bytes().len() > 4096 {
-        return Err("progress directory path exceeds bounds".into());
-    }
-    let text = path
-        .to_str()
-        .ok_or("progress directory must be Unicode on Windows")?;
-    let text = text.strip_prefix(r"\\?\").unwrap_or(text);
-    let mut parts = text.split(['\\', '/']);
-    // The drive prefix is the first part and may contain the only colon.
-    let _drive = parts.next();
-    let unsafe_part = parts.any(|part| {
-        part == "."
-            || part == ".."
-            || part.len() > 255
-            || part.contains([':', '\0', '<', '>', '"', '|', '?', '*'])
-            || part.ends_with(['.', ' '])
-    });
-    if unsafe_part
-        || path
-            .components()
-            .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
-    {
-        return Err("progress directory contains an unsafe path component".into());
-    }
-    Ok(())
+    crate::windows_store::validate_disk_directory(path, "progress")
 }
 
 #[cfg(not(windows))]
@@ -541,6 +511,7 @@ mod shared {
             },
         }
     }
+    #[cfg(target_os = "linux")]
     pub(super) fn error(error: impl std::fmt::Display) -> String {
         error.to_string()
     }

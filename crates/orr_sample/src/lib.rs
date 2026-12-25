@@ -110,6 +110,16 @@ pub mod windows_project;
 #[cfg(all(windows, target_arch = "x86_64", feature = "room-project", any(feature="project-create", all(test, feature="project-export"))))]
 extern crate self as orr_sample;
 
+#[cfg(all(
+    windows,
+    any(
+        feature = "collect-progress",
+        feature = "room-progress",
+        feature = "player-settings"
+    )
+))]
+pub(crate) mod windows_store;
+
 #[cfg(feature = "player-settings")]
 pub mod player_settings;
 #[cfg(feature = "player-settings")]

@@ -4,7 +4,7 @@ use crate::arena_input::{validate_map, ArenaControls};
 use crate::player_settings::{
     CommitOutcome, FireBinding, PlayerSettingsV1, SettingsPaths, SettingsStore,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Resolve external player preferences, never an authored project's content.
 /// Protected roots are admitted project and executable/export folders.
@@ -16,17 +16,47 @@ pub fn resolve_paths(
         Some(directory) => SettingsPaths::from_directory(directory)?,
         None => SettingsPaths::from_environment()?,
     };
-    if paths
-        .directory()
+    let directory = resolved(paths.directory());
+    if directory
         .components()
-        .any(|part| part.as_os_str() == ".orr")
+        .any(|part| is_package_folder(part.as_os_str()))
         || protected_roots
             .iter()
-            .any(|root| paths.directory().starts_with(root))
+            .any(|root| directory.starts_with(resolved(root)))
     {
         return Err("settings directory must be external to the project and export".into());
     }
     Ok(paths)
+}
+
+/// Whether two spellings name one folder.
+pub fn is_same_folder(left: &Path, right: &Path) -> bool {
+    resolved(left) == resolved(right)
+}
+
+/// Windows spells one folder in several ways (verbatim prefix, short names, letter
+/// case, junctions), so the part that exists is compared in its canonical form.
+#[cfg(windows)]
+fn resolved(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|ancestor| {
+            let canonical = ancestor.canonicalize().ok()?;
+            Some(canonical.join(path.strip_prefix(ancestor).ok()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+#[cfg(not(windows))]
+fn resolved(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+fn is_package_folder(name: &std::ffi::OsStr) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(".orr")
+    } else {
+        name == ".orr"
+    }
 }
 
 pub struct PlayerSettingsSession {
@@ -166,7 +196,7 @@ impl PlayerSettingsSession {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
     use super::*;
     #[test]
@@ -176,6 +206,20 @@ mod tests {
         assert!(resolve_paths(Some(project.join("settings")), &[project]).is_err());
         assert!(resolve_paths(Some(root.path().join(".orr/settings")), &[]).is_err());
         assert!(resolve_paths(Some(root.path().join("external")), &[]).is_ok());
+    }
+    #[cfg(windows)]
+    #[test]
+    fn other_spellings_of_a_protected_root_are_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("저장 project");
+        std::fs::create_dir(&project).unwrap();
+        let canonical = [project.canonicalize().unwrap()];
+        let inside = project.join("settings");
+        assert!(resolve_paths(Some(inside.clone()), &canonical).is_err());
+        let upper = root.path().join("저장 PROJECT").join("settings");
+        assert!(resolve_paths(Some(upper), &canonical).is_err());
+        assert!(resolve_paths(Some(root.path().join(".ORR/settings")), &[]).is_err());
+        assert!(is_same_folder(&project, &canonical[0]));
     }
     #[test]
     fn unavailable_profile_keeps_default_playable_and_read_only() {
