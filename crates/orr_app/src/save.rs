@@ -32,6 +32,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orr_ecs::Frame;
@@ -49,6 +50,9 @@ pub const MAX_SAVE_BYTES: u64 = 64 << 20;
 const MAX_NAME: usize = 64;
 const MAX_LABEL_BYTES: usize = 120;
 const MAX_SLOT: usize = 32;
+/// How old a temporary file must be to count as left behind by a run that was killed. A younger one may belong
+/// to a second window of the game that is writing now.
+const LEFTOVER_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// Why a save could not be written, read or used.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,11 +337,31 @@ impl SaveStore {
         Ok(info)
     }
 
-    /// Creates the save folder. The part that belongs to the game is `orrery/games/<game>/saves`, or
-    /// the folder itself for another path.
+    /// How many folders of the path belong to the game: `orrery/games/<game>/saves`, or the folder itself
+    /// for another path.
+    fn own_folders(&self) -> usize {
+        if self.dir.ends_with(Path::new("orrery").join("games").join(&self.game).join("saves")) { 4 } else { 1 }
+    }
+
     fn make_dir(&self) -> Result<(), SaveError> {
-        let own = self.dir.ends_with(Path::new("orrery").join("games").join(&self.game).join("saves"));
-        make_real_dir(&self.dir, if own { 4 } else { 1 })
+        make_real_dir(&self.dir, self.own_folders())
+    }
+
+    /// Removes the temporary files that runs left which were killed while they wrote a save. Nothing depends
+    /// on it, so a file that cannot be removed stays without a word.
+    fn remove_leftovers(&self) {
+        // Like a write, this does not follow a link out of the save folder.
+        if check_real_dir(&self.dir, self.own_folders()).is_err() {
+            return;
+        }
+        let Ok(files) = fs::read_dir(&self.dir) else { return };
+        for file in files.flatten().filter(|file| file.file_name().to_str().is_some_and(is_save_temp)) {
+            // The metadata of the entry itself, not of what a link points to.
+            let old = file.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= LEFTOVER_AGE)));
+            if old {
+                let _ = fs::remove_file(file.path());
+            }
+        }
     }
 
     fn read_file(&self, slot: &str) -> Result<Vec<u8>, SaveError> {
@@ -455,10 +479,26 @@ pub(crate) struct SaveDesk {
     pending: Option<LoadedSave>,
     /// The notice and how long it still stays.
     notice: Option<(SaveNotice, Duration)>,
+    /// The slot of the load that [`SaveDesk::take_pending`] gave out last.
+    taken: Option<String>,
+    autosave: Option<Autosave>,
+    /// The autosave that is being written.
+    writer: Option<JoinHandle<Result<SaveInfo, SaveError>>>,
+}
+
+/// See [`crate::App::autosave`].
+struct Autosave {
+    slot: String,
+    every: Duration,
+    /// The tick from which the time to the next save counts. `None` while there is nothing to save.
+    since: Option<u64>,
+    /// The slot holds the game that is played now, so a newer state of it may replace it at any time.
+    holds_this_game: bool,
 }
 
 impl SaveDesk {
     pub(crate) fn enable(&mut self, store: SaveStore, players: u8, tick_rate: u32) {
+        store.remove_leftovers();
         self.store = Some(store);
         self.players = players;
         self.tick_rate = tick_rate;
@@ -483,6 +523,7 @@ impl SaveDesk {
 
     /// Saves the verified frame `frame` into `slot`.
     pub(crate) fn save(&mut self, frame: Option<orr_bridge::FrameView<'_>>, slot: &str, label: &str) -> Result<SaveInfo, SaveError> {
+        self.finish_writer();
         let result = (|| {
             let store = self.store()?;
             let frame = frame.ok_or_else(|| SaveError::Unavailable("there is no verified frame yet".to_string()))?;
@@ -493,6 +534,7 @@ impl SaveDesk {
 
     /// Reads and checks the save. When it is good the run replaces its session at the end of the frame.
     pub(crate) fn load<G: Game>(&mut self, slot: &str) -> Result<SaveInfo, SaveError> {
+        self.finish_writer();
         let result = self.store().and_then(|store| store.load::<G>(slot, self.players, self.tick_rate));
         let result = self.record(result, |loaded| SaveNotice::Loaded { slot: loaded.info.slot.clone(), tick: loaded.info.tick });
         result.map(|loaded| {
@@ -503,7 +545,71 @@ impl SaveDesk {
     }
 
     pub(crate) fn take_pending(&mut self) -> Option<LoadedSave> {
-        self.pending.take()
+        let loaded = self.pending.take()?;
+        self.taken = Some(loaded.info.slot.clone());
+        Some(loaded)
+    }
+
+    pub(crate) fn set_autosave(&mut self, slot: &str, every: Duration) {
+        self.autosave = Some(Autosave { slot: slot.to_string(), every, since: None, holds_this_game: false });
+    }
+
+    /// The load that was taken last runs now.
+    pub(crate) fn session_replaced(&mut self) {
+        let loaded = self.taken.take();
+        if let Some(auto) = &mut self.autosave {
+            auto.since = None;
+            auto.holds_this_game = loaded.as_ref() == Some(&auto.slot);
+        }
+    }
+
+    /// Once per frame, with the verified frame and the label the game gives now (`None`: nothing to save).
+    /// Writes the autosave when it is due, on another thread: a disk can take longer than a frame.
+    pub(crate) fn autosave(&mut self, frame: Option<orr_bridge::FrameView<'_>>, label: Option<String>) {
+        if self.writer.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.finish_writer();
+        }
+        let (Some(store), Some(auto), Some(frame)) = (&self.store, &mut self.autosave, frame) else { return };
+        let Some(label) = label else {
+            (auto.since, auto.holds_this_game) = (None, false);
+            return;
+        };
+        let (tick, players, tick_rate) = (frame.tick(), self.players, self.tick_rate);
+        let period = (auto.every.as_secs_f64() * f64::from(tick_rate)).ceil().max(1.0) as u64;
+        // A load that waits ends this game, and a slow disk gets the next save when it is done with the last one.
+        if tick.saturating_sub(*auto.since.get_or_insert(tick)) < period || self.pending.is_some() || self.writer.is_some() {
+            return;
+        }
+        auto.since = Some(tick);
+        let (store, slot, bytes, checksum) = (store.clone(), auto.slot.clone(), frame.to_bytes(), frame.checksum());
+        let write = move || store.write_bytes(&slot, &label, &bytes, tick, checksum, players, tick_rate);
+        match std::thread::Builder::new().name("autosave".to_string()).spawn(write) {
+            Ok(writer) => self.writer = Some(writer),
+            Err(error) => self.fail(&io("start the autosave", error)),
+        }
+    }
+
+    /// Waits for the autosave that is being written. Only a failure is news: a player who did not ask for a
+    /// save is not told about every one.
+    fn finish_writer(&mut self) {
+        let Some(writer) = self.writer.take() else { return };
+        match writer.join() {
+            Ok(Ok(_)) => self.autosave.iter_mut().for_each(|auto| auto.holds_this_game = auto.since.is_some()),
+            Ok(Err(error)) => self.fail(&error),
+            Err(_) => self.fail(&SaveError::Io("the autosave stopped halfway".to_string())),
+        }
+    }
+
+    /// The run ends: writes what happened since the last autosave. The save of another game in the slot
+    /// is not replaced by a game that was just started.
+    pub(crate) fn last_autosave(&mut self, frame: Option<orr_bridge::FrameView<'_>>, label: Option<String>) -> Result<(), SaveError> {
+        self.finish_writer();
+        let (Some(store), Some(auto), Some(frame), Some(label)) = (&self.store, &self.autosave, frame, label) else { return Ok(()) };
+        let free = || store.path(&auto.slot).is_ok_and(|path| fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+        if auto.since.is_none_or(|since| since == frame.tick()) || !(auto.holds_this_game || free()) {
+            return Ok(());
+        }
+        store.write_bytes(&auto.slot, &label, &frame.to_bytes(), frame.tick(), frame.checksum(), self.players, self.tick_rate).map(drop)
     }
 
     pub(crate) fn list(&self) -> Result<Vec<SaveEntry>, SaveError> {
@@ -511,6 +617,7 @@ impl SaveDesk {
     }
 
     pub(crate) fn delete(&mut self, slot: &str) -> Result<(), SaveError> {
+        self.finish_writer();
         let result = self.store().and_then(|store| store.delete(slot));
         if let Err(error) = &result {
             self.notice = Some((SaveNotice::Failed(error.to_string()), NOTICE_TIME));
@@ -642,11 +749,26 @@ fn decode<'a>(bytes: &'a [u8], slot: &str, game: &str) -> Result<(SaveInfo, &'a 
     Ok((info, frame))
 }
 
+/// Whether `name` is one that [`write_atomic`] gives the temporary file of a slot.
+fn is_save_temp(name: &str) -> bool {
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let parts = || {
+        let (slot, rest) = name.strip_prefix('.')?.strip_prefix(PREFIX)?.split_once('.')?;
+        let (process, count) = rest.strip_prefix(EXTENSION)?.strip_prefix('.')?.strip_suffix(".tmp")?.split_once('.')?;
+        Some(valid_slot(slot) && number(process) && number(count))
+    };
+    parts().unwrap_or(false)
+}
+
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Creates `dir`. A link or reparse point in its last `own` folders (`dir` is the first) is refused.
 pub(crate) fn make_real_dir(dir: &Path, own: usize) -> Result<(), SaveError> {
     fs::create_dir_all(dir).map_err(|e| io("create the folder", e))?;
+    check_real_dir(dir, own)
+}
+
+fn check_real_dir(dir: &Path, own: usize) -> Result<(), SaveError> {
     for folder in dir.ancestors().take(own) {
         let metadata = fs::symlink_metadata(folder).map_err(|e| io("check the folder", e))?;
         if !metadata.is_dir() || orr_fsid::is_link(&metadata) {
@@ -757,6 +879,40 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"new");
         let names: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, vec!["slot-a.orrsave".to_string()]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_old_temporary_files_of_saves_are_removed_when_a_run_starts() {
+        let dir = temp_dir("leftovers");
+        let put = |name: &str, age: u64| {
+            let file = fs::File::create(dir.join(name)).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+        };
+        let day = 24 * 60 * 60;
+        put(".slot-quick.orrsave.812.0.tmp", day);
+        put(".slot-auto.orrsave.812.13.tmp", 2 * day);
+        let kept = [
+            (".slot-quick.orrsave.900.0.tmp", 5), // another window writes it now
+            (".slot-a b.orrsave.812.0.tmp", day),
+            (".slot-quick.orrsave.812.tmp", day),
+            (".slot-quick.orrsave.812.x.tmp", day),
+            (".notes.tmp", day),
+            ("slot-quick.orrsave", day),
+        ];
+        for (name, age) in kept {
+            put(name, age);
+        }
+        fs::create_dir(dir.join(".slot-folder.orrsave.1.1.tmp")).unwrap();
+        SaveDesk::default().enable(SaveStore::at(&dir, "demo", 1).unwrap(), 1, 60);
+        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let mut expected: Vec<_> = kept.iter().map(|(name, _)| name.to_string()).chain([".slot-folder.orrsave.1.1.tmp".to_string()]).collect();
+        left.sort();
+        expected.sort();
+        assert_eq!(left, expected);
+        // What a write really names its file is such a name.
+        let real = format!(".slot-a.{EXTENSION}.{}.{}.tmp", std::process::id(), NEXT_TEMP.load(Ordering::Relaxed));
+        assert!(is_save_temp(&real));
         let _ = fs::remove_dir_all(dir);
     }
 

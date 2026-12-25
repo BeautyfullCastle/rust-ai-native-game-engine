@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::f32::consts::FRAC_PI_4;
 use std::rc::Rc;
+use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
@@ -192,7 +193,9 @@ pub const GAME_ID: &str = "star_pick";
 pub const SAVE_VERSION: u32 = 1;
 /// The slot that F5 writes and F9 reads.
 pub const QUICK_SLOT: &str = "quick";
-/// The slots of the save menu and their names on the screen. The menu also loads the quick save.
+/// The slot that the app writes by itself while a round goes on, and when the window is closed.
+pub const AUTO_SLOT: &str = "auto";
+/// The slots of the save menu and their names on the screen. The menu also loads the quick save and the autosave.
 pub const MENU_SLOTS: [(&str, &str); 4] = [("slot1", "1번 칸"), ("slot2", "2번 칸"), ("slot3", "3번 칸"), (QUICK_SLOT, "빠른 저장")];
 
 /// Which sound a `Picked` event makes. `App::on_event_sound` calls it for every event: it starts the sound
@@ -489,6 +492,7 @@ pub fn app() -> App<StarPick> {
     let fx = Shared::default();
     fx.borrow_mut().screens = Some(screens.clone());
     let (for_trails, for_pause, for_leave) = (fx.clone(), screens.clone(), screens.clone());
+    let (for_autosave, score) = (screens.clone(), fx.clone());
     App::<StarPick>::new()
         .remember_keys(GAME_ID, &screens)
         .pause_when(move || for_pause.is_paused())
@@ -505,6 +509,10 @@ pub fn app() -> App<StarPick> {
         .saves(GAME_ID, SAVE_VERSION)
         .save_key(KeyCode::F5, QUICK_SLOT)
         .load_key(KeyCode::F9, QUICK_SLOT)
+        .autosave(AUTO_SLOT, Duration::from_secs(30), move || {
+            let round = for_autosave.is_playing() || for_autosave.is_paused();
+            round.then(|| format!("별 {}개", score.borrow().score))
+        })
         .fullscreen_key(KeyCode::F11)
         .remember_window(GAME_ID)
         .title("Star Pick 2")
