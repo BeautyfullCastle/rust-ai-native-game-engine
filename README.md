@@ -152,9 +152,8 @@ cargo clippy --workspace --all-targets
 
 아래 기능은 코드가 리눅스 전용으로 막혀 있습니다. 윈도우에서 실행하면 지원하지 않는다는 안내가 나옵니다.
 
-- 에디터 메뉴 `File > New Collect project…`와 Arena·Collect 내보내기 창. 같은 일은 `orr_new_arena`, `orr_export_arena`, `orr_export_collect` 명령으로 합니다.
-- Stormglass의 이어하기 저장 (Room과 Collect의 진행 저장은 윈도우에서 됩니다)
-- `orr_pkg`의 번들·웹 관련 하위 명령 (`export-source`와 `create-sprite`는 윈도우에서 됩니다)
+- Arena의 플레이어 설정 저장 (`player-settings` 기능)
+- `orr_pkg`의 번들·웹·배포 관련 하위 명령. `export-source`, `create-sprite`, `create-assembled`, `create-uv-model`, `create-retextured-model`, `create-animated-sequence`는 윈도우에서 됩니다. 윈도우용 게임 묶음은 `orr_export_windows`로 만듭니다.
 
 ## 저장소 구조
 
