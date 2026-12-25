@@ -38,6 +38,8 @@ mod work_status;
 mod export_guide;
 #[path = "app/profiler.rs"]
 mod profiler;
+#[path = "app/files.rs"]
+mod files;
 
 #[cfg(test)]
 #[path = "app/export_guide_tests.rs"]
@@ -196,6 +198,8 @@ pub enum BottomTab {
     ExportGuide,
     /// Time of each simulation system and the editor's own latencies.
     Profiler,
+    /// Read-only list of the project's asset files.
+    Files,
 }
 
 /// A path prompt (no native file dialog in the MVP).
@@ -262,6 +266,9 @@ pub struct UiState {
     pub filter: String,
     /// Open path prompt.
     pub dialog: Option<Dialog>,
+    /// The open prompt is accepted on the next frame, as if OK was pressed.
+    accept_dialog: bool,
+    files: files::State,
     #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "project-create", feature = "collect-ui"))]
     collect_project: collect_project::Panel,
     /// Where the viewport was drawn last frame, in points.
@@ -675,8 +682,7 @@ impl EditorApp {
     fn package_manager_root(&self) -> Option<PathBuf> {
         if !self.editor.game().is_room() || !self.editor.spec().is_local() { return None; }
         let scene = self.editor.path()?;
-        scene.parent()?.ancestors().take(16)
-            .find(|root| root.join("orr.project.json").is_file()).map(|root|root.to_path_buf())
+        crate::asset_files::find_project_root(&scene)
     }
 
     #[cfg(feature="package-manager")]
@@ -1842,6 +1848,22 @@ impl EditorApp {
 
     // ---- top bar ----
 
+    fn file_menu_enabled(&self) -> bool {
+        let mutable = self.editor.can_mutate() && self.editor.previewing().is_none();
+        #[cfg(feature="mesh-mission")]
+        let mutable = mutable && !self.mesh_game_creator.busy();
+        #[cfg(feature="mesh-navigation")]
+        let mutable = mutable && !self.mesh_navigation.art_import_busy() && !self.mesh_navigation.prop_gesture_busy() && !self.mesh_navigation.agent_pick_busy() && !self.mesh_navigation.geometry_vertex_busy() && !self.mesh_mission_pick_busy() && !self.hazard_pick_busy();
+        mutable
+    }
+
+    /// Whether File > Open scene can be chosen now.
+    fn can_open_scene(&self) -> bool {
+        #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "project-create", feature = "collect-ui"))]
+        if self.collect_project_dialog_open() { return false; }
+        self.file_menu_enabled() && !self.package_work_pending() && !self.hazard_export_busy()
+    }
+
     fn top_bar(&mut self, ui: &mut Ui) {
         // Separate wrapped row keeps the exit reachable even on narrow windows.
         // No shortcut: Escape already belongs to gesture/input cancellation.
@@ -1851,11 +1873,7 @@ impl EditorApp {
                 self.ui.viewport_focus = !self.ui.viewport_focus;
             }
         });
-        let mutable = self.editor.can_mutate() && self.editor.previewing().is_none();
-        #[cfg(feature="mesh-mission")]
-        let mutable = mutable && !self.mesh_game_creator.busy();
-        #[cfg(feature="mesh-navigation")]
-        let mutable = mutable && !self.mesh_navigation.art_import_busy() && !self.mesh_navigation.prop_gesture_busy() && !self.mesh_navigation.agent_pick_busy() && !self.mesh_navigation.geometry_vertex_busy() && !self.mesh_mission_pick_busy() && !self.hazard_pick_busy();
+        let mutable = self.file_menu_enabled();
         let live = self.editor.down().is_none();
         // The Play buttons drop their labels (the label stays as the tooltip and the accessible
         // name) when the bar with labels was wider than the window. The overflow width is
@@ -3739,6 +3757,7 @@ impl EditorApp {
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::UnsavedWork, "Unsaved work details");
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::ExportGuide, "Export guide");
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::Profiler, "Profiler");
+            ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::Files, "Files");
             #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "arena-project-export"))]
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::ArenaExport, "Arena export");
             #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "navigation-export"))]
@@ -3755,6 +3774,7 @@ impl EditorApp {
             BottomTab::UnsavedWork => self.show_close_review(ui),
             BottomTab::ExportGuide => self.show_export_guide(ui),
             BottomTab::Profiler => self.profiler_tab(ui),
+            BottomTab::Files => self.files_tab(ui),
             #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "navigation-export"))]
             BottomTab::NavigationExport => { egui::ScrollArea::vertical().id_salt("navigation_export_scroll").show(ui, |ui| self.show_navigation_export(ui)); },
             #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "arena-project-export"))]
@@ -3854,7 +3874,7 @@ impl EditorApp {
             DialogKind::OpenMesh => "Open mesh scene",
         };
         let mut keep = true;
-        let mut accept = false;
+        let mut accept = std::mem::take(&mut self.ui.accept_dialog);
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             let label = ui.label("Scene path");
             let r = ui.add(egui::TextEdit::singleline(&mut dialog.text).desired_width(420.0)).labelled_by(label.id);

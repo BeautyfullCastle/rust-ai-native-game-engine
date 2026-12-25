@@ -48,6 +48,7 @@
 pub mod agent;
 pub mod agent_ui;
 pub mod app;
+mod asset_files;
 pub mod backend;
 pub mod cli;
 pub mod diagnostics;
