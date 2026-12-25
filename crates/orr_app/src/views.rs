@@ -138,6 +138,16 @@ impl<'a, G: Game> ViewContext<'a, G> {
         self.saves.delete(slot)
     }
 
+    /// See [`SaveDesk::moved`].
+    pub(crate) fn saves_moved(&self) -> u64 {
+        self.saves.moved()
+    }
+
+    /// See [`SaveDesk::settle`].
+    pub(crate) fn settle_saves(&mut self) -> u64 {
+        self.saves.settle()
+    }
+
     /// Whether this run can save: [`crate::App::saves`] was called and the run is offline.
     pub fn saves_enabled(&self) -> bool {
         self.saves.enabled()
@@ -577,7 +587,12 @@ impl<G: Game> Views<G> {
     /// Saves to `slot` after every `every` of game time in which `label` says `Some` (see [`crate::App::autosave`]).
     /// Needs [`Views::enable_saves`]. [`Views::dispatch`] looks at the time.
     pub fn autosave(&mut self, slot: &str, every: Duration, label: impl Fn() -> Option<String> + 'static) {
-        self.saves.set_autosave(slot, every);
+        self.autosave_keeping(slot, every, 1, label);
+    }
+
+    /// Like [`Views::autosave`], and keeps the last `keep` autosaves (see [`crate::App::keep_autosaves`]).
+    pub fn autosave_keeping(&mut self, slot: &str, every: Duration, keep: usize, label: impl Fn() -> Option<String> + 'static) {
+        self.saves.set_autosave(slot, every, keep);
         self.autosave = Some(Box::new(label));
     }
 

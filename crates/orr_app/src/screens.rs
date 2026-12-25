@@ -581,7 +581,10 @@ impl Screens {
         let machine = &mut state.machine;
         let Some(menu) = &mut machine.saves else { return };
         menu.enabled = ctx.saves_enabled();
-        match menu.request.take() {
+        // An autosave that moved the older ones after the rows were read may have put another save behind the
+        // name that the player chose: show the new list instead.
+        let asked = menu.request.take().filter(|request| matches!(request, Request::Save(_)) || ctx.settle_saves() == menu.moved);
+        match asked {
             // A failure is in the notice too, so the results are not needed here.
             Some(Request::Save(slot)) => drop(ctx.save_game(&slot, label)),
             Some(Request::Load(slot)) => drop(ctx.load_game(&slot)),
@@ -593,7 +596,8 @@ impl Screens {
         }
         menu.watch(ctx.save_notice());
         if let Some((mode, menu)) = machine.list() {
-            if menu.stale {
+            if menu.stale || ctx.saves_moved() != menu.moved {
+                menu.moved = ctx.saves_moved();
                 menu.fill(mode, ctx.list_saves().map_err(|error| error.to_string()));
             }
         }

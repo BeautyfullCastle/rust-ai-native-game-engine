@@ -320,7 +320,7 @@ if let Some(notice) = ctx.save_notice() {
 }
 ```
 
-게임이 저장하는 모양(컴포넌트)을 바꾸면 옛 저장은 맞지 않으므로 `SAVE_VERSION`을 올립니다. 개발 단계라서 옛 저장을 옮기지 않고 "다른 버전"이라며 거절합니다. 체크포인트(게임이 이벤트를 내면 자동 저장)는 `.checkpoint_on("checkpoint", |event| Some("라벨".to_string()))`입니다. 시간마다 하는 자동 저장은 아래 "조립"의 `.autosave(..)`입니다. 판이 이어지는 동안 30초마다, 그리고 창을 닫을 때 `auto` 슬롯에 쓰고, 불러오기 화면(`L`)의 목록에 나옵니다. 서버로 실행(`--host`, `--connect`)하면 저장 슬롯이 없습니다. 네트워크 게임은 저장을 불러오지 않습니다.
+게임이 저장하는 모양(컴포넌트)을 바꾸면 옛 저장은 맞지 않으므로 `SAVE_VERSION`을 올립니다. 개발 단계라서 옛 저장을 옮기지 않고 "다른 버전"이라며 거절합니다. 체크포인트(게임이 이벤트를 내면 자동 저장)는 `.checkpoint_on("checkpoint", |event| Some("라벨".to_string()))`입니다. 시간마다 하는 자동 저장은 아래 "조립"의 `.autosave(..)`입니다. 판이 이어지는 동안 30초마다, 그리고 창을 닫을 때 `auto` 슬롯에 쓰고, 그 전의 둘은 `.keep_autosaves(3)`이 `auto-2`, `auto-3`에 남깁니다. 모두 불러오기 화면(`L`)의 목록에 나옵니다. 서버로 실행(`--host`, `--connect`)하면 저장 슬롯이 없습니다. 네트워크 게임은 저장을 불러오지 않습니다.
 
 ### EntityView: 꼬리
 
@@ -407,6 +407,7 @@ pub fn app() -> App<StarPick> {
             let round = for_autosave.is_playing() || for_autosave.is_paused();
             round.then(|| format!("별 {}개", score.borrow().score))
         })
+        .keep_autosaves(3)                    // 최근 3개를 남깁니다
         .fullscreen_key(KeyCode::F11)         // 전체 화면과 창을 바꿉니다
         .remember_window(GAME_ID)             // 고른 쪽과 창 크기를 다음 실행에도 씁니다
         .title("Star Pick 2")

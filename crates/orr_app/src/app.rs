@@ -262,6 +262,8 @@ pub struct App<G: Game> {
     hotkeys: Vec<(KeyCode, Hot)>,
     /// See [`App::autosave`].
     autosave: Option<AutosaveSetup>,
+    /// See [`App::keep_autosaves`].
+    keep_autosaves: usize,
     /// See [`App::capture_pointer`].
     capture: Option<Wanted>,
     /// See [`App::pause_when`].
@@ -321,6 +323,7 @@ impl<G: Game> App<G> {
             migrations: Vec::new(),
             hotkeys: Vec::new(),
             autosave: None,
+            keep_autosaves: 1,
             capture: None,
             pause: None,
             leave: None,
@@ -697,6 +700,15 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Keeps the last `count` saves of [`App::autosave`] instead of one, so that a player can go back to before
+    /// a mistake. The newest is always in the slot of `autosave`; the older ones move on to `<slot>-2`,
+    /// `<slot>-3` and so on, which the list that loads shows. Do not use those names for other saves. A smaller
+    /// `count` in a later version of the game leaves the files beyond it as they are.
+    pub fn keep_autosaves(mut self, count: usize) -> Self {
+        self.keep_autosaves = count;
+        self
+    }
+
     /// Reads the command line (see `--help`) and runs until the window closes,
     /// Escape is pressed, or the requested screenshot is saved.
     pub fn run(self) -> Result<(), Error> {
@@ -919,7 +931,7 @@ impl<G: Game> App<G> {
         let capture = Capture::new(self.capture.take().filter(|_| args.screenshot.is_none()));
         let leave = self.leave.take().filter(|_| is_played(&args, networked));
         if let Some((slot, every, label)) = self.autosave.take().filter(|_| is_played(&args, networked)) {
-            self.views.autosave(&slot, every, label);
+            self.views.autosave_keeping(&slot, every, self.keep_autosaves, label);
         }
         let mut runner = Runner {
             bridge,

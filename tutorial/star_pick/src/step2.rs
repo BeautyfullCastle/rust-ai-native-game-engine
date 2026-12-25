@@ -193,7 +193,8 @@ pub const GAME_ID: &str = "star_pick";
 pub const SAVE_VERSION: u32 = 1;
 /// The slot that F5 writes and F9 reads.
 pub const QUICK_SLOT: &str = "quick";
-/// The slot that the app writes by itself while a round goes on, and when the window is closed.
+/// The slot that the app writes by itself while a round goes on, and when the window is closed. The two saves
+/// before the newest are in `auto-2` and `auto-3`.
 pub const AUTO_SLOT: &str = "auto";
 /// The slots of the save menu and their names on the screen. The menu also loads the quick save and the autosave.
 pub const MENU_SLOTS: [(&str, &str); 4] = [("slot1", "1번 칸"), ("slot2", "2번 칸"), ("slot3", "3번 칸"), (QUICK_SLOT, "빠른 저장")];
@@ -513,6 +514,7 @@ pub fn app() -> App<StarPick> {
             let round = for_autosave.is_playing() || for_autosave.is_paused();
             round.then(|| format!("별 {}개", score.borrow().score))
         })
+        .keep_autosaves(3)
         .fullscreen_key(KeyCode::F11)
         .remember_window(GAME_ID)
         .title("Star Pick 2")

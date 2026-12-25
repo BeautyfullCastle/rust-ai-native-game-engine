@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
-use orr_app::{EventState, SaveError, SaveMigration, SaveNotice, SaveStore, SceneView, ViewContext, Views, SAVE_VERSION};
+use orr_app::{Action, Labels, SaveWords, Screens, EventState, SaveError, SaveMigration, SaveNotice, SaveStore, SceneView, ViewContext, Views, SAVE_VERSION};
 use orr_bridge::{Bridge, BridgeConfig, InProc, PlayConfig, PlayHost, PlaySession, PlayerSlot};
 use orr_sim::{ComponentRegistryBuilder, Frame, Game, SimContext, System};
 
@@ -526,6 +526,85 @@ fn the_end_of_the_run_saves_once_more_but_not_a_new_game_over_an_older_one() {
         views.finish_autosave().unwrap();
         assert_eq!(auto_tick(&mut views, &dir), Some(end), "from {slot}");
     }
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// The ticks of the saves in "auto", "auto-2", "auto-3" and "auto-4" when no write is on its way.
+fn kept_ticks(views: &mut Views<Counter>, dir: &Path) -> [Option<u64>; 4] {
+    let _ = views.load_game("no-such-slot");
+    let store = SaveStore::at(dir, "counter", 1).unwrap();
+    ["auto", "auto-2", "auto-3", "auto-4"].map(|slot| store.info(slot).ok().map(|info| info.tick))
+}
+
+/// Plays, and waits for every autosave: a slow disk would skip one.
+fn play_settled(bridge: &mut Bridged, views: &mut Views<Counter>, ticks: u32) {
+    for _ in 0..ticks {
+        play(bridge, views, 1);
+        let _ = views.load_game("no-such-slot");
+    }
+}
+
+#[test]
+fn the_last_autosaves_are_kept_and_the_game_goes_on_from_an_older_one() {
+    let dir = temp_dir("auto_keep");
+    let views_keeping = || {
+        let mut views = views_in(&dir, "counter", 1);
+        views.autosave_keeping("auto", Duration::from_secs(1), 3, || Some(String::new()));
+        views
+    };
+    let (mut bridge, mut views) = (new_run(), views_keeping());
+    play_settled(&mut bridge, &mut views, 250);
+    assert_eq!(kept_ticks(&mut views, &dir), [Some(241), Some(181), Some(121), None]);
+    views.finish_autosave().unwrap();
+    assert_eq!(kept_ticks(&mut views, &dir), [Some(250), Some(241), Some(181), None]);
+
+    // A new game that ends before its first autosave moves nothing.
+    let (mut bridge, mut views) = (new_run(), views_keeping());
+    play_settled(&mut bridge, &mut views, 40);
+    views.finish_autosave().unwrap();
+    assert_eq!(kept_ticks(&mut views, &dir), [Some(250), Some(241), Some(181), None]);
+
+    // A run that goes on from an older autosave is kept too, and the newest one stays.
+    let mut views = views_keeping();
+    let mut bridge = load_into_new_bridge(&mut views, "auto-3");
+    views.session_replaced();
+    play_settled(&mut bridge, &mut views, 5);
+    views.finish_autosave().unwrap();
+    assert_eq!(kept_ticks(&mut views, &dir), [Some(186), Some(250), Some(241), None]);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_list_does_not_erase_a_save_that_an_autosave_moved_under_the_chosen_name() {
+    struct Serve(Screens);
+    impl SceneView<Counter> for Serve {
+        fn on_update(&mut self, ctx: &mut ViewContext<'_, Counter>) {
+            self.0.serve_saves(ctx, "");
+        }
+    }
+    let dir = temp_dir("auto_list");
+    let screens = Screens::playing(Labels::default()).with_saves(&[], SaveWords::default());
+    let (mut bridge, mut views) = (new_run(), views_in(&dir, "counter", 1));
+    views.autosave_keeping("auto", Duration::from_secs(1), 2, || Some(String::new()));
+    views.scene_view(Serve(screens.clone()));
+    play_settled(&mut bridge, &mut views, 121);
+    assert_eq!(kept_ticks(&mut views, &dir), [Some(121), Some(61), None, None]);
+    // This game has no `pause_when`: its clock goes on behind the list.
+    screens.act(Action::Pause);
+    assert!(screens.act(Action::Load));
+    play(&mut bridge, &mut views, 1);
+    screens.act(Action::Down);
+    // Tick 181 starts the next autosave. The player erases what the list still shows as the save of tick 61.
+    play(&mut bridge, &mut views, 59);
+    let erase = |bridge: &mut Bridged, views: &mut Views<Counter>| {
+        assert!(screens.act(Action::Erase) && screens.act(Action::Erase));
+        play(bridge, views, 1);
+    };
+    erase(&mut bridge, &mut views);
+    assert_eq!(kept_ticks(&mut views, &dir), [Some(181), Some(121), None, None], "the save of tick 121 has that name now");
+    // The list is new now, and the same keys mean what it shows.
+    erase(&mut bridge, &mut views);
+    assert_eq!(kept_ticks(&mut views, &dir), [Some(181), None, None, None]);
     let _ = fs::remove_dir_all(dir);
 }
 
