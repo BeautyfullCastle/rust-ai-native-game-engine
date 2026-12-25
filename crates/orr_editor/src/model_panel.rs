@@ -19,7 +19,6 @@ mod draft_preview;
 pub(crate) use draft_preview::DraftPlacement;
 mod batch;
 mod fit;
-mod held_rows;
 mod rotation;
 
 #[cfg(feature = "room-character")]
@@ -48,7 +47,6 @@ pub struct ModelPanel {
     #[cfg(feature = "animated-models")]
     sample_seconds: String,
     loaded: BTreeMap<String, LoadedAsset>,
-    row_hold: held_rows::RowHold,
     candidate: Option<(String, String, ModelKind, LoadedAsset)>,
     confirm_discard: bool,
     seen_scene: Option<String>,
@@ -80,7 +78,6 @@ impl Default for ModelPanel {
             #[cfg(feature = "animated-models")]
             sample_seconds: "0".into(),
             loaded: BTreeMap::new(),
-            row_hold: Default::default(),
             candidate: None,
             confirm_discard: false,
             seen_scene: None,
@@ -1207,7 +1204,7 @@ impl ModelPanel {
         let Some(bindings) = &self.bindings else {
             return Vec::new();
         };
-        let Some(rows) = self.row_hold.rows(editor) else {
+        let Some(rows) = editor.bound_rows() else {
             return Vec::new();
         };
         bindings
@@ -1312,7 +1309,7 @@ impl ModelPanel {
         let Some(bindings) = &self.bindings else {
             return Ok(Vec::new());
         };
-        let Some(rows) = self.row_hold.rows(editor) else {
+        let Some(rows) = editor.bound_rows() else {
             return Ok(Vec::new());
         };
         let Some(snapshot) = editor.snapshot() else {
