@@ -17,8 +17,9 @@ pub const DOCK_GAP: f32 = 3.0;
 pub fn set_panel_widths(h: &mut Harness<'_, EditorApp>, inspector: f32, hierarchy: f32) {
     let total = h.ctx.viewport_rect().width();
     let middle = total - 2.0 * DOCK_GAP - inspector - hierarchy;
-    assert!(middle.max(inspector).max(hierarchy) <= 1000.0, "the layout shares are limited to 1000 points");
-    let share = |width: f32| width.round().clamp(1.0, 1000.0) as u32;
+    // Shares are relative and stop at 1000, so a wider window scales all three down.
+    let scale = (1000.0 / middle.max(inspector).max(hierarchy)).min(1.0);
+    let share = |width: f32| (width * scale).round().clamp(1.0, 1000.0) as u32;
     let pane = |panel| Node::Pane { panel, visible: true };
     let layout = Layout {
         root: Node::Split {

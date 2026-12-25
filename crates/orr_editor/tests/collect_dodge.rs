@@ -181,12 +181,8 @@ fn collect_actual_editor_gpu_edit_save_play_reopen() {
     });
     h.get_by_label("File").click();
     h.run_steps(2);
-    h.get_by(|n| {
-        n.role() == Role::Button
-            && n.label()
-                .is_some_and(|s| s.starts_with("Save ") && !s.starts_with("Save As"))
-    })
-    .click();
+    h.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|s| s == "Save"))
+        .click();
     wait(&mut h, "saved", |e| !e.is_dirty());
     let edited = h.state().editor.checksum();
     assert_eq!(
