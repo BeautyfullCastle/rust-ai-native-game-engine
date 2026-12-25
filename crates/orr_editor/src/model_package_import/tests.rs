@@ -63,6 +63,7 @@ fn imports_valid_static_glb_unchanged_and_copies_explicit_license() {
         license_bytes
     );
     assert_eq!(report.asset, "model.glb");
+    assert!(report.notes.is_empty());
     assert_eq!(report.kind, ModelKind::Static);
     assert_eq!(report.source_sha256, super::digest(STATIC_GLB));
     assert_eq!(

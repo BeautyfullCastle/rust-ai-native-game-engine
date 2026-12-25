@@ -121,6 +121,7 @@ fn png_busy_controls_and_exact_path_material_identity_snapshot_reject_stale_resu
                     kind: ModelKind::Animated,
                     source_sha256: "asset".into(),
                     license_sha256: "license".into(),
+                    notes: Vec::new(),
                 }),
             })
             .unwrap();

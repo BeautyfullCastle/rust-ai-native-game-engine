@@ -281,6 +281,12 @@ impl Panel {
                 "Imported raw package {}/{}; not installed or assigned. Preview and add it explicitly. Source SHA-256: {}; license SHA-256: {}.",
                 report.package, report.asset, report.source_sha256, report.license_sha256
             );
+            if !report.notes.is_empty() {
+                self.status.push_str(&format!(
+                    " Ignored or approximated: {} (listed under Import a model package).",
+                    report.notes.len()
+                ));
+            }
         }
         if !self.open {
             return;

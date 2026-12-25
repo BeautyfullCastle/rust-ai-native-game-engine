@@ -37,6 +37,7 @@ use crate::model_package_import::{
     self, ColorVariant, Report, Request, SourceFormat, TextureVariant,
 };
 use egui::Ui;
+use orr_model::import::ImportNote;
 use orr_model_bindings::model_bindings::ModelKind;
 use std::{
     path::{Path, PathBuf},
@@ -64,6 +65,8 @@ pub struct Panel {
     pending: Option<Receiver<Completion>>,
     destination_identity: Option<PathBuf>,
     status: String,
+    /// Package root and notes of the last conversion.
+    notes: Option<(PathBuf, Vec<ImportNote>)>,
     trim: trim_ui::Controls,
     sampler: sampler_ui::Controls,
     sequence: sequence_ui::Controls,
@@ -122,6 +125,7 @@ impl Default for Panel {
             pending: None,
             destination_identity: None,
             status: String::new(),
+            notes: None,
             trim: Default::default(),
             sampler: Default::default(),
             sequence: Default::default(),
@@ -273,6 +277,9 @@ impl Panel {
             && project_generation == completion.project_generation
             && source_generation == completion.source_generation
             && self.source_format == completion.source_format;
+        // Shown even for a stale completion: the package was published.
+        self.notes = completion.result.as_ref().ok().filter(|report| !report.notes.is_empty())
+            .map(|report| (report.root.clone(), report.notes.clone()));
         match completion.result {
             Ok(report) if is_current && self.cylinder.enabled && (report.kind != ModelKind::Static || report.asset != "model.orrmodel") => {
                 self.destination_identity = None;
@@ -354,6 +361,7 @@ impl Panel {
                 ui.label("Cooked import preserves exact bytes unless you explicitly create a static UV variant, static planar UV variant, static PNG skin, static two-copy assembly, static pivot variant, static sampler variant, static color variant or an animated color variant, PNG skin, trimmed clip, sampler variant, clip sequence or UV variant. Historical dependencies are not loaded or added to the package.");
                 }
                 ui.label("External resources, scripts, network access and package activation are not supported.");
+                ui.label("A static GLB outside the strict subset is converted to a cooked model. Everything ignored or approximated is listed below after the import.");
                 ui.label("A supplied license file is metadata only; its presence is not legal review or a rights determination.");
                 let fields_enabled = enabled && !self.busy();
                 ui.add_enabled_ui(fields_enabled, |ui| {
@@ -515,11 +523,29 @@ impl Panel {
                 if let Some(destination) = &self.destination_identity {
                     ui.label(format!("Last imported package root: {}", destination.display()));
                 }
+                self.show_notes(ui);
             });
     }
 
     pub fn status(&self) -> &str {
         &self.status
+    }
+
+    fn show_notes(&self, ui: &mut Ui) {
+        let Some((root, notes)) = &self.notes else { return };
+        ui.label(format!("Ignored or approximated in {} ({}):", root.display(), notes.len()));
+        let row_height = ui.text_style_height(&egui::TextStyle::Body);
+        let list_height = row_height * 12.0;
+        egui::ScrollArea::both()
+            .id_salt("model-import-notes")
+            .max_height(list_height)
+            // The window scrolls too; without this only 64 points are left for the list.
+            .min_scrolled_height(list_height)
+            .show_rows(ui, row_height, notes.len(), |ui, rows| {
+                for note in &notes[rows] {
+                    ui.add(egui::Label::new(note.to_string()).extend());
+                }
+            });
     }
 
     fn start_import(
@@ -532,6 +558,7 @@ impl Panel {
             return;
         }
         if self.authoring_generation == u64::MAX { self.status="Authoring generation exhausted; reopen the panel".into(); return; }
+        self.notes = None;
         if self.cylinder.enabled { self.start_cylinder_creation(project_root, project_generation, source_generation); return; }
         self.sync_inspection(Some(&project_root), project_generation, source_generation);
         let static_uv = match self.static_uv_request() { Ok(value) => value, Err(error) => { self.status=error; return; } };
@@ -837,6 +864,10 @@ fn text_field(ui: &mut Ui, label: &str, value: &mut String, limit: usize) {
     )
     .labelled_by(response.id);
 }
+
+#[cfg(test)]
+#[path = "model_package_import_panel/common_export_tests.rs"]
+mod common_export_tests;
 
 #[cfg(test)]
 #[path = "model_package_import_panel/tests.rs"]
