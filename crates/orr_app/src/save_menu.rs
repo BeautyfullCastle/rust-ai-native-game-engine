@@ -101,6 +101,8 @@ pub(crate) struct SaveMenu {
     pub(crate) request: Option<Request>,
     /// The rows must be read again.
     pub(crate) stale: bool,
+    /// The `ViewContext::saves_moved` for which the rows were read.
+    pub(crate) moved: u64,
     /// Why the folder could not be listed.
     error: Option<String>,
     seen: Option<SaveNotice>,
@@ -118,6 +120,7 @@ impl SaveMenu {
             armed: None,
             request: None,
             stale: false,
+            moved: 0,
             error: None,
             seen: None,
         }

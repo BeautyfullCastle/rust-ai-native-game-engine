@@ -324,7 +324,17 @@ impl SaveStore {
     /// Like [`SaveStore::write`] with the bytes of `Frame::to_bytes`.
     #[allow(clippy::too_many_arguments)]
     pub fn write_bytes(&self, slot: &str, label: &str, frame: &[u8], tick: u64, checksum: u64, players: u8, tick_rate: u32) -> Result<SaveInfo, SaveError> {
-        let path = self.path(slot)?;
+        self.write_keeping(&[slot.to_string()], label, frame, tick, checksum, players, tick_rate)
+    }
+
+    /// Like [`SaveStore::write_bytes`] into the first of `slots`. What was there moves on to the second, that
+    /// to the third, and so on up to the first free slot, or else the last one is dropped. Nothing moves
+    /// before the new save is on the disk. A run that is killed in between leaves a free slot, and only the
+    /// save that was to be dropped is gone.
+    #[allow(clippy::too_many_arguments)]
+    fn write_keeping(&self, slots: &[String], label: &str, frame: &[u8], tick: u64, checksum: u64, players: u8, tick_rate: u32) -> Result<SaveInfo, SaveError> {
+        let paths = slots.iter().map(|slot| self.path(slot)).collect::<Result<Vec<_>, _>>()?;
+        let (Some(slot), Some(path)) = (slots.first(), paths.first()) else { return Err(SaveError::BadSlot(String::new())) };
         let label = clip_label(label);
         let saved_at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let info = SaveInfo { slot: slot.to_string(), label, saved_at, tick, checksum, game_version: self.game_version, players, tick_rate };
@@ -333,7 +343,13 @@ impl SaveStore {
             return Err(SaveError::Io(format!("the save is {} bytes, more than the {MAX_SAVE_BYTES} bytes allowed", bytes.len())));
         }
         self.make_dir()?;
-        write_atomic(&path, &bytes)?;
+        write_atomic_after(path, &bytes, || {
+            let used = paths.iter().position(|path| is_free(path)).map_or(&paths[..], |free| &paths[..=free]);
+            for pair in used.windows(2).rev() {
+                fs::rename(&pair[0], &pair[1]).map_err(|e| io("move the older save", e))?;
+            }
+            Ok(())
+        })?;
         Ok(info)
     }
 
@@ -484,15 +500,18 @@ pub(crate) struct SaveDesk {
     autosave: Option<Autosave>,
     /// The autosave that is being written.
     writer: Option<JoinHandle<Result<SaveInfo, SaveError>>>,
+    /// Goes up when an autosave moved older ones, so that a slot name may stand for another save now.
+    moved: u64,
 }
 
 /// See [`crate::App::autosave`].
 struct Autosave {
-    slot: String,
+    /// The slot of the newest autosave, then those of the older ones that are kept.
+    slots: Vec<String>,
     every: Duration,
     /// The tick from which the time to the next save counts. `None` while there is nothing to save.
     since: Option<u64>,
-    /// The slot holds the game that is played now, so a newer state of it may replace it at any time.
+    /// The newest slot holds the game that is played now, so a newer state of it may replace it at any time.
     holds_this_game: bool,
 }
 
@@ -550,8 +569,22 @@ impl SaveDesk {
         Some(loaded)
     }
 
-    pub(crate) fn set_autosave(&mut self, slot: &str, every: Duration) {
-        self.autosave = Some(Autosave { slot: slot.to_string(), every, since: None, holds_this_game: false });
+    /// Autosaves into `slot` and keeps the last `keep` of them: the older ones in `slot-2`, `slot-3`, ...
+    pub(crate) fn set_autosave(&mut self, slot: &str, every: Duration, keep: usize) {
+        let older = (2..=keep).map(|n| format!("{slot}-{n}"));
+        self.autosave = Some(Autosave { slots: std::iter::once(slot.to_string()).chain(older).collect(), every, since: None, holds_this_game: false });
+    }
+
+    /// See [`SaveDesk::moved`].
+    pub(crate) fn moved(&self) -> u64 {
+        self.moved
+    }
+
+    /// Waits for the autosave that is being written. After it every slot name stands for the same save
+    /// until the next [`SaveDesk::autosave`].
+    pub(crate) fn settle(&mut self) -> u64 {
+        self.finish_writer();
+        self.moved
     }
 
     /// The load that was taken last runs now.
@@ -559,7 +592,8 @@ impl SaveDesk {
         let loaded = self.taken.take();
         if let Some(auto) = &mut self.autosave {
             auto.since = None;
-            auto.holds_this_game = loaded.as_ref() == Some(&auto.slot);
+            // An older one goes on too: the newer ones move up and stay.
+            auto.holds_this_game = loaded.is_some_and(|slot| auto.slots.contains(&slot));
         }
     }
 
@@ -581,8 +615,8 @@ impl SaveDesk {
             return;
         }
         auto.since = Some(tick);
-        let (store, slot, bytes, checksum) = (store.clone(), auto.slot.clone(), frame.to_bytes(), frame.checksum());
-        let write = move || store.write_bytes(&slot, &label, &bytes, tick, checksum, players, tick_rate);
+        let (store, slots, bytes, checksum) = (store.clone(), auto.slots.clone(), frame.to_bytes(), frame.checksum());
+        let write = move || store.write_keeping(&slots, &label, &bytes, tick, checksum, players, tick_rate);
         match std::thread::Builder::new().name("autosave".to_string()).spawn(write) {
             Ok(writer) => self.writer = Some(writer),
             Err(error) => self.fail(&io("start the autosave", error)),
@@ -593,6 +627,8 @@ impl SaveDesk {
     /// save is not told about every one.
     fn finish_writer(&mut self) {
         let Some(writer) = self.writer.take() else { return };
+        // Also when it failed: some may have moved before that.
+        self.moved += u64::from(self.autosave.as_ref().is_some_and(|auto| auto.slots.len() > 1));
         match writer.join() {
             Ok(Ok(_)) => self.autosave.iter_mut().for_each(|auto| auto.holds_this_game = auto.since.is_some()),
             Ok(Err(error)) => self.fail(&error),
@@ -605,11 +641,11 @@ impl SaveDesk {
     pub(crate) fn last_autosave(&mut self, frame: Option<orr_bridge::FrameView<'_>>, label: Option<String>) -> Result<(), SaveError> {
         self.finish_writer();
         let (Some(store), Some(auto), Some(frame), Some(label)) = (&self.store, &self.autosave, frame, label) else { return Ok(()) };
-        let free = || store.path(&auto.slot).is_ok_and(|path| fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+        let free = || store.path(&auto.slots[0]).is_ok_and(|path| is_free(&path));
         if auto.since.is_none_or(|since| since == frame.tick()) || !(auto.holds_this_game || free()) {
             return Ok(());
         }
-        store.write_bytes(&auto.slot, &label, &frame.to_bytes(), frame.tick(), frame.checksum(), self.players, self.tick_rate).map(drop)
+        store.write_keeping(&auto.slots, &label, &frame.to_bytes(), frame.tick(), frame.checksum(), self.players, self.tick_rate).map(drop)
     }
 
     pub(crate) fn list(&self) -> Result<Vec<SaveEntry>, SaveError> {
@@ -778,9 +814,19 @@ fn check_real_dir(dir: &Path, own: usize) -> Result<(), SaveError> {
     Ok(())
 }
 
+/// Whether there is nothing at `path`.
+fn is_free(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Writes `bytes` to a temporary file next to `path`, syncs it, and renames it over `path`.
 /// On any failure the temporary file is removed and `path` is as it was.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    write_atomic_after(path, bytes, || Ok(()))
+}
+
+/// Like [`write_atomic`], with `before` between the sync and the rename. When it fails nothing is renamed.
+fn write_atomic_after(path: &Path, bytes: &[u8], before: impl FnOnce() -> Result<(), SaveError>) -> Result<(), SaveError> {
     let dir = path.parent().ok_or_else(|| SaveError::Io("the file has no folder".to_string()))?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
@@ -789,6 +835,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
         file.write_all(bytes).map_err(|e| io("write the file", e))?;
         file.sync_all().map_err(|e| io("sync the file", e))?;
         drop(file);
+        before()?;
         fs::rename(&temp, path).map_err(|e| io("replace the file", e))
     })();
     if result.is_err() {
@@ -815,6 +862,33 @@ mod tests {
 
     fn info() -> SaveInfo {
         SaveInfo { slot: "a".to_string(), label: "Level 2".to_string(), saved_at: 99, tick: 7, checksum: 0xABCD, game_version: 3, players: 2, tick_rate: 60 }
+    }
+
+    #[test]
+    fn older_saves_move_on_to_the_first_free_slot_and_only_the_last_is_dropped() {
+        let dir = temp_dir("keeping");
+        let store = SaveStore::at(&dir, "demo", 1).unwrap();
+        let slots = ["auto", "auto-2", "auto-3"].map(String::from);
+        let write = |tick| store.write_keeping(&slots, "", &[1], tick, 0, 1, 60);
+        let ticks = || slots.iter().map(|slot| store.info(slot).ok().map(|info| info.tick)).collect::<Vec<_>>();
+        for tick in 1..=4 {
+            write(tick).unwrap();
+        }
+        assert_eq!(ticks(), [Some(4), Some(3), Some(2)]);
+        // A gap (an erased save, or a run that was killed while they moved) is filled before one is dropped.
+        store.delete("auto-2").unwrap();
+        write(5).unwrap();
+        assert_eq!(ticks(), [Some(5), Some(4), Some(2)]);
+        store.delete("auto").unwrap();
+        write(6).unwrap();
+        assert_eq!(ticks(), [Some(6), Some(4), Some(2)]);
+        // A slot that cannot be moved on to: the newest save stays and no temporary file does.
+        store.delete("auto-3").unwrap();
+        fs::create_dir_all(dir.join("slot-auto-3.orrsave").join("in the way")).unwrap();
+        assert!(matches!(write(7), Err(SaveError::Io(_))));
+        assert_eq!(ticks(), [Some(6), Some(4), None]);
+        assert!(fs::read_dir(&dir).unwrap().flatten().all(|file| !is_save_temp(file.file_name().to_str().unwrap())));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
