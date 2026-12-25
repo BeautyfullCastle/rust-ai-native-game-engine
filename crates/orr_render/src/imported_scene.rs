@@ -147,6 +147,7 @@ pub enum ImportedBatch<'a, B: Rhi> {
     },
     /// Single-sample, full-detail procedural geometry. Coordinator lighting is
     /// used; list lighting, renderer clear, private shadow map and LOD are ignored.
+    /// Hulls need [`Renderer3D::set_hull_meshes`] on the renderer, as in a plain frame.
     Procedural {
         renderer: &'a mut Renderer3D<B>,
         list: &'a RenderList3D,
@@ -1198,6 +1199,7 @@ fn procedural_casters(list: &RenderList3D) -> usize {
     usize::from(!list.spheres.is_empty())
         + usize::from(!list.boxes.is_empty())
         + usize::from(!list.capsules.is_empty())
+        + crate::renderer3d::hull_draws(list)
         + crate::renderer3d::surface_draws(list).1
 }
 

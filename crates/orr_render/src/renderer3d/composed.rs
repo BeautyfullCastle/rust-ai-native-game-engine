@@ -32,6 +32,8 @@ pub(crate) struct PreparedProcedural {
     ordered: Option<[Vec<Instance3D>; 4]>,
     /// For each of the list's surface shader shapes, whether the main pass draws it; `None` draws all.
     surface_shown: Option<Vec<bool>>,
+    /// The same for the list's hulls.
+    hull_shown: Option<Vec<bool>>,
     lines: u32,
     stats: FrameStats,
 }
@@ -55,7 +57,7 @@ impl PreparedProcedural {
 }
 
 pub(crate) fn procedural_draw_count(list: &RenderList3D) -> Result<usize, ProceduralSceneError> {
-    let mut total = list.lines.len() + list.surfaces.len();
+    let mut total = list.lines.len() + list.surfaces.len() + list.hulls.len();
     for kind in MeshKind::ALL {
         total = total
             .checked_add(list.instances(kind).len())
@@ -69,7 +71,8 @@ pub(crate) fn procedural_draw_count(list: &RenderList3D) -> Result<usize, Proced
         .filter(|&&kind| !list.instances(kind).is_empty())
         .count()
         + usize::from(!list.lines.is_empty())
-        + surfaces::surface_draws(list).0)
+        + surfaces::surface_draws(list).0
+        + hulls::hull_draws(list))
 }
 
 pub(crate) fn validate_procedural_list(
@@ -80,8 +83,12 @@ pub(crate) fn validate_procedural_list(
     if list.surfaces.iter().any(|s| !s.params.iter().all(|v| v.is_finite() && v.abs() <= 1e6)) || !list.time.is_finite() {
         return Err(ProceduralSceneError::InvalidInstance);
     }
-    // Surface instances follow the same rules as the built-in ones.
-    let all = MeshKind::ALL.iter().flat_map(|&kind| list.instances(kind).iter()).chain(list.surfaces.iter().map(|s| &s.instance));
+    // Surface and hull instances follow the same rules as the built-in ones.
+    let all = MeshKind::ALL
+        .iter()
+        .flat_map(|&kind| list.instances(kind).iter())
+        .chain(list.surfaces.iter().map(|s| &s.instance))
+        .chain(list.hulls.iter().map(|h| &h.instance));
     {
         for instance in all {
             let norm = dot(
@@ -179,15 +186,16 @@ impl<B: Rhi> Renderer3D<B> {
             ];
         }
         let all = MeshKind::ALL.map(|kind| list.instances(kind));
-        let (visible, ordered, surface_shown) = if culling.frustum || culling.occlusion {
+        let (visible, ordered, surface_shown, hull_shown) = if culling.frustum || culling.occlusion {
             let view = crate::visibility::View { view_proj: globals.view_proj, eye: camera.eye, forward: camera.forward() };
-            // Surface shader shapes are tested like the built-in ones; only the built-in boxes and planes occlude.
+            // Surface shader shapes and hulls are tested like the built-in ones; only the built-in boxes and planes occlude.
             let culler = crate::visibility::Culler::new(view, culling, all);
             let (ordered, visible) = crate::visibility::partition_with(&culler, all);
             let shown = list.surfaces.iter().map(|s| culler.shows(s.instance.pos, crate::visibility::bounding_radius(s.kind, &s.instance))).collect();
-            (visible, Some(ordered), Some(shown))
+            let hulls = list.hulls.iter().map(|h| self.hulls.shows(&culler, h)).collect();
+            (visible, Some(ordered), Some(shown), Some(hulls))
         } else {
-            (all.map(|i| i.len() as u32), None, None)
+            (all.map(|i| i.len() as u32), None, None, None)
         };
         Ok(PreparedProcedural {
             globals,
@@ -195,10 +203,11 @@ impl<B: Rhi> Renderer3D<B> {
             visible,
             ordered,
             surface_shown,
+            hull_shown,
             lines: list.lines.len() as u32,
             stats: FrameStats {
                 culled_instances: u64::from(first) - visible.iter().map(|&v| u64::from(v)).sum::<u64>(),
-                mesh_instances: u64::from(first),
+                mesh_instances: u64::from(first) + list.hulls.len() as u64,
                 line_instances: list.lines.len() as u64,
                 msaa_samples: 1,
                 ..FrameStats::default()
@@ -215,6 +224,7 @@ impl<B: Rhi> Renderer3D<B> {
         let mut surface_stats = FrameStats::default();
         self.prepare_surfaces(list, prepared.surface_shown.as_deref(), &mut surface_stats);
         let rhi = &self.rhi;
+        self.hulls.clear_draws();
         let stats = &mut prepared.stats;
         stats.culled_instances += surface_stats.culled_instances;
         stats.upload_calls += surface_stats.upload_calls;
@@ -236,6 +246,8 @@ impl<B: Rhi> Renderer3D<B> {
                     );
                 }
             }
+            let first = prepared.ranges[MeshKind::Plane as usize].end;
+            self.hulls.upload(rhi, &self.instances.buffer, first, &list.hulls, prepared.hull_shown.as_deref(), stats);
         }
         if prepared.lines > 0 {
             stats.buffer_reallocations += u32::from(self.lines.reserve(rhi, list.lines.len()));
@@ -291,6 +303,7 @@ impl<B: Rhi> Renderer3D<B> {
                     });
                 }
             }
+            self.hulls.commands(&mut commands, &mut prepared.stats.main, true);
         }
         self.surface_main_commands(prepared.globals.params[0] > 0.5, &mut commands, &mut prepared.stats.main);
         if prepared.lines > 0 {
@@ -385,6 +398,7 @@ impl<B: Rhi> Renderer3D<B> {
                 });
             }
         }
+        self.hulls.commands(commands, &mut ready.stats.shadow, false);
         self.surface_shadow_commands(&self.composed_shadow_bind, commands, &mut ready.stats.shadow);
         ready.stats.shadow.passes = 1;
     }

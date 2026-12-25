@@ -53,6 +53,8 @@ mod surfaces;
 #[cfg(feature = "imported-scene")]
 pub(crate) use surfaces::surface_draws;
 #[cfg(feature = "imported-scene")]
+pub(crate) use hulls::hull_draws;
+#[cfg(feature = "imported-scene")]
 pub use composed::{ProceduralSceneError, MAX_PROCEDURAL_INSTANCES};
 #[cfg(feature = "imported-scene")]
 pub(crate) use composed::{procedural_draw_count, validate_procedural_list, PreparedProcedural};
@@ -941,7 +943,7 @@ impl<B: Rhi> Renderer3D<B> {
                 ranges[kind as usize] = first..first + part.len() as u32;
                 first += part.len() as u32;
             }
-            self.hulls.upload(rhi, &self.instances.buffer, first, &list.hulls, &mut stats);
+            self.hulls.upload(rhi, &self.instances.buffer, first, &list.hulls, None, &mut stats);
         }
         if !list.lines.is_empty() {
             stats.buffer_reallocations += u32::from(self.lines.reserve(rhi, list.lines.len()));
@@ -1007,7 +1009,7 @@ impl<B: Rhi> Renderer3D<B> {
                     Command::SetIndexBuffer(&self.mesh_indices),
                 ]);
                 draw_meshes(&mut commands, false, &mut stats.shadow);
-                self.hulls.commands(&mut commands, &mut stats.shadow);
+                self.hulls.commands(&mut commands, &mut stats.shadow, false);
             }
             self.surface_shadow_commands(&self.shadow_bind, &mut commands, &mut stats.shadow);
             rhi.encode_pass(
@@ -1046,7 +1048,7 @@ impl<B: Rhi> Renderer3D<B> {
             commands.push(Command::SetVertexBuffer(1, &self.instances.buffer));
             commands.push(Command::SetIndexBuffer(&self.mesh_indices));
             draw_meshes(&mut commands, true, &mut stats.main);
-            self.hulls.commands(&mut commands, &mut stats.main);
+            self.hulls.commands(&mut commands, &mut stats.main, true);
         }
         self.surface_main_commands(false, &mut commands, &mut stats.main);
         if !list.lines.is_empty() {
