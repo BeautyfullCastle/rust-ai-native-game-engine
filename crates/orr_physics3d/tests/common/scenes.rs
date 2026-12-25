@@ -118,16 +118,14 @@ pub fn mixed_pile(n: i32) -> Frame {
     f
 }
 
-/// `n` mixed bodies (a third each: spheres, boxes, capsules) dropped in a
-/// grid into a walled arena that grows with `n`. Four layers deep, so they
-/// pile up and rest on each other: the benchmark scene.
-pub fn bench_pile(n: i32, sleeping: bool) -> Frame {
+/// The empty walled arena of the pile benchmarks: the frame, the columns per
+/// side and the column spacing, sized so that `n` bodies fit in 4 layers.
+pub fn bench_arena(n: i32, sleeping: bool) -> (Frame, i32, FP) {
     let mut cfg = PhysicsConfig::default();
     if !sleeping {
         cfg.sleep_ticks = 0;
     }
     let mut f = new_frame_with(cfg);
-    // Columns per side so that n bodies fit in 4 layers.
     let mut side = 4;
     while side * side * 4 < n {
         side += 1;
@@ -144,6 +142,14 @@ pub fn bench_pile(n: i32, sleeping: bool) -> Frame {
         let (hx, hz) = if sx != 0 { (FP::HALF, half + FP::ONE) } else { (half + FP::ONE, FP::HALF) };
         spawn_body(&mut f, Body::new_static(pos), Collider::new(Shape::cuboid(hx, fp!(10), hz)));
     }
+    (f, side, cell)
+}
+
+/// `n` mixed bodies (a third each: spheres, boxes, capsules) dropped in a
+/// grid into a walled arena that grows with `n`. Four layers deep, so they
+/// pile up and rest on each other: the benchmark scene.
+pub fn bench_pile(n: i32, sleeping: bool) -> Frame {
+    let (mut f, side, cell) = bench_arena(n, sleeping);
     let mut rng = FrameRng::new(99);
     for i in 0..n {
         let (cx, cz, layer) = (i % side, (i / side) % side, i / (side * side));

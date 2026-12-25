@@ -98,3 +98,42 @@ pub fn run_hulls(f: &mut Frame, hulls: &Arc<HullSet>, ticks: u32) {
         step(f, &mut scratch);
     }
 }
+
+/// A round hull of 34 points, 62 faces: just under the face limit.
+pub fn round_hulls() -> Arc<HullSet> {
+    let points: Vec<FPVec3> = random_points(11, 34, FP::ONE).iter().map(|p| p.normalize_or_zero() * fp!(0.5)).collect();
+    let hull = Hull::from_points(&points).expect("round hull");
+    assert!(hull.face_count() >= 60, "the bench measures a hull near the face limit");
+    Arc::new(HullSet::new(vec![hull]))
+}
+
+/// The arena of `scenes::bench_pile` filled with the hulls of the set. With
+/// `mixed`, every other body is a sphere, a box or a capsule.
+pub fn bench_hull_pile(hulls: &HullSet, count: i32, sleeping: bool, mixed: bool) -> Frame {
+    let (mut f, side, cell) = super::scenes::bench_arena(count, sleeping);
+    let kinds = (0u32..).take_while(|&index| hulls.get(index).is_some()).count() as i32;
+    let mut rng = FrameRng::new(99);
+    for i in 0..count {
+        let (cx, cz, layer) = (i % side, (i / side) % side, i / (side * side));
+        let x = (FP::from_int(cx) - FP::from_int(side - 1) * FP::HALF) * cell + rng.range_fp(fp!(-0.1), fp!(0.1));
+        let z = (FP::from_int(cz) - FP::from_int(side - 1) * FP::HALF) * cell + rng.range_fp(fp!(-0.1), fp!(0.1));
+        let pos = FPVec3::new(x, fp!(0.7) + FP::from_int(layer) * fp!(1.2), z);
+        let axis = v3!(1, 2, 0.5).normalize_or_zero();
+        let rot = FPQuat::from_axis_angle(axis, rng.range_fp(fp!(-3), fp!(3)));
+        match (mixed && i % 2 == 1, i / 2 % 3) {
+            (true, 0) => {
+                super::spawn_sphere(&mut f, pos, fp!(0.4));
+            }
+            (true, 1) => {
+                super::spawn_box(&mut f, pos, v3!(0.35, 0.35, 0.35));
+            }
+            (true, _) => {
+                super::spawn_capsule(&mut f, pos, fp!(0.3), fp!(0.25), rot);
+            }
+            (false, _) => {
+                spawn_hull(&mut f, hulls, (i % kinds) as u32, pos, rot);
+            }
+        }
+    }
+    f
+}

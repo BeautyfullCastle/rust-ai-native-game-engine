@@ -5,6 +5,7 @@
 
 mod build;
 mod collide;
+mod file;
 mod integer;
 mod mass;
 mod merge;
@@ -20,6 +21,8 @@ use crate::collide::Manifold;
 use crate::geom::Xf;
 use crate::types::{Body, MassData, Shape, SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE};
 use polytope::{Edge, Face, Polytope};
+
+pub use file::HullFileError;
 
 /// Most vertices a hull may have.
 pub const MAX_HULL_VERTICES: usize = 64;

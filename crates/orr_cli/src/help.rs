@@ -6,6 +6,7 @@ usage: orr [--erp URL] [--token T] [--json] <command> [args]
 
 Start (no host needed)
   new <folder>                 create a small standalone game project
+  hull <model> --out <file>    make a convex hull collider from a glTF model
 
 Look
   status                       host, game, mode, tick, checksum, unsaved changes, proposals, clients
@@ -55,6 +56,24 @@ Then: cargo run --profile iterate   (inside the folder)
 Examples:
   orr new C:\\Games\\my_game
   orr new \"C:\\Games\\My Game\" --name my_game",
+    ),
+    (
+        "hull",
+        "orr hull <model.gltf|.glb> --out <file> [--scale N]",
+        "orr hull <model.gltf|.glb> --out <file> [--scale N]
+
+Makes a convex hull collider file from a model. No host is needed.
+The game loads it with Hull::from_file_bytes(include_bytes!(..)); see docs/physics3d-convex-hull.md.
+  --out FILE  the hull file to write; an existing file is never overwritten
+  --scale N   multiply the model by N (default 1)
+
+Takes the positions of all mesh nodes in the rest pose. The model must be in the glTF subset
+of orr_model (crates/orr_model/README.md). A model with too many corners is reduced; the output
+prints the largest distance from a model point to the hull.
+
+Examples:
+  orr hull crate.glb --out assets/crate.hull
+  orr hull \"models/big rock.gltf\" --out rock.hull --scale 0.01",
     ),
     (
         "gameplay",

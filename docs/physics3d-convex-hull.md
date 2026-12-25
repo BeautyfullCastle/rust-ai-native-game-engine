@@ -1,6 +1,7 @@
 # Convex hull colliders in `orr_physics3d`
 
-Stage 1: the physics crate only. No model import, no editor support.
+The collider lives in `orr_physics3d`. `orr hull` makes one from a model.
+There is no editor support.
 
 ## Where hull data lives
 
@@ -75,6 +76,19 @@ to 126 x 126 edge pairs, most of them rejected by two sign tests. Narrow phase
 work uses stack arrays only. Box, sphere and capsule pairs run the code they ran
 before.
 
+Measured per tick with 500 bodies (`cargo bench -p orr_physics3d`, one
+performance core of an i7-14700, lowest of five runs with other builds running):
+
+| Case | Time |
+|---|---|
+| boxes, spheres, capsules, settled (`mixed_settled_500`) | 0.86 ms |
+| half small hulls, settling (`hull_mixed_settling_500`) | 2.5 ms |
+| small hulls, settling and settled (`hull_settling_500`, `hull_settled_500`) | 6.2 and 7.0 ms |
+| 62 face hulls, settled (`hull_round_settled_500`) | 59 ms |
+
+A round hull near the face limit is too slow to use in large numbers. `orr hull`
+makes such hulls from round models, so use a sphere or capsule shape there.
+
 ## Other limits
 
 - `Game::systems` takes no configuration, so the set has to come from a static
@@ -82,4 +96,81 @@ before.
 - `raycast`, `sphere_cast` and `validate_static_sleeping_support` take no set
   and ignore hulls. The crate has no overlap query.
 - The terrain profile rejects hull bodies.
-- Views and the editor do not draw or author hulls yet.
+- Views and the editor do not draw hulls yet, and the editor cannot author them.
+
+## Hull files
+
+Design: an authoring command reads a model and writes the few points of its
+hull. The game reads the points and builds the hull with `Hull::from_points`,
+the same code and checks as for hand written points. The file holds no faces,
+mass or inertia, so it cannot describe an inconsistent hull.
+
+```mermaid
+flowchart LR
+    model[model.gltf or .glb] --> command[orr hull]
+    command --> file[hull file: integers]
+    file --> reader[Hull::from_file_bytes]
+    reader --> hull[Hull::from_points]
+    hull --> set[HullSet]
+```
+
+The command (`orr_cli`) uses floats and `orr_model`. The reader and the writer
+(`orr_physics3d`) use neither.
+
+### Format, version 1
+
+All numbers are little endian.
+
+| Bytes | Content |
+|---|---|
+| 4 | magic `ORRH` |
+| 4 | `u32` version, 1 |
+| 4 | `u32` point count, at most 256 |
+| 12 per point | `x`, `y`, `z` as `i32` raw `FP` (1/65536 unit), model coordinates |
+
+The reader rejects another magic or version, a count over the limit, missing
+bytes, extra bytes and points that make no hull.
+
+### Making a file
+
+```sh
+orr hull rock.glb --out rock.hull [--scale 0.5]
+```
+
+The points are the positions of all mesh nodes of the default scene with node
+transforms applied, in the rest pose for a skinned model. The glTF subset is
+the one of `orr_model` (see `crates/orr_model/README.md`): a model it rejects
+is rejected here too.
+
+A model can have more corners than a hull may have. The command starts from the
+points farthest along 26 fixed directions, then adds the point farthest outside
+the hull until none is more than 0.002 outside or the next one would break a
+limit. It prints the largest distance from a model point to the finished hull.
+The same model and options give the same bytes.
+
+### Loading in a game
+
+```rust,ignore
+static HULLS: LazyLock<Arc<HullSet>> = LazyLock::new(|| {
+    let rock = Hull::from_file_bytes(include_bytes!("../assets/rock.hull")).expect("rock hull");
+    Arc::new(HullSet::new(vec![rock]))
+});
+
+// `Game::systems` takes no configuration, so it reads the static.
+fn systems() -> Vec<Box<dyn System<Self>>> {
+    vec![Box::new(PhysicsSystem::<Self>::with_hulls(HULLS.clone()))]
+}
+
+// Peers with other hulls are refused at join.
+config.build_id = orr_sim::frame_build_id(GAME_CODE_ID ^ HULLS.content_hash());
+```
+
+The hull frame is centered on the center of mass and turned to the principal
+axes. To put a collider where the model would be drawn, spawn the body with
+`Hull::placement`:
+
+```rust,ignore
+let (position, rotation) = hull.placement(model_position, model_rotation);
+let body = HULLS.body(position, 0, FP::ONE).unwrap().with_rotation(rotation);
+spawn_body(frame, body, Collider::new(HULLS.shape(0).unwrap()));
+```
