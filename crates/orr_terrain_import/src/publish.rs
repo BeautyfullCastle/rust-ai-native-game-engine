@@ -8,7 +8,7 @@
 use crate::{import_raw16, Error, Recipe, Result};
 use orr_terrain::Terrain;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -137,7 +137,7 @@ enum Step {
 fn directory_sync(parent: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        File::open(parent)?.sync_all()
+        fs::File::open(parent)?.sync_all()
     }
     #[cfg(not(unix))]
     {
