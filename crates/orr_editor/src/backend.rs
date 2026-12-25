@@ -438,6 +438,33 @@ fn sdk_client_allowed(name: &str, caps: Caps) -> bool {
         && caps.has(orr_remote::Cap::Read) && !caps.has(orr_remote::Cap::Approve)
 }
 
+/// Tests: waits until the host has published the history it has now. A real publication, not a
+/// delay: the host looks at its history only every 25 ms, so the notice can come after the answer
+/// to the edit or save that caused it. `agent` must have subscribed to `history` before that
+/// change. It gets the same broadcast as the editor, and the read after it makes sure that the
+/// whole broadcast was sent, so the editor's next `sync` takes the notice in.
+#[cfg(all(test, any(feature = "sprites", all(target_os = "linux", target_arch = "x86_64", feature = "navigation-export"))))]
+pub(crate) fn wait_for_published_history(agent: &mut ErpClient) {
+    let history = agent.call("history.list", serde_json::Value::Null).unwrap();
+    let entries = history["entries"].as_array().unwrap();
+    let last_id = entries.last().map(|entry| entry["id"].clone());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        agent.poll().unwrap();
+        if agent.notifications.iter().any(|note| {
+            note["method"] == "watch.history"
+                && note["params"]["len"].as_u64() == Some(entries.len() as u64)
+                && note["params"]["dirty"] == history["dirty"]
+                && note["params"]["last"].get("id").cloned() == last_id
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "host did not publish the committed history");
+        std::thread::yield_now();
+    }
+    agent.call("sim.state", serde_json::Value::Null).unwrap();
+}
+
 #[cfg(all(test, feature = "static-gameplay"))]
 mod gameplay_sdk_caps_tests {
     use super::*;

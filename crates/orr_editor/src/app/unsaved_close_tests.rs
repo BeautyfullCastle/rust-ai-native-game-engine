@@ -1,6 +1,7 @@
 //! Actual EditorApp root-viewport close events, without a GPU or native window.
 //! These tests keep scene, sprite-sidecar, and Collect UI dirty state independent.
 use super::*;
+use crate::backend::wait_for_published_history;
 use egui_kittest::{kittest::Queryable, Harness};
 use std::{fs, path::Path};
 
@@ -904,34 +905,6 @@ fn actual_app_controlled_screenshot_exit_is_not_a_native_close_request() {
     assert!(png.is_file());
     assert!(harness.state().shot.is_none());
     assert!(harness.state().editor.is_dirty());
-}
-
-// A real host history publication, not a delay or an editor cache mutation.
-// The observer receives the same broadcast as the editor. The following read
-// barrier ensures that publication has finished before the close-frame pump.
-fn wait_for_published_history(agent: &mut orr_remote::ErpClient) {
-    use std::time::{Duration, Instant};
-    let history = agent.call("history.list", serde_json::Value::Null).unwrap();
-    let entries = history["entries"].as_array().unwrap();
-    let last_id = entries.last().map(|entry| entry["id"].clone());
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        agent.poll().unwrap();
-        if agent.notifications.iter().any(|note| {
-            note["method"] == "watch.history"
-                && note["params"]["len"].as_u64() == Some(entries.len() as u64)
-                && note["params"]["dirty"] == history["dirty"]
-                && note["params"]["last"].get("id").cloned() == last_id
-        }) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "host did not publish the committed history"
-        );
-        std::thread::yield_now();
-    }
-    agent.call("sim.state", serde_json::Value::Null).unwrap();
 }
 
 fn assert_capture_receipt_current(

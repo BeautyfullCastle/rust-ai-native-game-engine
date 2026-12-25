@@ -50,6 +50,10 @@ fn author(root: &Path) -> (Editor, NavigationPanel, TerrainPanel) {
         fs::read(root.join("authored.orrt")).unwrap(),
         terrain.document.bytes().unwrap()
     );
+    let mut observer = editor.backend.agent_client("history-observer").unwrap();
+    observer
+        .call("watch.subscribe", json!({"topics": ["history"]}))
+        .unwrap();
     let mut navigation = NavigationPanel::default();
     navigation.start = ["-3".into(), "0".into()];
     navigation.goal = ["3".into(), "0".into()];
@@ -63,6 +67,11 @@ fn author(root: &Path) -> (Editor, NavigationPanel, TerrainPanel) {
     let saved = fs::read_to_string(&scene).unwrap();
     assert!(saved.contains("terrain_revision:"));
     assert!(saved.contains("graph_revision:"));
+    // The notice of the save makes the editor ask for the entity rows again, and an export
+    // waits for them. Take it in here, not in the middle of a test.
+    crate::backend::wait_for_published_history(&mut observer);
+    drop(observer);
+    wait(&mut editor, None);
     (editor, navigation, terrain)
 }
 
