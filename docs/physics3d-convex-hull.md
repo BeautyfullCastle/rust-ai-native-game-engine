@@ -64,30 +64,55 @@ spawn_body(frame, body, Collider::new(hulls.shape(0).unwrap()));
 |---|---|---|
 | Input points | 256 | the build is cubic in the worst case |
 | Vertices | 64 | bounds the support scans and the stack arrays |
-| Faces | 64 | bounds the face tests; a round cloud reaches it at 34 vertices |
+| Faces | 64 | bounds the face tests and the edge step; a round cloud reaches it at 34 vertices |
 | Vertices per face | 32 | bounds the clipped polygon |
 | Input coordinates | within 100 | the mass integrals fit in `i128` |
 | Thickness | at least 0.05 | same as the smallest shape size |
 
 ## Cost
 
-A hull pair tests up to 64 faces against 64 vertices in both directions and up
-to 126 x 126 edge pairs, most of them rejected by two sign tests. Narrow phase
-work uses stack arrays only. Box, sphere and capsule pairs run the code they ran
-before.
+A hull pair runs these steps and stops at the first that finds a gap:
+
+1. Move the vertices of the second shape into the frame of the first and test
+   the faces of the first (up to 64 faces against 64 vertices).
+2. Move its faces and edges and test its faces.
+3. Test edge pairs. For each edge of the first shape the faces of the second are
+   sorted once by side, and only the edges of the second that cross are looked
+   at (up to 126 x 64 face sorts, instead of 126 x 126 edge pairs).
+
+A face test stops at the first vertex that shows the face cannot change the
+result. All of this is exact: the contacts and the golden checksums are the same
+as with the plain search, which `hull/collide_tests.rs` compares against. Narrow
+phase work uses stack arrays only. Box, sphere and capsule pairs do not run this
+code.
 
 Measured per tick with 500 bodies (`cargo bench -p orr_physics3d`, one
-performance core of an i7-14700, lowest of five runs with other builds running):
+performance core of an i7-14700, before and after executables run in turn six
+times, lowest estimate of each):
 
-| Case | Time |
-|---|---|
-| boxes, spheres, capsules, settled (`mixed_settled_500`) | 0.86 ms |
-| half small hulls, settling (`hull_mixed_settling_500`) | 2.5 ms |
-| small hulls, settling and settled (`hull_settling_500`, `hull_settled_500`) | 6.2 and 7.0 ms |
-| 62 face hulls, settled (`hull_round_settled_500`) | 59 ms |
+| Case | Before | After |
+|---|---|---|
+| boxes, spheres, capsules, settled (`mixed_settled_500`) | 0.88 ms | 0.84 ms |
+| half small hulls, settling (`hull_mixed_settling_500`) | 2.5 ms | 2.1 ms |
+| small hulls, settling (`hull_settling_500`) | 6.2 ms | 4.0 ms |
+| small hulls, settled (`hull_settled_500`) | 7.1 ms | 4.6 ms |
+| 62 face hulls, settled (`hull_round_settled_500`) | 57 ms | 19 ms |
 
-A round hull near the face limit is too slow to use in large numbers. `orr hull`
-makes such hulls from round models, so use a sphere or capsule shape there.
+Cost grows with the face count. 500 round hulls of one size, settled, per tick:
+
+| Vertices and faces | 10, 16 | 14, 24 | 18, 32 | 22, 39 | 26, 46 | 34, 62 |
+|---|---|---|---|---|---|---|
+| Time | 4.8 ms | 6.5 ms | 8.1 ms | 11 ms | 14 ms | 23 ms |
+
+(One run of a temporary timing test on the same core, best of eight batches. It
+reads higher than the benchmark for the 62 face case.)
+
+Round hulls near the face limit are still slow: 500 of them take more than a
+60 Hz tick (16.7 ms), mostly in the edge step. `orr hull` makes such hulls from
+round models, so use a sphere or capsule shape there when there are many.
+Small hulls are still about five times the cost of primitives. There is no
+bounding box rejection before step 1 and no coherence between ticks: a pair
+starts from nothing, so that a rollback gives the same result as a straight run.
 
 ## Other limits
 
