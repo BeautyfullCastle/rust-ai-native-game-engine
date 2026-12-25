@@ -134,6 +134,8 @@ impl<T: Component> ListPool<T> {
 
 /// Type-erased handle to a [`ListPool<T>`].
 pub trait AnyListPool: Send + Sync {
+    /// True when no list of the pool holds an item.
+    fn is_empty(&self) -> bool;
     fn hash_into(&self, h: &mut Xxh3);
     fn copy_from(&mut self, other: &dyn AnyListPool);
     /// Appends `slot_count u32`, per slot `version u32, alive u8, items`
@@ -147,6 +149,10 @@ pub trait AnyListPool: Send + Sync {
 }
 
 impl<T: Component> AnyListPool for ListPool<T> {
+    fn is_empty(&self) -> bool {
+        self.slots.iter().all(|s| s.items.is_empty())
+    }
+
     fn hash_into(&self, h: &mut Xxh3) {
         hash_len(h, self.slots.len());
         for s in &self.slots {

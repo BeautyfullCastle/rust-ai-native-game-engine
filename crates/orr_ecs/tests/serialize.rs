@@ -241,3 +241,47 @@ fn carried_to_keeps_entities_and_every_store_with_the_same_name_and_size() {
     assert_eq!(new.spawn(), old.spawn());
     assert_eq!(new.alloc_list::<Score>(), old.alloc_list::<Score>());
 }
+
+/// Every kind of store with another size: named until the conversion fills it in.
+#[test]
+fn lost_in_names_what_changed_its_size_and_came_out_empty() {
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+    struct Big([i64; 9]);
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+    struct BigConfig([i64; 9]);
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+    struct BigScore([i64; 9]);
+
+    let old = build_frame();
+    assert!(old.lost_in(&old.carried_to(test_registry())).is_empty(), "the same layout loses nothing");
+
+    let mut b = ComponentRegistryBuilder::new();
+    b.register_component::<Vel>("Vel");
+    b.register_component::<Tag>("Renamed");
+    b.register_component::<Big>("Health");
+    b.register_singleton::<BigConfig>("GameConfig");
+    b.register_list::<BigScore>("Score");
+    let registry = b.build();
+    let forgot = old.carried_to(registry.clone());
+    assert_eq!(old.lost_in(&forgot), ["component \"Health\"", "singleton \"GameConfig\"", "list \"Score\""]);
+
+    let mut filled = old.carried_to(registry.clone());
+    let owner = old.dense::<Health>().0[0];
+    filled.add(owner, Big([0; 9]));
+    filled.set_singleton(BigConfig([1; 9]));
+    let list = filled.alloc_list::<BigScore>();
+    filled.list_push(list, BigScore([0; 9]));
+    assert!(old.lost_in(&filled).is_empty(), "one entity is enough: a conversion may drop some");
+
+    // Nothing to lose: the entities are gone, or the old frame held nothing.
+    let mut gone = forgot;
+    for &entity in old.dense::<Health>().0 {
+        gone.despawn(entity);
+    }
+    assert!(!old.lost_in(&gone).iter().any(|what| what.contains("Health")));
+    let empty = Frame::new(test_registry());
+    assert!(empty.lost_in(&empty.carried_to(registry)).is_empty());
+}
