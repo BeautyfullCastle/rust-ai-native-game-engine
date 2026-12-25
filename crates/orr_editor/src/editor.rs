@@ -75,6 +75,8 @@ const ROWS_LIMIT: u64 = 20_000;
 const INSPECT_EVERY: Duration = Duration::from_millis(50);
 /// How often the list of connected clients is refreshed.
 const CLIENTS_EVERY: Duration = Duration::from_millis(500);
+/// How often `sync` asks again whether the session still plays while it waits for a playing frame.
+const SYNC_ASK_EVERY: Duration = Duration::from_millis(50);
 /// Most messages the log keeps.
 const LOG_LIMIT: usize = 200;
 
@@ -1786,21 +1788,31 @@ impl Editor {
             // The host answers in order: this returns after every request sent so far.
             let Ok(state) = self.call("sim.state", J::Null) else { return };
             self.apply_state(&state);
-            // The frame the host publishes for that state. The checksum alone is
-            // not enough: right after a pause the tick and checksum are the same
-            // as the last frame that was still marked playing.
-            if !self.sim.playing {
-                let want = self.sim.checksum;
-                let end = Instant::now() + Duration::from_secs(3);
-                while Instant::now() < end {
-                    self.refresh_view();
+            // The frame the host publishes for that state arrives on its own channel,
+            // possibly after the answer. The checksum alone is not enough: right after
+            // a play or a pause the tick and checksum are those of the frame before it.
+            let end = Instant::now() + Duration::from_secs(3);
+            let mut ask = Instant::now() + SYNC_ASK_EVERY;
+            while Instant::now() < end {
+                self.refresh_view();
+                let arrived = if self.sim.playing {
+                    // Ticks go on, so only the state can match.
+                    self.timeline().is_some_and(|t| t.playing)
+                } else {
                     let timeline_matches = self.sim.mode != Mode::Play
                         || self.timeline().is_some_and(|t| !t.playing && t.tick == self.sim.head_tick);
-                    if self.down.is_some() || (self.checksum == want && timeline_matches) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
+                    self.checksum == self.sim.checksum && timeline_matches
+                };
+                if self.down.is_some() || arrived {
+                    break;
                 }
+                // A running session can pause by itself or through another client.
+                if self.sim.playing && Instant::now() >= ask {
+                    let Ok(state) = self.call("sim.state", J::Null) else { return };
+                    self.apply_state(&state);
+                    ask = Instant::now() + SYNC_ASK_EVERY;
+                }
+                std::thread::sleep(Duration::from_millis(1));
             }
             self.wait_preview();
             self.pump();
