@@ -73,6 +73,7 @@ pub mod link;
 mod local;
 pub mod methods;
 mod net;
+mod profile;
 mod proposals;
 mod remote;
 mod remote_view;

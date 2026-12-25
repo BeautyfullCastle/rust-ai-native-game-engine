@@ -9,6 +9,7 @@ use crate::event::SimEvent;
 use crate::game::Game;
 use crate::hotpatch::invoke_system;
 use crate::input::TickInputs;
+use crate::observer::StepObserver;
 use crate::system::System;
 
 /// Owns one game's registry, current `Frame`, fixed system list and tick
@@ -37,6 +38,8 @@ pub struct Simulation<G: Game> {
     /// seen the same patches never silently compares state against a
     /// simulation that has.
     patch_generation: u32,
+    /// Told when each system has run. `None` (the default) costs a branch.
+    observer: Option<Box<dyn StepObserver>>,
 }
 
 /// A fixed, deterministic 64-bit mix (SplitMix64's finalizer, integer-only)
@@ -152,6 +155,7 @@ impl<G: Game> Simulation<G> {
             commands: Commands::new(),
             build_id,
             patch_generation: 0,
+            observer: None,
         }
     }
 
@@ -184,6 +188,12 @@ impl<G: Game> Simulation<G> {
     /// test that wants to simulate one).
     pub fn on_patch_applied(&mut self) {
         self.patch_generation = self.patch_generation.wrapping_add(1);
+    }
+
+    /// Installs (or with `None` removes) a tool that is told when each
+    /// system has run. It cannot see or change the simulation's state.
+    pub fn set_step_observer(&mut self, observer: Option<Box<dyn StepObserver>>) {
+        self.observer = observer;
     }
 
     pub fn build_id(&self) -> u64 {
@@ -265,6 +275,9 @@ impl<G: Game> Simulation<G> {
         let tick = self.frame.tick() + 1;
         self.frame.set_tick(tick);
         let mut events = Vec::new();
+        if let Some(observer) = self.observer.as_mut() {
+            observer.tick_started(tick);
+        }
 
         for (i, sys) in self.systems.iter_mut().enumerate() {
             let mut ctx = SimContext {
@@ -281,6 +294,12 @@ impl<G: Game> Simulation<G> {
             // off by default behind the `hotpatch` feature).
             invoke_system::<G>(sys.as_mut(), &mut ctx);
             self.commands.apply(&mut self.frame);
+            if let Some(observer) = self.observer.as_mut() {
+                observer.system_finished(i as u16, sys.name());
+            }
+        }
+        if let Some(observer) = self.observer.as_mut() {
+            observer.tick_finished(tick);
         }
 
         events
