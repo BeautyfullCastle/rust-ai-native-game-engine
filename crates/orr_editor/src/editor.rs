@@ -2093,8 +2093,9 @@ impl Editor {
                 }
                 self.backend.spec.set_local_scene_path(path.to_path_buf());
                 // Known now: until the state answer comes, the editor must not pair the new
-                // document with the old file name or the old unsaved edits.
-                if !self.game().has_pinned_scene() {
+                // document with the old file name or the old unsaved edits. A remote host may keep
+                // saving to its own file, so its path waits for that answer.
+                if self.spec().is_local() && !self.game().has_pinned_scene() {
                     self.sim.scene_path = Some(path.display().to_string());
                 }
                 self.sim.dirty = false;

@@ -27,8 +27,10 @@ declared model and license assets. Review the license yourself and acknowledge
 that review before selecting **Load agent art**. Loading prepares a candidate;
 it does not install a package or apply the model. Set the offset and scale,
 select **Apply agent art**, and use the explicit art Undo/Redo controls to
-inspect the in-memory change. Select **Save agent art** to persist it for the
-scene. Removal requires its separate confirmation control.
+inspect the in-memory change. A loaded model or edited fields that are not
+applied block Play; select **Reset agent art form** to drop them and return to
+the applied art. Art Undo and Redo also drop a loaded model. Select **Save agent
+art** to persist the applied art for the scene. Removal requires its separate confirmation control.
 
 The saved art lives in a scene-associated sidecar named by appending
 `.mesh-art.json` to the complete scene filename (for example,
