@@ -67,9 +67,10 @@ The game loads it with Hull::from_file_bytes(include_bytes!(..)); see docs/physi
   --out FILE  the hull file to write; an existing file is never overwritten
   --scale N   multiply the model by N (default 1)
 
-Takes the positions of all mesh nodes in the rest pose. The model must be in the glTF subset
-of orr_model (crates/orr_model/README.md). A model with too many corners is reduced; the output
-prints the largest distance from a model point to the hull.
+Takes the positions of all mesh nodes in the rest pose. Materials, textures and images are not
+read (crates/orr_model/README.md says which files are accepted). A model with too many corners is
+reduced; the output prints the largest distance from a model point to the hull, and a note for
+anything that changed how the shape was read.
 
 Examples:
   orr hull crate.glb --out assets/crate.hull

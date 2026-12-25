@@ -138,9 +138,13 @@ orr hull rock.glb --out rock.hull [--scale 0.5]
 ```
 
 The points are the positions of all mesh nodes of the default scene with node
-transforms applied, in the rest pose for a skinned model. The glTF subset is
-the one of `orr_model` (see `crates/orr_model/README.md`): a model it rejects
-is rejected here too.
+transforms applied, in the rest pose for a skinned model and with morph targets
+at their default weights. Only the geometry is read, so materials, textures,
+images, normals and UVs do not matter. The command prints a `note:` line (and
+`notes` in `--json`) for what changed how the shape was read, and fails with the
+name of anything it cannot read, such as required Draco or meshopt compression.
+The accepted files are those of `orr_model::import::geometry` (see
+`crates/orr_model/README.md`).
 
 A model can have more corners than a hull may have. The command starts from the
 points farthest along 26 fixed directions, then adds the point farthest outside

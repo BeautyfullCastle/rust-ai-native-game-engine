@@ -34,6 +34,72 @@ not a replacement for a complete glTF library or metallic-roughness PBR renderer
 The initial normal `gltf 1.4.1` registry fetch was blocked by the executor's
 network policy; no third-party code was vendored or downloaded around that block.
 
+## Common exporter files
+
+The rules above are the strict path. Two further paths read files with the
+defaults of common tools. They are built for what glTF 2.0 allows and what
+Blender is known to write. No file from Blender or another exporter was tried;
+the tests use hand-written files.
+
+```mermaid
+flowchart LR
+    file[.gltf or .glb] --> strict[import: strict schema]
+    file --> sanitize[rewrite JSON and record notes]
+    sanitize --> common[import::common: StaticModel and notes]
+    sanitize --> geometry[import::geometry: positions and notes]
+    common --> strict
+    geometry --> loader[shared buffer and accessor checks]
+    strict --> loader
+```
+
+The relaxed paths rewrite only the parts listed here, then run the same schema,
+resource loader and limits as the strict path. A field that is not listed still
+rejects, and so does a repeated JSON key.
+
+### `import::common` (renderable static model)
+
+Returns a `StaticModel` and a `Vec<ImportNote>`. The renderer draws opaque,
+single-sided diffuse surfaces, so the rest is approximated or ignored:
+
+| Source | Result |
+| --- | --- |
+| No material | white material |
+| Metallic or roughness other than 0 and 1, also by default | read as 0 and 1 |
+| `doubleSided` | single-sided, back faces are not drawn |
+| Normal, occlusion, emissive and metallic-roughness textures, emission | ignored |
+| Mipmap or mixed sampler filters | one filter without mipmaps |
+| Images that no base color texture uses (JPEG included) | not read |
+| Attributes other than POSITION, NORMAL, TEXCOORD_0 | ignored |
+| Cameras, animations, extensions that are only in `extensionsUsed` | ignored |
+| Morph targets whose default weights are all 0 | ignored |
+
+Still refused: skins, morph targets with a nonzero default weight, alpha mode
+MASK or BLEND, a required extension other than `KHR_texture_transform`,
+`EXT_mesh_gpu_instancing`, a JPEG or other non-PNG base color image, a base
+color texture on another UV set, missing normals, missing UVs on a textured
+primitive, and non-triangle primitives.
+
+### `import::geometry` (shape only)
+
+Returns the positions of the default scene with node transforms, and notes.
+No material, texture or image is read, and normals and UVs may be absent.
+Skinned models are read in their rest pose (needs the `animation` feature) and
+morph targets at their default weights. Triangle lists, strips and fans are
+accepted. `ImportNote::affects_shape` tells which notes matter for the shape.
+
+Refused: a required extension that is not about appearance (Draco, meshopt,
+quantization and any unknown one), `EXT_mesh_gpu_instancing`, points and lines,
+and more than 4 joint influences on a skinned model.
+
+### What stays in every path
+
+Byte, decoded image, vertex, index, primitive, node and depth budgets; paths
+and symlinks contained in the package root; absolute and percent-encoded URIs
+rejected; finite values; index bounds; no node cycles. An image that is not
+read is not resolved either. Exporters percent-encode a space or a non-ASCII
+letter in the name of a separate `.bin` or PNG file, so such a `.gltf` is
+refused: rename the files or export `.glb`.
+
 ## Static texture transforms
 
 Static base-color textures support declared `KHR_texture_transform`: offset,
