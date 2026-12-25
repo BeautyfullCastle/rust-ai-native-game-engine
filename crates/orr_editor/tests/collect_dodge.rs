@@ -256,11 +256,11 @@ fn export_actual_editor_project(project: &Project) {
         .canonicalize()
         .unwrap();
     let runtime =
-        PathBuf::from(std::env::var_os("ORR_COLLECT_RUNTIME").expect("mandatory built runtime"))
+        PathBuf::from(std::env::var_os("ORR_COLLECT_RUNTIME").expect("set ORR_COLLECT_RUNTIME; this export step needs Linux (sha256sum, bwrap)"))
             .canonicalize()
             .unwrap();
     let exporter =
-        PathBuf::from(std::env::var_os("ORR_COLLECT_EXPORTER").expect("mandatory built exporter"))
+        PathBuf::from(std::env::var_os("ORR_COLLECT_EXPORTER").expect("set ORR_COLLECT_EXPORTER; this export step needs Linux (sha256sum, bwrap)"))
             .canonicalize()
             .unwrap();
     assert!(runtime.starts_with(&workspace));

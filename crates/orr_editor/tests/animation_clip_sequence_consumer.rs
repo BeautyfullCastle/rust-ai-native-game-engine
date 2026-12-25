@@ -204,7 +204,8 @@ fn checkpoint(h: &mut Harness<'_, EditorApp>, tick: u64) -> (u64, u64, Vec<u8>) 
 fn actual_cli_room_yard_widgets_save_reopen_play_and_authority_parity() {
     assert_eq!(
         std::env::var("ORR_SEQUENCE_REQUIRE_SOFTWARE").as_deref(),
-        Ok("1")
+        Ok("1"),
+        "set ORR_SEQUENCE_REQUIRE_SOFTWARE=1; this test needs a software Vulkan adapter"
     );
     let cli =
         PathBuf::from(std::env::var_os("ORR_ANIMATION_SEQUENCE_CLI").expect("absolute built CLI"));

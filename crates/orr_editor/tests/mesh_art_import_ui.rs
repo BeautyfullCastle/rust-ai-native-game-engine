@@ -941,7 +941,7 @@ fn raw_agent_glb_import_is_applied_saved_reopened_and_exported_in_the_editor() {
         }
         click(&mut harness, "Add prop");
     }
-    assert!(harness
+    assert!(!harness
         .get_by_role_and_label(Role::Button, "Add prop")
         .accesskit_node()
         .is_disabled());
@@ -979,6 +979,23 @@ fn raw_agent_glb_import_is_applied_saved_reopened_and_exported_in_the_editor() {
     if let Some(directory) = capture_directory.as_deref() {
         capture(directory, "saved-agent-art-and-prop.png", &mut harness);
     }
+    // Fills the scene to the 128 prop limit; nothing after this is saved.
+    let add_disabled = |harness: &Harness<'_, EditorApp>| {
+        harness
+            .get_by_role_and_label(Role::Button, "Add prop")
+            .accesskit_node()
+            .is_disabled()
+    };
+    for _ in saved_prop_records.len()..127 {
+        click(&mut harness, "Duplicate selected prop");
+    }
+    // Duplicating drops the loaded candidate, so it is loaded again.
+    click(&mut harness, "I have reviewed rights to use these props");
+    click(&mut harness, "Load prop candidate");
+    set_field(&mut harness, "Prop name", "Last");
+    assert!(!add_disabled(&harness));
+    click(&mut harness, "Add prop");
+    assert!(add_disabled(&harness));
     drop(harness);
 
     fixture.hide_sources();
