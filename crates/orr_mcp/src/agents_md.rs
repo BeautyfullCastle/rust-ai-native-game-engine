@@ -147,6 +147,7 @@ pub fn render(discover: &J, types: &J, schema: &J, groups: ToolGroups) -> String
     line("| `orr profile [--ticks N] [--off]` | time of each simulation system of the play session | `read` |");
     line("| `orr save [--write]` | scene YAML to stdout, or write the host's scene file | `read` / `scene_edit` |");
     line("| `orr agents-md` | this guide, generated from the host | `read` |");
+    line("| `orr hull <model.gltf\\|.glb> --out <file> [--scale N]` | local: make a convex hull collider file from a model (`docs/physics3d-convex-hull.md`); never overwrites | no host |");
     line("");
     line("Ops (for `apply`, `propose`; `set` and friends are the same words as commands):");
     line("");
