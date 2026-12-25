@@ -201,6 +201,16 @@ target\release\orr_editor.exe --game yard3d
 
 ## 5. 내 프로젝트 만들고 실행하기
 
+Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다.
+
+```powershell
+target\release\orr.exe new C:\Games\my_game
+cd C:\Games\my_game
+cargo run --profile iterate
+```
+
+폴더는 없거나 비어 있어야 합니다. 이름을 크레이트 이름으로 쓸 수 없으면(한글, 공백, 숫자로 시작) `--name`을 주고, `orr.exe`를 다른 곳에 두었으면 `--engine <저장소 경로>`를 줍니다. 아래는 에디터에서 여는 프로젝트입니다.
+
 윈도우에서 새로 만들 수 있는 프로젝트 종류는 Room(3D 방 탈출), Arena(2D 두 명 경기장), Collect(2D 모으기·피하기)입니다. Room은 아래 `orr_new_room`과 에디터 메뉴로 만들고, Arena와 Collect는 이 절 끝의 `orr_new_arena`로 만듭니다.
 
 ```powershell

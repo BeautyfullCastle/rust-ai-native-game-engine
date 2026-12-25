@@ -33,7 +33,17 @@ target\release\orr_editor.exe --game arena
 target\release\orr_editor.exe --game yard3d
 ```
 
-### 3. 내 게임 프로젝트 만들기 (Room)
+### 3. 내 게임 프로젝트 만들기
+
+코드로 만드는 2D 게임 프로젝트는 `orr new`로 시작합니다. 에디터는 필요 없습니다. 저장소 밖의 새 폴더나 빈 폴더를 줍니다.
+
+```powershell
+target\release\orr.exe new C:\Games\my_game
+cd C:\Games\my_game
+cargo run --profile iterate
+```
+
+방향키나 WASD로 움직여 동전을 모으는 게임이 생깁니다. 폴더 이름을 크레이트 이름으로 쓸 수 없으면 `--name`을 붙입니다. Room 프로젝트는 다음과 같이 만듭니다.
 
 ```powershell
 target\release\orr_new_room.exe --output C:\Games\MyRoom --seed room-01

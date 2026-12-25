@@ -17,7 +17,7 @@ fn env(key: &str) -> Option<String> {
 }
 
 /// Commands whose operands may contain a `--name` of their own (`spawn --name crate`).
-const OWN_NAME: &[&str] = &["spawn", "propose", "apply"];
+const OWN_NAME: &[&str] = &["spawn", "propose", "apply", "new"];
 
 /// Splits the process arguments into the global options and the rest
 /// (the command word first). Global options may appear anywhere, except that
