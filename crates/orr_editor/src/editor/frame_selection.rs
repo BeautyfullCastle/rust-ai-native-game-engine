@@ -66,7 +66,7 @@ impl Editor {
 }
 fn radius(shape: Shape3) -> Result<f32, String> {
     let half = match shape {
-        Shape3::Box { half } => half,
+        Shape3::Box { half } | Shape3::Hull { half, .. } => half,
         Shape3::Sphere { radius } => {
             if radius.is_finite() && radius > 0.0 {
                 return Ok(radius);

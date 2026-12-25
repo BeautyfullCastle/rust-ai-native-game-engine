@@ -32,7 +32,7 @@ fn segments(item: &RenderItem3) -> Option<Vec<Segment>> {
     let positive = |v: f32| v.is_finite() && v > 0.0;
     let mut lines = Vec::with_capacity(MAX_SEGMENTS);
     match item.style.shape {
-        Shape3::Box { half } => {
+        Shape3::Box { half } | Shape3::Hull { half, .. } => {
             if !half.into_iter().all(positive) {
                 return None;
             }

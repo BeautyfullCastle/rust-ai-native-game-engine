@@ -4,7 +4,7 @@
 
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
-use orr_physics3d::{Body, Collider, BODY_DYNAMIC, SHAPE_BOX, SHAPE_CAPSULE, SHAPE_SPHERE, SLEEP_FLAG};
+use orr_physics3d::{Body, Collider, BODY_DYNAMIC, SHAPE_BOX, SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, SLEEP_FLAG};
 use orr_render::math3::{quat_rotate, Vec3 as A3};
 use orr_render::{Camera3D, Lighting, Material, OrbitCamera, RenderList3D};
 use orr_view::{fp_to_f32, fp_to_transform3, fp_to_vec3, Extracted3, Extractor3, InterpMode, RenderItem3, Shape3, Style3};
@@ -16,6 +16,7 @@ const GROUND_COLOR: [f32; 3] = [0.30, 0.34, 0.28];
 const SPHERE_COLOR: [f32; 3] = [0.05, 0.50, 0.48];
 const BOX_COLOR: [f32; 3] = [0.80, 0.26, 0.05];
 const CAPSULE_COLOR: [f32; 3] = [0.50, 0.12, 0.70];
+const HULL_COLOR: [f32; 3] = [0.75, 0.55, 0.08];
 /// Speed (units per second) at which a body is shown at full brightness.
 const FULL_BRIGHT_SPEED: f32 = 6.0;
 
@@ -136,6 +137,11 @@ fn extract_body(entity: Entity, body: &Body, collider: &Collider, layers: u32) -
             }
             (Shape3::Box { half }, if dynamic { BOX_COLOR } else { WALL_COLOR }, (0.7, 0.0))
         }
+        SHAPE_HULL => (
+            Shape3::Hull { hull: shape.hull, half: fp_to_vec3(shape.half).to_array() },
+            if dynamic { HULL_COLOR } else { WALL_COLOR },
+            (0.6, 0.05),
+        ),
         SHAPE_CAPSULE => (
             Shape3::Capsule { half_length: fp_to_f32(shape.half.y), radius: fp_to_f32(shape.radius) },
             CAPSULE_COLOR,
@@ -173,6 +179,7 @@ pub fn fill_list(items: &[RenderItem3], list: &mut RenderList3D) {
             Shape3::Box { half } => list.cuboid(p, r, half, &m),
             Shape3::Capsule { half_length, radius } => list.capsule(p, r, half_length, radius, &m),
             Shape3::Plane { half_x, half_z } => list.plane(p, half_x, half_z, &m),
+            Shape3::Hull { hull, .. } => list.hull(p, r, hull, &m),
         }
     }
 }
@@ -219,7 +226,7 @@ pub fn debug_lines(frame: FrameView<'_>, list: &mut RenderList3D) {
         let s = &collider.shape;
         let r = fp_to_f32(s.radius);
         let half: A3 = match s.kind {
-            SHAPE_BOX => {
+            SHAPE_BOX | SHAPE_HULL => {
                 let h = [fp_to_f32(s.half.x), fp_to_f32(s.half.y), fp_to_f32(s.half.z)];
                 let axes = [quat_rotate(rot, [1.0, 0.0, 0.0]), quat_rotate(rot, [0.0, 1.0, 0.0]), quat_rotate(rot, [0.0, 0.0, 1.0])];
                 std::array::from_fn(|i| axes[0][i].abs() * h[0] + axes[1][i].abs() * h[1] + axes[2][i].abs() * h[2])

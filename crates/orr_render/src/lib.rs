@@ -11,7 +11,7 @@
 //!   [`OffscreenTarget::sample_view`] in egui).
 //!
 //! 3D: [`Renderer3D`] draws a [`RenderList3D`] (instanced sphere, box, capsule
-//! and plane meshes with a [`Material`] each, 3D debug lines, one shadow
+//! and plane meshes and uploaded convex hulls with a [`Material`] each, 3D debug lines, one shadow
 //! casting sun plus hemisphere ambient) through a [`Camera3D`] with a depth
 //! buffer and MSAA. See `renderer3d.rs` for the frame and the shading model.
 //!
@@ -48,7 +48,7 @@ pub mod text;
 
 pub use camera::Camera;
 pub use camera3d::{Camera3D, OrbitCamera, Projection};
-pub use list3d::{Instance3D, Lighting, LineInstance3D, Material, RenderList3D, SurfaceInstance, IDENTITY_ROT};
+pub use list3d::{HullInstance, Instance3D, Lighting, LineInstance3D, Material, RenderList3D, SurfaceInstance, IDENTITY_ROT};
 pub use mesh::{MeshKind, MeshSet, Vertex3, DEFAULT_SEGMENTS};
 pub use renderer3d::{light_view_proj, Renderer3D, Settings3D, SphereLod3D, SphereLodError3D, SphereLodStats3D, DEFAULT_CLEAR_3D};
 pub use surface::{ParamKind, ShaderError, SurfaceId, SurfaceParam, SurfaceShader, SurfaceTextureSlot, TextureKind, MAX_SURFACE_FLOATS, MAX_SURFACE_TEXTURES};

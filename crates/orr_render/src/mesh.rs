@@ -132,6 +132,24 @@ pub fn plane() -> Mesh {
     m
 }
 
+/// A flat shaded mesh of a convex solid. Each face is its outward unit normal
+/// and the indices of its corners, counter-clockwise seen from outside.
+/// A face with fewer than three corners or an index outside `vertices` is left out.
+pub fn convex<'a>(vertices: &[[f32; 3]], faces: impl IntoIterator<Item = ([f32; 3], &'a [u8])>) -> Mesh {
+    let mut m = Mesh::default();
+    for (normal, corners) in faces {
+        if corners.len() < 3 || corners.iter().any(|&i| usize::from(i) >= vertices.len()) {
+            continue;
+        }
+        let base = m.vertices.len() as u32;
+        m.vertices.extend(corners.iter().map(|&i| Vertex3 { pos: vertices[usize::from(i)], normal, cap: 0.0 }));
+        for k in 1..corners.len() as u32 - 1 {
+            m.indices.extend_from_slice(&[base, base + k, base + k + 1]);
+        }
+    }
+    m
+}
+
 pub fn build(kind: MeshKind) -> Mesh {
     match kind {
         MeshKind::Sphere => sphere(),
@@ -212,6 +230,28 @@ mod tests {
                 assert!(dot(n, avg) > 0.0, "{kind:?}: triangle {t:?} winds against its normals");
             }
             assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+        }
+    }
+
+    #[test]
+    fn a_convex_mesh_fans_each_face_and_skips_bad_ones() {
+        // A tetrahedron with one bad face of each kind added.
+        let vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let s = 1.0 / 3f32.sqrt();
+        let faces: [([f32; 3], &[u8]); 6] = [
+            ([0.0, 0.0, -1.0], &[0, 2, 1]),
+            ([0.0, -1.0, 0.0], &[0, 1, 3]),
+            ([-1.0, 0.0, 0.0], &[0, 3, 2]),
+            ([s, s, s], &[1, 2, 3]),
+            ([0.0, 0.0, 1.0], &[0, 1]),
+            ([0.0, 0.0, 1.0], &[0, 1, 4]),
+        ];
+        let m = convex(&vertices, faces);
+        assert_eq!((m.vertices.len(), m.indices.len()), (12, 12));
+        for t in m.indices.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.vertices[i as usize]);
+            let n = cross(sub(b.pos, a.pos), sub(c.pos, a.pos));
+            assert!(dot(n, a.normal) > 0.0, "{t:?}");
         }
     }
 

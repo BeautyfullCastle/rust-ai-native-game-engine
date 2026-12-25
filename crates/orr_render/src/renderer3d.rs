@@ -48,6 +48,7 @@ use crate::stats::{CpuClock, FrameStats, PassStats};
 mod composed;
 #[cfg(feature = "imported-scene")]
 mod velocity;
+mod hulls;
 mod surfaces;
 #[cfg(feature = "imported-scene")]
 pub(crate) use surfaces::surface_draws;
@@ -475,6 +476,7 @@ pub struct Renderer3D<B: Rhi> {
     mesh_indices: B::Buffer,
     mesh_ranges: [(std::ops::Range<u32>, i32); 4],
     instances: Growing<B>,
+    hulls: hulls::Hulls<B>,
     lines: Growing<B>,
     attachments: Option<Attachments<B>>,
     last_frame_stats: FrameStats,
@@ -730,6 +732,7 @@ impl<B: Rhi> Renderer3D<B> {
             mesh_indices,
             mesh_ranges: meshes.ranges,
             instances,
+            hulls: hulls::Hulls::default(),
             lines,
             engine_source: source,
             surfaces: Vec::new(),
@@ -908,6 +911,7 @@ impl<B: Rhi> Renderer3D<B> {
 
         // One instance buffer, the kinds back to back in `MeshKind` order.
         let total = list.instance_count();
+        self.hulls.clear_draws();
         let mut ranges = [0u32..0u32, 0..0, 0..0, 0..0];
         if total > 0 {
             stats.buffer_reallocations += u32::from(self.instances.reserve(rhi, total));
@@ -937,6 +941,7 @@ impl<B: Rhi> Renderer3D<B> {
                 ranges[kind as usize] = first..first + part.len() as u32;
                 first += part.len() as u32;
             }
+            self.hulls.upload(rhi, &self.instances.buffer, first, &list.hulls, &mut stats);
         }
         if !list.lines.is_empty() {
             stats.buffer_reallocations += u32::from(self.lines.reserve(rhi, list.lines.len()));
@@ -1002,6 +1007,7 @@ impl<B: Rhi> Renderer3D<B> {
                     Command::SetIndexBuffer(&self.mesh_indices),
                 ]);
                 draw_meshes(&mut commands, false, &mut stats.shadow);
+                self.hulls.commands(&mut commands, &mut stats.shadow);
             }
             self.surface_shadow_commands(&self.shadow_bind, &mut commands, &mut stats.shadow);
             rhi.encode_pass(
@@ -1040,6 +1046,7 @@ impl<B: Rhi> Renderer3D<B> {
             commands.push(Command::SetVertexBuffer(1, &self.instances.buffer));
             commands.push(Command::SetIndexBuffer(&self.mesh_indices));
             draw_meshes(&mut commands, true, &mut stats.main);
+            self.hulls.commands(&mut commands, &mut stats.main);
         }
         self.surface_main_commands(false, &mut commands, &mut stats.main);
         if !list.lines.is_empty() {

@@ -361,6 +361,7 @@ fn participating_input_key(
                     hash.float(half_length);
                     hash.float(radius);
                 }
+                orr_view::Shape3::Hull { .. } => return Err("Unsupported static collider geometry".into()),
                 orr_view::Shape3::Plane { half_x, half_z } => {
                     hash.u32(3);
                     hash.float(half_x);
@@ -697,6 +698,7 @@ fn append_procedural(
             half_length,
             item.transform.rot.to_array(),
         ),
+        Shape3::Hull { .. } => return Err("Unsupported static collider geometry".into()),
         // RenderList3D::plane deliberately uses identity rotation.
         Shape3::Plane { half_x, half_z } => (
             orr_render::mesh::plane(),
