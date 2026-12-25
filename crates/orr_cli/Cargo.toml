@@ -23,8 +23,13 @@ serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order
 # Stage local replay exports beside the destination, then commit without truncation.
 tempfile = "3"
 png = "0.18.1"
+# `orr hull`: the glTF reader and the hull builder of the games.
+orr_fp = { path = "../orr_fp" }
+orr_model = { path = "../orr_model", features = ["animation", "import"] }
+orr_physics3d = { path = "../orr_physics3d" }
 
 [dev-dependencies]
+orr_ecs = { path = "../orr_ecs" }
 orr_games = { path = "../orr_games", features = ["coop-defense"] }
 orr_edit = { path = "../orr_edit" }
 orr_reflect = { path = "../orr_reflect" }

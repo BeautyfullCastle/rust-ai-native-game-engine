@@ -5,7 +5,8 @@
 //! a few calls to a running host (the editor started with `--erp`, or the
 //! headless `orr_remote_host`), through the same call logic, texts and op
 //! format the MCP adapter `orr_mcp` uses. `orr help` documents the commands.
-//! `orr new` is the exception: it writes a game project and needs no host.
+//! `orr new` and `orr hull` are the exceptions: they write files (a game
+//! project, a hull collider) and need no host.
 //!
 //! Exit codes: 0 ok, 1 the command failed (an ERP error), 2 usage error,
 //! 3 connection or authentication error, 4 checks failed (`verify`, `apply`).
@@ -14,6 +15,7 @@ mod args;
 mod cmds;
 mod help;
 mod gameplay;
+mod hull;
 mod new_project;
 mod ops;
 mod profile;
@@ -182,9 +184,14 @@ fn main() -> ExitCode {
     if help::command(&cmd).is_none() {
         return finish_early(&CliErr::Usage(format!("unknown command '{cmd}'. Run `orr help`.")), g.json);
     }
-    // Before any connection: `new` needs no host.
-    if cmd == "new" {
-        return match new_project::run(&rest[1..], g.json) {
+    // Before any connection: these commands need no host.
+    let local = match cmd.as_str() {
+        "new" => Some(new_project::run(&rest[1..], g.json)),
+        "hull" => Some(hull::run(&rest[1..], g.json)),
+        _ => None,
+    };
+    if let Some(result) = local {
+        return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => finish(&e, g.json, Some(&cmd)),
         };
