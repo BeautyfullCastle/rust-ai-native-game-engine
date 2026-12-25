@@ -773,7 +773,7 @@ fn viewport_vertex_drag_is_transient_cancelable_snapped_and_persisted() {
     click(&mut reopened, LBL_PLAY);
     wait_for_playing(&mut reopened);
     click(&mut reopened, LBL_PAUSE);
-    click_button(&mut reopened, "\u{23ee}");
+    click_button(&mut reopened, "Rewind to the first tick");
     wait_for(&mut reopened, "timeline reset to tick zero", |app| {
         app.editor
             .timeline()

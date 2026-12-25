@@ -166,6 +166,45 @@ fn applied_art_history_clears_candidates_before_empty_undo_and_redo() {
 }
 
 #[test]
+fn reset_form_drops_unapplied_art_and_keeps_applied_art() {
+    let temporary = tempfile::tempdir().unwrap();
+    let package = static_package(temporary.path());
+    let snapshot = Snapshot::from_package(&package, "model.glb", "LICENSE.txt", [7; 32]).unwrap();
+    let mut panel = Panel {
+        scene: Some(temporary.path().join("mesh.scene.yaml")),
+        graph_revision: Some([7; 32]),
+        ..Panel::default()
+    };
+
+    // Nothing was ever applied, so Undo cannot clear the loaded model.
+    panel.reset_history(None, Some(0));
+    panel.copy_transform(&snapshot);
+    panel.candidate = Some(snapshot.clone());
+    assert!(panel.pending_form());
+    panel.reset_form();
+    assert!(panel.candidate.is_none());
+    assert!(!panel.pending_form());
+    assert!(!panel.dirty());
+
+    let applied = snapshot
+        .clone()
+        .with_transform([0.25, 0.5, 0.25], 0.5)
+        .unwrap();
+    panel.push_state(Some(applied));
+    let (cursor, entries) = (panel.cursor, panel.history.len());
+    panel.copy_transform(&snapshot);
+    panel.candidate = Some(snapshot);
+    panel.offset[0] = "9".into();
+    panel.reset_form();
+    assert!(!panel.pending_form());
+    assert_eq!(panel.offset, ["0.25", "0.5", "0.25"]);
+    assert_eq!(panel.scale, "0.5");
+    assert_eq!((panel.cursor, panel.history.len()), (cursor, entries));
+    assert!(panel.current_snapshot().is_some());
+    assert!(panel.dirty(), "the applied art is still unsaved");
+}
+
+#[test]
 fn rotation_parser_accepts_intrinsic_xyz_degrees_and_rejects_invalid_values() {
     let quaternion = parse_rotation(&["90".into(), "0".into(), "0".into()]).unwrap();
     let expected = std::f32::consts::FRAC_1_SQRT_2;

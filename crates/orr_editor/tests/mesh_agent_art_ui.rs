@@ -584,6 +584,18 @@ fn mesh_agent_art_is_authored_saved_and_reopened_without_its_source_package() {
     assert_eq!(save_as_art["license_sha256"], saved_art["license_sha256"]);
     assert_eq!(save_as_art["license_text"], saved_art["license_text"]);
     assert_eq!(save_as_art["cooked_sha256"], saved_art["cooked_sha256"]);
+    // The model loaded again above was never applied, so it still blocks Play.
+    assert!(harness
+        .get_by_label(LBL_PLAY)
+        .accesskit_node()
+        .is_disabled());
+    click(&mut harness, "Reset agent art form");
+    assert!(harness
+        .get_by_label("Reset agent art form")
+        .accesskit_node()
+        .is_disabled());
+    assert_eq!(fs::read(&save_as_sidecar).unwrap(), save_as_sidecar_bytes);
+    assert_eq!(harness.state().editor.checksum(), scene_checksum);
     assert!(!harness
         .get_by_label(LBL_PLAY)
         .accesskit_node()
