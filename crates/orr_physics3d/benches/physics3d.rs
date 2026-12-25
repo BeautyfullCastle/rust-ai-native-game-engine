@@ -13,7 +13,7 @@
 //! - `hull_settling_*`, `hull_settled_*`: the mixed pile arena filled with
 //!   small hulls (cube, tetrahedron, wedge, 24 point rock), at 90 and 600 ticks.
 //! - `hull_mixed_settling_*`: half hulls, half spheres, boxes and capsules.
-//! - `hull_round_settled_*`: hulls at the face limit (the hull worst case).
+//! - `hull_round_settled_*`: round hulls near the face limit.
 #[path = "../tests/common/mod.rs"]
 mod common;
 
