@@ -152,8 +152,8 @@ cargo clippy --workspace --all-targets
 
 아래 기능은 코드가 리눅스 전용으로 막혀 있습니다. 윈도우에서 실행하면 지원하지 않는다는 안내가 나옵니다.
 
-- Arena의 플레이어 설정 저장 (`player-settings` 기능)
 - `orr_pkg`의 번들·웹·배포 관련 하위 명령. `export-source`, `create-sprite`, `create-assembled`, `create-uv-model`, `create-retextured-model`, `create-animated-sequence`는 윈도우에서 됩니다. 윈도우용 게임 묶음은 `orr_export_windows`로 만듭니다.
+- `examples/static-game-starter`의 `bundle` 도구
 
 ## 저장소 구조
 
