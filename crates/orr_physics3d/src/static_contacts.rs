@@ -135,7 +135,7 @@ pub fn step_with_static_contacts<E>(
             return Err(StaticContactError::InvalidStaticObject(object.entity));
         }
     }
-    crate::step::validate_static_sleeping_support(frame, objects, provider)?;
+    crate::step::validate_static_sleeping_support(frame, objects, provider, scratch.hulls())?;
     crate::step::step_static(frame, scratch, objects, provider)
 }
 
@@ -145,6 +145,7 @@ pub fn step_with_static_contacts<E>(
 /// actual endpoint contacts must connect each sleeper to support against
 /// nonzero gravity. Ordinary orphan/explicit wake rules are respected. Zero
 /// gravity and an empty external-object slice need no support preflight.
+/// This entry has no hull set, so hull contacts do not count as support.
 ///
 /// Callers must use registered physics state and valid static objects, as for
 /// [`step_with_static_contacts`]. Errors leave the frame byte-for-byte unchanged.
@@ -153,7 +154,7 @@ pub fn validate_static_sleeping_support<E>(
     objects: &[StaticContactObject],
     provider: &mut impl FnMut(&[StaticContactBody], FP, &mut Vec<StaticContact>) -> Result<(), E>,
 ) -> Result<(), StaticContactError<E>> {
-    crate::step::validate_static_sleeping_support(frame, objects, provider)
+    crate::step::validate_static_sleeping_support(frame, objects, provider, None)
 }
 
 fn valid_config(cfg: &PhysicsConfig) -> bool {

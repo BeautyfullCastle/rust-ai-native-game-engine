@@ -116,7 +116,7 @@ fn validate_body(b: &Body, c: &Collider, cfg: &PhysicsConfig) -> Result<(), Terr
         || !positive(c.friction, fp!(2))
         || c.flags != 0
         || c._pad != 0
-        || c.shape._pad != 0
+        || c.shape.hull != 0
     {
         return Err(bad("unsupported collider material or flags"));
     }

@@ -13,6 +13,7 @@ macro_rules! v3 {
     };
 }
 
+pub mod hulls;
 pub mod scenes;
 
 pub fn new_frame() -> Frame {

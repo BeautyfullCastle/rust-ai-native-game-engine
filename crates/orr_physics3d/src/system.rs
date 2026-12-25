@@ -1,9 +1,11 @@
 //! Glue between the physics step and `orr_sim`'s system pipeline.
 
 use core::marker::PhantomData;
+use std::sync::Arc;
 
 use orr_sim::{Game, SimContext, System};
 
+use crate::hull::HullSet;
 use crate::step::{step, Scratch};
 
 /// A [`System`] that runs one 3D physics step per tick.
@@ -16,6 +18,11 @@ impl<G: Game> PhysicsSystem<G> {
     /// Creates the system.
     pub fn new() -> Self {
         PhysicsSystem { scratch: Scratch::new(), _game: PhantomData }
+    }
+
+    /// Creates the system of a game with hull colliders.
+    pub fn with_hulls(hulls: Arc<HullSet>) -> Self {
+        PhysicsSystem { scratch: Scratch::with_hulls(hulls), _game: PhantomData }
     }
 }
 

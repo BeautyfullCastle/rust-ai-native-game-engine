@@ -20,11 +20,16 @@
 //!
 //! # Shapes
 //!
-//! [`Shape::sphere`], [`Shape::capsule`] (axis is the local y axis) and
-//! [`Shape::cuboid`] (an OBB). Spheres and capsules are segments grown by
-//! a radius, so the narrow phase has three routines: segment/segment,
-//! segment/box and box/box. All six pairs are supported. Convex hulls are
-//! not implemented.
+//! [`Shape::sphere`], [`Shape::capsule`] (axis is the local y axis),
+//! [`Shape::cuboid`] (an OBB) and convex hulls ([`HullSet::shape`]). Spheres
+//! and capsules are segments grown by a radius. All ten pairs are supported.
+//!
+//! A [`Hull`] is built from points ([`Hull::from_points`]) and lives in an
+//! immutable [`HullSet`] outside the frame; the shape holds its index. Hand
+//! the set to [`PhysicsSystem::with_hulls`] or [`Scratch::with_hulls`], and
+//! put [`HullSet::content_hash`] into the session's `build_id`. Without the
+//! set, or with an index not in it, a hull collider gets no contacts and no
+//! query hits. See `docs/physics3d-convex-hull.md`.
 //!
 //! # Pipeline (one [`step`])
 //!
@@ -44,6 +49,11 @@
 //!      segment-edge cross axes when the segment reaches into the box. A
 //!      face-aligned normal clips the segment to the face (two points) so
 //!      a capsule lies flat.
+//!    - segment/hull: closest points over the faces and edges when apart, a
+//!      SAT over the face normals and segment-edge axes when inside.
+//!    - box/hull and hull/hull: SAT over the face normals and the edge pairs
+//!      that bound the Minkowski difference, then the same clipping and
+//!      four point reduction as box/box.
 //!    - box/box: SAT over 15 axes (faces preferred over edges by a fixed
 //!      tolerance), reference/incident face clipping with at most 8
 //!      vertices reduced to 4 (deepest, farthest, two largest areas), or
@@ -75,9 +85,11 @@
 //!
 //! # Queries
 //!
-//! [`raycast`] supports every shape. [`sphere_cast`] sweeps a sphere
-//! along a direction and returns the first hit; it is exact (a ray against
-//! the Minkowski sum of the target and the sphere), not iterated.
+//! [`raycast`] supports spheres, capsules and boxes. [`sphere_cast`] sweeps a
+//! sphere along a direction and returns the first hit; it is exact (a ray
+//! against the Minkowski sum of the target and the sphere), not iterated.
+//! Both skip hulls; [`raycast_with_hulls`] and [`sphere_cast_with_hulls`]
+//! take the [`HullSet`] and include them.
 //!
 //! # Sleeping
 //!
@@ -110,7 +122,7 @@
 //!
 //! # Not included yet
 //!
-//! Convex hulls, motorized or limited joints (ball, rod and rope joints exist),
+//! Hull model import and editor support, motorized or limited joints (ball, rod and rope joints exist),
 //! continuous collision detection, sensors/triggers,
 //! gyroscopic torque (angular velocity is integrated as a world-frame
 //! vector, which is stable but not exact for spinning non-spherical
@@ -125,6 +137,7 @@ mod collide;
 mod checked_solver;
 mod fastmath;
 mod geom;
+mod hull;
 mod joints;
 mod query;
 mod reflection;
@@ -138,7 +151,11 @@ mod manifold_tests;
 mod types;
 
 pub use joints::{add_joint, register_joints, Joint, JOINT_BALL, JOINT_HINGE, JOINT_LIMIT, JOINT_MOTOR, JOINT_PRISMATIC, JOINT_ROD, JOINT_ROPE, JOINT_SPRING};
-pub use query::{raycast, sphere_cast, QueryFilter, RayHit};
+pub use hull::{
+    Hull, HullError, HullSet, MAX_HULL_COORDINATE, MAX_HULL_FACES, MAX_HULL_FACE_VERTICES, MAX_HULL_INPUT_POINTS,
+    MAX_HULL_VERTICES, MIN_HULL_THICKNESS,
+};
+pub use query::{raycast, raycast_with_hulls, sphere_cast, sphere_cast_with_hulls, QueryFilter, RayHit};
 pub use reflection::{register_joints_reflect, register_reflect};
 pub use sleep::{apply_impulse, is_asleep, set_velocity, wake, wake_all};
 pub use step::{step, step_probed, Phase, Scratch, StepStats};
@@ -146,7 +163,7 @@ pub use static_contacts::{validate_static_sleeping_support, step_with_static_con
 pub use system::PhysicsSystem;
 pub use types::{
     Body, Collider, ContactCache, MassData, PhysicsConfig, PhysicsState, Shape, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, SHAPE_BOX,
-    SHAPE_CAPSULE, SHAPE_SPHERE, SLEEP_FLAG,
+    SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, SLEEP_FLAG,
 };
 
 use orr_ecs::{ComponentRegistryBuilder, Entity, Frame};

@@ -13,7 +13,8 @@ use orr_fp::{fp, FPVec3, FP};
 
 use crate::fastmath::{div, length, sqrt, unit, vdiv};
 use crate::geom::{any_perpendicular, closest_seg_seg, dotr, ratio_q16, segment_of, Xf};
-use crate::types::{Shape, SHAPE_BOX};
+use crate::hull::HullSet;
+use crate::types::{Shape, SHAPE_BOX, SHAPE_HULL};
 
 /// One contact point of a manifold.
 #[derive(Clone, Copy, Default)]
@@ -34,7 +35,7 @@ pub(crate) struct Manifold {
 
 impl Manifold {
     #[inline]
-    fn push(&mut self, point: FPVec3, sep: FP, id: u32) {
+    pub(crate) fn push(&mut self, point: FPVec3, sep: FP, id: u32) {
         if self.count < 4 {
             self.pts[self.count] = CPoint { point, sep, id };
             self.count += 1;
@@ -42,7 +43,7 @@ impl Manifold {
     }
 
     /// Sorts the points by id and makes the ids unique.
-    fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         let n = self.count;
         for i in 1..n {
             let mut j = i;
@@ -60,10 +61,12 @@ impl Manifold {
 }
 
 /// Contact manifold of two shapes, `a.kind <= b.kind`. Contacts exist up
-/// to `margin` of separation.
-pub(crate) fn collide(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf, margin: FP) -> Manifold {
+/// to `margin` of separation. Hull shapes without data in `hulls` get none.
+pub(crate) fn collide(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf, margin: FP, hulls: Option<&HullSet>) -> Manifold {
     debug_assert!(a.kind <= b.kind);
-    if b.kind == SHAPE_BOX {
+    if b.kind == SHAPE_HULL {
+        hulls.map_or_else(Manifold::default, |hulls| crate::hull::collide_with_hull(a, xa, b, xb, margin, hulls))
+    } else if b.kind == SHAPE_BOX {
         if a.kind == SHAPE_BOX {
             box_box(a, xa, b, xb, margin)
         } else {
@@ -391,29 +394,44 @@ fn seg_box(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf, margin: FP) -> Manifold {
 // box / box
 // ---------------------------------------------------------------------
 
+/// A polygon of at most `N` corners being clipped.
 #[derive(Clone, Copy)]
-struct Poly {
-    p: [FPVec3; 8],
-    n: usize,
+pub(crate) struct Poly<const N: usize> {
+    pub p: [FPVec3; N],
+    pub n: usize,
+}
+
+impl<const N: usize> Default for Poly<N> {
+    fn default() -> Self {
+        Poly { p: [FPVec3::ZERO; N], n: 0 }
+    }
+}
+
+impl<const N: usize> Poly<N> {
+    /// Appends a corner; corners past `N` are dropped.
+    pub(crate) fn push(&mut self, corner: FPVec3) {
+        if self.n < N {
+            self.p[self.n] = corner;
+            self.n += 1;
+        }
+    }
 }
 
 /// Clips `poly` against `signed_dist <= 0` where the distance of a vertex
 /// `v` is `(v - c).dot(w) - h`.
-fn clip_poly(poly: &Poly, c: FPVec3, w: FPVec3, h: FP) -> Poly {
-    let mut out = Poly { p: [FPVec3::ZERO; 8], n: 0 };
+pub(crate) fn clip_poly<const N: usize>(poly: &Poly<N>, c: FPVec3, w: FPVec3, h: FP) -> Poly<N> {
+    let mut out = Poly::default();
     let n = poly.n;
     for i in 0..n {
         let (cur, nxt) = (poly.p[i], poly.p[(i + 1) % n]);
         let dc = (cur - c).dot(w) - h;
         let dn = (nxt - c).dot(w) - h;
-        if dc <= FP::ZERO && out.n < 8 {
-            out.p[out.n] = cur;
-            out.n += 1;
+        if dc <= FP::ZERO {
+            out.push(cur);
         }
-        if ((dc < FP::ZERO && dn > FP::ZERO) || (dc > FP::ZERO && dn < FP::ZERO)) && out.n < 8 {
+        if (dc < FP::ZERO && dn > FP::ZERO) || (dc > FP::ZERO && dn < FP::ZERO) {
             let t = div(dc, dc - dn);
-            out.p[out.n] = cur + (nxt - cur) * t;
-            out.n += 1;
+            out.push(cur + (nxt - cur) * t);
         }
     }
     out
@@ -440,7 +458,7 @@ fn face_points(m: &mut Manifold, xx: &Xf, hx: FPVec3, xy: &Xf, hy: FPVec3, nref:
     let (l1, l2) = ((j + 1) % 3, (j + 2) % 3);
     let u = xy.axis(l1) * hy.get(l1);
     let v = xy.axis(l2) * hy.get(l2);
-    let mut poly = Poly { p: [FPVec3::ZERO; 8], n: 4 };
+    let mut poly = Poly::<8> { p: [FPVec3::ZERO; 8], n: 4 };
     poly.p[0] = ic + u + v;
     poly.p[1] = ic - u + v;
     poly.p[2] = ic - u - v;
@@ -463,49 +481,59 @@ fn face_points(m: &mut Manifold, xx: &Xf, hx: FPVec3, xy: &Xf, hy: FPVec3, nref:
             nc += 1;
         }
     }
-    // Feature ids are the diagonal quadrant of the point in the reference
-    // face frame, so they stay the same when the clipped polygon changes
-    // shape slightly (a stack that is a hair off axis clips to an octagon
-    // whose vertex identities flicker, its four corners do not).
-    if nc == 0 {
+    reduce_points(m, &cand[..nc], fc, (a1, a2), 1024 * refcode);
+}
+
+/// Most corners a clipped contact polygon can have.
+pub(crate) const MAX_CLIPPED_CORNERS: usize = 64;
+
+/// Keeps at most four of the `candidates` points (position, separation) on a
+/// reference face with center `center` and in-plane axes `axes`.
+///
+/// Feature ids are the diagonal quadrant of the point in the reference
+/// face frame, so they stay the same when the clipped polygon changes
+/// shape slightly (a stack that is a hair off axis clips to an octagon
+/// whose vertex identities flicker, its four corners do not).
+pub(crate) fn reduce_points(manifold: &mut Manifold, candidates: &[(FPVec3, FP)], center: FPVec3, (first, second): (FPVec3, FPVec3), base: u32) {
+    let count = candidates.len();
+    if count == 0 {
         return;
     }
-    let base = 1024 * refcode;
-    if nc > 4 {
+    if count > 4 {
         // Four points: the extreme one in each diagonal direction.
-        let mut taken = [false; 8];
+        let mut taken = [false; MAX_CLIPPED_CORNERS];
         for (q, &(s1, s2)) in DIAGONALS.iter().enumerate() {
             let (mut pick, mut best) = (usize::MAX, FP::MIN);
-            for i in 0..nc {
+            for i in 0..count {
                 if taken[i] {
                     continue;
                 }
-                let rel = cand[i].0 - fc;
-                let score = rel.dot(a1) * s1 + rel.dot(a2) * s2;
+                let relative = candidates[i].0 - center;
+                let score = relative.dot(first) * s1 + relative.dot(second) * s2;
                 if score > best {
                     best = score;
                     pick = i;
                 }
             }
             taken[pick] = true;
-            m.push(cand[pick].0, cand[pick].1, base + q as u32);
+            manifold.push(candidates[pick].0, candidates[pick].1, base + q as u32);
         }
         return;
     }
-    let mut cen = FPVec3::ZERO;
-    for &(p, _) in &cand[..nc] {
-        cen += p;
+    let mut middle = FPVec3::ZERO;
+    for &(p, _) in candidates {
+        middle += p;
     }
-    cen = vdiv(cen, FP::from_int(nc as i32));
-    for &(p, s) in &cand[..nc] {
-        let rel = p - cen;
-        let q = match (rel.dot(a1) >= FP::ZERO, rel.dot(a2) >= FP::ZERO) {
+    middle = vdiv(middle, FP::from_int(count as i32));
+    for &(p, s) in candidates {
+        let relative = p - middle;
+        let q = match (relative.dot(first) >= FP::ZERO, relative.dot(second) >= FP::ZERO) {
             (true, true) => 0,
             (true, false) => 1,
             (false, false) => 2,
             (false, true) => 3,
         };
-        m.push(p, s, base + q);
+        manifold.push(p, s, base + q);
     }
 }
 

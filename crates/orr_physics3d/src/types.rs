@@ -12,6 +12,8 @@ pub const SHAPE_SPHERE: u32 = 0;
 pub const SHAPE_CAPSULE: u32 = 1;
 /// `Shape::kind` for a box (OBB).
 pub const SHAPE_BOX: u32 = 2;
+/// `Shape::kind` for a convex hull of the game's [`crate::HullSet`].
+pub const SHAPE_HULL: u32 = 3;
 
 /// `Body::kind`: never moves, infinite mass.
 pub const BODY_STATIC: u32 = 0;
@@ -29,18 +31,21 @@ pub const SLEEP_FLAG: u32 = 1 << 31;
 /// - capsule: the segment runs along the local y axis from
 ///   `-half.y` to `+half.y`, grown by `radius` (`half.x`, `half.z` are 0).
 /// - box: half extents `half`, `radius` is 0.
+/// - hull: `hull` indexes the [`crate::HullSet`], `half` bounds it around the
+///   origin and `radius` is 0. Make one with [`crate::HullSet::shape`].
 ///
-/// Kinds are ordered sphere < capsule < box; the narrow phase relies on it.
+/// Kinds are ordered sphere < capsule < box < hull; the narrow phase relies
+/// on it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Shape {
-    /// [`SHAPE_SPHERE`], [`SHAPE_CAPSULE`] or [`SHAPE_BOX`].
+    /// [`SHAPE_SPHERE`], [`SHAPE_CAPSULE`], [`SHAPE_BOX`] or [`SHAPE_HULL`].
     pub kind: u32,
-    /// Explicit padding, keep 0.
-    pub _pad: u32,
-    /// Sphere or capsule radius (0 for boxes).
+    /// Index of a hull shape in the [`crate::HullSet`], 0 for other kinds.
+    pub hull: u32,
+    /// Sphere or capsule radius (0 for boxes and hulls).
     pub radius: FP,
-    /// Box half extents, or `(0, half_length, 0)` for a capsule.
+    /// Box or hull half extents, or `(0, half_length, 0)` for a capsule.
     pub half: FPVec3,
 }
 
@@ -58,7 +63,7 @@ pub struct MassData {
 impl Shape {
     /// A sphere of radius `r`.
     pub fn sphere(r: FP) -> Shape {
-        Shape { kind: SHAPE_SPHERE, _pad: 0, radius: r, half: FPVec3::ZERO }
+        Shape { kind: SHAPE_SPHERE, hull: 0, radius: r, half: FPVec3::ZERO }
     }
 
     /// A capsule along the local y axis: segment half length
@@ -68,19 +73,22 @@ impl Shape {
         if half_length <= FP::ZERO {
             return Shape::sphere(radius);
         }
-        Shape { kind: SHAPE_CAPSULE, _pad: 0, radius, half: FPVec3::new(FP::ZERO, half_length, FP::ZERO) }
+        Shape { kind: SHAPE_CAPSULE, hull: 0, radius, half: FPVec3::new(FP::ZERO, half_length, FP::ZERO) }
     }
 
     /// A box with half extents `hx`, `hy`, `hz`.
     pub fn cuboid(hx: FP, hy: FP, hz: FP) -> Shape {
-        Shape { kind: SHAPE_BOX, _pad: 0, radius: FP::ZERO, half: FPVec3::new(hx, hy, hz) }
+        Shape { kind: SHAPE_BOX, hull: 0, radius: FP::ZERO, half: FPVec3::new(hx, hy, hz) }
     }
 
-    /// Mass and principal inertia for a uniform `density`.
+    /// Mass and principal inertia for a uniform `density`. A hull shape does
+    /// not carry its volume and gets zero here: use
+    /// [`crate::Hull::mass_data`].
     pub fn mass_data(&self, density: FP) -> MassData {
         let r = self.radius;
         let r2 = r * r;
         match self.kind {
+            SHAPE_HULL => MassData { mass: FP::ZERO, inertia: FPVec3::ZERO },
             SHAPE_SPHERE => {
                 let mass = density * FP::PI * r2 * r * 4 / 3;
                 let i = mass * r2 * 2 / 5;
@@ -168,14 +176,18 @@ impl Body {
     /// A dynamic body whose mass and inertia come from `shape` and
     /// `density`.
     pub fn new_dynamic(pos: FPVec3, shape: &Shape, density: FP) -> Body {
-        let m = shape.mass_data(density);
+        Body::from_mass(pos, shape.mass_data(density))
+    }
+
+    /// A dynamic body with the given mass and principal inertia.
+    pub fn from_mass(pos: FPVec3, mass_data: MassData) -> Body {
         let inv = |v: FP| if v > FP::ZERO { FP::ONE / v } else { FP::ZERO };
         Body {
             pos,
             rot: FPQuat::IDENTITY,
             kind: BODY_DYNAMIC,
-            inv_mass: inv(m.mass),
-            inv_inertia: FPVec3::new(inv(m.inertia.x), inv(m.inertia.y), inv(m.inertia.z)),
+            inv_mass: inv(mass_data.mass),
+            inv_inertia: FPVec3::new(inv(mass_data.inertia.x), inv(mass_data.inertia.y), inv(mass_data.inertia.z)),
             ..Body::zeroed()
         }
     }
