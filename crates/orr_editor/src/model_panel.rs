@@ -19,6 +19,7 @@ mod draft_preview;
 pub(crate) use draft_preview::DraftPlacement;
 mod batch;
 mod fit;
+mod held_rows;
 mod rotation;
 
 #[cfg(feature = "room-character")]
@@ -47,6 +48,7 @@ pub struct ModelPanel {
     #[cfg(feature = "animated-models")]
     sample_seconds: String,
     loaded: BTreeMap<String, LoadedAsset>,
+    row_hold: held_rows::RowHold,
     candidate: Option<(String, String, ModelKind, LoadedAsset)>,
     confirm_discard: bool,
     seen_scene: Option<String>,
@@ -78,6 +80,7 @@ impl Default for ModelPanel {
             #[cfg(feature = "animated-models")]
             sample_seconds: "0".into(),
             loaded: BTreeMap::new(),
+            row_hold: Default::default(),
             candidate: None,
             confirm_discard: false,
             seen_scene: None,
@@ -1198,10 +1201,13 @@ impl ModelPanel {
         Ok(())
     }
     pub fn placements(&self, editor: &Editor) -> Vec<ModelPlacement> {
-        if !self.scene_matches(editor) || !editor.yard_rows_coherent() {
+        if !self.scene_matches(editor) {
             return Vec::new();
         }
         let Some(bindings) = &self.bindings else {
+            return Vec::new();
+        };
+        let Some(rows) = self.row_hold.rows(editor) else {
             return Vec::new();
         };
         bindings
@@ -1210,21 +1216,14 @@ impl ModelPanel {
             .iter()
             .filter(|(_, binding)| binding.kind == ModelKind::Static)
             .filter_map(|(guid, binding)| {
-                let row = editor
-                    .rows()
-                    .iter()
-                    .find(|r| r.guid.as_ref().is_some_and(|g| g.to_string() == *guid))?;
-                let (_, pose) = editor
-                    .yard_frame()
-                    .poses
-                    .iter()
-                    .find(|(e, _)| *e == row.entity)?;
+                let entity = rows.entity(guid)?;
+                let pose = rows.pose(entity)?;
                 let loaded = self.loaded.get(guid)?;
                 binding.validate(loaded).ok()?;
                 Some(ModelPlacement {
-                    entity: row.entity,
+                    entity,
                     model: loaded.static_model()?.clone(),
-                    instance: Self::instance(*pose, binding.transform),
+                    instance: Self::instance(pose, binding.transform),
                 })
             })
             .collect()
@@ -1307,10 +1306,13 @@ impl ModelPanel {
     /// asset's rest pose; Play tick 0 and Seek 0 sample clip time zero.
     #[cfg(feature = "animated-models")]
     pub fn animated_placements(&self, editor: &Editor) -> Result<Vec<AnimatedPlacement>, String> {
-        if !self.scene_matches(editor) || !editor.yard_rows_coherent() {
+        if !self.scene_matches(editor) {
             return Ok(Vec::new());
         }
         let Some(bindings) = &self.bindings else {
+            return Ok(Vec::new());
+        };
+        let Some(rows) = self.row_hold.rows(editor) else {
             return Ok(Vec::new());
         };
         let Some(snapshot) = editor.snapshot() else {
@@ -1332,26 +1334,17 @@ impl ModelPanel {
             if room_character.is_some_and(|character| character.player != *guid) {
                 return Err("Room animated binding differs from admitted player".into());
             }
-            let Some(row) = editor
-                .rows()
-                .iter()
-                .find(|row| row.guid.as_ref().is_some_and(|g| g.to_string() == *guid))
-            else {
+            let Some(entity) = rows.entity(guid) else {
                 if room_animation { return Err("Room character GUID is absent from the coherent scene".into()); }
                 continue;
             };
             #[cfg(feature="room-character")]
             if room_character.is_some()
-                && !snapshot.predicted().get::<orr_sample::room_game::RoomActor>(row.entity)
+                && !snapshot.predicted().get::<orr_sample::room_game::RoomActor>(entity)
                     .is_some_and(|actor| actor.kind == orr_sample::room_game::PLAYER) {
                 return Err("Room character GUID no longer names the current PLAYER; reopen or repair the project".into());
             }
-            let Some((_, body_pose)) = editor
-                .yard_frame()
-                .poses
-                .iter()
-                .find(|(entity, _)| *entity == row.entity)
-            else {
+            let Some(body_pose) = rows.pose(entity) else {
                 if room_animation { return Err("Room character has no current generation-bearing body pose".into()); }
                 continue;
             };
@@ -1417,7 +1410,7 @@ impl ModelPanel {
                     playback.0 = Some(editor.room_character_revision().clone());
                 }
                 let context = orr_sample::room_character::PlaybackContext {
-                    entity: row.entity,
+                    entity,
                     tick_rate: snapshot.tick_rate(),
                     rest: playback_time.is_none(),
                     revision: snapshot.timeline().map_or(0, |timeline| timeline.epoch),
@@ -1430,12 +1423,12 @@ impl ModelPanel {
             let pose = sample_generic()?;
             #[cfg(feature="room-character")]
             let instance = if room_character.is_some_and(|character|character.motion.and_then(|motion|motion.facing).is_some()) {
-                orr_sample::room_view::facing_world_matrix(*body_pose, binding.transform, facing_yaw)?
-            } else { Self::animated_instance(*body_pose, binding.transform) };
+                orr_sample::room_view::facing_world_matrix(body_pose, binding.transform, facing_yaw)?
+            } else { Self::animated_instance(body_pose, binding.transform) };
             #[cfg(not(feature="room-character"))]
-            let instance = Self::animated_instance(*body_pose, binding.transform);
+            let instance = Self::animated_instance(body_pose, binding.transform);
             placements.push(AnimatedPlacement {
-                entity: row.entity,
+                entity,
                 instance,
                 model,
                 pose,

@@ -931,3 +931,6 @@ mod batch;
 
 #[path = "yard3d_models/batch_remove.rs"]
 mod batch_remove;
+
+#[path = "yard3d_models/edit_gap.rs"]
+mod edit_gap;

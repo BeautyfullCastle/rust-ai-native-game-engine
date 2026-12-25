@@ -297,6 +297,8 @@ pub struct Editor {
     sim: SimState,
     history: History,
     rows: Vec<EntityRow>,
+    #[cfg(feature = "models")]
+    despawns_sent: u64,
     yard_rows_checksum: Option<u64>,
     yard_rows_tick: u64,
     yard_rows_generation: u64,
@@ -463,6 +465,8 @@ impl Editor {
             sim: SimState::default(),
             history: History::default(),
             rows: Vec::new(),
+            #[cfg(feature = "models")]
+            despawns_sent: 0,
             yard_rows_checksum: None,
             yard_rows_tick: 0,
             yard_rows_generation: 0,
@@ -1178,6 +1182,9 @@ impl Editor {
         if matches!(method,"scene.load"|"sim.seek"|"sim.branch"|"sim.stop") {
             if let Some(core)=&mut self.gameplay {core.begin_lifecycle(&mut self.input,matches!(method,"scene.load"|"sim.stop"));}
         }
+        // Counted before the answer: a map kept from before the request must not outlive it.
+        #[cfg(feature = "models")]
+        if method == "world.despawn" { self.despawns_sent += 1; }
         let r = self.timed_erp_call(method, params);
         self.ingest();
         match r {
@@ -2452,6 +2459,10 @@ impl Editor {
     /// The terrain geometry reconstructed from the authoritative host snapshot.
     #[cfg(feature = "terrain-physics")]
     pub fn admitted_terrain(&self) -> &crate::terrain_physics::TerrainPhysicsView { &self.terrain_view }
+
+    /// How many despawn requests this editor has sent.
+    #[cfg(feature = "models")]
+    pub(crate) fn despawns_sent(&self) -> u64 { self.despawns_sent }
 
     /// The current authoritative 3D snapshot mapped to presentation data.
     pub fn yard_frame(&self) -> &crate::viewport3d::YardFrame { &self.yard_frame }
