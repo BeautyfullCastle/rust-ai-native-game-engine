@@ -3,7 +3,7 @@ use crate::assembled_package::{create_kind, PackageKind};
 pub use crate::assembled_package::{Metadata, Options, Report};
 use std::ffi::OsString;
 
-pub const USAGE: &str = "orr_pkg create-animated-sequence --recipe FILE --asset-id ID.sequence.json --license FILE --name NAME --version EXACT --engine REQUIREMENT --output NEW_DIRECTORY\nLinux animation-authoring feature required. Uses built-in Rust sequencer/package APIs; no --sequencer or --package-source executable. User-supplied license is preserved, not verified. Trusted stable, symlink-free input/output ancestry; no overwrite/install. Exit0: published (check durability warning);1: creation failed;2: usage error.";
+pub const USAGE: &str = "orr_pkg create-animated-sequence --recipe FILE --asset-id ID.sequence.json --license FILE --name NAME --version EXACT --engine REQUIREMENT --output NEW_DIRECTORY\nLinux or Windows animation-authoring feature required. Uses built-in Rust sequencer/package APIs; no --sequencer or --package-source executable. User-supplied license is preserved, not verified. Trusted stable, symlink-free input/output ancestry; no overwrite/install. Exit0: published (check durability warning);1: creation failed;2: usage error.";
 
 /// Validates and sequences with the existing bounded decoder, then publishes
 /// exactly model.animated.json, LICENSE.txt and orr.package.json atomically.

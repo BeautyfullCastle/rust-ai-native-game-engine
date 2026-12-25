@@ -1,6 +1,6 @@
 # Rust assembled-model package authoring
 
-Use the optional Linux `orr_pkg create-assembled` command to turn a cooked static
+Use the optional `orr_pkg create-assembled` command on Linux or Windows to turn a cooked static
 assembly recipe into an installable content package **without Python or separate
 assembler/package-source executables**. It calls the same strict Rust assembler and
 package-source libraries in process; no decoder, shell, runtime or installer is
@@ -59,6 +59,11 @@ new directory: the final directory now appears complete in one rename. If parent
 synchronization fails after rename, the command reports **published, durability
 uncertain** and does not retry, roll back or remove the package. This is not a
 hostile-concurrent-user sandbox or a claim of guaranteed storage across every crash.
+
+On Windows the staging folder inherits the parent folder's access list instead of
+owner-only mode bits, and there is no directory sync, so only the files are flushed
+and a missing durability warning does not confirm that the rename reached the disk.
+Junctions, symlinks and other reparse points in input or output paths are refused.
 
 The Python frontend remains available for compatibility and differential tests;
 its removal awaits consumer migration. New user-facing workflows should use Rust.

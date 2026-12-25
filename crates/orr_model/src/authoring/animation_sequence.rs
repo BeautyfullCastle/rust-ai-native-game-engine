@@ -17,7 +17,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     fmt,
-    fs::{self, File, Metadata, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -373,11 +373,22 @@ pub fn sequence_clips(
     Ok(reloaded)
 }
 
+/// Local drive prefixes only on Windows; network and device namespaces are refused.
+fn unsupported_prefix(component: Component<'_>) -> bool {
+    let Component::Prefix(prefix) = component else {
+        return false;
+    };
+    !cfg!(windows)
+        || !matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+}
 pub(crate) fn checked_path(path: &Path, output: bool) -> Result<PathBuf, String> {
     if path.as_os_str().is_empty()
         || path
             .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+            .any(|c| matches!(c, Component::ParentDir) || unsupported_prefix(c))
     {
         return Err("empty, parent-traversal or platform-prefixed paths unsupported".into());
     }
@@ -404,8 +415,13 @@ pub(crate) fn checked_path(path: &Path, output: bool) -> Result<PathBuf, String>
             }
         }
         checked.push(c.as_os_str());
+        // A bare drive prefix is not a folder and has no metadata.
+        if matches!(c, Component::Prefix(_)) {
+            continue;
+        }
         match fs::symlink_metadata(&checked) {
-            Ok(m) if m.file_type().is_symlink() => {
+            // `is_link` also refuses every Windows reparse point.
+            Ok(m) if orr_fsid::is_link(&m) => {
                 return Err("symlink path/ancestry unsupported".into())
             }
             Ok(m) if i + 1 < parts.len() && !m.is_dir() => {
@@ -418,7 +434,8 @@ pub(crate) fn checked_path(path: &Path, output: bool) -> Result<PathBuf, String>
     }
     Ok(checked)
 }
-fn same_file(a: &Metadata, b: &Metadata) -> bool {
+#[cfg(not(windows))]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -433,10 +450,11 @@ fn same_file(a: &Metadata, b: &Metadata) -> bool {
 fn owned_path(path: &Path, file: &File) -> Result<(), String> {
     let path_meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     let file_meta = file.metadata().map_err(|e| e.to_string())?;
-    if !path_meta.file_type().is_file()
-        || !file_meta.is_file()
-        || !same_file(&path_meta, &file_meta)
-    {
+    #[cfg(windows)]
+    let same = matches!(orr_fsid::same_file(path, file), Ok(true));
+    #[cfg(not(windows))]
+    let same = same_file(&path_meta, &file_meta);
+    if !path_meta.file_type().is_file() || !file_meta.is_file() || !same {
         return Err("file path identity changed; refusing to operate on replacement".into());
     }
     Ok(())
@@ -452,9 +470,13 @@ fn safe_open(path: &Path) -> Result<File, String> {
         .open(path)
         .map_err(|e| format!("nofollow input open: {e}"))
 }
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(windows)]
+fn safe_open(path: &Path) -> Result<File, String> {
+    orr_fsid::open_file(path).map_err(|e| format!("nofollow input open: {e}"))
+}
+#[cfg(not(any(windows, all(target_os = "linux", target_arch = "x86_64"))))]
 fn safe_open(_path: &Path) -> Result<File, String> {
-    Err("safe nofollow/nonblocking file operations currently require Linux x86_64; pure sequence API is portable".into())
+    Err("safe nofollow/nonblocking file operations currently require Linux x86_64 or Windows; pure sequence API is portable".into())
 }
 pub(crate) fn read_input(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let path = checked_path(path, false)?;
@@ -464,8 +486,12 @@ pub(crate) fn read_input(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     }
     let file = safe_open(&path)?;
     let opened = file.metadata().map_err(|e| e.to_string())?;
+    // Windows compares handle identity in `owned_path` below.
+    #[cfg(not(windows))]
+    if !same_file(&before, &opened) {
+        return Err("input changed during open".into());
+    }
     if !opened.is_file()
-        || !same_file(&before, &opened)
         || before.len() != opened.len()
         || before.modified().ok() != opened.modified().ok()
     {
@@ -600,7 +626,7 @@ pub fn sequence_recipe(recipe_path: &Path, asset_id: &str) -> Result<Vec<u8>, St
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     let args: Vec<_> = args.into_iter().take(8).collect();
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        return writeln!(io::stdout(),"Usage: animation_clip_sequence --recipe FILE.sequence.json --asset-id sequences/action.sequence.json --output NEW.animated.json\nRequires animation,import. Append A, positive endpoint transition, B from two matching LINEAR cooked clips. Not crossfade. Linux x86_64 filesystem CLI; trusted stable link-free ancestry; absent output; no overwrite/install. Exit 0: help/published (check warnings); 2: error/not published.").map_err(|e|e.to_string());
+        return writeln!(io::stdout(),"Usage: animation_clip_sequence --recipe FILE.sequence.json --asset-id sequences/action.sequence.json --output NEW.animated.json\nRequires animation,import. Append A, positive endpoint transition, B from two matching LINEAR cooked clips. Not crossfade. Linux x86_64 or Windows filesystem CLI; trusted stable link-free ancestry; absent output; no overwrite/install. Exit 0: help/published (check warnings); 2: error/not published.").map_err(|e|e.to_string());
     }
     if args.len() != 6 {
         return Err("expected three unique option/value pairs; use --help".into());
