@@ -7,28 +7,24 @@ use crate::{editor::Editor, model::Mode};
 use orr_ecs::Entity;
 use orr_view::{Style3, Transform3};
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::BTreeMap,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
 /// How long a map stays in use without a coherent answer, outside an edit gesture.
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 
-#[derive(Clone)]
-pub(super) struct BoundRows {
-    entities: BTreeMap<String, Entity>,
-    poses: Vec<(Entity, Transform3)>,
+type Entities = Rc<BTreeMap<String, Entity>>;
+
+pub(super) struct BoundRows<'a> {
+    entities: Entities,
+    poses: Cow<'a, [(Entity, Transform3)]>,
 }
 
-impl BoundRows {
-    fn queried(editor: &Editor) -> Self {
-        Self {
-            entities: queried_entities(editor),
-            poses: editor.yard_frame().poses.clone(),
-        }
-    }
-
+impl BoundRows<'_> {
     pub(super) fn entity(&self, guid: &str) -> Option<Entity> {
         self.entities.get(guid).copied()
     }
@@ -38,28 +34,42 @@ impl BoundRows {
     }
 }
 
+/// The last coherent Edit frame. It is copied again only when the frame or the rows change.
 struct Held {
-    rows: BoundRows,
+    entities: Entities,
+    poses: Vec<(Entity, Transform3)>,
+    shapes: Vec<(Entity, Style3)>,
+    /// Tick and checksum of the copied frame.
+    frame: (u64, u64),
     scene_load: u64,
     despawns_sent: u64,
     alive: u32,
-    shapes: Vec<(Entity, Style3)>,
     refreshed: Instant,
 }
 
 impl Held {
-    fn capture(editor: &Editor, rows: BoundRows) -> Option<Self> {
+    fn capture(editor: &Editor, entities: Entities) -> Option<Self> {
         Some(Self {
-            rows,
+            entities,
+            poses: editor.yard_frame().poses.clone(),
+            shapes: shapes(editor),
+            frame: frame_key(editor)?,
             scene_load: editor.scene_load_epoch(),
             despawns_sent: editor.despawns_sent(),
             alive: edit_entity_count(editor)?,
-            shapes: shapes(editor),
             refreshed: Instant::now(),
         })
     }
 
-    fn still_fits(&self, editor: &Editor) -> bool {
+    fn holds(&self, editor: &Editor, entities: &Entities) -> bool {
+        Rc::ptr_eq(&self.entities, entities)
+            && frame_key(editor) == Some(self.frame)
+            && self.scene_load == editor.scene_load_epoch()
+            && self.despawns_sent == editor.despawns_sent()
+            && edit_entity_count(editor) == Some(self.alive)
+    }
+
+    fn still_fits(&self, editor: &Editor, queried: &Entities) -> bool {
         let same_entities = editor.down().is_none()
             && self.scene_load == editor.scene_load_epoch()
             && self.despawns_sent == editor.despawns_sent()
@@ -67,58 +77,91 @@ impl Held {
             && self.same_handles(editor);
         // The open transaction of an own gesture keeps every other writer out, and the gesture
         // itself only patches fields.
-        same_entities && (editor.in_gesture() || self.unchanged_outside_selection(editor))
+        same_entities && (editor.in_gesture() || self.unchanged_outside_selection(editor, queried))
     }
 
     fn same_handles(&self, editor: &Editor) -> bool {
         let frame = editor.yard_frame();
         self.shapes.iter().map(|(entity, _)| *entity).eq(frame.items.iter().map(|item| item.entity))
-            && self.rows.poses.iter().map(|(entity, _)| *entity).eq(frame.poses.iter().map(|(entity, _)| *entity))
+            && self.poses.iter().map(|(entity, _)| *entity).eq(frame.poses.iter().map(|(entity, _)| *entity))
     }
 
     // A frame carries no GUIDs. A despawn and spawn in one step can reuse every handle, so the
     // looks of the entities that nobody here edits must match too.
-    fn unchanged_outside_selection(&self, editor: &Editor) -> bool {
+    fn unchanged_outside_selection(&self, editor: &Editor, queried: &Entities) -> bool {
         let selected: Vec<Entity> = editor
             .selected_guids()
             .iter()
-            .filter_map(|guid| self.rows.entity(&guid.to_string()))
+            .filter_map(|guid| self.entities.get(&guid.to_string()).copied())
             .collect();
         let same_shapes = self
             .shapes
             .iter()
             .zip(&editor.yard_frame().items)
             .all(|((entity, style), item)| selected.contains(entity) || *style == item.style);
-        same_shapes && self.rows.entities == queried_entities(editor) && self.refreshed.elapsed() < LONGEST_HOLD
+        same_shapes && self.entities == *queried && self.refreshed.elapsed() < LONGEST_HOLD
     }
 
     fn follow(&mut self, editor: &Editor) {
-        self.rows.poses = editor.yard_frame().poses.clone();
-        self.shapes = shapes(editor);
+        if let Some(frame) = frame_key(editor).filter(|frame| *frame != self.frame) {
+            self.frame = frame;
+            self.poses.clone_from(&editor.yard_frame().poses);
+            self.shapes = shapes(editor);
+        }
         self.refreshed = Instant::now();
     }
 }
 
 #[derive(Default)]
-pub(super) struct RowHold(RefCell<Option<Held>>);
+struct State {
+    /// The map of the queried rows, with the scene load and rows version it was built from.
+    queried: Option<((u64, u64), Entities)>,
+    held: Option<Held>,
+}
+
+impl State {
+    fn queried(&mut self, editor: &Editor) -> Entities {
+        let key = (editor.scene_load_epoch(), editor.rows_version());
+        match &self.queried {
+            Some((built, entities)) if *built == key => entities.clone(),
+            _ => {
+                let entities = queried_entities(editor);
+                self.queried = Some((key, entities.clone()));
+                entities
+            }
+        }
+    }
+
+    fn remember(&mut self, editor: &Editor, entities: &Entities) {
+        match &mut self.held {
+            Some(held) if held.holds(editor, entities) => held.refreshed = Instant::now(),
+            _ => self.held = Held::capture(editor, entities.clone()),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct RowHold(RefCell<State>);
 
 impl RowHold {
     /// The map to draw bound models with, or `None` when no map is safe to use.
-    pub(super) fn rows(&self, editor: &Editor) -> Option<BoundRows> {
-        let mut held = self.0.borrow_mut();
+    pub(super) fn rows<'a>(&self, editor: &'a Editor) -> Option<BoundRows<'a>> {
+        let mut state = self.0.borrow_mut();
+        let queried = state.queried(editor);
+        let current = Cow::Borrowed(editor.yard_frame().poses.as_slice());
         if editor.yard_rows_coherent() {
-            let rows = BoundRows::queried(editor);
-            *held = Held::capture(editor, rows.clone());
-            return Some(rows);
+            state.remember(editor, &queried);
+            return Some(BoundRows { entities: queried, poses: current });
         }
-        if !held.as_ref().is_some_and(|previous| previous.still_fits(editor)) {
-            *held = None;
+        if !state.held.as_ref().is_some_and(|held| held.still_fits(editor, &queried)) {
+            state.held = None;
         }
-        let previous = held.as_mut()?;
+        let held = state.held.as_mut()?;
         if editor.in_gesture() {
-            previous.follow(editor);
+            held.follow(editor);
+            return Some(BoundRows { entities: held.entities.clone(), poses: current });
         }
-        Some(previous.rows.clone())
+        Some(BoundRows { entities: held.entities.clone(), poses: Cow::Owned(held.poses.clone()) })
     }
 }
 
@@ -128,14 +171,20 @@ fn edit_entity_count(editor: &Editor) -> Option<u32> {
     (editor.mode() == Mode::Edit && snapshot.timeline().is_none()).then(|| snapshot.predicted().alive_count())
 }
 
+fn frame_key(editor: &Editor) -> Option<(u64, u64)> {
+    Some((editor.snapshot()?.tick(), editor.checksum()))
+}
+
 fn shapes(editor: &Editor) -> Vec<(Entity, Style3)> {
     editor.yard_frame().items.iter().map(|item| (item.entity, item.style)).collect()
 }
 
-fn queried_entities(editor: &Editor) -> BTreeMap<String, Entity> {
-    editor
-        .rows()
-        .iter()
-        .filter_map(|row| Some((row.guid.as_ref()?.to_string(), row.entity)))
-        .collect()
+fn queried_entities(editor: &Editor) -> Entities {
+    Rc::new(
+        editor
+            .rows()
+            .iter()
+            .filter_map(|row| Some((row.guid.as_ref()?.to_string(), row.entity)))
+            .collect(),
+    )
 }

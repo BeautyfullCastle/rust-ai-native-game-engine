@@ -299,6 +299,9 @@ pub struct Editor {
     rows: Vec<EntityRow>,
     #[cfg(feature = "models")]
     despawns_sent: u64,
+    /// Changes whenever `rows` is replaced.
+    #[cfg(feature = "models")]
+    rows_version: u64,
     yard_rows_checksum: Option<u64>,
     yard_rows_tick: u64,
     yard_rows_generation: u64,
@@ -467,6 +470,8 @@ impl Editor {
             rows: Vec::new(),
             #[cfg(feature = "models")]
             despawns_sent: 0,
+            #[cfg(feature = "models")]
+            rows_version: 0,
             yard_rows_checksum: None,
             yard_rows_tick: 0,
             yard_rows_generation: 0,
@@ -535,6 +540,8 @@ impl Editor {
     fn read_rows(&mut self) -> Result<(), String> {
         let r = self.timed_erp_call("world.query", rows_params(self.backend.game)).map_err(|e| format!("world.query: {e}"))?;
         self.rows = rows_of(&r, self.backend.game);
+        #[cfg(feature = "models")]
+        { self.rows_version += 1; }
         self.yard_rows_checksum=r.get("checksum").and_then(orr_remote::wire::parse_checksum);
         self.yard_rows_tick=r.get("tick").and_then(J::as_u64).unwrap_or(u64::MAX);
         self.yard_rows_generation=self.change_gen;
@@ -1325,6 +1332,8 @@ impl Editor {
                 self.inflight.rows = false;
                 if let Ok(v) = r {
                     self.rows = rows_of(&v, self.backend.game);
+                    #[cfg(feature = "models")]
+                    { self.rows_version += 1; }
                     self.yard_rows_checksum=v.get("checksum").and_then(orr_remote::wire::parse_checksum);
                     self.yard_rows_tick=v.get("tick").and_then(J::as_u64).unwrap_or(u64::MAX);
                     self.yard_rows_generation=gen;
@@ -2463,6 +2472,10 @@ impl Editor {
     /// How many despawn requests this editor has sent.
     #[cfg(feature = "models")]
     pub(crate) fn despawns_sent(&self) -> u64 { self.despawns_sent }
+
+    /// A number that changes whenever [`Editor::rows`] is replaced.
+    #[cfg(feature = "models")]
+    pub(crate) fn rows_version(&self) -> u64 { self.rows_version }
 
     /// The current authoritative 3D snapshot mapped to presentation data.
     pub fn yard_frame(&self) -> &crate::viewport3d::YardFrame { &self.yard_frame }
