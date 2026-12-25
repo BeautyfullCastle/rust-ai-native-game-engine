@@ -23,7 +23,6 @@ mod game;
 mod hotpatch;
 mod input;
 mod metrics;
-mod observer;
 mod signal;
 mod simulation;
 mod system;
@@ -35,7 +34,6 @@ pub use event::{EventKey, SimEvent};
 pub use game::Game;
 pub use hotpatch::{DirectCall, HotPatchHook};
 pub use metrics::{MetricValue, Metrics, NoMetrics};
-pub use observer::StepObserver;
 pub use input::{
     register_player_link, register_player_link_reflect, PlayerFlags, PlayerLink, PlayerSlot, SimInput, TickInputs, PLAYER_LINK_NAME,
 };

@@ -649,7 +649,6 @@ pub struct ErpServer {
     next_verify_serial: u64,
     structured_input: Option<Box<dyn std::any::Any + Send + Sync>>,
     managed_input: crate::input::ManagedHeld,
-    profiler: crate::profile::Profiler,
     pending_screenshot: Option<PendingScreenshot>,
     pending_gameplay: Vec<PendingGameplay>,
     editor_gameplay: Option<crate::editor_gameplay::EditorGameplayService>,
@@ -741,7 +740,6 @@ impl ErpServer {
             next_verify_serial: 1,
             structured_input: None,
             managed_input: crate::input::ManagedHeld::default(),
-            profiler: crate::profile::Profiler::default(),
             pending_screenshot: None,
             pending_gameplay: Vec::new(),
             editor_gameplay: None,
@@ -1432,8 +1430,6 @@ impl ErpServer {
         ) {
             authorize(method, caps, false, params)
                 .and_then(|_| crate::client_mode::call(&hook, method, params))
-        } else if matches!(method, "sim.profile" | "sim.profile_set") {
-            self.profile(target, caps, method, params)
         } else {
             let limits = self.cfg.limits.clone();
             let ctx = CallCtx {
@@ -1502,9 +1498,6 @@ impl ErpServer {
                 }
             }
         };
-        if result.is_ok() && method == "sim.start" {
-            self.profiler.attach(target.play.as_mut());
-        }
         if result.is_ok() && matches!(method, "sim.start" | "sim.stop" | "scene.load") {
             self.view_incarnation = self
                 .view_incarnation
@@ -1537,8 +1530,6 @@ impl ErpServer {
                 | "world.singleton.get"
                 | "sim.state"
                 | "sim.checksum"
-                | "sim.profile"
-                | "sim.profile_set"
                 | "registry.schema"
                 | "registry.input"
                 | "registry.types"
@@ -1611,16 +1602,6 @@ impl ErpServer {
         if proposals_may_change(method) && self.conns.values().any(|c| c.subs.proposals) {
             self.publish_proposals(target);
         }
-    }
-
-    /// `sim.profile` and `sim.profile_set`.
-    fn profile<G: Game>(&mut self, target: &mut ErpTarget<'_, G>, caps: Caps, method: &str, params: &J) -> Result<J, RpcError> {
-        authorize(method, caps, target.play.is_some(), params)?;
-        if method == "sim.profile_set" {
-            let on = params.get("enabled").and_then(J::as_bool).ok_or_else(|| RpcError::params("'enabled' must be true or false"))?;
-            self.profiler.set_enabled(on, target.play.as_mut());
-        }
-        Ok(self.profiler.report())
     }
 
     /// Reserve the single worker slot before copying frames, replay bytes or

@@ -30,7 +30,6 @@ pub fn dispatch(ctx: &mut Ctx, cmd: &str, args: &[String]) -> Result<(), CliErr>
         "undo" => undo(ctx, args),
         "redo" => redo(ctx, args),
         "sim" => sim(ctx, args),
-        "profile" => profile(ctx, args),
         "gameplay" => crate::gameplay::run(ctx, args),
         "activity" => activity(ctx, args),
         "save" => save(ctx, args),
@@ -843,66 +842,6 @@ fn sim(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
         other => return Err(CliErr::Usage(format!("unknown sim action '{other}' (start, stop, input, play, pause, step, seek, speed, state)"))),
     };
     ctx.emit(&o.text, &o.structured);
-    Ok(())
-}
-
-// ---- profile ----
-
-/// Nanoseconds as microseconds with one decimal: `12.3`.
-fn micros(ns: &J) -> String {
-    let tenths = ns.as_u64().unwrap_or(0).saturating_add(50) / 100;
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
-/// The name a table shows. A game made with `fn_systems` has plain functions, whose name is only their type.
-fn system_name(name: &str) -> &str {
-    if name.starts_with("fn(") || name.starts_with("for<") { "(plain function)" } else { name }
-}
-
-fn profile_text(r: &J) -> String {
-    let on = r["enabled"] == true;
-    let systems = r["systems"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if systems.is_empty() {
-        return if on {
-            "Profiler on, no ticks yet. Run some: `orr sim step 120` or `orr sim play`.\n".into()
-        } else {
-            "Profiler off. Turn it on with `orr profile on`, then run ticks.\n".into()
-        };
-    }
-    let mut text = format!(
-        "Profiler {}, newest {} ticks ({}..={}), microseconds per tick\n{:>3}  {:<32} {:>9} {:>9} {:>9} {:>9}\n",
-        if on { "on" } else { "off" },
-        r["ticks"],
-        r["first_tick"],
-        r["last_tick"],
-        "#",
-        "system",
-        "last",
-        "mean",
-        "p95",
-        "max"
-    );
-    let mut row = |index: &str, name: &str, t: &J| {
-        text.push_str(&format!("{index:>3}  {name:<32} {:>9} {:>9} {:>9} {:>9}\n", micros(&t["last_ns"]), micros(&t["mean_ns"]), micros(&t["p95_ns"]), micros(&t["max_ns"])));
-    };
-    for t in systems {
-        row(&t["index"].to_string(), system_name(s(&t["name"])), t);
-    }
-    row("", "all systems", &r["total"]);
-    text
-}
-
-fn profile(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
-    let p = parse(args, &[], false)?;
-    if let Some(extra) = p.pos.get(1) {
-        return Err(CliErr::Usage(format!("unexpected argument '{extra}'")));
-    }
-    let r = match p.pos.first().map(String::as_str) {
-        None => ctx.call("sim.profile", json!({}))?,
-        Some(word @ ("on" | "off")) => ctx.call("sim.profile_set", json!({"enabled": word == "on"}))?,
-        Some(other) => return Err(CliErr::Usage(format!("unknown profile action '{other}' (on, off, or nothing to read it)"))),
-    };
-    ctx.emit(&profile_text(&r), &r);
     Ok(())
 }
 

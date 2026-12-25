@@ -54,7 +54,6 @@ Do not accept or apply what you have not verified. Keep changes small and focuse
 | `orr accept <pN>` / `orr reject <pN>` / `orr proposals` / `orr diff <pN>` | decide and inspect proposals | `approve` / `scene_edit` / `read` |
 | `orr history [-n N]`, `orr undo`, `orr redo` | the undo history | `read`, `scene_edit` |
 | `orr sim start\|stop\|play\|pause\|step [N]\|seek <tick>\|speed <x>\|state` | a play session (a copy: the scene document is untouched) | `sim_control` |
-| `orr profile`, `orr profile on\|off` | how long each system takes per tick (off by default) | `read` / `sim_control` |
 | `orr activity [--since seq] [--reads] [-f]` | the activity feed of the host | `read` |
 | `orr save [--write]` | scene YAML to stdout, or write the host's scene file | `read` / `scene_edit` |
 | `orr agents-md` | this guide, generated from the host | `read` |

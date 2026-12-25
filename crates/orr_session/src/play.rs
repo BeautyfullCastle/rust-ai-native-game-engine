@@ -31,7 +31,7 @@
 use std::sync::Arc;
 
 use orr_ecs::{Frame, FrameDecodeError, FrameRing};
-use orr_sim::{DebugCommand, DebugError, Game, PlayerSlot, RawPlayerSignal, SignalKind, SimEvent, Simulation, StepObserver, TickInputs};
+use orr_sim::{DebugCommand, DebugError, Game, PlayerSlot, RawPlayerSignal, SignalKind, SimEvent, Simulation, TickInputs};
 
 use crate::events::{EventBatch, EventStatus};
 use crate::replay::{ReplayError, ReplayHeader, ReplayReader, ReplayWriter};
@@ -242,13 +242,6 @@ impl<G: Game> PlaySession<G> {
         derive: impl Fn(PlayerSlot, &G::Input) -> Vec<G::Command> + Send + Sync + 'static,
     ) {
         self.commands_from_input = Some(Arc::new(derive));
-    }
-
-    /// Installs (or removes) a tool that is told when each system has run,
-    /// in every tick this session runs, recorded ticks that a seek runs
-    /// again included. See [`Simulation::set_step_observer`].
-    pub fn set_step_observer(&mut self, observer: Option<Box<dyn StepObserver>>) {
-        self.sim.set_step_observer(observer);
     }
 
     /// Starts from `G::setup(config)`.

@@ -24,7 +24,6 @@ Change
 Other
   gameplay describe|control|act|capture  registered game contract, lifecycle, semantic action
   sim start|stop|input|play|pause|step|seek|speed|state
-  profile [on|off]             how long each system of the game takes per tick
   activity [-f]                what agents did on the host (a live feed with -f)
   save [--write]               scene YAML, or write the host's scene file
   agents-md                    the guide for AI agents, generated from the host
@@ -293,22 +292,6 @@ Examples:
   orr sim state
   orr sim stop --replay-out session.orrp
   orr verify --replay session.orrp --check recording_matches",
-    ),
-    (
-        "profile",
-        "orr profile [on|off]",
-        "orr profile [on|off]
-
-Shows how long each system of the play session took: the last tick, and mean, 95th percentile and maximum
-of the newest 120 recorded ticks. `on` starts recording with no samples, `off` stops and keeps them readable.
-Recording is off by default, stays set for later play sessions, and never changes the simulation.
-A time covers the system and the commands it queued. Checksum, snapshot and replay recording are not in it.
-Ticks that a seek runs again count too. `--json` gives nanoseconds and the total of each tick.
-
-Examples:
-  orr profile on
-  orr sim step 120
-  orr profile",
     ),
     (
         "activity",

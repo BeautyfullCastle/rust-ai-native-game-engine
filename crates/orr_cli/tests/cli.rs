@@ -734,24 +734,3 @@ fn early_error_json_selection_respects_global_option_value_boundaries() {
         }
     }
 }
-
-/// `orr profile` shows how long the systems take, once it is on.
-#[test]
-fn profile_prints_a_table_of_the_systems() {
-    let host = TestHost::start();
-    let off = host.orr(&["profile"]);
-    assert_eq!(off.code, 0, "{}", off.err);
-    assert!(off.out.contains("Profiler off") && off.out.contains("orr profile on"), "{}", off.out);
-    let on = host.orr(&["profile", "on"]);
-    assert!(on.out.contains("Profiler on, no ticks yet"), "{}{}", on.out, on.err);
-    assert_eq!(host.orr(&["sim", "step", "30"]).code, 0);
-    let table = host.orr(&["profile"]);
-    for want in ["newest 30 ticks (1..=30)", "PaddleSystem", "all systems", "p95"] {
-        assert!(table.out.contains(want), "{want}: {}", table.out);
-    }
-    assert_eq!(host.orr(&["--json", "profile"]).json()["ticks"], 30);
-    let stopped = host.orr(&["profile", "off"]);
-    assert!(stopped.out.contains("Profiler off, newest 30 ticks"), "{}", stopped.out);
-    assert_eq!(host.orr(&["profile", "maybe"]).code, 2);
-    assert_eq!(host.orr(&["profile", "on", "off"]).code, 2);
-}

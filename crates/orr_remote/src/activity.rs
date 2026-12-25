@@ -213,7 +213,7 @@ pub(crate) fn classify(method: &str, params: &J) -> (ActivityKind, bool) {
         "proposal.begin" | "proposal.apply" | "proposal.accept" | "proposal.accept_verified" | "proposal.reject" => ActivityKind::Proposal,
         "proposal.verify" | "verify.self" => ActivityKind::Verify,
         "editor.gameplay.control"|"editor.gameplay.submit"|"editor.gameplay.cancel"=>ActivityKind::Sim,
-        "sim.state" | "sim.checksum" | "sim.profile" => ActivityKind::Read,
+        "sim.state" | "sim.checksum" => ActivityKind::Read,
         m if m.starts_with("sim.") => ActivityKind::Sim,
         _ => ActivityKind::Read,
     };
@@ -493,7 +493,6 @@ pub(crate) fn summarize(method: &str, params: &J, res: Option<&J>, verify: Optio
             Some(t) => format!("{method} \u{2192} tick {t}"),
             None => method.to_string(),
         },
-        "sim.profile_set" => format!("sim.profile_set {}", if params.get("enabled") == Some(&J::Bool(true)) { "on" } else { "off" }),
         "sim.stop" => match arg("tick").and_then(J::as_u64) {
             Some(t) => format!("sim.stop at tick {t}"),
             None => "sim.stop".to_string(),
