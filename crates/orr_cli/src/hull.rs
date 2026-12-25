@@ -24,12 +24,12 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
     };
     let target = parsed.get("--out").filter(|path| !path.is_empty()).ok_or_else(|| CliErr::Usage("hull needs --out <file>".into()))?;
     let scale = parse_scale(parsed.get("--scale"))?;
-    let positions = model::positions(Path::new(source))?;
+    let model::Shape { positions, notes } = model::positions(Path::new(source))?;
     let points = quantize(&positions, scale)?;
     let reduced = reduce::reduce(&points).map_err(|error| no_hull(source, error))?;
     let bytes = Hull::file_bytes(&reduced.points).map_err(|error| CliErr::Erp(error.to_string()))?;
     write_new(Path::new(target), &bytes)?;
-    report(&Report { source, target, model_points: points.len(), file_bytes: bytes.len(), reduced }, as_json);
+    report(&Report { source, target, model_points: points.len(), file_bytes: bytes.len(), reduced, notes }, as_json);
     Ok(())
 }
 
@@ -97,6 +97,7 @@ struct Report<'a> {
     model_points: usize,
     file_bytes: usize,
     reduced: reduce::Reduced,
+    notes: Vec<String>,
 }
 
 fn report(report: &Report, as_json: bool) {
@@ -108,7 +109,7 @@ fn report(report: &Report, as_json: bool) {
         out(&json!({
             "model": report.source, "file": report.target, "bytes": report.file_bytes,
             "model_points": report.model_points, "file_points": points,
-            "vertices": vertices, "faces": faces, "volume": volume, "size": size, "shrink": shrink,
+            "vertices": vertices, "faces": faces, "volume": volume, "size": size, "shrink": shrink, "notes": report.notes,
         })
         .to_string());
         return;
@@ -120,6 +121,9 @@ fn report(report: &Report, as_json: bool) {
          shrink: a model point is at most {shrink:.4} units outside the hull ({} model points)",
         report.target, report.file_bytes, size[0], size[1], size[2], report.model_points
     ));
+    for note in &report.notes {
+        out(&format!("note: {note}"));
+    }
 }
 
 #[cfg(test)]
