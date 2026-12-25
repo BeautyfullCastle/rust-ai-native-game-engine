@@ -73,6 +73,45 @@ fn component<'a>(components: &'a [(String, Value)], name: &str) -> Option<&'a [(
     }
 }
 
+impl Orientation {
+    fn turned(self, axis: usize, radians: f64) -> Self {
+        match self {
+            Self::Quat(q) => {
+                let mut unit = [FP::ZERO; 3];
+                unit[axis] = FP::ONE;
+                let Some(angle) = fp_of_f64(radians.rem_euclid(std::f64::consts::TAU)) else { return self };
+                let turn = FPQuat::from_axis_angle(FPVec3::new(unit[0], unit[1], unit[2]), angle);
+                Self::Quat(turn.hamilton_mul(q).normalize_or_identity())
+            }
+            Self::Degrees(mut degrees) => {
+                let value = [&mut degrees.x, &mut degrees.y, &mut degrees.z].into_iter().nth(axis).expect("three axes");
+                // Snapped steps arrive as radians: round off the conversion error.
+                let turned = value.to_f64() + (radians.to_degrees() * 1000.0).round() / 1000.0;
+                let wrapped = if turned.abs() > 360.0 { turned % 360.0 } else { turned };
+                *value = fp_of_f64(wrapped).unwrap_or(*value);
+                Self::Degrees(degrees)
+            }
+        }
+    }
+}
+
+impl Size {
+    fn scaled(self, by: [f64; 3]) -> Self {
+        let scaled = |v: FP, factor: f64, min: f64, max: f64| if (factor - 1.0).abs() < NOTHING { v } else { fp_of_f64((v.to_f64() * factor).clamp(min, max)).unwrap_or(v) };
+        let each = |v: FPVec3, min, max| FPVec3::new(scaled(v.x, by[0], min, max), scaled(v.y, by[1], min, max), scaled(v.z, by[2], min, max));
+        match self {
+            Self::Factors(v) => Self::Factors(each(v, 0.001, 1000.0)),
+            Self::Box(v) => Self::Box(each(v, 0.05, 1000.0)),
+            Self::Sphere { radius } => Self::Sphere { radius: scaled(radius, by[0], 0.05, 1000.0) },
+            Self::Capsule { half_length, radius } => {
+                // The host limits their sum to 1000.
+                let half_length = scaled(half_length, by[0], 0.05, 999.0);
+                Self::Capsule { half_length, radius: scaled(radius, by[0], 0.05, 1000.0 - half_length.to_f64()) }
+            }
+        }
+    }
+}
+
 impl Pose {
     /// The editable pose of an entity with these component values, `None` when nothing places it.
     pub fn read(components: &[(String, Value)]) -> Option<Self> {
@@ -114,56 +153,24 @@ impl Pose {
     pub fn apply(&self, delta: Delta) -> Self {
         let mut next = *self;
         match delta {
-            Delta::Move(by) => {
-                let limit = if self.body { None } else { Some(FP::from_int(30_000)) };
-                let shift = |v: FP, d: f64| {
-                    if d == 0.0 {
-                        return v;
-                    }
-                    let moved = fp_of_f64(d).and_then(|d| v.checked_add(d)).unwrap_or(v);
-                    limit.map_or(moved, |limit| moved.max(-limit).min(limit))
-                };
-                next.pos = FPVec3::new(shift(self.pos.x, by[0]), shift(self.pos.y, by[1]), shift(self.pos.z, by[2]));
-            }
-            Delta::Turn { axis, radians } => {
-                if radians.abs() < NOTHING {
-                    return next;
-                }
-                next.rot = match self.rot {
-                    Orientation::Quat(q) => {
-                        let mut unit = [FP::ZERO; 3];
-                        unit[axis] = FP::ONE;
-                        match fp_of_f64(radians.rem_euclid(std::f64::consts::TAU)) {
-                            Some(angle) => Orientation::Quat(FPQuat::from_axis_angle(FPVec3::new(unit[0], unit[1], unit[2]), angle).hamilton_mul(q).normalize_or_identity()),
-                            None => self.rot,
-                        }
-                    }
-                    Orientation::Degrees(mut degrees) => {
-                        let value = [&mut degrees.x, &mut degrees.y, &mut degrees.z].into_iter().nth(axis).expect("three axes");
-                        // Snapped steps arrive as radians: round off the conversion error.
-                        let turned = value.to_f64() + (radians.to_degrees() * 1000.0).round() / 1000.0;
-                        let wrapped = if turned.abs() > 360.0 { turned % 360.0 } else { turned };
-                        *value = fp_of_f64(wrapped).unwrap_or(*value);
-                        Orientation::Degrees(degrees)
-                    }
-                };
-            }
-            Delta::Scale(by) => {
-                let scaled = |v: FP, factor: f64, min: f64, max: f64| if (factor - 1.0).abs() < NOTHING { v } else { fp_of_f64((v.to_f64() * factor).clamp(min, max)).unwrap_or(v) };
-                let each = |v: FPVec3, min, max| FPVec3::new(scaled(v.x, by[0], min, max), scaled(v.y, by[1], min, max), scaled(v.z, by[2], min, max));
-                next.size = self.size.map(|size| match size {
-                    Size::Factors(v) => Size::Factors(each(v, 0.001, 1000.0)),
-                    Size::Box(v) => Size::Box(each(v, 0.05, 1000.0)),
-                    Size::Sphere { radius } => Size::Sphere { radius: scaled(radius, by[0], 0.05, 1000.0) },
-                    Size::Capsule { half_length, radius } => {
-                        // The host limits their sum to 1000.
-                        let half_length = scaled(half_length, by[0], 0.05, 999.0);
-                        Size::Capsule { half_length, radius: scaled(radius, by[0], 0.05, 1000.0 - half_length.to_f64()) }
-                    }
-                });
-            }
+            Delta::Move(by) => next.pos = self.moved(by),
+            Delta::Turn { axis, radians } if radians.abs() >= NOTHING => next.rot = self.rot.turned(axis, radians),
+            Delta::Turn { .. } => {}
+            Delta::Scale(by) => next.size = self.size.map(|size| size.scaled(by)),
         }
         next
+    }
+
+    fn moved(&self, by: [f64; 3]) -> FPVec3 {
+        let limit = if self.body { None } else { Some(FP::from_int(30_000)) };
+        let shift = |v: FP, d: f64| {
+            if d == 0.0 {
+                return v;
+            }
+            let moved = fp_of_f64(d).and_then(|d| v.checked_add(d)).unwrap_or(v);
+            limit.map_or(moved, |limit| moved.max(-limit).min(limit))
+        };
+        FPVec3::new(shift(self.pos.x, by[0]), shift(self.pos.y, by[1]), shift(self.pos.z, by[2]))
     }
 
     /// The `(component, path, value)` edits that turn `before` into `self`.
