@@ -158,6 +158,31 @@ fn consecutive_sets_of_one_field_coalesce_in_a_tx() {
 }
 
 #[test]
+fn a_drag_that_also_sets_the_mass_stays_one_group_of_ops() {
+    use orr_sample::hull_yard_game::{register_reflect, HullYard};
+
+    const COLLIDER: &str = "orr_physics3d::Collider";
+    let yaml = "schema: orr.scene/1\nentities:\n  e_00000001:\n    name: block\n    orr_physics3d::Body: { pos: [0, 0, 0], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 1, inv_inertia: [6, 6, 6], linear_damping: 0, angular_damping: 0, kind: dynamic }\n    orr_physics3d::Collider: { shape: { kind: sphere, radius: 1 }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }\n";
+    let mut types = orr_reflect::TypeRegistry::new();
+    register_reflect(&mut types);
+    let registry = orr_sim::Simulation::<HullYard>::build_registry();
+    let mut doc = orr_edit::EditorDoc::from_yaml(yaml, types, registry, 1).unwrap();
+    let before = state(&doc);
+    let block = guid_named(&doc, "block");
+    doc.begin_tx("resize", Origin::User).unwrap();
+    for radius in 2..=20 {
+        doc.apply(set(&block, COLLIDER, "shape.radius", fixed(radius)), Origin::User).unwrap();
+    }
+    doc.commit_tx().unwrap();
+    assert_eq!(doc.history()[0].op_count, 3, "shape, inverse mass and inverse inertia");
+    let after = state(&doc);
+    doc.undo().unwrap();
+    assert_eq!(state(&doc), before);
+    doc.redo().unwrap();
+    assert_eq!(state(&doc), after);
+}
+
+#[test]
 fn empty_transaction_and_noop_edits_leave_no_history() {
     let mut doc = demo_doc();
     doc.begin_tx("nothing", Origin::User).unwrap();
