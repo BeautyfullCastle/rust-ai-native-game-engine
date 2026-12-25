@@ -339,6 +339,12 @@ impl Panel {
                     self.apply(editor);
                 }
                 if ui
+                    .add_enabled(self.pending_form(), egui::Button::new("Reset agent art form"))
+                    .clicked()
+                {
+                    self.reset_form();
+                }
+                if ui
                     .add_enabled(self.dirty() && !self.facing_form_dirty() && !self.material_slots.dirty(), egui::Button::new("Save agent art"))
                     .clicked()
                 {
@@ -898,6 +904,15 @@ impl Panel {
                 self.error = Some(format!("Discard invalid agent art sidecar failed: {error}"));
             }
         }
+    }
+
+    /// Drops a loaded model and field edits that were not applied. The applied art, its history
+    /// and the sidecar stay as they are.
+    fn reset_form(&mut self) {
+        self.candidate = None;
+        self.error = None;
+        self.status = "Discarded agent art changes that were not applied.".into();
+        self.copy_current_transform();
     }
 
     fn undo(&mut self) {
