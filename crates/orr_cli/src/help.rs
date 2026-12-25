@@ -59,13 +59,14 @@ Examples:
     ),
     (
         "hull",
-        "orr hull <model.gltf|.glb> --out <file> [--scale N]",
-        "orr hull <model.gltf|.glb> --out <file> [--scale N]
+        "orr hull <model.gltf|.glb> --out <file> [--scale N] [--faces N]",
+        "orr hull <model.gltf|.glb> --out <file> [--scale N] [--faces N]
 
 Makes a convex hull collider file from a model. No host is needed.
 The game loads it with Hull::from_file_bytes(include_bytes!(..)); see docs/physics3d-convex-hull.md.
   --out FILE  the hull file to write; an existing file is never overwritten
   --scale N   multiply the model by N (default 1)
+  --faces N   the most faces the hull may have, 8 to 64 (default 32); more faces cost more per tick
 
 Takes the positions of all mesh nodes in the rest pose. Materials, textures and images are not
 read (crates/orr_model/README.md says which files are accepted). A model with too many corners is

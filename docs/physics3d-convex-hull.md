@@ -108,8 +108,9 @@ Cost grows with the face count. 500 round hulls of one size, settled, per tick:
 reads higher than the benchmark for the 62 face case.)
 
 Round hulls near the face limit are still slow: 500 of them take more than a
-60 Hz tick (16.7 ms), mostly in the edge step. `orr hull` makes such hulls from
-round models, so use a sphere or capsule shape there when there are many.
+60 Hz tick (16.7 ms), mostly in the edge step. `orr hull` therefore stops at 32
+faces unless `--faces` allows more. A sphere or capsule shape costs far less
+where it fits.
 Small hulls are still about five times the cost of primitives. There is no
 bounding box rejection before step 1 and no coherence between ticks: a pair
 starts from nothing, so that a rollback gives the same result as a straight run.
@@ -159,7 +160,7 @@ bytes, extra bytes and points that make no hull.
 ### Making a file
 
 ```sh
-orr hull rock.glb --out rock.hull [--scale 0.5]
+orr hull rock.glb --out rock.hull [--scale 0.5] [--faces 32]
 ```
 
 The points are the positions of all mesh nodes of the default scene with node
@@ -171,10 +172,10 @@ name of anything it cannot read, such as required Draco or meshopt compression.
 The accepted files are those of `orr_model::import::geometry` (see
 `crates/orr_model/README.md`).
 
-A model can have more corners than a hull may have. The command starts from the
-points farthest along 26 fixed directions, then adds the point farthest outside
-the hull until none is more than 0.002 outside or the next one would break a
-limit. It prints the largest distance from a model point to the finished hull.
+A model can have more corners than a hull may have. The command starts from a few
+of the points farthest along 26 fixed directions, then adds the point farthest
+outside the hull until none is more than 0.002 outside, or the next one would
+break a limit or go over `--faces` (8 to 64, default 32). It prints the largest distance from a model point to the finished hull.
 The same model and options give the same bytes.
 
 ### Loading in a game

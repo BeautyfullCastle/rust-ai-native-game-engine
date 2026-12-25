@@ -12,21 +12,26 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use orr_fp::{FPVec3, FP};
-use orr_physics3d::{Hull, HullError, MAX_HULL_COORDINATE};
+use orr_physics3d::{Hull, HullError, MAX_HULL_COORDINATE, MAX_HULL_FACES};
 use serde_json::json;
 
 use crate::{args, out, CliErr};
 
+/// 500 settled round hulls of this size take about half a 60 Hz tick.
+const DEFAULT_FACES: usize = 32;
+const MIN_FACES: usize = 8;
+
 pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
-    let parsed = args::parse(rest, &[("--out", true), ("--scale", true)], false)?;
+    let parsed = args::parse(rest, &[("--out", true), ("--scale", true), ("--faces", true)], false)?;
     let [source] = parsed.pos.as_slice() else {
         return Err(CliErr::Usage("hull needs exactly one model file".into()));
     };
     let target = parsed.get("--out").filter(|path| !path.is_empty()).ok_or_else(|| CliErr::Usage("hull needs --out <file>".into()))?;
     let scale = parse_scale(parsed.get("--scale"))?;
+    let max_faces = parse_faces(parsed.get("--faces"))?;
     let model::Shape { positions, notes } = model::positions(Path::new(source))?;
     let points = quantize(&positions, scale)?;
-    let reduced = reduce::reduce(&points).map_err(|error| no_hull(source, error))?;
+    let reduced = reduce::reduce(&points, max_faces).map_err(|error| no_hull(source, error))?;
     let bytes = Hull::file_bytes(&reduced.points).map_err(|error| CliErr::Erp(error.to_string()))?;
     write_new(Path::new(target), &bytes)?;
     report(&Report { source, target, model_points: points.len(), file_bytes: bytes.len(), reduced, notes }, as_json);
@@ -39,6 +44,14 @@ fn parse_scale(given: Option<&str>) -> Result<f64, CliErr> {
         .ok()
         .filter(|scale: &f64| scale.is_finite() && *scale > 0.0)
         .ok_or_else(|| CliErr::Usage(format!("--scale needs a positive number, got '{text}'")))
+}
+
+fn parse_faces(given: Option<&str>) -> Result<usize, CliErr> {
+    let Some(text) = given else { return Ok(DEFAULT_FACES) };
+    text.parse()
+        .ok()
+        .filter(|faces| (MIN_FACES..=MAX_HULL_FACES).contains(faces))
+        .ok_or_else(|| CliErr::Usage(format!("--faces needs a number from {MIN_FACES} to {MAX_HULL_FACES}, got '{text}'")))
 }
 
 /// The scaled positions as `FP`, sorted and without repeats.
@@ -64,6 +77,7 @@ fn no_hull(source: &str, error: HullError) -> CliErr {
         HullError::TooFewPoints | HullError::Degenerate | HullError::TooThin => {
             format!("'{source}' is flat or too small for a hull (thickness at least 0.05 units): {error}. A larger --scale may help")
         }
+        HullError::TooManyFaces => format!("'{source}' needs more faces than allowed. Use a larger --faces (at most {MAX_HULL_FACES})"),
         _ => format!("'{source}' makes no hull: {error}"),
     })
 }
