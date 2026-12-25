@@ -134,6 +134,11 @@ impl Bindings {
         }
     }
 
+    /// Whether the host's own scene path and the path it reports both name the sidecar's scene.
+    pub(crate) fn matches_scene_paths(&self, local: &Path, reported: &str) -> bool {
+        local.to_str().is_some_and(|local| self.matches_scene(local)) && self.matches_scene(reported)
+    }
+
     /// Resolve only after matching the sidecar to a trusted local scene path.
     /// A remote host's scene path is never authority for local package reads.
     pub fn project_root(&self) -> Result<PathBuf, String> {

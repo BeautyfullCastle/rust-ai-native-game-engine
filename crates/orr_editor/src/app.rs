@@ -1536,7 +1536,7 @@ impl EditorApp {
         self.show_collect_ui_preview(&ctx);
         #[cfg(feature="room-authoring")]
         if self.editor.game().is_room() {
-            let removal_blocker = if !self.models.scene_matches(&self.editor) || self.models.bindings.as_ref().is_none_or(|bindings| bindings.dirty()) {
+            let removal_blocker = if !self.models.scene_matches_in_view(&self.editor) || self.models.bindings.as_ref().is_none_or(|bindings| bindings.dirty()) {
                 Some("Open matching model bindings and save or discard model edits before removing a Room wall.")
             } else { None };
             self.room_authoring.show(&ctx, &mut self.editor, removal_blocker);
@@ -2401,7 +2401,7 @@ impl EditorApp {
         self.blockout_uv_density.show(ui, &self.editor, &mut self.models);
         #[cfg(feature="terrain")]
         {
-            let error = if self.models.scene_matches(&self.editor) { self.models.terrain_admission_error() } else { None };
+            let error = if self.models.scene_matches_in_view(&self.editor) { self.models.terrain_admission_error() } else { None };
             self.terrain.document.set_render_admission_error(error);
             self.terrain.show_in_parent_scroll(ui, &self.editor);
             // Local terrain authoring exists in Yard3D and the navigation scene only.
@@ -3076,7 +3076,7 @@ impl EditorApp {
         };
         #[cfg(not(feature="mesh-navigation"))]
         let prop_pointer_consumed = false;
-        let selected=if self.editor.yard_rows_coherent(){self.editor.selection().and_then(|t|self.editor.row_of(t)).map(|r|r.entity)}else{None};
+        let marked = self.editor.marked_entity();
         #[cfg(feature="models")]
         let model_draft = self.models.draft_placement(&self.editor);
         #[cfg(feature="models")]
@@ -3236,8 +3236,8 @@ impl EditorApp {
         if let Some(look) = &self.editor.yard_frame().look {
             look.follow_view(&mut list.lighting, camera.eye, camera.target);
         }
-        if let Some(item) = self.editor.yard_frame().items.iter().find(|item| Some(item.entity) == selected) {
-            selection_outline::append(&mut list, item);
+        if let Some(item) = self.editor.selected_item() {
+            selection_outline::append(&mut list, &item);
         }
         #[cfg(feature="models")]
         if let Some(problem) = &view_model_problem {
@@ -3245,7 +3245,7 @@ impl EditorApp {
         }
         // Lights have no body to draw: a marker shows where each one is and where it points.
         if let Some(look) = &self.editor.yard_frame().look {
-            look.draw_markers(&mut list, selected);
+            look.draw_markers(&mut list, marked);
             if look.dropped_lights > 0 {
                 ui.painter().text(
                     rect.left_top() + egui::vec2(8.0, 8.0),

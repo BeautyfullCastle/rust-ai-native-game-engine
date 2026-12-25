@@ -68,7 +68,7 @@ impl ModelPanel {
     }
     pub(super) fn show_batch(&mut self, ui: &mut egui::Ui, editor: &Editor) {
         crate::theme::collapsing(ui, "Batch model targets", |ui| {
-            if !self.editable(editor) { ui.label("Wait for coherent local Edit mode"); return; }
+            if !self.editable_in_view(editor) { ui.label("Wait for coherent local Edit mode"); return; }
             let Ok(scene) = Self::local_scene(editor) else { return; };
             if self.batch.scene.as_ref() != Some(&scene) {
                 self.batch = Targets { scene: Some(scene), ..Default::default() };

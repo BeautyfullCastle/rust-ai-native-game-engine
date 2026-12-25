@@ -140,6 +140,7 @@ pub struct Inspect {
 pub mod input;
 #[cfg(feature = "static-gameplay")]
 mod erp_gameplay;
+mod held_rows;
 mod profile;
 pub(crate) use profile::{POLL_EVERY, WINDOW};
 pub use profile::{SimProfile, SystemRow, Times};
@@ -283,7 +284,6 @@ pub struct Editor {
     navigation_blocker: Option<String>,
     #[cfg(feature = "mesh-navigation")]
     mesh_navigation_blocker: Option<String>,
-    #[cfg(any(feature = "models", feature = "sprites", feature = "static-gameplay", feature = "static-game-actions", feature = "arena-project-export", feature = "terrain", feature = "tilemap", feature = "collect-ui", feature = "room-project", feature = "mesh-navigation", all(windows, target_arch = "x86_64", feature = "room-authoring")))]
     scene_load_epoch: u64,
     #[cfg(feature = "tilemap")]
     tilemap_start_scene: Option<(crate::project::PreparedArenaScene, u64)>,
@@ -297,11 +297,10 @@ pub struct Editor {
     sim: SimState,
     history: History,
     rows: Vec<EntityRow>,
-    #[cfg(feature = "models")]
     despawns_sent: u64,
     /// Changes whenever `rows` is replaced.
-    #[cfg(feature = "models")]
     rows_version: u64,
+    row_hold: held_rows::RowHold,
     yard_rows_checksum: Option<u64>,
     yard_rows_tick: u64,
     yard_rows_generation: u64,
@@ -344,7 +343,6 @@ pub struct Editor {
     script_owner: BTreeMap<String, String>,
 }
 
-#[cfg(any(feature = "models", feature = "sprites", feature = "static-gameplay", feature = "static-game-actions", feature = "arena-project-export", feature = "terrain", feature = "tilemap", feature = "collect-ui", feature = "room-project", feature = "mesh-navigation", all(windows, target_arch = "x86_64", feature = "room-authoring")))]
 fn next_scene_load_epoch() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -456,7 +454,6 @@ impl Editor {
             navigation_blocker: None,
             #[cfg(feature = "mesh-navigation")]
             mesh_navigation_blocker: None,
-            #[cfg(any(feature = "models", feature = "sprites", feature = "static-gameplay", feature = "static-game-actions", feature = "arena-project-export", feature = "terrain", feature = "tilemap", feature = "collect-ui", feature = "room-project", feature = "mesh-navigation", all(windows, target_arch = "x86_64", feature = "room-authoring")))]
             scene_load_epoch: next_scene_load_epoch(),
             #[cfg(feature = "tilemap")]
             tilemap_start_scene: None,
@@ -468,10 +465,9 @@ impl Editor {
             sim: SimState::default(),
             history: History::default(),
             rows: Vec::new(),
-            #[cfg(feature = "models")]
             despawns_sent: 0,
-            #[cfg(feature = "models")]
             rows_version: 0,
+            row_hold: Default::default(),
             yard_rows_checksum: None,
             yard_rows_tick: 0,
             yard_rows_generation: 0,
@@ -540,8 +536,7 @@ impl Editor {
     fn read_rows(&mut self) -> Result<(), String> {
         let r = self.timed_erp_call("world.query", rows_params(self.backend.game)).map_err(|e| format!("world.query: {e}"))?;
         self.rows = rows_of(&r, self.backend.game);
-        #[cfg(feature = "models")]
-        { self.rows_version += 1; }
+        self.rows_version += 1;
         self.yard_rows_checksum=r.get("checksum").and_then(orr_remote::wire::parse_checksum);
         self.yard_rows_tick=r.get("tick").and_then(J::as_u64).unwrap_or(u64::MAX);
         self.yard_rows_generation=self.change_gen;
@@ -1190,7 +1185,6 @@ impl Editor {
             if let Some(core)=&mut self.gameplay {core.begin_lifecycle(&mut self.input,matches!(method,"scene.load"|"sim.stop"));}
         }
         // Counted before the answer: a map kept from before the request must not outlive it.
-        #[cfg(feature = "models")]
         if method == "world.despawn" { self.despawns_sent += 1; }
         let r = self.timed_erp_call(method, params);
         self.ingest();
@@ -1332,8 +1326,7 @@ impl Editor {
                 self.inflight.rows = false;
                 if let Ok(v) = r {
                     self.rows = rows_of(&v, self.backend.game);
-                    #[cfg(feature = "models")]
-                    { self.rows_version += 1; }
+                    self.rows_version += 1;
                     self.yard_rows_checksum=v.get("checksum").and_then(orr_remote::wire::parse_checksum);
                     self.yard_rows_tick=v.get("tick").and_then(J::as_u64).unwrap_or(u64::MAX);
                     self.yard_rows_generation=gen;
@@ -2091,7 +2084,6 @@ impl Editor {
         };
         match self.call("scene.load", if self.game().has_pinned_scene() { json!({"text": text}) } else { json!({"text": text, "path": path.display().to_string()}) }) {
             Ok(r) => {
-                #[cfg(any(feature = "models", feature = "sprites", feature = "static-gameplay", feature = "static-game-actions", feature = "arena-project-export", feature = "terrain", feature = "tilemap", feature = "collect-ui", feature = "room-project", feature = "mesh-navigation", all(windows, target_arch = "x86_64", feature = "room-authoring")))]
                 { self.scene_load_epoch = next_scene_load_epoch(); }
                 self.clear_room_camera();
                 self.select(None);
@@ -2414,7 +2406,6 @@ impl Editor {
         #[cfg(feature = "tilemap")]
         let changed_source = method == "scene.load" || (method == "scene.save" && params.get("write").and_then(J::as_bool) == Some(true));
         let result = self.call(method, params);
-        #[cfg(any(feature = "models", feature = "sprites", feature = "static-gameplay", feature = "static-game-actions", feature = "arena-project-export", feature = "terrain", feature = "tilemap"))]
         if method == "scene.load" && result.is_ok() { self.scene_load_epoch = next_scene_load_epoch(); }
         #[cfg(feature = "tilemap")]
         if changed_source && result.is_ok() { self.tilemap_start_scene = None; }
@@ -2470,11 +2461,9 @@ impl Editor {
     pub fn admitted_terrain(&self) -> &crate::terrain_physics::TerrainPhysicsView { &self.terrain_view }
 
     /// How many despawn requests this editor has sent.
-    #[cfg(feature = "models")]
     pub(crate) fn despawns_sent(&self) -> u64 { self.despawns_sent }
 
     /// A number that changes whenever [`Editor::rows`] is replaced.
-    #[cfg(feature = "models")]
     pub(crate) fn rows_version(&self) -> u64 { self.rows_version }
 
     /// The current authoritative 3D snapshot mapped to presentation data.
@@ -2508,7 +2497,6 @@ impl Editor {
     pub(crate) fn mesh_navigation_mark_edited(&mut self) { self.mark_edited(); }
     #[cfg(feature = "mesh-navigation")]
     pub fn set_mesh_navigation_blocker(&mut self, blocker: Option<String>) { self.mesh_navigation_blocker = blocker; }
-    #[cfg(any(feature = "models", feature = "sprites", feature = "static-game-actions", feature = "arena-project-export", feature = "terrain", feature = "tilemap", feature = "collect-ui", feature = "room-project", feature = "mesh-navigation", all(windows, target_arch = "x86_64", feature = "room-authoring")))]
     pub(crate) fn scene_load_epoch(&self) -> u64 { self.scene_load_epoch }
     #[cfg(feature = "tilemap")]
     pub(crate) fn admitted_tilemap_scene_matches(&self, expected: &crate::project::PreparedArenaScene) -> bool {

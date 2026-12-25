@@ -235,15 +235,15 @@ fn participating_input_key(
         .iter()
         .map(|row| ((row.entity.index, row.entity.version), row))
         .collect();
+    let bindings = models
+        .bindings
+        .as_ref()
+        .filter(|_| models.scene_matches(editor));
     let placements = models.placements(editor);
     let placements: BTreeMap<_, _> = placements
         .iter()
         .map(|p| ((p.entity.index, p.entity.version), p))
         .collect();
-    let bindings = models
-        .bindings
-        .as_ref()
-        .filter(|_| models.scene_matches(editor));
     let mut participants = Vec::new();
     for body in orr_sample::yard3d_view::editor_static_bake_bodies(frame)? {
         let key = (body.entity.index, body.entity.version);
@@ -449,6 +449,10 @@ fn capture(
                 .map(|guid| ((row.entity.index, row.entity.version), guid.to_string()))
         })
         .collect();
+    let bindings = models
+        .bindings
+        .as_ref()
+        .filter(|_| models.scene_matches(editor));
     // The panel's placements are the exact already-verified immutable assets
     // rendered by this viewport. Missing static bindings are rejected, never
     // silently replaced by a collider. Disk identities are rechecked in worker.
@@ -457,10 +461,6 @@ fn capture(
         .iter()
         .map(|p| ((p.entity.index, p.entity.version), p))
         .collect();
-    let bindings = models
-        .bindings
-        .as_ref()
-        .filter(|_| models.scene_matches(editor));
     let mut candidates = Vec::new();
     let mut excluded = 0_u32;
     for body in orr_sample::yard3d_view::editor_bake_bodies(frame)? {
