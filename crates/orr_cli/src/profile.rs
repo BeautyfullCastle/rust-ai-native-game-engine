@@ -84,7 +84,13 @@ fn text(report: &J, state: &J) -> String {
         micros(&tick["max_us"]),
         1_000_000.0 / tick_rate as f64,
     );
-    let mut systems: Vec<&J> = report["systems"]
+    out.push_str(&table(&report["systems"]));
+    out
+}
+
+/// The systems, slowest average first.
+fn table(systems: &J) -> String {
+    let mut systems: Vec<&J> = systems
         .as_array()
         .map(|a| a.iter().collect())
         .unwrap_or_default();
@@ -96,10 +102,10 @@ fn text(report: &J, state: &J) -> String {
         .max()
         .unwrap_or(0)
         .max(6);
-    out.push_str(&format!(
+    let mut out = format!(
         "{:width$}  {:>10}  {:>10}  {:>10}  {:>10}  {:>6}\n",
         "system", "avg us", "p95 us", "max us", "last us", "share"
-    ));
+    );
     for system in systems {
         out.push_str(&format!(
             "{:width$}  {:>10.1}  {:>10.1}  {:>10.1}  {:>10.1}  {:>5.1}%\n",

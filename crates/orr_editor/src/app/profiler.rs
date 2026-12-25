@@ -1,13 +1,11 @@
 //! The Profiler tab: time of each simulation system, recent tick times and the
 //! editor's own latencies.
 
-use std::time::Duration;
-
-use egui::{Color32, Rect, RichText, Sense, Ui};
+use egui::{Painter, Rect, RichText, Sense, Ui};
 
 use super::EditorApp;
 use crate::diagnostics::LatencyStats;
-use crate::editor::{SimProfile, SystemRow};
+use crate::editor::{SimProfile, SystemRow, POLL_EVERY, WINDOW};
 use crate::theme::{self, space};
 
 /// The switch of the tab.
@@ -34,7 +32,7 @@ impl EditorApp {
             ui.colored_label(theme::TEXT_WEAK, self.profiler_note(down));
         });
         if on && !down {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
+            ui.ctx().request_repaint_after(POLL_EVERY);
         }
         ui.add_space(space::SM);
         egui::ScrollArea::both()
@@ -163,36 +161,13 @@ fn tick_graph(ui: &mut Ui, profile: &SimProfile, tick_rate: u32) {
     let (rect, _) = ui.allocate_exact_size(GRAPH_SIZE, Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, theme::RADIUS, theme::INPUT);
-    let width = rect.width() / 120.0;
-    for (i, &tick) in profile.recent_tick_us.iter().enumerate() {
-        let height = ((tick / top) as f32 * rect.height()).max(1.0);
-        let left = rect.left() + i as f32 * width;
-        let bar = Rect::from_min_max(
-            egui::pos2(left, rect.bottom() - height),
-            egui::pos2(left + width.max(1.0), rect.bottom()),
-        );
-        let color: Color32 = if tick > budget {
-            theme::ERROR
-        } else {
-            theme::ACCENT
-        };
-        painter.rect_filled(bar, 0.0, color);
-    }
+    tick_bars(&painter, rect, &profile.recent_tick_us, top, budget);
     let line = if budget_fits {
         rect.bottom() - (budget / top) as f32 * rect.height()
     } else {
         rect.top() + 1.0
     };
-    let ends = [
-        egui::pos2(rect.left(), line),
-        egui::pos2(rect.right(), line),
-    ];
-    painter.extend(egui::Shape::dashed_line(
-        &ends,
-        egui::Stroke::new(1.0, theme::WARN),
-        6.0,
-        4.0,
-    ));
+    budget_line(&painter, rect, line);
     let place = if budget_fits { "" } else { ", above the graph" };
     ui.colored_label(
         theme::WARN,
@@ -204,6 +179,38 @@ fn tick_graph(ui: &mut Ui, profile: &SimProfile, tick_rate: u32) {
     ui.label(format!(
         "Average tick uses {:.1}% of the budget",
         profile.tick.average_us / budget * 100.0
+    ));
+}
+
+/// One bar per tick, red above the budget.
+fn tick_bars(painter: &Painter, rect: Rect, ticks: &[f64], top: f64, budget: f64) {
+    let width = rect.width() / WINDOW as f32;
+    for (i, &tick) in ticks.iter().enumerate() {
+        let height = ((tick / top) as f32 * rect.height()).max(1.0);
+        let left = rect.left() + i as f32 * width;
+        let bar = Rect::from_min_max(
+            egui::pos2(left, rect.bottom() - height),
+            egui::pos2(left + width.max(1.0), rect.bottom()),
+        );
+        let color = if tick > budget {
+            theme::ERROR
+        } else {
+            theme::ACCENT
+        };
+        painter.rect_filled(bar, 0.0, color);
+    }
+}
+
+fn budget_line(painter: &Painter, rect: Rect, height: f32) {
+    let ends = [
+        egui::pos2(rect.left(), height),
+        egui::pos2(rect.right(), height),
+    ];
+    painter.extend(egui::Shape::dashed_line(
+        &ends,
+        egui::Stroke::new(1.0, theme::WARN),
+        6.0,
+        4.0,
     ));
 }
 

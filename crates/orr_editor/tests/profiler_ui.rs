@@ -67,6 +67,11 @@ fn the_tab_switches_profiling_on_and_lists_the_systems() {
     }
     assert!(h.query_by_label_contains("ticks/s").is_some());
     if let Some(path) = shot {
+        // Pull the dock splitter up so the whole tab is in the picture.
+        h.drag_at(egui::pos2(700.0, 753.0));
+        h.run_steps(2);
+        h.drop_at(egui::pos2(700.0, 570.0));
+        h.run_steps(4);
         h.render()
             .expect("render the editor window")
             .save(path)

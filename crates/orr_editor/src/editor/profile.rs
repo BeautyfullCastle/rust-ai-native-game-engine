@@ -7,7 +7,9 @@ use serde_json::{json, Value as J};
 use super::{Editor, Pend};
 
 /// Least time between two polls of the host while the profiler tab is shown.
-const POLL_EVERY: Duration = Duration::from_millis(250);
+pub(crate) const POLL_EVERY: Duration = Duration::from_millis(250);
+/// Ticks the host keeps, which is the most the tick graph shows.
+pub(crate) const WINDOW: usize = 120;
 
 /// Wall-clock times over the measured ticks, in microseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

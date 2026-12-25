@@ -141,6 +141,7 @@ pub mod input;
 #[cfg(feature = "static-gameplay")]
 mod erp_gameplay;
 mod profile;
+pub(crate) use profile::{POLL_EVERY, WINDOW};
 pub use profile::{SimProfile, SystemRow, Times};
 
 enum Pend {
