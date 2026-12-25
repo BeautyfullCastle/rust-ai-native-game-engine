@@ -5,6 +5,7 @@
 //! Tests whose names start with `golden_` also run on wasm32 in CI.
 mod common;
 
+use common::hulls::{hull_pile, run_hulls, sample_hulls};
 use common::scenes::*;
 use common::*;
 use orr_ecs::Frame;
@@ -21,6 +22,8 @@ const PYRAMID_GOLDEN: u64 = 0x02793214c9f0ae66;
 const RAIN_GOLDEN: u64 = 0xfa1822974f1a99ac;
 const RAMP_GOLDEN: u64 = 0x83d39c10c1b1de40;
 const MIXED_GOLDEN: u64 = 0x5568188554839c82;
+/// Hulls, boxes, spheres and capsules piled in a walled floor.
+const HULL_GOLDEN: u64 = 0xf92c86eefe5b257b;
 
 fn sane(f: &mut Frame, limit: FP) {
     for (_, (b,)) in f.query::<(&Body,)>().filter(|(_, (b,))| b.kind == BODY_DYNAMIC) {
@@ -66,6 +69,22 @@ fn golden_ramp_capsules_checksum() {
 fn golden_mixed_pile_checksum() {
     let mut f = mixed_pile(120);
     check("mixed120", &mut f, 500, MIXED_GOLDEN);
+}
+
+#[test]
+fn golden_hull_pile_checksum_and_rollback() {
+    let hulls = sample_hulls();
+    let mut f = hull_pile(&hulls, 36);
+    run_hulls(&mut f, &hulls, 100);
+    let snapshot = f.clone();
+    run_hulls(&mut f, &hulls, 400);
+    sane(&mut f, fp!(60));
+    let cs = f.checksum();
+    println!("hulls36 golden checksum: {cs:#018x}");
+    f.copy_from(&snapshot);
+    run_hulls(&mut f, &hulls, 400);
+    assert_eq!(f.checksum(), cs, "a replay from a snapshot differs");
+    assert_eq!(cs, HULL_GOLDEN, "hulls36 golden changed; only update for an intended behavior change");
 }
 
 #[test]
