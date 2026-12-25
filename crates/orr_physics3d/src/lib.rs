@@ -157,7 +157,7 @@ pub use hull::{
     MAX_HULL_VERTICES, MIN_HULL_THICKNESS,
 };
 pub use query::{raycast, raycast_with_hulls, sphere_cast, sphere_cast_with_hulls, QueryFilter, RayHit};
-pub use reflection::{register_joints_reflect, register_reflect};
+pub use reflection::{register_joints_reflect, register_reflect, register_reflect_with_hulls, HullCatalog};
 pub use sleep::{apply_impulse, is_asleep, set_velocity, wake, wake_all};
 pub use step::{step, step_probed, Phase, Scratch, StepStats};
 pub use static_contacts::{validate_static_sleeping_support, step_with_static_contacts, StaticContact, StaticContactBody, StaticContactError, StaticContactObject};

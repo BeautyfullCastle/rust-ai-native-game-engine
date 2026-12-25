@@ -398,12 +398,25 @@ impl EditorDoc {
             return Err(e);
         }
         self.redo.clear();
-        let step = Step {
+        let mut steps = vec![Step {
             forward: done.forward,
             inverse: done.inverse,
-        };
+        }];
+        for op in self.follow_ups(&steps[0]) {
+            let applied = scene_ops::apply(&mut self.scene, &self.types, &op).and_then(|next| {
+                if next.changed {
+                    self.sync(std::slice::from_ref(&next.effect))?;
+                    steps.push(Step { forward: next.forward, inverse: next.inverse });
+                }
+                Ok(())
+            });
+            if let Err(error) = applied {
+                self.revert(&steps)?;
+                return Err(error);
+            }
+        }
         match &mut self.tx {
-            Some(tx) => push_coalescing(&mut tx.steps, step),
+            Some(tx) => steps.into_iter().for_each(|step| push_coalescing(&mut tx.steps, step)),
             None => {
                 let id = self.next_id;
                 self.next_id += 1;
@@ -411,9 +424,9 @@ impl EditorDoc {
                 #[cfg(feature = "linked-prefabs")]
                 prefab_metadata: None,
                     id,
-                    label: step.forward.describe(),
+                    label: steps[0].forward.describe(),
                     origin,
-                    steps: vec![step],
+                    steps,
                 });
             }
         }
@@ -421,6 +434,27 @@ impl EditorDoc {
             guid: done.guid,
             changed: true,
         })
+    }
+
+    /// The edits that [`orr_reflect::FollowUp`] adds to a just applied field edit.
+    fn follow_ups(&self, step: &Step) -> Vec<Op> {
+        let (Op::SetField { guid, component, .. }, Op::SetField { value: old, .. }) = (&step.forward, &step.inverse) else {
+            return Vec::new();
+        };
+        let Some(follow_up) = self.types.get(component).and_then(|t| t.follow_up()) else {
+            return Vec::new();
+        };
+        let Some(entity) = self.scene.entities.get(guid) else {
+            return Vec::new();
+        };
+        let Some((_, new)) = entity.components.iter().find(|(name, _)| name == component) else {
+            return Vec::new();
+        };
+        follow_up(old, new)
+            .into_iter()
+            .filter(|(other, _, _)| entity.components.iter().any(|(name, _)| name == other))
+            .map(|(other, path, value)| Op::SetField { guid: guid.clone(), component: other.into(), path: path.into(), value })
+            .collect()
     }
 
     /// Applies several ops as one transaction: all or nothing, one undo step.

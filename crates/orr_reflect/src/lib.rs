@@ -60,7 +60,7 @@ pub use desc::{
 };
 pub use orr_reflect_derive::Reflect;
 pub use reflect::Reflect;
-pub use registry::{SingletonInit, TypeInfo, TypeKind, TypeRegistry};
+pub use registry::{FollowUp, SingletonInit, TypeInfo, TypeKind, TypeRegistry};
 pub use value::{parse_path, PathSeg, ReflectError, Value};
 
 #[cfg(feature = "scene")]
