@@ -13,8 +13,8 @@ The scene can start empty; the panel opens from the
 
 Use `File > New mesh scene…` to create a separate absolute `.scene.yaml` file
 inside an existing directory and open it in the current local mesh editor.
-Creation refuses existing files, links/reparse parents, unsaved host edits,
-open proposals, transactions and Play. Place and save an unplaced draft first,
+Creation refuses existing files, links/reparse parents, open proposals,
+transactions and Play, and asks first when the scene has unsaved edits. Place and save an unplaced draft first,
 or explicitly use `Discard unplaced changes`; New never silently discards it.
 The existing `File > Save As…` and `File > Open scene…` path dialogs are also
 available, so creating and reopening a scene does not require a shell command.

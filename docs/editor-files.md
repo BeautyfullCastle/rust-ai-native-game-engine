@@ -44,9 +44,20 @@ flowchart LR
 - **Copy path** copies the full path. **Show in File Explorer** selects the file (Windows only).
 - Double-click a scene to open it through the same checks as **File > Open scene**.
 
-`File > Open scene` replaces a scene with unsaved edits without asking. The Files tab does not open
-a scene while there is unsaved or running work; save or undo it first. The **Unsaved work details**
-tab lists it.
+## Unsaved edits
+
+When the scene has unsaved edits, accepting a scene path (**File > Open scene**, **New mesh
+scene**, **Open mesh scene**, or a double-click in this tab) asks first:
+
+| Choice | What happens |
+|---|---|
+| Save and open | Saves as Ctrl+S does, then opens. If the save fails, nothing opens and the edits stay. |
+| Open without saving | Opens. The edits are lost and the old file is not written. |
+| Cancel | Nothing changes. Escape and the window's close button do the same. |
+
+Enter chooses nothing. **Save As** never asks. Other unsaved work (terrain, mesh drafts, sidecars)
+is not covered by this question: the existing checks still refuse, and the Files tab refuses while
+**Unsaved work details** lists such work or a running task.
 
 ## Not included
 
