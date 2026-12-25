@@ -2084,6 +2084,13 @@ impl Editor {
                     self.refit_checksum = r.get("checksum").and_then(orr_remote::wire::parse_checksum);
                 }
                 self.backend.spec.set_local_scene_path(path.to_path_buf());
+                // Known now: until the state answer comes, the editor must not pair the new
+                // document with the old file name or the old unsaved edits.
+                if !self.game().has_pinned_scene() {
+                    self.sim.scene_path = Some(path.display().to_string());
+                }
+                self.sim.dirty = false;
+                self.history.dirty = false;
                 self.mark_edited();
                 self.info(format!("opened {}", path.display()));
                 true

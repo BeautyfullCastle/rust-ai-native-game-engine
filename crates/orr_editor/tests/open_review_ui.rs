@@ -103,6 +103,22 @@ fn a_clean_scene_opens_without_a_question() {
     assert!(h.state().ui.dialog.is_none());
 }
 
+/// Without a pump in between: the host's state answer has not been read yet.
+#[test]
+fn the_opened_path_and_clean_state_show_at_once() {
+    let scenes = Scenes::new();
+    let mut h = scenes.harness(false);
+    edit_scene(&mut h);
+    let editor = &mut h.state_mut().editor;
+    assert!(editor.open_path(&scenes.other));
+    assert_eq!(editor.path().as_deref(), Some(scenes.other.as_path()));
+    assert!(!editor.is_dirty());
+    // The host agrees.
+    editor.sync();
+    assert_eq!(editor.path().as_deref(), Some(scenes.other.as_path()));
+    assert!(!editor.is_dirty());
+}
+
 #[test]
 fn cancel_escape_and_the_close_button_keep_the_edits() {
     let scenes = Scenes::new();
