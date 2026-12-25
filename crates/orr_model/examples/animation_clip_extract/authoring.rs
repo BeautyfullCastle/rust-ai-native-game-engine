@@ -13,6 +13,7 @@ use orr_model::{
     animation_import::import_with_resolver,
     MAX_FILE_BYTES,
 };
+use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -428,9 +429,23 @@ impl Write for BoundedJson {
         Ok(())
     }
 }
+// Another crate in the build can enable serde_json/preserve_order, which changes the key order.
+struct KeySorted<'a>(&'a Value);
+impl Serialize for KeySorted<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Object(entries) => {
+                let sorted: BTreeMap<_, _> = entries.iter().map(|(key, value)| (key, KeySorted(value))).collect();
+                serializer.collect_map(sorted)
+            }
+            Value::Array(values) => serializer.collect_seq(values.iter().map(KeySorted)),
+            scalar => scalar.serialize(serializer),
+        }
+    }
+}
 fn pack(document: &Value, binary: &[u8]) -> Result<Vec<u8>, String> {
     let mut json = BoundedJson(Vec::new());
-    serde_json::to_writer(&mut json, document).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut json, &KeySorted(document)).map_err(|e| e.to_string())?;
     while json.0.len() % 4 != 0 {
         json.write_all(b" ").map_err(|e| e.to_string())?;
     }
