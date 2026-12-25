@@ -55,6 +55,9 @@ scene**, **Open mesh scene**, or a double-click in this tab) asks first:
 | Open without saving | Opens. The edits are lost and the old file is not written. |
 | Cancel | Nothing changes. Escape and the window's close button do the same. |
 
+A scene without a file cannot be saved this way: use **Save As** first. An attached remote host may
+read the opened scene but keep saving to its own file; the title shows the file that host uses.
+
 Enter chooses nothing. **Save As** never asks. Other unsaved work (terrain, mesh drafts, sidecars)
 is not covered by this question: the existing checks still refuse, and the Files tab refuses while
 **Unsaved work details** lists such work or a running task.
