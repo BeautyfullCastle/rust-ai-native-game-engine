@@ -1536,7 +1536,7 @@ impl EditorApp {
         self.show_collect_ui_preview(&ctx);
         #[cfg(feature="room-authoring")]
         if self.editor.game().is_room() {
-            let removal_blocker = if !self.models.scene_matches(&self.editor) || self.models.bindings.as_ref().is_none_or(|bindings| bindings.dirty()) {
+            let removal_blocker = if !self.models.scene_matches_in_view(&self.editor) || self.models.bindings.as_ref().is_none_or(|bindings| bindings.dirty()) {
                 Some("Open matching model bindings and save or discard model edits before removing a Room wall.")
             } else { None };
             self.room_authoring.show(&ctx, &mut self.editor, removal_blocker);
@@ -2401,7 +2401,7 @@ impl EditorApp {
         self.blockout_uv_density.show(ui, &self.editor, &mut self.models);
         #[cfg(feature="terrain")]
         {
-            let error = if self.models.scene_matches(&self.editor) { self.models.terrain_admission_error() } else { None };
+            let error = if self.models.scene_matches_in_view(&self.editor) { self.models.terrain_admission_error() } else { None };
             self.terrain.document.set_render_admission_error(error);
             self.terrain.show_in_parent_scroll(ui, &self.editor);
             // Local terrain authoring exists in Yard3D and the navigation scene only.

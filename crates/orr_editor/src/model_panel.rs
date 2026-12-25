@@ -20,6 +20,7 @@ pub(crate) use draft_preview::DraftPlacement;
 mod batch;
 mod fit;
 mod rotation;
+mod scene_check;
 
 #[cfg(feature = "room-character")]
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +54,7 @@ pub struct ModelPanel {
     error: Option<String>,
     reserved_scene_models: usize,
     room_identity: Option<(PathBuf, String)>,
+    scene_check: std::cell::RefCell<Option<scene_check::SceneCheck>>,
     #[cfg(feature = "animated-models")]
     room_character_enabled: bool,
     #[cfg(feature = "room-character")]
@@ -84,6 +86,7 @@ impl Default for ModelPanel {
             error: None,
             reserved_scene_models: 0,
             room_identity: None,
+            scene_check: Default::default(),
             #[cfg(feature = "animated-models")]
             room_character_enabled: false,
             #[cfg(feature = "room-character")]
@@ -203,39 +206,39 @@ impl ModelPanel {
         self.error.as_deref()
     }
     pub fn scene_matches(&self, editor: &Editor) -> bool {
-        editor.spec().is_local()
-            && (editor.game() == EditorGame::Yard3D || editor.game().is_room())
-            && self.bindings.as_ref().is_some_and(|b| {
-                let local_path: &std::path::Path = match editor.spec() {
-                    crate::backend::HostSpec::Local { scene, .. }
-                    | crate::backend::HostSpec::LocalGame { scene, .. } => scene,
-                    #[cfg(feature = "sprites")]
-                    crate::backend::HostSpec::PreparedArena { scene, .. } => scene.path(),
-                    #[cfg(feature = "collect-dodge")]
-                    crate::backend::HostSpec::PreparedCollect { .. } => return false,
-                    #[cfg(feature = "room-project")]
-                    crate::backend::HostSpec::PreparedRoom { scene, .. } => scene,
-                    #[cfg(feature = "static-gameplay")]
-                    crate::backend::HostSpec::PreparedRegistered { .. } => return false,
-                    crate::backend::HostSpec::Remote { .. } => return false,
-                };
-                if !local_path
-                    .to_str()
-                    .is_some_and(|path| b.matches_scene(path))
-                {
-                    return false;
-                }
-
-                editor
-                    .sim()
-                    .scene_path
-                    .as_deref()
-                    .is_some_and(|p| b.matches_scene(p))
-            })
+        self.scene_paths(editor)
+            .is_some_and(|(bindings, local, reported)| self.ask_scene(bindings, local, reported))
+    }
+    /// What [`ModelPanel::scene_matches`] compares, without touching the file system.
+    fn scene_paths<'a>(&'a self, editor: &'a Editor) -> Option<(&'a Bindings, &'a std::path::Path, &'a str)> {
+        if !editor.spec().is_local() || (editor.game() != EditorGame::Yard3D && !editor.game().is_room()) {
+            return None;
+        }
+        let bindings = self.bindings.as_ref()?;
+        let local_path: &std::path::Path = match editor.spec() {
+            crate::backend::HostSpec::Local { scene, .. }
+            | crate::backend::HostSpec::LocalGame { scene, .. } => scene,
+            #[cfg(feature = "sprites")]
+            crate::backend::HostSpec::PreparedArena { scene, .. } => scene.path(),
+            #[cfg(feature = "collect-dodge")]
+            crate::backend::HostSpec::PreparedCollect { .. } => return None,
+            #[cfg(feature = "room-project")]
+            crate::backend::HostSpec::PreparedRoom { scene, .. } => scene,
+            #[cfg(feature = "static-gameplay")]
+            crate::backend::HostSpec::PreparedRegistered { .. } => return None,
+            crate::backend::HostSpec::Remote { .. } => return None,
+        };
+        Some((bindings, local_path, editor.sim().scene_path.as_deref()?))
     }
     fn editable(&self, editor: &Editor) -> bool {
-        self.scene_matches(editor)
-            && editor.yard_rows_coherent()
+        self.scene_matches(editor) && Self::can_edit(editor)
+    }
+    /// [`ModelPanel::editable`] for enabling widgets; the action behind a widget checks again.
+    fn editable_in_view(&self, editor: &Editor) -> bool {
+        self.scene_matches_in_view(editor) && Self::can_edit(editor)
+    }
+    fn can_edit(editor: &Editor) -> bool {
+        editor.yard_rows_coherent()
             && editor.mode() == Mode::Edit
             && editor.can_mutate()
             && editor.previewing().is_none()
@@ -776,7 +779,7 @@ impl ModelPanel {
         Ok(())
     }
     fn orphaned_guids(&self, editor: &Editor) -> Result<Vec<orr_reflect::Guid>, String> {
-        if !self.scene_matches(editor) || !editor.yard_rows_coherent() {
+        if !self.scene_matches_in_view(editor) || !editor.yard_rows_coherent() {
             return Err("Orphan cleanup requires matching bindings and a coherent GUID snapshot".into());
         }
         let bindings = self.bindings.as_ref().ok_or("Open model bindings first")?;
@@ -1198,7 +1201,7 @@ impl ModelPanel {
         Ok(())
     }
     pub fn placements(&self, editor: &Editor) -> Vec<ModelPlacement> {
-        if !self.scene_matches(editor) {
+        if !self.scene_matches_in_view(editor) {
             return Vec::new();
         }
         let Some(bindings) = &self.bindings else {
@@ -1303,7 +1306,7 @@ impl ModelPanel {
     /// asset's rest pose; Play tick 0 and Seek 0 sample clip time zero.
     #[cfg(feature = "animated-models")]
     pub fn animated_placements(&self, editor: &Editor) -> Result<Vec<AnimatedPlacement>, String> {
-        if !self.scene_matches(editor) {
+        if !self.scene_matches_in_view(editor) {
             return Ok(Vec::new());
         }
         let Some(bindings) = &self.bindings else {
@@ -1470,12 +1473,12 @@ impl ModelPanel {
             return;
         }
         self.sync_scene(editor);
-        let preview_eligible = self.editable(editor) && editor.selected_guid().is_some()
+        let preview_eligible = self.editable_in_view(editor) && editor.selected_guid().is_some()
             && self.bindings.is_some() && self.candidate.as_ref().is_some_and(|(package,asset,kind,_)|package==&self.package && asset==&self.asset && *kind==self.kind);
         if draft_preview_start_button(ui,preview_eligible) {self.error=self.begin_draft_preview(editor).err();}
         ui.weak("Model draft preview is temporary. Assign and Save remain explicit; colliders and game state are unchanged.");
-        let blockout_editable = self.editable(editor);
-        let blockout_root = if self.scene_matches(editor) {
+        let blockout_editable = self.editable_in_view(editor);
+        let blockout_root = if self.scene_matches_in_view(editor) {
             self.bindings
                 .as_ref()
                 .ok_or_else(|| "Open model bindings before authoring a box".to_owned())
@@ -1510,8 +1513,8 @@ impl ModelPanel {
                         }
                         if orphaned > 0 { ui.colored_label(egui::Color32::YELLOW, format!("{orphaned} orphan GUID binding(s); no handle rebinding")); }
                     }
-                    if !self.scene_matches(editor) { ui.colored_label(egui::Color32::YELLOW, "Bindings belong to a different scene; save/discard before opening this scene's bindings"); }
-                    let editable = self.editable(editor);
+                    if !self.scene_matches_in_view(editor) { ui.colored_label(egui::Color32::YELLOW, "Bindings belong to a different scene; save/discard before opening this scene's bindings"); }
+                    let editable = self.editable_in_view(editor);
                     ui.add_enabled_ui(editable, |ui| {
                         let has_binding = editor.selected_guid().is_some_and(|guid| {
                             self.bindings.as_ref().is_some_and(|bindings| {
@@ -1562,7 +1565,7 @@ impl ModelPanel {
                         #[cfg(feature="animated-models")]
                         {
                             let eligible=editor.selected_guid().is_some() && self.pose_fit_candidate_matches();
-                            if let Some(sphere)=self.show_pose_fit_controls(ui,eligible,self.editable(editor)) {
+                            if let Some(sphere)=self.show_pose_fit_controls(ui,eligible,self.editable_in_view(editor)) {
                                 self.error=if sphere {self.fit_selected_pose_sphere(editor)} else {self.fit_selected_pose_box(editor)}.err();
                             }
                         }
