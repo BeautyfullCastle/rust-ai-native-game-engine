@@ -96,6 +96,9 @@ fn read_word(bytes: &[u8]) -> Result<(u32, &[u8]), HullFileError> {
 }
 
 fn point(bytes: &[u8]) -> FPVec3 {
-    let part = |at: usize| FP::from_raw(i64::from(i32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])));
+    let part = |start: usize| {
+        let word = [bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3]];
+        FP::from_raw(i64::from(i32::from_le_bytes(word)))
+    };
     FPVec3::new(part(0), part(4), part(8))
 }

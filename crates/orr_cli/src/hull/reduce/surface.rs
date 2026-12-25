@@ -24,7 +24,7 @@ impl Surface {
         let vertices: Vec<Point> = hull.vertices().iter().map(|&vertex| float(vertex)).collect();
         let faces = (0..hull.face_count())
             .filter_map(|index| hull.face(index))
-            .map(|(normal, corners)| Face { normal: float(normal), corners: corners.iter().map(|&at| vertices[usize::from(at)]).collect() })
+            .map(|(normal, corners)| Face { normal: float(normal), corners: corners.iter().map(|&corner| vertices[usize::from(corner)]).collect() })
             .collect();
         let turn = hull.orientation();
         let axes = [FPVec3::X, FPVec3::Y, FPVec3::Z].map(|axis| float(turn.rotate_vec3(axis)));
@@ -60,8 +60,8 @@ impl Face {
 
 fn segment_distance(point: Point, from: Point, to: Point) -> f64 {
     let along = subtract(to, from);
-    let at = (dot(subtract(point, from), along) / dot(along, along)).clamp(0.0, 1.0);
-    length(subtract(point, std::array::from_fn(|axis| from[axis] + along[axis] * at)))
+    let fraction = (dot(subtract(point, from), along) / dot(along, along)).clamp(0.0, 1.0);
+    length(subtract(point, std::array::from_fn(|axis| from[axis] + along[axis] * fraction)))
 }
 
 fn float(vector: FPVec3) -> Point {

@@ -88,25 +88,24 @@ struct Report<'a> {
 }
 
 fn report(report: &Report, as_json: bool) {
-    let reduced = &report.reduced;
-    let hull = &reduced.hull;
+    let hull = &report.reduced.hull;
     let (vertices, faces) = (hull.vertices().len(), hull.face_count());
     let volume = hull.volume().raw() as f64 / FP::SCALE as f64;
-    let size = reduced.size;
+    let (size, shrink, points) = (report.reduced.size, report.reduced.shrink, report.reduced.points.len());
     if as_json {
         out(&json!({
             "model": report.source, "file": report.target, "bytes": report.file_bytes,
-            "model_points": report.model_points, "file_points": reduced.points.len(),
-            "vertices": vertices, "faces": faces, "volume": volume, "size": size, "shrink": reduced.shrink,
+            "model_points": report.model_points, "file_points": points,
+            "vertices": vertices, "faces": faces, "volume": volume, "size": size, "shrink": shrink,
         })
         .to_string());
-    } else {
-        out(&format!(
-            "wrote {} ({} bytes, {} points)\n\
-             hull: {vertices} vertices, {faces} faces, volume {volume:.4}\n\
-             size: {:.4} x {:.4} x {:.4}\n\
-             shrink: a model point is at most {:.4} units outside the hull ({} model points)",
-            report.target, report.file_bytes, reduced.points.len(), size[0], size[1], size[2], reduced.shrink, report.model_points
-        ));
+        return;
     }
+    out(&format!(
+        "wrote {} ({} bytes, {points} points)\n\
+         hull: {vertices} vertices, {faces} faces, volume {volume:.4}\n\
+         size: {:.4} x {:.4} x {:.4}\n\
+         shrink: a model point is at most {shrink:.4} units outside the hull ({} model points)",
+        report.target, report.file_bytes, size[0], size[1], size[2], report.model_points
+    ));
 }

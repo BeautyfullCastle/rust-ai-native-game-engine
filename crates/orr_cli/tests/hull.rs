@@ -109,6 +109,33 @@ fn node_transforms_and_the_scale_apply() {
     assert!((origin.x - FP::from_int(15)).abs() < FP::from_ratio(1, 1000), "{origin:?}");
 }
 
+/// Adds a clip that moves the node, which makes the static importer reject the model.
+fn animate(folder: &Path, name: &str) {
+    let path = folder.join(format!("{name}.gltf"));
+    let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let keys: Vec<u8> = [0.0f32, 1.0, 0.0, 0.0, 0.0, 9.0, 0.0, 0.0].iter().flat_map(|part| part.to_le_bytes()).collect();
+    fs::write(folder.join("keys.bin"), &keys).unwrap();
+    let add = |list: &mut Value, item: Value| list.as_array_mut().unwrap().push(item);
+    add(&mut document["buffers"], json!({"uri": "keys.bin", "byteLength": keys.len()}));
+    add(&mut document["bufferViews"], json!({"buffer": 1, "byteLength": 8}));
+    add(&mut document["bufferViews"], json!({"buffer": 1, "byteOffset": 8, "byteLength": 24}));
+    add(&mut document["accessors"], json!({"bufferView": 2, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1]}));
+    add(&mut document["accessors"], json!({"bufferView": 3, "componentType": 5126, "count": 2, "type": "VEC3"}));
+    document["animations"] = json!([{"samplers": [{"input": 2, "output": 3}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]}]);
+    fs::write(path, document.to_string()).unwrap();
+}
+
+#[test]
+fn an_animated_model_gives_its_rest_pose() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = write_model(tmp.path(), "walker", corners([0.5, 1.0, 0.25]), json!({"translation": [2, 0, 0]}));
+    animate(tmp.path(), "walker");
+    let report = hull(tmp.path(), &[&model, "--out", "walker.hull"]);
+    assert_eq!(report["size"], json!([1.0, 2.0, 0.5]), "{report}");
+    let origin = load(tmp.path().join("walker.hull")).origin();
+    assert!((origin.x - FP::from_int(2)).abs() < FP::from_ratio(1, 1000), "{origin:?}");
+}
+
 #[test]
 fn bad_models_and_command_lines_are_errors() {
     let tmp = tempfile::tempdir().unwrap();
@@ -118,9 +145,13 @@ fn bad_models_and_command_lines_are_errors() {
     let without_mesh = fs::read_to_string(tmp.path().join(&empty)).unwrap().replace("\"mesh\":0", "\"name\":\"none\"");
     fs::write(tmp.path().join(&empty), without_mesh).unwrap();
     fs::write(tmp.path().join("taken.hull"), b"keep").unwrap();
+    fs::write(tmp.path().join("part#2.glb"), b"").unwrap();
+    fs::write(tmp.path().join("broken.glb"), b"not a model").unwrap();
     let cases: &[(&[&str], i32, &str)] = &[
         (&["hull", "missing.glb", "--out", "a.hull"], 1, "no model file"),
         (&["hull", &empty, "--out", "a.hull"], 1, "no mesh"),
+        (&["hull", "part#2.glb", "--out", "a.hull"], 1, "rename"),
+        (&["hull", "broken.glb", "--out", "a.hull"], 1, "cannot read"),
         (&["hull", &flat, "--out", "a.hull"], 1, "is flat"),
         (&["hull", &cube, "--out", "a.hull", "--scale", "101"], 1, "out of range"),
         (&["hull", &cube, "--out", "taken.hull"], 1, "already exists"),
