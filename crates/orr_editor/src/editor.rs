@@ -140,6 +140,9 @@ pub struct Inspect {
 pub mod input;
 #[cfg(feature = "static-gameplay")]
 mod erp_gameplay;
+mod profile;
+pub(crate) use profile::{POLL_EVERY, WINDOW};
+pub use profile::{SimProfile, SystemRow, Times};
 
 enum Pend {
     Input(u64, input::Op),
@@ -152,6 +155,7 @@ enum Pend {
     Detail(String),
     PreviewRows(String, u64),
     Gesture(u64, gestures::Reply),
+    Profile,
 }
 
 struct Pending {
@@ -318,6 +322,7 @@ pub struct Editor {
     screenshot_queries: BTreeMap<u64, (u64, ScreenshotQueryKind)>,
     screenshot_validations: BTreeMap<u64, ScreenshotValidation>,
     telemetry: Telemetry,
+    profile: profile::ProfileState,
     dirty: Dirty,
     inflight: InFlight,
     change_gen: u64,
@@ -481,6 +486,7 @@ impl Editor {
             screenshot_queries: BTreeMap::new(),
             screenshot_validations: BTreeMap::new(),
             telemetry: Telemetry::default(),
+            profile: profile::ProfileState::default(),
             dirty: Dirty::default(),
             inflight: InFlight::default(),
             change_gen: 0,
@@ -660,7 +666,7 @@ impl Editor {
             && self.pending.values().all(|pending| match &pending.kind {
                 Pend::Input(..) | Pend::Gesture(..) => false,
                 Pend::Rows(..) | Pend::Inspect(..) | Pend::Singletons | Pend::History
-                | Pend::State(..) | Pend::Clients | Pend::Detail(..) | Pend::PreviewRows(..) => true,
+                | Pend::State(..) | Pend::Clients | Pend::Detail(..) | Pend::PreviewRows(..) | Pend::Profile => true,
             })
     }
 
@@ -1307,6 +1313,7 @@ impl Editor {
                 if let Some(message) = self.input.answer(intent, op, r, Instant::now()) { self.error(message); }
             }
             Pend::Gesture(id, reply) => self.gesture_answer(id, reply, r),
+            Pend::Profile => self.profile_answer(r),
             Pend::Rows(gen) => {
                 self.inflight.rows = false;
                 if let Ok(v) = r {
@@ -1495,6 +1502,7 @@ impl Editor {
         self.gesture = gestures::Gestures::default();
         self.input = input::Input::default();
         self.pending.clear();
+        self.profile = profile::ProfileState::default();
         self.screenshot_queries.clear();
         self.screenshot_validations.clear();
         self.down = Some(down);
@@ -1852,14 +1860,29 @@ impl Editor {
     pub(crate) fn mesh_workspace_source_stamp(
         &mut self,
     ) -> Result<(EditorGame, PathBuf, u64), String> {
+        self.mesh_switch_source_stamp(false)
+    }
+
+    /// The stamp for a workspace switch. `unsaved_accepted` allows a document
+    /// whose edits the user chose to lose.
+    #[cfg(feature = "mesh-navigation")]
+    pub(crate) fn mesh_switch_source_stamp(
+        &mut self,
+        unsaved_accepted: bool,
+    ) -> Result<(EditorGame, PathBuf, u64), String> {
         if !matches!(self.game(), EditorGame::PhysGame | EditorGame::MeshNavigation) {
             return Err("Mesh workspace changes require a Physics or legacy MeshNavigation profile".into());
         }
-        self.mesh_creation_source_stamp()
+        self.mesh_source_stamp(unsaved_accepted)
     }
 
     #[cfg(feature = "mesh-navigation")]
     pub(crate) fn mesh_creation_source_stamp(&mut self) -> Result<(EditorGame, PathBuf, u64), String> {
+        self.mesh_source_stamp(false)
+    }
+
+    #[cfg(feature = "mesh-navigation")]
+    fn mesh_source_stamp(&mut self, unsaved_accepted: bool) -> Result<(EditorGame, PathBuf, u64), String> {
         let game = self.game();
         if !(game == EditorGame::PhysGame || game.has_mesh_view())
             || !self.spec().is_local()
@@ -1884,7 +1907,7 @@ impl Editor {
         let state = self.call("sim.state", J::Null)?;
         self.apply_state(&state);
         if state.get("mode").and_then(J::as_str) != Some("edit")
-            || state.get("dirty").and_then(J::as_bool) != Some(false)
+            || (!unsaved_accepted && state.get("dirty").and_then(J::as_bool) != Some(false))
             || state.get("in_tx").and_then(J::as_bool) != Some(false)
         {
             return Err(

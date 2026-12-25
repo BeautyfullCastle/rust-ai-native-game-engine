@@ -647,6 +647,7 @@ pub struct ErpServer {
     next_seq: u64,
     verify_task: Option<VerifyTask>,
     next_verify_serial: u64,
+    profiler: crate::profiler::Profiler,
     structured_input: Option<Box<dyn std::any::Any + Send + Sync>>,
     managed_input: crate::input::ManagedHeld,
     pending_screenshot: Option<PendingScreenshot>,
@@ -738,6 +739,7 @@ impl ErpServer {
             next_seq: 1,
             verify_task: None,
             next_verify_serial: 1,
+            profiler: crate::profiler::Profiler::default(),
             structured_input: None,
             managed_input: crate::input::ManagedHeld::default(),
             pending_screenshot: None,
@@ -1129,6 +1131,8 @@ impl ErpServer {
         self.managed_input.expire(target, Instant::now());
         report.crash = std::mem::take(&mut self.crash);
         report.frame_pending = std::mem::take(&mut self.frame_pending);
+        // The host runs the clock ticks after `poll`.
+        self.profiler.attach(target);
         report
     }
 
@@ -1384,6 +1388,23 @@ impl ErpServer {
                     },
                     max_age,
                 ));
+            self.stats.requests += 1;
+            if result.is_err() { self.stats.errors += 1; }
+            if let Some(c) = self.conns.get_mut(&conn) { c.requests += 1; }
+            if let Some(id) = id {
+                tx.send_control_text(match result {
+                    Ok(value) => response_ok(&id, value),
+                    Err(error) => response_err(&id, &error),
+                });
+            }
+            return;
+        }
+        // A new session has no observer yet; this also covers `sim.start` then `sim.step` in one poll.
+        self.profiler.attach(target);
+        // Like `editor.work_status`: polled often, so no activity entry and no cache invalidation.
+        if method == "sim.profile" && self.cfg.limits.client_session.is_none() {
+            let result = authorize(method, caps, target.play.is_some(), params)
+                .and_then(|_| self.profiler.call(target, params));
             self.stats.requests += 1;
             if result.is_err() { self.stats.errors += 1; }
             if let Some(c) = self.conns.get_mut(&conn) { c.requests += 1; }

@@ -32,6 +32,7 @@ pub fn dispatch(ctx: &mut Ctx, cmd: &str, args: &[String]) -> Result<(), CliErr>
         "sim" => sim(ctx, args),
         "gameplay" => crate::gameplay::run(ctx, args),
         "activity" => activity(ctx, args),
+        "profile" => crate::profile::run(ctx, args),
         "save" => save(ctx, args),
         "agents-md" => agents_md(ctx, args),
         other => Err(CliErr::Usage(format!("unknown command '{other}'. Run `orr help`."))),

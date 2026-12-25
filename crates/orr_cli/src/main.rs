@@ -16,6 +16,7 @@ mod help;
 mod gameplay;
 mod new_project;
 mod ops;
+mod profile;
 
 use std::io::Write;
 use std::process::ExitCode;

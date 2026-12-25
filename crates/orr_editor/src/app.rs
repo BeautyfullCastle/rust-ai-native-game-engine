@@ -36,6 +36,12 @@ mod gizmo;
 mod work_status;
 #[path = "app/export_guide.rs"]
 mod export_guide;
+#[path = "app/profiler.rs"]
+mod profiler;
+#[path = "app/files.rs"]
+mod files;
+#[path = "app/open_review.rs"]
+mod open_review;
 
 #[cfg(test)]
 #[path = "app/export_guide_tests.rs"]
@@ -192,6 +198,10 @@ pub enum BottomTab {
     UnsavedWork,
     /// User-selected guidance to existing export routes, not an export permit.
     ExportGuide,
+    /// Time of each simulation system and the editor's own latencies.
+    Profiler,
+    /// Read-only list of the project's asset files.
+    Files,
 }
 
 /// A path prompt (no native file dialog in the MVP).
@@ -258,6 +268,10 @@ pub struct UiState {
     pub filter: String,
     /// Open path prompt.
     pub dialog: Option<Dialog>,
+    /// The open prompt is accepted on the next frame, as if OK was pressed.
+    accept_dialog: bool,
+    files: files::State,
+    open_review: open_review::State,
     #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "project-create", feature = "collect-ui"))]
     collect_project: collect_project::Panel,
     /// Where the viewport was drawn last frame, in points.
@@ -671,8 +685,7 @@ impl EditorApp {
     fn package_manager_root(&self) -> Option<PathBuf> {
         if !self.editor.game().is_room() || !self.editor.spec().is_local() { return None; }
         let scene = self.editor.path()?;
-        scene.parent()?.ancestors().take(16)
-            .find(|root| root.join("orr.project.json").is_file()).map(|root|root.to_path_buf())
+        crate::asset_files::find_project_root(&scene)
     }
 
     #[cfg(feature="package-manager")]
@@ -939,7 +952,8 @@ impl EditorApp {
             || self.editor.in_gesture() || self.editor.erp_status().is_some() {
             return Some("Mesh workspace changes require an idle local Physics or MeshNavigation editor without an ERP listener".into());
         }
-        if self.editor.is_dirty() || self.mesh_navigation.has_unplaced_draft() || self.mesh_camera.dirty() || self.mesh_lighting.dirty() || self.mesh_hud.dirty() || self.mesh_mission_dirty() || self.mesh_hazards_dirty() || self.mesh_animation_dirty() {
+        let scene_dirty = self.editor.is_dirty() && !self.ui.open_review.discard;
+        if scene_dirty || self.mesh_navigation.has_unplaced_draft() || self.mesh_camera.dirty() || self.mesh_lighting.dirty() || self.mesh_hud.dirty() || self.mesh_mission_dirty() || self.mesh_hazards_dirty() || self.mesh_animation_dirty() {
             return Some("Save or explicitly undo/discard scene, unplaced mesh, mission, camera, lighting, HUD, animation, agent art and prop changes before changing mesh workspaces".into());
         }
         if self.package_work_pending() || self.shot.is_some() || self.remote_capture.is_some()
@@ -990,7 +1004,8 @@ impl EditorApp {
     fn switch_mesh_workspace(&mut self, path: &std::path::Path, intent: crate::mesh_workspace::Intent) -> bool {
         let candidate = (|| -> Result<Self, String> {
             if let Some(blocked) = self.mesh_workspace_blocker() { return Err(blocked); }
-            let original = self.editor.mesh_workspace_source_stamp()?;
+            let discard = self.ui.open_review.discard;
+            let original = self.editor.mesh_switch_source_stamp(discard)?;
             let editor = crate::mesh_workspace::prepare(path, intent)?;
             let mut replacement = Self::new(editor, self.render_state.clone());
             replacement.sync_mesh_presentation();
@@ -998,7 +1013,7 @@ impl EditorApp {
             if let Some(blocked) = replacement.mesh_animation_blocker() { return Err(blocked); }
             replacement.viewport_hdr_disabled = self.viewport_hdr_disabled;
             if let Some(blocked) = self.mesh_workspace_blocker() { return Err(blocked); }
-            if self.editor.mesh_workspace_source_stamp()? != original {
+            if self.editor.mesh_switch_source_stamp(discard)? != original {
                 return Err("Current document changed during preparation; save it before retrying the requested mesh workspace".into());
             }
             Ok(replacement)
@@ -1795,30 +1810,31 @@ impl EditorApp {
         self.editor.restart();
     }
 
-    fn save(&mut self) {
+    /// True when the scene was written.
+    fn save(&mut self) -> bool {
         #[cfg(feature = "tilemap")]
         if let Some(panel) = &self.tilemap {
             if !panel.scene_matches(&self.editor) {
                 self.editor.error("Tilemap host identity changed; reopen the complete project before Scene Save");
-                return;
+                return false;
             }
             let scene = self.editor.path();
             let result = scene.ok_or_else(|| "tilemap requires its saved scene path".to_owned()).and_then(|path|
                 crate::project::validate_tilemap_host(&mut self.editor, &path, self.sprites.bindings.as_ref().map(|bindings| bindings.document())));
-            if let Err(error) = result { self.editor.error(error); return; }
+            if let Err(error) = result { self.editor.error(error); return false; }
         }
 
         #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "project-create", feature = "collect-ui"))]
-        if self.collect_project_dialog_open() { return; }
-        if self.package_removal_pending() { self.editor.error("Wait for package selection change completion before saving"); return; }
-        if self.hazard_pick_busy() { self.editor.error("Finish or cancel hazard center picking before saving"); return; }
-        if self.hazard_export_busy() { self.editor.error("Wait for hazard export completion before saving"); return; }
+        if self.collect_project_dialog_open() { return false; }
+        if self.package_removal_pending() { self.editor.error("Wait for package selection change completion before saving"); return false; }
+        if self.hazard_pick_busy() { self.editor.error("Finish or cancel hazard center picking before saving"); return false; }
+        if self.hazard_export_busy() { self.editor.error("Wait for hazard export completion before saving"); return false; }
         #[cfg(feature="mesh-mission")]
         if self.editor.game().has_mesh_view() {
             self.mesh_mission.sync(&self.editor);
             if self.mesh_mission_dirty() {
                 self.editor.error("Apply or reload mission fields before saving the scene");
-                return;
+                return false;
             }
         }
         #[cfg(feature="mesh-hazards")]
@@ -1826,17 +1842,34 @@ impl EditorApp {
             self.mesh_hazards.sync(&self.editor);
             if self.mesh_hazards.dirty() {
                 self.editor.error("Apply or reload hazard fields before saving the scene");
-                return;
+                return false;
             }
         }
         if self.editor.sim().scene_path.is_some() {
-            self.editor.save();
+            self.editor.save()
         } else {
             self.ui.dialog = Some(Dialog { kind: DialogKind::SaveAs, text: String::new() });
+            false
         }
     }
 
     // ---- top bar ----
+
+    fn file_menu_enabled(&self) -> bool {
+        let mutable = self.editor.can_mutate() && self.editor.previewing().is_none();
+        #[cfg(feature="mesh-mission")]
+        let mutable = mutable && !self.mesh_game_creator.busy();
+        #[cfg(feature="mesh-navigation")]
+        let mutable = mutable && !self.mesh_navigation.art_import_busy() && !self.mesh_navigation.prop_gesture_busy() && !self.mesh_navigation.agent_pick_busy() && !self.mesh_navigation.geometry_vertex_busy() && !self.mesh_mission_pick_busy() && !self.hazard_pick_busy();
+        mutable
+    }
+
+    /// Whether File > Open scene can be chosen now.
+    fn can_open_scene(&self) -> bool {
+        #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "project-create", feature = "collect-ui"))]
+        if self.collect_project_dialog_open() { return false; }
+        self.file_menu_enabled() && !self.package_work_pending() && !self.hazard_export_busy()
+    }
 
     fn top_bar(&mut self, ui: &mut Ui) {
         // Separate wrapped row keeps the exit reachable even on narrow windows.
@@ -1847,11 +1880,7 @@ impl EditorApp {
                 self.ui.viewport_focus = !self.ui.viewport_focus;
             }
         });
-        let mutable = self.editor.can_mutate() && self.editor.previewing().is_none();
-        #[cfg(feature="mesh-mission")]
-        let mutable = mutable && !self.mesh_game_creator.busy();
-        #[cfg(feature="mesh-navigation")]
-        let mutable = mutable && !self.mesh_navigation.art_import_busy() && !self.mesh_navigation.prop_gesture_busy() && !self.mesh_navigation.agent_pick_busy() && !self.mesh_navigation.geometry_vertex_busy() && !self.mesh_mission_pick_busy() && !self.hazard_pick_busy();
+        let mutable = self.file_menu_enabled();
         let live = self.editor.down().is_none();
         // The Play buttons drop their labels (the label stays as the tooltip and the accessible
         // name) when the bar with labels was wider than the window. The overflow width is
@@ -3734,6 +3763,8 @@ impl EditorApp {
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::Agent, "Agent");
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::UnsavedWork, "Unsaved work details");
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::ExportGuide, "Export guide");
+            ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::Profiler, "Profiler");
+            ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::Files, "Files");
             #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "arena-project-export"))]
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::ArenaExport, "Arena export");
             #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "navigation-export"))]
@@ -3749,6 +3780,8 @@ impl EditorApp {
         match self.ui.bottom_tab {
             BottomTab::UnsavedWork => self.show_close_review(ui),
             BottomTab::ExportGuide => self.show_export_guide(ui),
+            BottomTab::Profiler => self.profiler_tab(ui),
+            BottomTab::Files => self.files_tab(ui),
             #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "navigation-export"))]
             BottomTab::NavigationExport => { egui::ScrollArea::vertical().id_salt("navigation_export_scroll").show(ui, |ui| self.show_navigation_export(ui)); },
             #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "arena-project-export"))]
@@ -3838,7 +3871,14 @@ impl EditorApp {
     // ---- dialogs and screenshot ----
 
     fn dialogs(&mut self, ctx: &egui::Context) {
-        let Some(mut dialog) = self.ui.dialog.take() else { return };
+        let Some(mut dialog) = self.ui.dialog.take() else {
+            self.ui.open_review = Default::default();
+            return;
+        };
+        if self.ui.open_review.asking {
+            self.show_open_review(ctx, dialog);
+            return;
+        }
         let title = match dialog.kind {
             DialogKind::Open => "Open scene",
             DialogKind::SaveAs => "Save scene as",
@@ -3848,7 +3888,8 @@ impl EditorApp {
             DialogKind::OpenMesh => "Open mesh scene",
         };
         let mut keep = true;
-        let mut accept = false;
+        let mut accept = std::mem::take(&mut self.ui.accept_dialog);
+        let discard = std::mem::take(&mut self.ui.open_review.discard);
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             let label = ui.label("Scene path");
             let r = ui.add(egui::TextEdit::singleline(&mut dialog.text).desired_width(420.0)).labelled_by(label.id);
@@ -3924,13 +3965,18 @@ impl EditorApp {
                 self.ui.dialog = Some(dialog);
                 return;
             }
+            if dialog.kind != DialogKind::SaveAs && !discard && self.hold_for_review() {
+                self.ui.dialog = Some(dialog);
+                ctx.request_repaint();
+                return;
+            }
             let ok = match dialog.kind {
                 DialogKind::Open => self.editor.open_path(&path),
                 DialogKind::SaveAs => self.editor.save_as(&path),
                 #[cfg(feature="mesh-navigation")]
-                DialogKind::NewMesh => self.switch_mesh_workspace(&path, crate::mesh_workspace::Intent::Create),
+                DialogKind::NewMesh => self.switch_mesh_workspace_reviewed(&path, crate::mesh_workspace::Intent::Create, discard),
                 #[cfg(feature="mesh-navigation")]
-                DialogKind::OpenMesh => self.switch_mesh_workspace(&path, crate::mesh_workspace::Intent::Open),
+                DialogKind::OpenMesh => self.switch_mesh_workspace_reviewed(&path, crate::mesh_workspace::Intent::Open, discard),
             };
             keep = !ok;
         }
