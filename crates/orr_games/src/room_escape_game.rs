@@ -767,7 +767,7 @@ mod tests {
         assert!(validate_initial_frame(sim.frame()).is_err());
         let mut sim = simulation();
         let p = actor(sim.frame(), PLAYER);
-        sim.frame_mut().get_mut::<Collider>(p).unwrap().shape._pad = 1;
+        sim.frame_mut().get_mut::<Collider>(p).unwrap().shape.hull = 1;
         assert!(validate_initial_frame(sim.frame()).is_err());
         let mut sim = simulation();
         add_actor(

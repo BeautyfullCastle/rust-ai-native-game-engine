@@ -36,8 +36,8 @@ pub const SLEEP_FLAG: u32 = 1 << 31;
 pub struct Shape {
     /// [`SHAPE_SPHERE`], [`SHAPE_CAPSULE`] or [`SHAPE_BOX`].
     pub kind: u32,
-    /// Explicit padding, keep 0.
-    pub _pad: u32,
+    /// Index of the shape data for kinds that have it, else 0.
+    pub hull: u32,
     /// Sphere or capsule radius (0 for boxes).
     pub radius: FP,
     /// Box half extents, or `(0, half_length, 0)` for a capsule.
@@ -58,7 +58,7 @@ pub struct MassData {
 impl Shape {
     /// A sphere of radius `r`.
     pub fn sphere(r: FP) -> Shape {
-        Shape { kind: SHAPE_SPHERE, _pad: 0, radius: r, half: FPVec3::ZERO }
+        Shape { kind: SHAPE_SPHERE, hull: 0, radius: r, half: FPVec3::ZERO }
     }
 
     /// A capsule along the local y axis: segment half length
@@ -68,12 +68,12 @@ impl Shape {
         if half_length <= FP::ZERO {
             return Shape::sphere(radius);
         }
-        Shape { kind: SHAPE_CAPSULE, _pad: 0, radius, half: FPVec3::new(FP::ZERO, half_length, FP::ZERO) }
+        Shape { kind: SHAPE_CAPSULE, hull: 0, radius, half: FPVec3::new(FP::ZERO, half_length, FP::ZERO) }
     }
 
     /// A box with half extents `hx`, `hy`, `hz`.
     pub fn cuboid(hx: FP, hy: FP, hz: FP) -> Shape {
-        Shape { kind: SHAPE_BOX, _pad: 0, radius: FP::ZERO, half: FPVec3::new(hx, hy, hz) }
+        Shape { kind: SHAPE_BOX, hull: 0, radius: FP::ZERO, half: FPVec3::new(hx, hy, hz) }
     }
 
     /// Mass and principal inertia for a uniform `density`.
