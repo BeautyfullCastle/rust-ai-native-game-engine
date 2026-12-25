@@ -77,6 +77,8 @@ const INSPECT_EVERY: Duration = Duration::from_millis(50);
 const CLIENTS_EVERY: Duration = Duration::from_millis(500);
 /// How often `sync` asks again whether the session still plays while it waits for a playing frame.
 const SYNC_ASK_EVERY: Duration = Duration::from_millis(50);
+/// How long a click in the 3D view waits for the entity map before it is dropped.
+const CLICK_WAIT: Duration = Duration::from_secs(2);
 /// Most messages the log keeps.
 const LOG_LIMIT: usize = 200;
 
@@ -211,6 +213,16 @@ struct MeshCamera {
     graph_revision: [u8; 32],
 }
 
+/// A click in the 3D view that came while the entity map was being refreshed.
+struct WaitingClick {
+    /// The camera of the picture that was clicked.
+    camera: orr_render::Camera3D,
+    pixel: [f32; 2],
+    size: (u32, u32),
+    mode: Mode,
+    until: Instant,
+}
+
 /// See the module docs.
 pub struct Editor {
     backend: Backend,
@@ -228,6 +240,7 @@ pub struct Editor {
     types: Arc<TypeRegistry>,
     down: Option<Down>,
     selection: Option<Target>,
+    waiting_click: Option<WaitingClick>,
     guid_selection: GuidSelection,
     batch_supported: bool,
     scene_edit_allowed: bool,
@@ -405,6 +418,7 @@ impl Editor {
             types,
             down: None,
             selection: None,
+            waiting_click: None,
             guid_selection: GuidSelection::default(),
             batch_supported,
             scene_edit_allowed,
@@ -963,6 +977,7 @@ impl Editor {
 
     /// Selects an entity (or clears the selection).
     pub fn select(&mut self, target: Option<Target>) {
+        self.waiting_click = None;
         match &target {
             Some(Target::Guid(guid)) => self.guid_selection.replace(guid.clone()),
             _ => self.guid_selection.clear(),
@@ -1524,6 +1539,7 @@ impl Editor {
         }
         self.refresh_preview();
         self.send_refreshes();
+        self.finish_waiting_click();
     }
 
     /// Consume the frame, notifications and recovery fence as one pinned read.
@@ -2606,6 +2622,33 @@ impl Editor {
     pub fn pick3d(&self, pixel: [f32;2], size:(u32,u32)) -> Option<Target> {
         if !self.yard_rows_coherent(){return None;}
         self.yard_frame.pick(&self.presentation_camera3d(size).ok()?,pixel,size,&self.rows)
+    }
+
+    /// A click in the 3D view: selects the body under it, or nothing on an empty spot.
+    ///
+    /// While the entity map is being refreshed (any edit, also of another client, starts one) no
+    /// body can be named yet. The click then waits for the map instead of counting as an empty
+    /// spot. The old selection goes at once, so no command in between reaches the wrong body.
+    pub fn click3d(&mut self, pixel: [f32; 2], size: (u32, u32)) {
+        if self.yard_rows_coherent() {
+            let target = self.pick3d(pixel, size);
+            self.select(target);
+            return;
+        }
+        self.select(None);
+        if let Ok(camera) = self.presentation_camera3d(size) {
+            self.waiting_click = Some(WaitingClick { camera, pixel, size, mode: self.mode(), until: Instant::now() + CLICK_WAIT });
+        }
+    }
+
+    fn finish_waiting_click(&mut self) {
+        let Some(click) = &self.waiting_click else { return };
+        if click.mode != self.mode() || self.previewing().is_some() || Instant::now() >= click.until {
+            self.waiting_click = None;
+        } else if self.yard_rows_coherent() {
+            let target = self.yard_frame.pick(&click.camera, click.pixel, click.size, &self.rows);
+            self.select(target);
+        }
     }
 
     /// Creates a persisted Yard3D box, or a sphere in the admitted terrain game.

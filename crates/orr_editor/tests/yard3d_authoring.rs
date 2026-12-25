@@ -455,6 +455,66 @@ fn main_inspector_exact_transform_form_applies_once_and_undo_restores_the_docume
     assert!(harness.state().editor.history().entries[0].undone);
 }
 
+/// A change notice can arrive between the press and the release of a click. The entity map is
+/// then refreshed while the click is handled, and the click must still select what is under it.
+#[test]
+fn click_during_an_entity_map_refresh_still_selects_the_body_under_it() {
+    let editor = editor("yard-click-refresh.scene.yaml");
+    let mut harness = Harness::builder()
+        .with_size([1500.0, 1000.0])
+        .build_eframe(move |_| EditorApp::new(editor, None));
+    settle(&mut harness);
+    let left = target_named(&harness.state().editor, "box_left");
+    let right = target_named(&harness.state().editor, "box_right");
+    let app = harness.state();
+    let point = app
+        .editor
+        .camera3d
+        .camera()
+        .world_to_screen([2.0, 3.0, 0.0], app.ui.viewport_px)
+        .unwrap();
+    let at = app.ui.viewport_rect.unwrap().min + egui::vec2(point[0], point[1]);
+
+    harness.state_mut().editor.select(Some(left.clone()));
+    settle(&mut harness);
+    click_during_refresh(&mut harness, at);
+    assert_ne!(
+        harness.state().editor.selection(),
+        Some(&left),
+        "a command right after the click must not reach the old selection"
+    );
+    settle(&mut harness);
+    assert_eq!(harness.state().editor.selection(), Some(&right));
+
+    // A selection made after the click wins over the click that still waits.
+    click_during_refresh(&mut harness, at);
+    harness.state_mut().editor.select(Some(left.clone()));
+    settle(&mut harness);
+    assert_eq!(harness.state().editor.selection(), Some(&left));
+}
+
+/// Clicks with the host's change notice arriving just before the release.
+fn click_during_refresh(harness: &mut Harness<'_, EditorApp>, at: Pos2) {
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    harness.event(button(true));
+    harness.step();
+    harness
+        .state_mut()
+        .editor
+        .host_call("watch.subscribe", json!({"topics": ["history"]}))
+        .expect("publish a current history notification");
+    assert!(!harness.state().editor.yard_rows_coherent());
+    harness.event(button(false));
+    harness.step();
+}
+
 #[test]
 fn headless_main_app_box_hierarchy_viewport_and_timeline_widgets_use_the_real_host() {
     let editor = editor("yard-widget.scene.yaml");
