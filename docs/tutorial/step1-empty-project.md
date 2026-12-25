@@ -22,6 +22,18 @@
 
 ## 크레이트 만들기
 
+### 빠른 방법: `orr new`
+
+`cargo build-all` 뒤에 엔진 저장소 폴더에서 다음 명령을 실행합니다.
+
+```powershell
+target\release\orr.exe new ..\my_star_pick
+```
+
+`Cargo.toml`, 작은 2D 게임이 든 `src\main.rs`, `README.md`가 생깁니다. 의존성 경로를 손으로 고칠 필요가 없습니다. 이 튜토리얼을 그대로 따라 하려면 `src\main.rs`를 아래 코드로 바꿉니다.
+
+### 손으로 만들기
+
 엔진 저장소 옆에 새 폴더를 만듭니다. 폴더 이름은 `my_star_pick`입니다.
 
 ```powershell

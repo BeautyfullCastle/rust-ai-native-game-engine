@@ -1,0 +1,165 @@
+//! Move the blue square with the arrow keys or W A S D and collect the yellow coins.
+
+use bytemuck::{Pod, Zeroable};
+use orr_app::{
+    fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, InputContext, InterpMode, KeyCode, RenderItem, SceneView, Shape,
+    Style, Transform2, Vec2, View2D, ViewContext,
+};
+use orr_sim::{fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimContext, System, FP};
+
+// ---- Simulation: the game rules. Use FP here, never f32, so every computer gets the same result. ----
+
+const HALF: FP = fp!(4.5); // half of the field width and height
+const STEP: FP = fp!(0.1); // how far the player moves in one tick
+const REACH: FP = fp!(0.7); // a coin this close on both axes is collected
+const SPAWN_EVERY: u64 = 30; // ticks between two new coins (60 ticks are one second)
+const MAX_COINS: u32 = 5;
+
+/// What the player presses: -1, 0 or 1 on each axis.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Pod, Zeroable)]
+pub struct Move {
+    pub dx: i32,
+    pub dy: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Pos {
+    pub x: FP,
+    pub y: FP,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Score {
+    pub points: u32,
+}
+
+/// Marks an entity as a coin.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Coin {
+    pub value: u32,
+}
+
+pub struct Collect;
+
+impl Game for Collect {
+    type Input = Move;
+    type Command = ();
+    type Event = ();
+    type Config = ();
+
+    fn register(builder: &mut ComponentRegistryBuilder) {
+        builder.register_component::<Pos>("Pos");
+        builder.register_component::<Score>("Score");
+        builder.register_component::<Coin>("Coin");
+    }
+
+    fn setup(frame: &mut Frame, _config: &()) {
+        let player = frame.spawn();
+        frame.add(player, Pos { x: FP::ZERO, y: FP::ZERO });
+        frame.add(player, Score { points: 0 });
+    }
+
+    fn systems() -> Vec<Box<dyn System<Self>>> {
+        fn_systems([spawn_coins, move_player, collect_coins]) // run in this order every tick
+    }
+}
+
+fn spawn_coins(ctx: &mut SimContext<Collect>) {
+    if ctx.tick % SPAWN_EVERY != 0 || ctx.frame.count::<Coin>() >= MAX_COINS {
+        return;
+    }
+    // Random numbers come from the game state, so a replay places the same coins.
+    let edge = HALF - fp!(0.5);
+    let x = ctx.rng().range_fp(-edge, edge);
+    let y = ctx.rng().range_fp(-edge, edge);
+    let coin = ctx.frame.spawn();
+    ctx.frame.add(coin, Pos { x, y });
+    ctx.frame.add(coin, Coin { value: 1 });
+}
+
+fn move_player(ctx: &mut SimContext<Collect>) {
+    let input = *ctx.inputs.input(PlayerSlot(0));
+    let (dx, dy) = (input.dx.clamp(-1, 1), input.dy.clamp(-1, 1)); // input may come from another computer
+    for (_, (pos, _)) in ctx.frame.query::<(&mut Pos, &Score)>() {
+        pos.x = (pos.x + STEP.mul_int(dx)).clamp(-HALF, HALF);
+        pos.y = (pos.y + STEP.mul_int(dy)).clamp(-HALF, HALF);
+    }
+}
+
+fn collect_coins(ctx: &mut SimContext<Collect>) {
+    let coins: Vec<(Entity, Pos, u32)> = ctx.frame.query::<(&Pos, &Coin)>().map(|(entity, (pos, coin))| (entity, *pos, coin.value)).collect();
+    let mut taken: Vec<Entity> = Vec::new();
+    for (_, (pos, score)) in ctx.frame.query::<(&Pos, &mut Score)>() {
+        for &(coin, at, value) in &coins {
+            if (pos.x - at.x).abs() < REACH && (pos.y - at.y).abs() < REACH {
+                score.points += value;
+                taken.push(coin);
+            }
+        }
+    }
+    for coin in taken {
+        ctx.frame.despawn(coin);
+    }
+}
+
+// ---- View: draws the game state and never changes it. f32 is fine here. ----
+
+const FIELD: [f32; 4] = [0.09, 0.10, 0.15, 1.0];
+const PLAYER: [f32; 4] = [0.35, 0.70, 0.95, 1.0];
+const COIN: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
+
+struct Look;
+
+impl Extractor for Look {
+    fn extract(&self, frame: FrameView<'_>, out: &mut Vec<Extracted>) {
+        for (entity, pos) in frame.iter::<Pos>() {
+            let (shape, size, color) = match frame.get::<Coin>(entity) {
+                Some(_) => (Shape::Circle, 0.25, COIN),
+                None => (Shape::Quad, 0.4, PLAYER),
+            };
+            out.push(Extracted {
+                entity,
+                transform: Transform2::new(Vec2::new(fp_to_f32(pos.x), fp_to_f32(pos.y)), 0.0),
+                mode: InterpMode::Prediction, // smooth movement between two ticks
+                style: Style { shape, size, half_y: 0.0, color },
+            });
+        }
+    }
+}
+
+impl View2D for Look {
+    fn camera(&self, _frame: FrameView<'_>) -> Camera {
+        Camera::new([0.0, 0.0], 5.5)
+    }
+
+    fn backdrop(&self, _frame: FrameView<'_>, out: &mut Vec<RenderItem>) {
+        out.push(solid_quad([0.0, 0.0], [4.5, 4.5], FIELD));
+    }
+}
+
+/// Writes the score in the top left corner.
+struct ScoreText;
+
+impl SceneView<Collect> for ScoreText {
+    fn on_update(&mut self, ctx: &mut ViewContext<'_, Collect>) {
+        let Some(frame) = ctx.verified() else { return };
+        let points: u32 = frame.iter::<Score>().map(|(_, score)| score.points).sum();
+        let scale = ctx.ui_scale();
+        ctx.draw().text([16.0 * scale, 14.0 * scale], 24.0 * scale, COIN, &format!("Score {points}"));
+    }
+}
+
+fn read_keys(keys: &InputContext) -> Move {
+    Move {
+        dx: keys.axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]),
+        dy: keys.axis(&[KeyCode::KeyS, KeyCode::ArrowDown], &[KeyCode::KeyW, KeyCode::ArrowUp]),
+    }
+}
+
+fn main() -> Result<(), orr_app::Error> {
+    App::<Collect>::new().input(|keys, _slot| read_keys(keys)).view(Look).scene_view(ScoreText).title("{{name}}").run()
+}
