@@ -480,7 +480,7 @@ fn raw_glb_update_key_preview_save_reopen_collect_restart() {
         .unwrap();
     let guid = scene.index().guid(entity).unwrap().clone();
     open_packages(&mut h);
-    h.get_by_label("Import a raw GLB package").click_accesskit();
+    h.get_by_label("Import a model package").click_accesskit();
     settle(&mut h);
     import(&mut h, &raw, &sources, "1");
     assert_eq!(files(&root), initial);
