@@ -189,26 +189,38 @@ impl Bind {
 pub struct KeyRow {
     bind: Bind,
     name: String,
+    /// The row of a key that pauses the game.
+    pauses: bool,
 }
 
 impl KeyRow {
     /// The row that is shown as `name`. `key` is what the input function of the game reads, and the key of
     /// the row until the player chooses another one.
     pub fn new(key: KeyCode, name: &str) -> Self {
-        Self { bind: Bind::Key(key), name: name.to_string() }
+        Self { bind: Bind::Key(key), name: name.to_string(), pauses: false }
+    }
+
+    /// The row of the key that pauses the game and goes on again. `key` is one of [`crate::ActionMap::pause_keys`]
+    /// (`P` by default), and the player's key takes its place there. Write `{pause}` in
+    /// [`crate::Labels::paused_hint`] for its name.
+    ///
+    /// The row takes only a key, and none that another action of the screens has, such as Enter, an arrow key
+    /// or W: on a screen that key would do two things. Once another key pauses, `key` is free for the other rows.
+    pub fn pause(key: KeyCode, name: &str) -> Self {
+        Self { pauses: true, ..Self::new(key, name) }
     }
 
     /// The row of a mouse button: like [`KeyRow::new`], for what the game reads with [`InputContext::mouse_held`].
     /// With at least one such row, every row but those of pad buttons takes a key or a mouse button. Without
     /// one, no row takes a mouse button.
     pub fn mouse(button: MouseButton, name: &str) -> Self {
-        Self { bind: Bind::Mouse(button), name: name.to_string() }
+        Self { bind: Bind::Mouse(button), name: name.to_string(), pauses: false }
     }
 
     /// The row of a pad button: like [`KeyRow::new`], for what the game reads with
     /// [`InputContext::pad_button`] or [`InputContext::pad_stick`]. The choice counts for every pad.
     pub fn pad(button: PadButton, name: &str) -> Self {
-        Self { bind: Bind::Button(button), name: name.to_string() }
+        Self { bind: Bind::Button(button), name: name.to_string(), pauses: false }
     }
 }
 
@@ -257,6 +269,17 @@ impl Default for KeyWords {
             mouse_name: mouse_label,
         }
     }
+}
+
+/// The keys that the screens themselves use, which limit what a row can have.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ScreenKeys {
+    /// They end the question for a key without a change.
+    pub(crate) back: Vec<KeyCode>,
+    /// They pause the game as the game was written, before the player chose another key.
+    pub(crate) pause: Vec<KeyCode>,
+    /// They do anything else on a screen.
+    pub(crate) others: Vec<KeyCode>,
 }
 
 /// The question for a new key or button.
@@ -325,7 +348,7 @@ impl KeyMenu {
     /// The row that waits takes a mouse button, so a click is an answer. Only the hint below the rows still
     /// takes the question back.
     pub(crate) fn asks_for_click(&self) -> bool {
-        self.asking() && !self.on_button() && self.takes_clicks()
+        self.asking() && !self.on_button() && !self.rows[self.cursor].pauses && self.takes_clicks()
     }
 
     /// Takes the question back. `true` when there was one.
@@ -375,14 +398,42 @@ impl KeyMenu {
         to.is_some()
     }
 
+    /// The keys that pause the game when the rows have `chosen`: the ones of the screens, with the key of the
+    /// player in place of the one of a [`KeyRow::pause`].
+    fn pause_with(&self, chosen: &[Bind], pause: &[KeyCode]) -> Vec<KeyCode> {
+        let rows = || self.rows.iter().zip(chosen).filter(|(row, _)| row.pauses);
+        let fixed = pause.iter().copied().filter(|key| !rows().any(|(row, _)| row.bind == Bind::Key(*key)));
+        fixed.chain(rows().filter_map(|(_, bind)| if let Bind::Key(key) = bind { Some(*key) } else { None })).collect()
+    }
+
+    /// The keys that pause the game now. `pause` are the ones the screens were made with.
+    pub(crate) fn pause_keys(&self, pause: &[KeyCode]) -> Vec<KeyCode> {
+        self.pause_with(&self.chosen, pause)
+    }
+
+    /// Row `at` of `chosen` has a key that a screen needs for something else. What a player chose for another row
+    /// may be a key of a screen, because a screen and the game never read it at the same time. A key that
+    /// pauses is read during the game, and it also closes the screens.
+    fn clashes(&self, chosen: &[Bind], at: usize, screens: &ScreenKeys) -> bool {
+        let Bind::Key(key) = chosen[at] else { return self.rows[at].pauses };
+        if self.rows[at].pauses {
+            // Its own key is among the ones that pause; a second time means that it is a fixed one too.
+            let pausing = self.pause_with(chosen, &screens.pause).iter().filter(|k| **k == key).count();
+            return pausing > 1 || screens.others.contains(&key) || screens.back.contains(&key);
+        }
+        self.pause_with(chosen, &screens.pause).contains(&key)
+    }
+
     /// Looks for a new press while a row waits. The key or mouse button that ended the question is returned, so
-    /// that it does nothing else. `back` keys end it without a change; `pause` keys would stop the game and are refused.
-    pub(crate) fn answer(&mut self, input: &InputContext, back: &[KeyCode], pause: &[KeyCode]) -> Option<Bind> {
-        let clicks = input.mouse_buttons().filter(|_| self.takes_clicks()).map(Bind::Mouse);
+    /// that it does nothing else. The keys that go back end it without a change; one that clashes with the
+    /// `screens` (see [`KeyMenu::clashes`]) is refused.
+    pub(crate) fn answer(&mut self, input: &InputContext, screens: &ScreenKeys) -> Option<Bind> {
+        let clicks = input.mouse_buttons().filter(|_| self.asks_for_click()).map(Bind::Mouse);
         let bind = self.fresh(input.held_keys().map(Bind::Key).chain(clicks).collect())?;
-        let one_of = |keys: &[KeyCode]| matches!(bind, Bind::Key(key) if keys.contains(&key));
-        if !one_of(back) {
-            if one_of(pause) || !self.may_choose(bind) {
+        if !matches!(bind, Bind::Key(key) if screens.back.contains(&key)) {
+            let mut chosen = self.chosen.clone();
+            chosen[self.cursor] = bind;
+            if self.clashes(&chosen, self.cursor, screens) || !self.may_choose(bind) {
                 let question = self.question.as_mut()?;
                 question.refused = true;
                 question.ignored.get_or_insert_default().push(bind);
@@ -505,7 +556,7 @@ impl KeyMenu {
             let shown = match bind {
                 _ if !on || !self.asking() => self.name(*bind),
                 Bind::Button(_) => self.words.press_button.clone(),
-                _ if self.takes_clicks() => self.words.press_or_click.clone(),
+                _ if self.asks_for_click() => self.words.press_or_click.clone(),
                 _ => self.words.press.clone(),
             };
             (row.name.as_str(), shown, on)
@@ -527,12 +578,12 @@ impl KeyMenu {
         }
     }
 
-    /// Uses the keys in the file and writes the changes into it. `taken` are keys of the app, `pause` is
-    /// what pauses the game.
-    pub(crate) fn remember(&mut self, place: Place, taken: Vec<KeyCode>, pause: &[Bind]) -> Result<(), SaveError> {
+    /// Uses the keys in the file and writes the changes into it. `taken` are keys of the app, `quit` are the
+    /// pad buttons that pause the game.
+    pub(crate) fn remember(&mut self, place: Place, taken: Vec<KeyCode>, screens: &ScreenKeys, quit: &[PadButton]) -> Result<(), SaveError> {
         self.taken = taken;
         let Some(file) = PlayerFile::locate(place, FILE, "keys")? else { return Ok(()) };
-        match file.read().and_then(|text| text.map(|text| self.decode(&text, pause)).transpose()) {
+        match file.read().and_then(|text| text.map(|text| self.decode(&text, screens, quit)).transpose()) {
             Ok(Some(chosen)) => self.chosen = chosen,
             Ok(None) => {}
             Err(why) => eprintln!("the remembered keys in {} are not used: {why}", file.path().display()),
@@ -548,7 +599,7 @@ impl KeyMenu {
 
     /// The file is used as a whole or not at all. A line for a row that the game no longer has is skipped,
     /// and a row without a line has its own key, so that a new version of a game can change its rows.
-    fn decode(&self, text: &str, pause: &[Bind]) -> Result<Vec<Bind>, String> {
+    fn decode(&self, text: &str, screens: &ScreenKeys, quit: &[PadButton]) -> Result<Vec<Bind>, String> {
         if !text.ends_with('\n') {
             return Err("the file is cut off".to_string());
         }
@@ -567,10 +618,14 @@ impl KeyMenu {
             }
             seen.push(row);
             let Some(at) = self.rows.iter().position(|r| r.bind == row) else { continue };
-            if pause.contains(&bind) || !self.may_choose(bind) {
+            if matches!(bind, Bind::Button(button) if quit.contains(&button)) || !self.may_choose(bind) {
                 return Err(format!("{} does something else", bind.word()));
             }
             chosen[at] = bind;
+        }
+        // Only the rows that the file changed: a game may be written with a key that its screens use too.
+        if let Some(at) = (0..chosen.len()).find(|at| chosen[*at] != self.rows[*at].bind && self.clashes(&chosen, *at, screens)) {
+            return Err(format!("{} does something else", chosen[at].word()));
         }
         match chosen.iter().enumerate().find(|(i, bind)| chosen[..*i].contains(bind)) {
             Some((_, bind)) => Err(format!("{} is used twice", bind.word())),
@@ -593,6 +648,10 @@ mod tests {
         input
     }
 
+    fn screens() -> ScreenKeys {
+        ScreenKeys { back: vec![KeyCode::Backspace], pause: vec![KeyCode::KeyP], others: vec![KeyCode::Enter, KeyCode::KeyW, KeyCode::KeyR] }
+    }
+
     fn menu() -> KeyMenu {
         KeyMenu::new(&[KeyRow::new(KeyCode::KeyW, "UP"), KeyRow::new(KeyCode::KeyS, "DOWN"), KeyRow::new(KeyCode::Space, "JUMP")], KeyWords::default())
     }
@@ -600,8 +659,8 @@ mod tests {
     /// Asks for a key for the row under the cursor and presses `key`.
     fn choose(menu: &mut KeyMenu, key: KeyCode) -> Option<Bind> {
         assert!(menu.act(Action::Confirm));
-        assert_eq!(menu.answer(&keys(&[]), &[KeyCode::Backspace], &[KeyCode::KeyP]), None);
-        menu.answer(&keys(&[key]), &[KeyCode::Backspace], &[KeyCode::KeyP])
+        assert_eq!(menu.answer(&keys(&[]), &screens()), None);
+        menu.answer(&keys(&[key]), &screens())
     }
 
     fn stick(menu: &KeyMenu, down: &[KeyCode]) -> Stick {
@@ -642,7 +701,7 @@ mod tests {
         for key in [KeyCode::KeyP, KeyCode::KeyK, KeyCode::F5] {
             assert_eq!(choose(&mut menu, key), None, "{key:?}");
             assert_eq!(menu.hint(), (menu.words.refused.as_str(), &[][..], true));
-            assert_eq!(menu.answer(&keys(&[key]), &[], &[KeyCode::KeyP]), None, "still held");
+            assert_eq!(menu.answer(&keys(&[key]), &screens()), None, "still held");
             assert!(menu.cancel());
         }
         assert_eq!(choose(&mut menu, KeyCode::Backspace), Some(Bind::Key(KeyCode::Backspace)), "back ends the question");
@@ -655,9 +714,9 @@ mod tests {
         let mut menu = menu();
         menu.act(Action::Confirm);
         let held = keys(&[KeyCode::Enter, KeyCode::KeyD]);
-        assert_eq!((menu.answer(&held, &[], &[]), menu.answer(&held, &[], &[])), (None, None));
-        assert_eq!(menu.answer(&keys(&[]), &[], &[]), None);
-        assert_eq!(menu.answer(&keys(&[KeyCode::KeyD]), &[], &[]), Some(Bind::Key(KeyCode::KeyD)));
+        assert_eq!((menu.answer(&held, &ScreenKeys::default()), menu.answer(&held, &ScreenKeys::default())), (None, None));
+        assert_eq!(menu.answer(&keys(&[]), &ScreenKeys::default()), None);
+        assert_eq!(menu.answer(&keys(&[KeyCode::KeyD]), &ScreenKeys::default()), Some(Bind::Key(KeyCode::KeyD)));
     }
 
     #[test]
@@ -666,7 +725,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         let open = |taken: &[KeyCode]| {
             let mut menu = menu();
-            menu.remember(Place::File(path.clone()), taken.to_vec(), &[Bind::Key(KeyCode::KeyP), Bind::Button(PadButton::Start)]).unwrap();
+            menu.remember(Place::File(path.clone()), taken.to_vec(), &screens(), &[PadButton::Start]).unwrap();
             menu
         };
         let mut first = open(&[]);
@@ -679,13 +738,13 @@ mod tests {
         first.act(Action::Erase);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "orrery-keys 1\n");
 
-        let read = |text: &str| menu().decode(text, &[Bind::Key(KeyCode::KeyP), Bind::Button(PadButton::Start)]);
+        let read = |text: &str| menu().decode(text, &screens(), &[PadButton::Start]);
         assert_eq!(read("orrery-keys 1\r\nKeyW KeyI\r\n").unwrap()[0], Bind::Key(KeyCode::KeyI), "an editor on Windows may change the line ends");
         assert_eq!(read("orrery-keys 1\nKeyQ KeyI\n"), Ok(menu().chosen), "a row that the game no longer has");
         for bad in ["", "orrery-keys 2\n", "orrery-keys 1\nKeyW KeyI", "orrery-keys 1\nKeyW\n", "orrery-keys 1\nKeyW F5\n", "orrery-keys 1\nKeyW KeyP\n", "orrery-keys 1\nKeyW KeyS\n", "orrery-keys 1\nKeyW KeyI\nKeyW KeyO\n", "orrery-keys 1\nKeyW KeyI KeyO\n"] {
             assert!(read(bad).is_err(), "{bad:?} was accepted");
         }
-        assert!(menu().remember(Place::Game("../demo".to_string()), Vec::new(), &[]).is_err());
+        assert!(menu().remember(Place::Game("../demo".to_string()), Vec::new(), &ScreenKeys::default(), &[]).is_err());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -751,7 +810,7 @@ mod tests {
         choose(&mut menu, KeyCode::KeyI);
         menu.act(Action::Down);
         choose_button(&mut menu, PadButton::DPadUp);
-        let read = |text: &str| pad_menu().decode(text, &[Bind::Key(KeyCode::KeyP), Bind::Button(PadButton::Start)]);
+        let read = |text: &str| pad_menu().decode(text, &screens(), &[PadButton::Start]);
         assert_eq!(menu.encode(), "orrery-keys 1\nSpace KeyI\nPadSouth PadDPadUp\n");
         assert_eq!(read(&menu.encode()), Ok(menu.chosen));
         for bad in ["PadSouth KeyI", "Space PadSouth", "PadSouth PadStart", "PadSouth PadWest", "PadSouth South", "PadSouth PadGuide"] {
@@ -774,8 +833,8 @@ mod tests {
     /// Asks for a key or a click for the row under the cursor and presses `button`.
     fn choose_click(menu: &mut KeyMenu, button: MouseButton) -> Option<Bind> {
         assert!(menu.act(Action::Confirm));
-        assert_eq!(menu.answer(&clicks(&[]), &[], &[]), None);
-        menu.answer(&clicks(&[button]), &[], &[])
+        assert_eq!(menu.answer(&clicks(&[]), &ScreenKeys::default()), None);
+        menu.answer(&clicks(&[button]), &ScreenKeys::default())
     }
 
     #[test]
@@ -809,7 +868,7 @@ mod tests {
         let mut keys_only = menu();
         assert_eq!(choose_click(&mut keys_only, MouseButton::Left), None);
         assert!(keys_only.asking() && !keys_only.asks_for_click() && keys_only.hint().0 == keys_only.words.press_hint);
-        assert!(keys_only.decode("orrery-keys 1\nKeyW MouseLeft\n", &[]).is_err());
+        assert!(keys_only.decode("orrery-keys 1\nKeyW MouseLeft\n", &ScreenKeys::default(), &[]).is_err());
 
         let mut menu = mouse_menu();
         assert_eq!(choose_click(&mut menu, MouseButton::Other(9)), None, "a button without a name");
@@ -825,9 +884,9 @@ mod tests {
         let mut menu = mouse_menu();
         choose_click(&mut menu, MouseButton::Left);
         assert_eq!(menu.encode(), "orrery-keys 1\nSpace MouseLeft\nMouseLeft Space\n");
-        assert_eq!(mouse_menu().decode(&menu.encode(), &[]), Ok(menu.chosen));
+        assert_eq!(mouse_menu().decode(&menu.encode(), &ScreenKeys::default(), &[]), Ok(menu.chosen));
         for bad in ["MouseLeft PadSouth", "PadSouth MouseLeft", "Space MouseLeft", "Space MouseOther(9)", "Space Left"] {
-            assert!(mouse_menu().decode(&format!("orrery-keys 1\n{bad}\n"), &[]).is_err(), "{bad:?} was accepted");
+            assert!(mouse_menu().decode(&format!("orrery-keys 1\n{bad}\n"), &ScreenKeys::default(), &[]).is_err(), "{bad:?} was accepted");
         }
     }
 
@@ -851,5 +910,69 @@ mod tests {
     #[should_panic(expected = "two rows")]
     fn two_rows_with_one_key_are_a_mistake_of_the_game() {
         KeyMenu::new(&[KeyRow::new(KeyCode::KeyW, "A"), KeyRow::new(KeyCode::KeyW, "B")], KeyWords::default());
+    }
+
+    /// "PAUSE" is the row under the cursor.
+    fn pause_menu() -> KeyMenu {
+        let rows = [KeyRow::pause(KeyCode::KeyP, "PAUSE"), KeyRow::new(KeyCode::KeyE, "USE"), KeyRow::new(KeyCode::KeyW, "UP")];
+        KeyMenu::new(&rows, KeyWords::default())
+    }
+
+    #[test]
+    fn the_row_of_the_pause_key_moves_the_pause_and_frees_its_own_key() {
+        let mut menu = pause_menu();
+        assert_eq!(menu.pause_keys(&[KeyCode::KeyP, KeyCode::Pause]), [KeyCode::Pause, KeyCode::KeyP]);
+        assert_eq!(choose(&mut menu, KeyCode::KeyP), Some(Bind::Key(KeyCode::KeyP)), "its own key again");
+        assert_eq!(choose(&mut menu, KeyCode::Tab), Some(Bind::Key(KeyCode::Tab)));
+        assert_eq!(menu.pause_keys(&[KeyCode::KeyP, KeyCode::Pause]), [KeyCode::Pause, KeyCode::Tab]);
+        // The other rows: P is free now, and Tab is not.
+        menu.act(Action::Down);
+        assert_eq!(choose(&mut menu, KeyCode::Tab), None);
+        assert!(menu.cancel());
+        assert_eq!(choose(&mut menu, KeyCode::KeyP), Some(Bind::Key(KeyCode::KeyP)));
+        assert!(menu.translate(&keys(&[KeyCode::KeyP])).unwrap().held(KeyCode::KeyE));
+        assert!(menu.act(Action::Erase));
+        assert_eq!(menu.pause_keys(&[KeyCode::KeyP]), [KeyCode::KeyP]);
+    }
+
+    #[test]
+    fn the_pause_key_cannot_be_a_key_of_the_screens_and_changes_places_with_one_of_the_game() {
+        let mut menu = pause_menu();
+        // W moves in a list: the row "UP" has it and may, the pause may not.
+        for key in [KeyCode::Enter, KeyCode::KeyR, KeyCode::KeyW, KeyCode::F5] {
+            assert_eq!(choose(&mut menu, key), None, "{key:?}");
+            assert!(menu.cancel());
+        }
+        let two = ScreenKeys { pause: vec![KeyCode::KeyP, KeyCode::KeyO], ..screens() };
+        menu.act(Action::Confirm);
+        menu.answer(&keys(&[]), &two);
+        assert_eq!(menu.answer(&keys(&[KeyCode::KeyO]), &two), None, "it pauses already");
+        assert!(menu.cancel());
+        assert!(choose(&mut menu, KeyCode::KeyE).is_some());
+        assert_eq!(menu.chosen, [KeyCode::KeyE, KeyCode::KeyP, KeyCode::KeyW].map(Bind::Key));
+    }
+
+    #[test]
+    fn a_remembered_pause_key_is_checked_like_a_chosen_one() {
+        let read = |text: &str| pause_menu().decode(&format!("orrery-keys 1\n{text}"), &screens(), &[]);
+        let mut menu = pause_menu();
+        choose(&mut menu, KeyCode::KeyE);
+        assert_eq!(menu.encode(), "orrery-keys 1\nKeyP KeyE\nKeyE KeyP\n");
+        assert_eq!(pause_menu().decode(&menu.encode(), &screens(), &[]), Ok(menu.chosen));
+        for bad in ["KeyE KeyP\n", "KeyP Enter\n", "KeyP KeyW\nKeyW KeyP\n", "KeyP MouseLeft\n", "KeyP Tab\nKeyE Tab\n"] {
+            assert!(read(bad).is_err(), "{bad:?} was accepted");
+        }
+        assert!(read("KeyP Tab\nKeyW KeyP\n").is_ok());
+    }
+
+    #[test]
+    fn the_pause_row_takes_no_click_even_on_a_screen_with_a_mouse_row() {
+        let rows = [KeyRow::pause(KeyCode::KeyP, "PAUSE"), KeyRow::mouse(MouseButton::Left, "FIRE")];
+        let mut menu = KeyMenu::new(&rows, KeyWords::default());
+        assert!(menu.act(Action::Confirm));
+        assert_eq!(menu.answer(&clicks(&[]), &screens()), None);
+        assert_eq!(menu.answer(&clicks(&[MouseButton::Left]), &screens()), None);
+        assert!(menu.asking() && !menu.asks_for_click());
+        assert_eq!(menu.chosen, [Bind::Key(KeyCode::KeyP), Bind::Mouse(MouseButton::Left)]);
     }
 }

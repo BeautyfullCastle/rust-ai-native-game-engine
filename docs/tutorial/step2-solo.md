@@ -368,7 +368,7 @@ impl EntityView<StarPick> for TrailView {
 
 **소리 화면.** `Screens::with_sound(..)`를 붙이고 `Juice::on_update`에서 `screens.serve_sound(ctx)`를 부르면 제목, 일시정지, 승리 화면에서 `V`가 음량 화면을 엽니다. 좌우로 10%씩 바꾸고 Enter로 끄고 켭니다. 이 게임은 소리가 하나라서 `Volume::Master` 한 줄만 두었고, `.sample("pickup")`으로 바꿀 때마다 별 줍는 소리를 들려줍니다. `App::remember_audio(GAME_ID)`가 고른 음량을 다음 실행에도 씁니다. 자세한 것은 [저장·소리 문서](../app-saves-audio.md#소리-설정-화면)에 있습니다.
 
-**키 화면.** `Screens::with_keys(..)`에 `read_keys`가 읽는 W·S·A·D를 한 줄씩 주면 제목, 일시정지, 승리 화면에서 `C`가 키 바꾸기 화면을 엽니다. `read_keys`는 고치지 않습니다. 고른 키가 원래 키로 보이기 때문입니다. `remember_keys`가 고른 키를 다음 실행까지 기억합니다. 자세한 규칙은 [app-saves-audio.md](../app-saves-audio.md)의 "키 바꾸기 화면"에 있습니다.
+**키 화면.** `Screens::with_keys(..)`에 `read_keys`가 읽는 W·S·A·D를 한 줄씩 주면 제목, 일시정지, 승리 화면에서 `C`가 키 바꾸기 화면을 엽니다. `read_keys`는 고치지 않습니다. 고른 키가 원래 키로 보이기 때문입니다. `KeyRow::pause(KeyCode::KeyP, "일시정지")` 줄은 일시정지 키도 바꾸게 하고, `paused_hint`의 `{pause}`에 지금 키의 이름이 들어갑니다. `remember_keys`가 고른 키를 다음 실행까지 기억합니다. 자세한 규칙은 [app-saves-audio.md](../app-saves-audio.md)의 "키 바꾸기 화면"에 있습니다.
 
 아래 그림은 저장 화면과 소리 화면을 넣기 전에 찍어서, 지금은 안내 글 아래에 `L: 불러오기`, `V: 소리` 같은 줄이 더 있습니다.
 

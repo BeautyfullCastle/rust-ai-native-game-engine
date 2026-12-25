@@ -428,7 +428,7 @@ pub fn screens() -> Screens {
         title: "별 줍기".to_string(),
         title_hint: "Enter: 시작".to_string(),
         paused: "일시정지".to_string(),
-        paused_hint: "P: 계속   R: 다시 시작".to_string(),
+        paused_hint: "{pause}: 계속   R: 다시 시작".to_string(),
         win: "승리!".to_string(),
         lose: "패배".to_string(),
         end_hint: "Enter 또는 R: 다시 하기".to_string(),
@@ -436,9 +436,15 @@ pub fn screens() -> Screens {
     .with_saves(&MENU_SLOTS, save_words())
     // One row is enough for one sound. A game with music has a row for `Volume::Bus(Bus::Music)` too.
     .with_sound(&[SoundRow::new(Volume::Master, "전체 음량").sample(sound::PICKUP)], sound_words())
-    // The keys that `read_keys` reads. The player can give each one another key.
+    // The keys that `read_keys` reads, and the one that pauses. The player can give each one another key.
     .with_keys(
-        &[KeyRow::new(KeyCode::KeyW, "위로"), KeyRow::new(KeyCode::KeyS, "아래로"), KeyRow::new(KeyCode::KeyA, "왼쪽으로"), KeyRow::new(KeyCode::KeyD, "오른쪽으로")],
+        &[
+            KeyRow::new(KeyCode::KeyW, "위로"),
+            KeyRow::new(KeyCode::KeyS, "아래로"),
+            KeyRow::new(KeyCode::KeyA, "왼쪽으로"),
+            KeyRow::new(KeyCode::KeyD, "오른쪽으로"),
+            KeyRow::pause(KeyCode::KeyP, "일시정지"),
+        ],
         key_words(),
     )
 }

@@ -76,7 +76,7 @@ use winit::keyboard::KeyCode;
 use crate::clicks::{draw_hint, Clicks, Hit, HOVER};
 use crate::gamepad::{PadAxis, PadButton, MAX_PADS, PRESS};
 use crate::input::InputContext;
-use crate::key_menu::{Bind, KeyMenu, KeyRow, KeyWords};
+use crate::key_menu::{Bind, KeyMenu, KeyRow, KeyWords, ScreenKeys};
 use crate::mouse_menu::{MouseMenu, MouseWords};
 use crate::overlay::Overlay;
 use crate::player_file::Place;
@@ -280,6 +280,13 @@ impl ActionMap {
         }
     }
 
+    /// What the key screen has to know of these keys.
+    fn screen_keys(&self, written_pause: &[KeyCode]) -> ScreenKeys {
+        let others = ACTIONS.into_iter().filter(|action| !matches!(action, Action::Pause | Action::Back));
+        let others = others.flat_map(|action| self.keys(action)).copied().collect();
+        ScreenKeys { back: self.back_keys.clone(), pause: written_pause.to_vec(), others }
+    }
+
     fn is_down(&self, action: Action, input: &InputContext) -> bool {
         input.any_held(self.keys(action)) || self.buttons(action).iter().any(|b| input.any_pad_button(*b)) || Self::stick_is(action, input)
     }
@@ -304,6 +311,7 @@ pub struct Labels {
     pub title: String,
     pub title_hint: String,
     pub paused: String,
+    /// `{pause}` stands for the name of the key that pauses (see [`KeyRow::pause`]).
     pub paused_hint: String,
     pub win: String,
     pub lose: String,
@@ -316,7 +324,7 @@ impl Default for Labels {
             title: "ORRERY".to_string(),
             title_hint: "ENTER OR A: START".to_string(),
             paused: "PAUSED".to_string(),
-            paused_hint: "P: RESUME   R: RESTART".to_string(),
+            paused_hint: "{pause}: RESUME   R: RESTART".to_string(),
             win: "YOU WIN".to_string(),
             lose: "GAME OVER".to_string(),
             end_hint: "ENTER OR R: PLAY AGAIN".to_string(),
@@ -338,6 +346,15 @@ struct Machine {
 }
 
 impl Machine {
+    /// `hint` with the name of the key that pauses in place of `{pause}`.
+    fn with_pause_name(&self, hint: &str, written: &[KeyCode]) -> String {
+        let name = written.first().map_or_else(String::new, |key| match &self.keys {
+            Some(menu) => menu.name_for(Bind::Key(*key)),
+            None => crate::key_menu::key_label(*key),
+        });
+        hint.replace("{pause}", &name)
+    }
+
     /// The list that is shown.
     fn list(&mut self) -> Option<(Mode, &mut SaveMenu)> {
         let mode = match self.screen {
@@ -514,6 +531,8 @@ impl Machine {
 struct State {
     machine: Machine,
     map: ActionMap,
+    /// The keys that pause as the game was written. The ones in `map` follow the choice of the player.
+    written_pause: Vec<KeyCode>,
     labels: Labels,
     /// Was each action down at the last poll? A press is a change from up to down.
     down: [bool; ACTIONS.len()],
@@ -547,6 +566,7 @@ impl Screens {
         Self(Rc::new(RefCell::new(State {
             machine: Machine { screen, restart: false, from: screen, saves: None, sound: None, keys: None, mouse: None },
             map: ActionMap::default(),
+            written_pause: ActionMap::default().pause_keys,
             labels,
             down: [false; ACTIONS.len()],
             masked_keys: Vec::new(),
@@ -559,7 +579,10 @@ impl Screens {
 
     /// Other keys and buttons for the actions.
     pub fn with_map(self, map: ActionMap) -> Self {
-        self.0.borrow_mut().map = map;
+        let mut state = self.0.borrow_mut();
+        state.written_pause = map.pause_keys.clone();
+        state.map = map;
+        drop(state);
         self
     }
 
@@ -623,7 +646,7 @@ impl Screens {
     /// key. A key that another row has changes places with it, and X gives every row its own key back. The
     /// input function that [`Screens::input`] calls keeps reading the keys of the rows. Give a row to each key
     /// that the game reads: a key without one keeps its meaning only until the player gives it to a row. The
-    /// keys of the screens themselves do not change. The choice lasts for the run;
+    /// keys of the screens themselves do not change, but for the one that pauses: [`KeyRow::pause`]. The choice lasts for the run;
     /// [`crate::App::remember_keys`] keeps it for the next one.
     ///
     /// [`KeyRow::pad`] makes the row of a pad button in the same way. It waits for a button of any pad, and the
@@ -680,13 +703,9 @@ impl Screens {
 
     /// See [`crate::App::remember_keys`]. `taken` are the keys that do something else in the app.
     pub(crate) fn remember_keys_in(&self, place: Place, taken: Vec<KeyCode>) -> Result<(), SaveError> {
-        let State { machine, map, .. } = &mut *self.0.borrow_mut();
+        let State { machine, map, written_pause, .. } = &mut *self.0.borrow_mut();
         match &mut machine.keys {
-            Some(menu) => {
-                let keys = map.pause_keys.iter().map(|key| Bind::Key(*key));
-                let pause: Vec<Bind> = keys.chain(map.pause_buttons.iter().map(|button| Bind::Button(*button))).collect();
-                menu.remember(place, taken, &pause)
-            }
+            Some(menu) => menu.remember(place, taken, &map.screen_keys(written_pause), &map.pause_buttons),
             None => Err(SaveError::Unavailable("the screens have no key screen, call Screens::with_keys first".to_string())),
         }
     }
@@ -790,15 +809,16 @@ impl Screens {
     /// window-free overlay (see [`Overlay::screen_size`]) has no size, so the text starts at
     /// the left edge there. A click acts on the words that were drawn last (see the module docs).
     pub fn draw(&self, overlay: &mut Overlay) {
-        let State { machine, labels, clicks, .. } = &mut *self.0.borrow_mut();
+        let State { machine, written_pause, labels, clicks, .. } = &mut *self.0.borrow_mut();
         clicks.begin(machine.screen);
         let mut does: &[Action] = &[Action::Confirm];
+        let paused_hint = machine.with_pause_name(&labels.paused_hint, written_pause);
         let (head, hint, color) = match machine.screen {
             Screen::Playing => return,
             Screen::Title => (&labels.title, &labels.title_hint, WHITE),
             Screen::Paused => {
                 does = &[Action::Confirm, Action::Restart];
-                (&labels.paused, &labels.paused_hint, WHITE)
+                (&labels.paused, &paused_hint, WHITE)
             }
             Screen::Win => (&labels.win, &labels.end_hint, GOLD),
             Screen::Lose => (&labels.lose, &labels.end_hint, [0.95, 0.4, 0.35, 1.0]),
@@ -1047,11 +1067,19 @@ impl Default for Screens {
 }
 
 impl State {
+    /// Puts the key that the player chose for the pause into the map.
+    fn settle_pause(&mut self) {
+        if let Some(menu) = &self.machine.keys {
+            self.map.pause_keys = menu.pause_keys(&self.written_pause);
+        }
+    }
+
     /// Reads the presses of this frame and lets go of the masks of keys that are up again.
     fn poll(&mut self, input: &InputContext) {
         if self.ask_for_key(input) {
             return;
         }
+        self.settle_pause();
         for action in ACTIONS {
             let down = self.map.is_down(action, input);
             // A press that already did one action does not do a second one on the screen it opened.
@@ -1140,9 +1168,11 @@ impl State {
         } else if back && !self.down[Action::Back.index()] {
             // A pad cannot answer with a key, but it can take the question back.
             menu.cancel();
-        } else if let Some(Bind::Key(key)) = menu.answer(input, &self.map.back_keys, &self.map.pause_keys) {
+        } else if let Some(Bind::Key(key)) = menu.answer(input, &self.map.screen_keys(&self.written_pause)) {
             self.masked_keys.push(key);
         }
+        // With the answer in force: a key that pauses from now on is still held.
+        self.settle_pause();
         for action in ACTIONS {
             self.down[action.index()] = self.map.is_down(action, input);
         }
@@ -1405,7 +1435,8 @@ mod tests {
     fn every_default_word_has_a_glyph() {
         let labels = Labels::default();
         let mut overlay = Overlay::default();
-        for word in [&labels.title, &labels.title_hint, &labels.paused, &labels.paused_hint, &labels.win, &labels.lose, &labels.end_hint] {
+        let paused_hint = labels.paused_hint.replace("{pause}", "P"); // as it is drawn
+        for word in [&labels.title, &labels.title_hint, &labels.paused, &paused_hint, &labels.win, &labels.lose, &labels.end_hint] {
             overlay.text([0.0, 0.0], 14.0, [1.0; 4], word);
         }
         assert!(overlay.missing_glyphs().is_empty(), "{:?}", overlay.missing_glyphs());
@@ -2337,5 +2368,47 @@ mod tests {
         assert_eq!(lit[0].text, "R: RESTART");
         let middle = lit[0].pos[0] + Overlay::default().measure(&lit[0].text, lit[0].size)[0] / 2.0;
         assert!((middle - at[0]).abs() < 0.01 && (lit[0].pos[1] + lit[0].size / 2.0 - at[1]).abs() < 0.01, "exactly over the hint: {lit:?}");
+    }
+
+    #[test]
+    fn the_player_gives_the_pause_another_key() {
+        let rows = [KeyRow::pause(KeyCode::KeyP, "PAUSE"), KeyRow::new(KeyCode::KeyE, "USE")];
+        let screens = Screens::playing(Labels::default()).with_keys(&rows, KeyWords::default());
+        let press = |key| {
+            screens.input(&keys(&[key]), read);
+            screens.input(&keys(&[key]), read);
+            screens.input(&keys(&[]), read);
+        };
+        let hint = || {
+            let mut overlay = Overlay::default();
+            screens.draw(&mut overlay);
+            overlay.texts().iter().find(|t| t.text.contains("RESUME")).map(|t| t.text.clone())
+        };
+        press(KeyCode::KeyP);
+        assert_eq!(hint().as_deref(), Some("P: RESUME   R: RESTART"));
+        press(KeyCode::KeyC);
+        press(KeyCode::Enter);
+        // Held for two frames: the answer does not also close the screen.
+        press(KeyCode::Tab);
+        assert_eq!(screens.screen(), Screen::Keys);
+        press(KeyCode::KeyP);
+        assert_eq!(screens.screen(), Screen::Keys, "P is a key like any other now");
+        press(KeyCode::Tab);
+        assert_eq!(screens.screen(), Screen::Paused, "the key that pauses also goes back");
+        assert_eq!(hint().as_deref(), Some("TAB: RESUME   R: RESTART"));
+        press(KeyCode::Tab);
+        assert!(screens.is_playing());
+        press(KeyCode::KeyP);
+        assert!(screens.is_playing());
+        press(KeyCode::Tab);
+        assert_eq!(screens.screen(), Screen::Paused);
+        // All defaults.
+        press(KeyCode::KeyC);
+        press(KeyCode::KeyX);
+        press(KeyCode::KeyP);
+        press(KeyCode::KeyP);
+        assert!(screens.is_playing());
+        press(KeyCode::Tab);
+        assert!(screens.is_playing());
     }
 }
