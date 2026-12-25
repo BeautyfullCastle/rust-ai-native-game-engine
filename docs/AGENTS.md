@@ -58,7 +58,7 @@ Do not accept or apply what you have not verified. Keep changes small and focuse
 | `orr profile [--ticks N] [--off]` | time of each simulation system of the play session | `read` |
 | `orr save [--write]` | scene YAML to stdout, or write the host's scene file | `read` / `scene_edit` |
 | `orr agents-md` | this guide, generated from the host | `read` |
-| `orr hull <model.gltf\|.glb> --out <file> [--scale N]` | local: make a convex hull collider file from a model (`docs/physics3d-convex-hull.md`); never overwrites | no host |
+| `orr hull <model.gltf\|.glb> --out <file> [--scale N] [--faces N]` | local: make a convex hull collider file from a model (`docs/physics3d-convex-hull.md`); never overwrites | no host |
 
 Ops (for `apply`, `propose`; `set` and friends are the same words as commands):
 

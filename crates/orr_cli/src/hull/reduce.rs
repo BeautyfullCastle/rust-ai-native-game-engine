@@ -19,17 +19,19 @@ pub struct Reduced {
     pub shrink: f64,
 }
 
-/// Starts from the points farthest along 26 directions, then adds the point
-/// farthest outside the hull while the hull stays within the limits.
-pub fn reduce(points: &[FPVec3]) -> Result<Reduced, HullError> {
-    let mut chosen = extremes(points);
-    let mut hull = Hull::from_points(&chosen)?;
+/// Starts from a few extreme points, then adds the point farthest outside the
+/// hull while the hull has at most `max_faces` faces and stays within its limits.
+pub fn reduce(points: &[FPVec3], max_faces: usize) -> Result<Reduced, HullError> {
+    let (mut chosen, mut hull) = seed(points)?;
+    if hull.face_count() > max_faces {
+        return Err(HullError::TooManyFaces);
+    }
     let (mut farthest, mut shrink) = farthest_point(&hull, points);
     while shrink > ON_HULL && !chosen.contains(&farthest) {
         chosen.push(farthest);
         match Hull::from_points(&chosen) {
-            Ok(larger) => hull = larger,
-            Err(_) => {
+            Ok(larger) if larger.face_count() <= max_faces => hull = larger,
+            _ => {
                 chosen.pop();
                 break;
             }
@@ -39,10 +41,27 @@ pub fn reduce(points: &[FPVec3]) -> Result<Reduced, HullError> {
     Ok(Reduced { size: size(&chosen), points: chosen, hull, shrink })
 }
 
-/// The points farthest along the directions to the faces, edges and corners of a cube.
+/// The first extreme points that make a hull, and that hull.
+fn seed(points: &[FPVec3]) -> Result<(Vec<FPVec3>, Hull), HullError> {
+    let mut chosen = Vec::new();
+    let mut error = HullError::TooFewPoints;
+    for point in extremes(points) {
+        chosen.push(point);
+        match Hull::from_points(&chosen) {
+            Ok(hull) => return Ok((chosen, hull)),
+            Err(flat) => error = flat,
+        }
+    }
+    Err(error)
+}
+
+/// The points farthest along the directions to the faces, edges and corners of
+/// a cube, opposite directions one after the other.
 fn extremes(points: &[FPVec3]) -> Vec<FPVec3> {
     let mut found: Vec<FPVec3> = Vec::new();
-    for index in 0..27 {
+    // Even indices first: neighbouring directions often give points in one plane.
+    let order = (0..14).step_by(2).chain((1..14).step_by(2));
+    for index in order.flat_map(|index| [index, 26 - index]) {
         let direction = [index % 3 - 1, index / 3 % 3 - 1, index / 9 - 1];
         if direction == [0; 3] {
             continue;

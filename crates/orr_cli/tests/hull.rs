@@ -84,15 +84,37 @@ fn load(path: PathBuf) -> Hull {
 fn a_model_with_more_points_than_the_limits_is_reduced() {
     let tmp = tempfile::tempdir().unwrap();
     let model = write_model(tmp.path(), "ball", sphere(3000), json!({}));
-    let report = hull(tmp.path(), &[&model, "--out", "ball.hull"]);
+    let report = hull(tmp.path(), &[&model, "--out", "ball.hull", "--faces", "64"]);
     let ball = load(tmp.path().join("ball.hull"));
     assert!(ball.vertices().len() <= MAX_HULL_VERTICES && ball.face_count() <= MAX_HULL_FACES);
     assert!(ball.vertices().len() > 26, "points were added to the first 26 directions: {report}");
     let shrink = report["shrink"].as_f64().unwrap();
     assert!(shrink > 0.0 && shrink < 0.2, "{report}");
     assert_eq!(report["model_points"], 3000);
-    hull(tmp.path(), &[&model, "--out", "again.hull"]);
+    hull(tmp.path(), &[&model, "--out", "again.hull", "--faces", "64"]);
     assert_eq!(fs::read(tmp.path().join("ball.hull")).unwrap(), fs::read(tmp.path().join("again.hull")).unwrap());
+}
+
+#[test]
+fn a_round_model_keeps_to_the_face_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model = write_model(tmp.path(), "ball", sphere(3000), json!({}));
+    let mut last = f64::INFINITY;
+    for (limit, most) in [(Some("8"), 8), (None, 32), (Some("64"), 64)] {
+        let file = format!("ball{most}.hull");
+        let mut args = vec![model.as_str(), "--out", file.as_str()];
+        args.extend(limit.into_iter().flat_map(|limit| ["--faces", limit]));
+        let report = hull(tmp.path(), &args);
+        let faces = load(tmp.path().join(&file)).face_count();
+        assert!(faces <= most && faces * 4 >= most * 3, "{report}");
+        let shrink = report["shrink"].as_f64().unwrap();
+        assert!(shrink < last, "more faces fit better: {report}");
+        last = shrink;
+    }
+    for wrong in ["7", "65", "many"] {
+        let (code, text) = failure(tmp.path(), &["hull", &model, "--out", "no.hull", "--faces", wrong]);
+        assert_eq!(code, 2, "{text}");
+    }
 }
 
 #[test]
