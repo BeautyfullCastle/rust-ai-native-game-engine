@@ -1,7 +1,7 @@
 # Convex hull colliders in `orr_physics3d`
 
 The collider lives in `orr_physics3d`. `orr hull` makes one from a model.
-`Renderer3D` draws it. There is no editor support.
+`Renderer3D` draws it. The editor draws it and can choose it in the `HullYard` game.
 
 ## Where hull data lives
 
@@ -32,8 +32,9 @@ hand-written tagged view that never named the field, so schema and build hash of
 games without hulls do not change. `Shape::half` holds the hull's local half
 extents, so the broad phase needs no hull data.
 
-No reflected `hull` variant is added, because that would change every game's
-schema. An editor or ERP client sees such a shape as `unknown`.
+The plain `register_reflect` has no `hull` variant, because that would change
+every game's schema, and shows such a shape as `unknown`. A game with hulls opts
+in as described in "Editing".
 
 ## A missing index
 
@@ -122,7 +123,24 @@ starts from nothing, so that a rollback gives the same result as a straight run.
 - `raycast`, `sphere_cast` and `validate_static_sleeping_support` take no set
   and ignore hulls. The crate has no overlap query.
 - The terrain profile rejects hull bodies.
-- The editor cannot author hulls. See "Drawing" for what each view shows.
+- The editor chooses among a game's hulls. It does not make or import them.
+
+## Editing
+
+A game implements `HullCatalog` (the set and one name per hull) and registers
+with `register_reflect_with_hulls`. Its `Collider.shape` then also accepts
+`{kind: hull, hull: <name>}` in the inspector, in scene files and over ERP.
+
+```sh
+cargo run -p orr_editor --release -- --game hull-yard
+```
+
+- A name outside the set is refused and the scene does not change.
+- A changed shape (any kind or size) sets the body's `inv_mass` and `inv_inertia`
+  from that shape at density 1, in the same undo step. Set other values afterwards.
+  A shape changed during Play keeps the old mass.
+- The viewport gets the meshes from `EditorGame::hull_meshes`, which is empty for
+  games without hulls. A new game with hulls adds its set there.
 
 ## Drawing
 
@@ -173,7 +191,7 @@ cargo run -p orr_sample --release --bin hulls -- --frames 180 --screenshot hulls
 |---|---|
 | `Renderer3D` (the `hulls` sample, the 3D yard window) | its faces |
 | composed frames (`ImportedSceneRenderer`) | its faces, also in sun and spot shadows and motion vectors |
-| the editor viewport | nothing (it sets no hull meshes) |
+| the editor viewport (`HullYard`) | its faces |
 | inside `with_surface` | the built-in material, not the surface shader |
 | view stream, and so its browser and terminal clients | a box of its half extents |
 | editor picking, framing and selection outline | its bounding box |
