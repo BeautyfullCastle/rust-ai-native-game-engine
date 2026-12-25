@@ -10,16 +10,20 @@
 //! copying bodies or colliders. Only after the simulation is done does
 //! the step write the results back, for the bodies that moved.
 
+use std::sync::Arc;
+
 use orr_ecs::{Component, Entity, Frame, FrameList};
 use orr_fp::{FPMat3, FPQuat, FPVec3, FP};
 
 use crate::collide::collide;
 use crate::fastmath::{div, length, mul_round, sqrt};
 use crate::geom::Xf;
+use crate::hull::HullSet;
 use crate::solver::{self, BodyInv, Constraint, ContactPt, Vw};
 use crate::static_contacts::{StaticContact, StaticContactBody, StaticContactError, StaticContactObject};
 use crate::types::{
-    Body, Collider, ContactCache, PhysicsConfig, PhysicsState, BODY_DYNAMIC, BODY_STATIC, SHAPE_BOX, SHAPE_SPHERE, SLEEP_FLAG,
+    Body, Collider, ContactCache, PhysicsConfig, PhysicsState, BODY_DYNAMIC, BODY_STATIC, SHAPE_BOX, SHAPE_HULL, SHAPE_SPHERE,
+    SLEEP_FLAG,
 };
 
 /// Body has mass and is simulated as a dynamic body (asleep or not).
@@ -66,9 +70,11 @@ pub struct StepStats {
 
 /// Reusable per-tick working memory. Holds no state between ticks: every
 /// buffer is cleared and refilled from the `Frame` on each [`step`], so a
-/// `Scratch` can be shared across rollbacks and resimulations.
+/// `Scratch` can be shared across rollbacks and resimulations. Its handle to
+/// the game's immutable [`HullSet`] is the one thing that stays.
 #[derive(Default)]
 pub struct Scratch {
+    hulls: Option<Arc<HullSet>>,
     /// Bodies with body and collider, ascending by entity index.
     ents: Vec<Entity>,
     /// Slot of each body in the dense `Body` slice.
@@ -139,6 +145,16 @@ impl Scratch {
     /// Creates empty working memory.
     pub fn new() -> Scratch {
         Scratch::default()
+    }
+
+    /// Working memory for a game with hull colliders. A step without the set
+    /// gives hull colliders no contacts.
+    pub fn with_hulls(hulls: Arc<HullSet>) -> Scratch {
+        Scratch { hulls: Some(hulls), ..Scratch::default() }
+    }
+
+    pub(crate) fn hulls(&self) -> Option<&Arc<HullSet>> {
+        self.hulls.as_ref()
     }
 
     /// Counts of the last [`step`].
@@ -332,7 +348,7 @@ impl Scratch {
             let sh = &c.shape;
             let ext = match sh.kind {
                 SHAPE_SPHERE => FPVec3::splat(sh.radius),
-                SHAPE_BOX => FPVec3::new(
+                SHAPE_BOX | SHAPE_HULL => FPVec3::new(
                     r.r0.abs().dot(sh.half),
                     r.r1.abs().dot(sh.half),
                     r.r2.abs().dot(sh.half),
@@ -352,7 +368,7 @@ impl Scratch {
             self.xfs.push(xf);
             self.brad.push(match sh.kind {
                 SHAPE_SPHERE => sh.radius,
-                SHAPE_BOX => length(sh.half),
+                SHAPE_BOX | SHAPE_HULL => length(sh.half),
                 _ => sh.half.y + sh.radius,
             });
         }
@@ -427,9 +443,9 @@ impl Scratch {
             }
             let (ca, cb) = (&cd[self.cslot[lo] as usize], &cd[self.cslot[hi] as usize]);
             let (mut m, flip) = if ca.shape.kind <= cb.shape.kind {
-                (collide(&ca.shape, &self.xfs[lo], &cb.shape, &self.xfs[hi], margin), false)
+                (collide(&ca.shape, &self.xfs[lo], &cb.shape, &self.xfs[hi], margin, self.hulls.as_deref()), false)
             } else {
-                (collide(&cb.shape, &self.xfs[hi], &ca.shape, &self.xfs[lo], margin), true)
+                (collide(&cb.shape, &self.xfs[hi], &ca.shape, &self.xfs[lo], margin, self.hulls.as_deref()), true)
             };
             if m.count == 0 {
                 continue;
@@ -1081,6 +1097,7 @@ pub(crate) fn validate_static_sleeping_support<E>(
     frame: &Frame,
     objects: &[StaticContactObject],
     provider: &mut impl FnMut(&[StaticContactBody], FP, &mut Vec<StaticContact>) -> Result<(), E>,
+    hulls: Option<&Arc<HullSet>>,
 ) -> Result<(), StaticContactError<E>> {
     let state = frame.singleton::<PhysicsState>();
     let cfg = state.config;
@@ -1103,7 +1120,7 @@ pub(crate) fn validate_static_sleeping_support<E>(
         cd.push(Collider::new(crate::Shape::sphere(FP::ZERO)).with_filter(0, 0));
     }
     let old_cache = frame.list(state.contacts);
-    let mut validation = Scratch::new();
+    let mut validation = Scratch { hulls: hulls.cloned(), ..Scratch::new() };
     validation.gather(&be, &bd, &ce, &cfg);
     validation.wake_orphans(old_cache, &bd);
     let sleepers: Vec<Entity> = validation.ents.iter().zip(&validation.flags)

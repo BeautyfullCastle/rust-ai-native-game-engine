@@ -13,7 +13,8 @@ use orr_fp::{fp, FPVec3, FP};
 
 use crate::fastmath::{div, length, sqrt, unit, vdiv};
 use crate::geom::{any_perpendicular, closest_seg_seg, dotr, ratio_q16, segment_of, Xf};
-use crate::types::{Shape, SHAPE_BOX};
+use crate::hull::HullSet;
+use crate::types::{Shape, SHAPE_BOX, SHAPE_HULL};
 
 /// One contact point of a manifold.
 #[derive(Clone, Copy, Default)]
@@ -60,10 +61,12 @@ impl Manifold {
 }
 
 /// Contact manifold of two shapes, `a.kind <= b.kind`. Contacts exist up
-/// to `margin` of separation.
-pub(crate) fn collide(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf, margin: FP) -> Manifold {
+/// to `margin` of separation. Hull shapes without data in `hulls` get none.
+pub(crate) fn collide(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf, margin: FP, hulls: Option<&HullSet>) -> Manifold {
     debug_assert!(a.kind <= b.kind);
-    if b.kind == SHAPE_BOX {
+    if b.kind == SHAPE_HULL {
+        hulls.map_or_else(Manifold::default, |hulls| crate::hull::collide_with_hull(a, xa, b, xb, margin, hulls))
+    } else if b.kind == SHAPE_BOX {
         if a.kind == SHAPE_BOX {
             box_box(a, xa, b, xb, margin)
         } else {

@@ -34,20 +34,20 @@ fn check_basic(m: &Manifold) {
 #[test]
 fn sphere_sphere() {
     let s = Shape::sphere(fp!(0.5));
-    let m = collide(&s, &at(fp!(0), fp!(0), fp!(0)), &s, &at(fp!(0.8), fp!(0), fp!(0)), M);
+    let m = collide(&s, &at(fp!(0), fp!(0), fp!(0)), &s, &at(fp!(0.8), fp!(0), fp!(0)), M, None);
     check_basic(&m);
     assert_eq!(m.count, 1);
     assert!(vnear(m.normal, FPVec3::X, fp!(0.001)));
     assert!(near(m.pts[0].sep, fp!(-0.2), fp!(0.001)));
     assert!(near(m.pts[0].point.x, fp!(0.4), fp!(0.002)));
     // Speculative: 0.01 apart is still a contact, 0.05 apart is not.
-    let m = collide(&s, &at(fp!(0), fp!(0), fp!(0)), &s, &at(fp!(1.01), fp!(0), fp!(0)), M);
+    let m = collide(&s, &at(fp!(0), fp!(0), fp!(0)), &s, &at(fp!(1.01), fp!(0), fp!(0)), M, None);
     assert_eq!(m.count, 1);
     assert!(near(m.pts[0].sep, fp!(0.01), fp!(0.001)));
-    let m = collide(&s, &at(fp!(0), fp!(0), fp!(0)), &s, &at(fp!(1.05), fp!(0), fp!(0)), M);
+    let m = collide(&s, &at(fp!(0), fp!(0), fp!(0)), &s, &at(fp!(1.05), fp!(0), fp!(0)), M, None);
     assert_eq!(m.count, 0);
     // Concentric spheres still give a unit normal.
-    let m = collide(&s, &at(fp!(1), fp!(1), fp!(1)), &s, &at(fp!(1), fp!(1), fp!(1)), M);
+    let m = collide(&s, &at(fp!(1), fp!(1), fp!(1)), &s, &at(fp!(1), fp!(1), fp!(1)), M, None);
     check_basic(&m);
 }
 
@@ -56,12 +56,12 @@ fn sphere_capsule() {
     let s = Shape::sphere(fp!(0.3));
     let c = Shape::capsule(fp!(1), fp!(0.2)); // axis along y
     // Beside the cylinder part.
-    let m = collide(&s, &at(fp!(0.4), fp!(0.5), fp!(0)), &c, &at(fp!(0), fp!(0), fp!(0)), M);
+    let m = collide(&s, &at(fp!(0.4), fp!(0.5), fp!(0)), &c, &at(fp!(0), fp!(0), fp!(0)), M, None);
     check_basic(&m);
     assert!(vnear(m.normal, -FPVec3::X, fp!(0.001)));
     assert!(near(m.pts[0].sep, fp!(-0.1), fp!(0.001)));
     // Above the top cap.
-    let m = collide(&s, &at(fp!(0), fp!(1.45), fp!(0)), &c, &at(fp!(0), fp!(0), fp!(0)), M);
+    let m = collide(&s, &at(fp!(0), fp!(1.45), fp!(0)), &c, &at(fp!(0), fp!(0), fp!(0)), M, None);
     check_basic(&m);
     assert!(vnear(m.normal, -FPVec3::Y, fp!(0.001)));
     assert!(near(m.pts[0].sep, fp!(-0.05), fp!(0.001)));
@@ -77,7 +77,7 @@ fn capsule_capsule_crossing_and_parallel() {
         &xf(FPVec3::new(FP::ZERO, fp!(0.4), FP::ZERO), FPQuat::from_axis_angle(FPVec3::X, FP::HALF_PI)),
         &c,
         &xf(FPVec3::new(FP::ZERO, FP::ZERO, FP::ZERO), rot_x),
-        M,
+        M, None,
     );
     check_basic(&m);
     assert_eq!(m.count, 1);
@@ -89,7 +89,7 @@ fn capsule_capsule_crossing_and_parallel() {
         &xf(FPVec3::new(FP::ZERO, FP::ZERO, FP::ZERO), rot_x),
         &c,
         &xf(FPVec3::new(fp!(0.5), fp!(0.45), FP::ZERO), rot_x),
-        M,
+        M, None,
     );
     check_basic(&m);
     assert_eq!(m.count, 2, "parallel capsules need two points");
@@ -108,27 +108,27 @@ fn sphere_box_regions() {
     let s = Shape::sphere(fp!(0.4));
     let bx = at(fp!(0), fp!(0), fp!(0));
     // Face: normal from the sphere to the box points down.
-    let m = collide(&s, &at(fp!(0.3), fp!(0.8), fp!(-0.2)), &b, &bx, M);
+    let m = collide(&s, &at(fp!(0.3), fp!(0.8), fp!(-0.2)), &b, &bx, M, None);
     check_basic(&m);
     assert!(vnear(m.normal, -FPVec3::Y, fp!(0.001)));
     assert!(near(m.pts[0].sep, fp!(-0.1), fp!(0.001)));
     // Edge (x = 1, y = 0.5).
-    let m = collide(&s, &at(fp!(1.2), fp!(0.7), fp!(0)), &b, &bx, M);
+    let m = collide(&s, &at(fp!(1.2), fp!(0.7), fp!(0)), &b, &bx, M, None);
     check_basic(&m);
     let n = FPVec3::new(-fp!(0.7071), -fp!(0.7071), FP::ZERO);
     assert!(vnear(m.normal, n, fp!(0.01)), "{:?}", m.normal);
     assert!(near(m.pts[0].sep, fp!(0.2828) - fp!(0.4), fp!(0.005)));
     // Corner.
-    let m = collide(&s, &at(fp!(1.2), fp!(0.7), fp!(1.2)), &b, &bx, M);
+    let m = collide(&s, &at(fp!(1.2), fp!(0.7), fp!(1.2)), &b, &bx, M, None);
     check_basic(&m);
     assert!(near(m.normal.x, -fp!(0.5774), fp!(0.01)) && near(m.normal.z, -fp!(0.5774), fp!(0.01)));
     // Sphere center inside the box: pushes out through the nearest face.
-    let m = collide(&s, &at(fp!(0.9), fp!(0.1), fp!(0)), &b, &bx, M);
+    let m = collide(&s, &at(fp!(0.9), fp!(0.1), fp!(0)), &b, &bx, M, None);
     check_basic(&m);
     assert!(vnear(m.normal, -FPVec3::X, fp!(0.001)), "{:?}", m.normal);
     assert!(near(m.pts[0].sep, -(fp!(0.1) + fp!(0.4)), fp!(0.002)));
     // Too far.
-    assert_eq!(collide(&s, &at(fp!(0), fp!(1.0), fp!(0)), &b, &bx, M).count, 0);
+    assert_eq!(collide(&s, &at(fp!(0), fp!(1.0), fp!(0)), &b, &bx, M, None).count, 0);
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn capsule_box_lying_standing_and_edge() {
     let c = Shape::capsule(fp!(0.8), fp!(0.2));
     let lie = FPQuat::from_axis_angle(FPVec3::Z, FP::HALF_PI);
     // Lying along x on the top face, slightly sunk: two points.
-    let m = collide(&c, &xf(FPVec3::new(fp!(0.3), fp!(0.69), fp!(0.2)), lie), &b, &bx, M);
+    let m = collide(&c, &xf(FPVec3::new(fp!(0.3), fp!(0.69), fp!(0.2)), lie), &b, &bx, M, None);
     check_basic(&m);
     assert_eq!(m.count, 2);
     assert!(vnear(m.normal, -FPVec3::Y, fp!(0.001)));
@@ -146,24 +146,24 @@ fn capsule_box_lying_standing_and_edge() {
         assert!(near(p.sep, -fp!(0.01), fp!(0.002)));
     }
     // Standing upright: only the lower end is near the face.
-    let m = collide(&c, &xf(FPVec3::new(fp!(0.3), fp!(1.5), fp!(0.2)), FPQuat::IDENTITY), &b, &bx, M);
+    let m = collide(&c, &xf(FPVec3::new(fp!(0.3), fp!(1.5), fp!(0.2)), FPQuat::IDENTITY), &b, &bx, M, None);
     check_basic(&m);
     assert_eq!(m.count, 1);
     assert!(near(m.pts[0].sep, fp!(0.0), fp!(0.002)));
     // Hanging over the +x edge, axis along x: the clip covers the part
     // that is over the face only.
-    let m = collide(&c, &xf(FPVec3::new(fp!(2.0), fp!(0.69), fp!(0)), lie), &b, &bx, M);
+    let m = collide(&c, &xf(FPVec3::new(fp!(2.0), fp!(0.69), fp!(0)), lie), &b, &bx, M, None);
     check_basic(&m);
     assert!(vnear(m.normal, -FPVec3::Y, fp!(0.001)));
     assert!(m.pts[..m.count].iter().all(|p| p.point.x <= fp!(2.01)));
     // Crossing straight through the box (deep): pushed out along y.
-    let m = collide(&c, &xf(FPVec3::new(fp!(0), fp!(0.2), fp!(0)), lie), &b, &bx, M);
+    let m = collide(&c, &xf(FPVec3::new(fp!(0), fp!(0.2), fp!(0)), lie), &b, &bx, M, None);
     check_basic(&m);
     assert!(near(m.normal.y.abs(), FP::ONE, fp!(0.01)));
     assert!(m.pts[0].sep < -fp!(0.4));
     // Axis skew to the edge of the box: single edge contact.
     let skew = FPQuat::from_axis_angle(FPVec3::Y, fp!(0.7)).hamilton_mul(lie);
-    let m = collide(&c, &xf(FPVec3::new(fp!(2.3), fp!(0.65), fp!(0.5)), skew), &b, &bx, M);
+    let m = collide(&c, &xf(FPVec3::new(fp!(2.3), fp!(0.65), fp!(0.5)), skew), &b, &bx, M, None);
     if m.count > 0 {
         check_basic(&m);
     }
@@ -173,7 +173,7 @@ fn capsule_box_lying_standing_and_edge() {
 fn box_box_face_edge_and_offsets() {
     let b = Shape::cuboid(fp!(0.5), fp!(0.5), fp!(0.5));
     // Aligned face contact: four corner points.
-    let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0), fp!(1.49), fp!(0)), M);
+    let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0), fp!(1.49), fp!(0)), M, None);
     check_basic(&m);
     assert_eq!(m.count, 4);
     assert!(vnear(m.normal, FPVec3::Y, fp!(0.001)));
@@ -182,19 +182,19 @@ fn box_box_face_edge_and_offsets() {
         assert!(near(p.point.x.abs(), fp!(0.5), fp!(0.001)) && near(p.point.z.abs(), fp!(0.5), fp!(0.001)));
     }
     // Offset by half a box: the overlap is a 0.5 x 1 rectangle.
-    let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0.5), fp!(1.49), fp!(0)), M);
+    let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0.5), fp!(1.49), fp!(0)), M, None);
     check_basic(&m);
     assert_eq!(m.count, 4);
     for p in &m.pts[..4] {
         assert!(p.point.x >= fp!(-0.001) && p.point.x <= fp!(0.501), "{:?}", p.point);
     }
     // Swapped argument order gives the opposite normal and the same points.
-    let m2 = collide(&b, &at(fp!(0.5), fp!(1.49), fp!(0)), &b, &at(fp!(0), fp!(0.5), fp!(0)), M);
+    let m2 = collide(&b, &at(fp!(0.5), fp!(1.49), fp!(0)), &b, &at(fp!(0), fp!(0.5), fp!(0)), M, None);
     assert_eq!(m2.count, 4);
     assert!(vnear(m2.normal, -FPVec3::Y, fp!(0.001)));
     // Rotated about y by 45 degrees: still four points on the plane.
     let q = FPQuat::from_axis_angle(FPVec3::Y, FP::HALF_PI / 2);
-    let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &xf(FPVec3::new(FP::ZERO, fp!(1.49), FP::ZERO), q), M);
+    let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &xf(FPVec3::new(FP::ZERO, fp!(1.49), FP::ZERO), q), M, None);
     check_basic(&m);
     assert!(m.count >= 3 && m.count <= 4);
     assert!(vnear(m.normal, FPVec3::Y, fp!(0.001)));
@@ -203,14 +203,14 @@ fn box_box_face_edge_and_offsets() {
     let qa = FPQuat::from_axis_angle(FPVec3::X, FP::HALF_PI / 2);
     let qb = FPQuat::from_axis_angle(FPVec3::Z, FP::HALF_PI / 2);
     let d = fp!(0.7071);
-    let m = collide(&b, &xf(FPVec3::ZERO, qa), &b, &xf(FPVec3::new(FP::ZERO, d * 2 - fp!(0.02), FP::ZERO), qb), M);
+    let m = collide(&b, &xf(FPVec3::ZERO, qa), &b, &xf(FPVec3::new(FP::ZERO, d * 2 - fp!(0.02), FP::ZERO), qb), M, None);
     check_basic(&m);
     assert_eq!(m.count, 1);
     assert!(near(m.normal.y, FP::ONE, fp!(0.02)), "{:?}", m.normal);
     // Separated beyond the margin.
-    assert_eq!(collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0), fp!(1.6), fp!(0)), M).count, 0);
+    assert_eq!(collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0), fp!(1.6), fp!(0)), M, None).count, 0);
     // Slightly separated within the margin: speculative contact.
-    let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0), fp!(1.51), fp!(0)), M);
+    let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0), fp!(1.51), fp!(0)), M, None);
     assert_eq!(m.count, 4);
     assert!(near(m.pts[0].sep, fp!(0.01), fp!(0.001)));
 }
@@ -218,13 +218,13 @@ fn box_box_face_edge_and_offsets() {
 #[test]
 fn box_box_ids_are_stable_for_a_tiny_rotation() {
     let b = Shape::cuboid(fp!(0.5), fp!(0.5), fp!(0.5));
-    let base = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0), fp!(1.49), fp!(0)), M);
+    let base = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &at(fp!(0), fp!(1.49), fp!(0)), M, None);
     let mut ids: Vec<u32> = base.pts[..base.count].iter().map(|p| p.id).collect();
     ids.sort();
     for k in 1..40 {
         let q = FPQuat::from_axis_angle(FPVec3::Y, FP::from_raw(k * 9));
         let q2 = FPQuat::from_axis_angle(FPVec3::X, FP::from_raw(k * 5));
-        let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &xf(FPVec3::new(FP::ZERO, fp!(1.49), FP::ZERO), q.hamilton_mul(q2)), M);
+        let m = collide(&b, &at(fp!(0), fp!(0.5), fp!(0)), &b, &xf(FPVec3::new(FP::ZERO, fp!(1.49), FP::ZERO), q.hamilton_mul(q2)), M, None);
         let mut got: Vec<u32> = m.pts[..m.count].iter().map(|p| p.id).collect();
         got.sort();
         assert_eq!(got, ids, "ids changed for k={k}");

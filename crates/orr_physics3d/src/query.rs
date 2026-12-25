@@ -13,7 +13,8 @@ use orr_ecs::{Entity, Frame};
 use orr_fp::{FPVec3, FP};
 
 use crate::geom::{dotr, ratio_q16, segment_of, Xf};
-use crate::types::{Body, Collider, SHAPE_BOX, SHAPE_SPHERE};
+use crate::hull::{query::ray_hull, HullSet};
+use crate::types::{Body, Collider, SHAPE_BOX, SHAPE_HULL, SHAPE_SPHERE};
 
 /// Which colliders a query considers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +44,7 @@ pub struct RayHit {
     pub distance: FP,
 }
 
-type Hit = Option<(FP, FPVec3)>;
+pub(crate) type Hit = Option<(FP, FPVec3)>;
 
 fn ray_sphere(center: FPVec3, r: FP, o: FPVec3, d: FPVec3, max: FP) -> Hit {
     let m = o - center;
@@ -114,7 +115,7 @@ fn ray_box_local(o: FPVec3, d: FPVec3, h: FPVec3, max: FP) -> Hit {
 }
 
 /// Ray against the capsule of segment `p0..p1` and radius `r`.
-fn ray_capsule(p0: FPVec3, p1: FPVec3, r: FP, o: FPVec3, d: FPVec3, max: FP) -> Hit {
+pub(crate) fn ray_capsule(p0: FPVec3, p1: FPVec3, r: FP, o: FPVec3, d: FPVec3, max: FP) -> Hit {
     let a = p1 - p0;
     let len2 = dotr(a, a);
     let mut best: Hit = None;
@@ -201,7 +202,16 @@ fn better(best: &Option<RayHit>, t: FP, e: Entity) -> bool {
     }
 }
 
-fn cast(frame: &mut Frame, origin: FPVec3, dir: FPVec3, max_distance: FP, radius: FP, filter: QueryFilter) -> Option<RayHit> {
+#[allow(clippy::too_many_arguments)]
+fn cast(
+    frame: &mut Frame,
+    origin: FPVec3,
+    dir: FPVec3,
+    max_distance: FP,
+    radius: FP,
+    filter: QueryFilter,
+    hulls: Option<&HullSet>,
+) -> Option<RayHit> {
     let d = dir.normalize_or_zero();
     if d == FPVec3::ZERO {
         return None;
@@ -219,6 +229,11 @@ fn cast(frame: &mut Frame, origin: FPVec3, dir: FPVec3, max_distance: FP, radius
             let ol = xf.to_local(origin);
             let dl = xf.r.tmul_vec(d);
             ray_rounded_box_local(ol, dl, sh.half, radius, max_distance).map(|(t, n)| (t, if t == FP::ZERO { -d } else { xf.r.mul_vec(n) }))
+        } else if sh.kind == SHAPE_HULL {
+            hulls.and_then(|hulls| hulls.get(sh.hull)).and_then(|hull| {
+                let (ol, dl) = (xf.to_local(origin), xf.r.tmul_vec(d));
+                ray_hull(hull, ol, dl, radius, max_distance).map(|(t, n)| (t, if t == FP::ZERO { -d } else { xf.r.mul_vec(n) }))
+            })
         } else {
             let (p0, p1) = segment_of(sh, &xf);
             ray_capsule(p0, p1, sh.radius + radius, origin, d, max_distance)
@@ -236,7 +251,34 @@ fn cast(frame: &mut Frame, origin: FPVec3, dir: FPVec3, max_distance: FP, radius
 /// Casts a ray and returns the first collider it hits. `dir` need not be
 /// normalized. A ray that starts inside a shape hits it at distance 0.
 pub fn raycast(frame: &mut Frame, origin: FPVec3, dir: FPVec3, max_distance: FP, filter: QueryFilter) -> Option<RayHit> {
-    cast(frame, origin, dir, max_distance, FP::ZERO, filter)
+    cast(frame, origin, dir, max_distance, FP::ZERO, filter, None)
+}
+
+/// [`raycast`] that also tests hull colliders, which [`raycast`] skips.
+pub fn raycast_with_hulls(
+    frame: &mut Frame,
+    hulls: &HullSet,
+    origin: FPVec3,
+    dir: FPVec3,
+    max_distance: FP,
+    filter: QueryFilter,
+) -> Option<RayHit> {
+    cast(frame, origin, dir, max_distance, FP::ZERO, filter, Some(hulls))
+}
+
+/// [`sphere_cast`] that also tests hull colliders, which [`sphere_cast`]
+/// skips.
+#[allow(clippy::too_many_arguments)]
+pub fn sphere_cast_with_hulls(
+    frame: &mut Frame,
+    hulls: &HullSet,
+    origin: FPVec3,
+    dir: FPVec3,
+    max_distance: FP,
+    radius: FP,
+    filter: QueryFilter,
+) -> Option<RayHit> {
+    cast(frame, origin, dir, max_distance, radius, filter, Some(hulls))
 }
 
 /// Sweeps a sphere of `radius` from `origin` along `dir` and returns the
@@ -250,5 +292,5 @@ pub fn sphere_cast(
     radius: FP,
     filter: QueryFilter,
 ) -> Option<RayHit> {
-    cast(frame, origin, dir, max_distance, radius, filter)
+    cast(frame, origin, dir, max_distance, radius, filter, None)
 }
