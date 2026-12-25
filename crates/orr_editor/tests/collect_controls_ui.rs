@@ -467,7 +467,7 @@ fn authored_map_drives_actual_editor_gpu_victory_restart_reopen() {
     h.get_by(|n| {
         n.role() == Role::Button
             && n.label()
-                .is_some_and(|s| s.starts_with("Save ") && !s.starts_with("Save As"))
+                .is_some_and(|s| s == "Save" || s.starts_with("Save Ctrl"))
     })
     .click();
     wait(&mut h, "explicit Save", |e| !e.is_dirty());

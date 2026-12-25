@@ -518,7 +518,7 @@ fn editor_workflow(root: &Path, gpu: bool, captures: &Path) -> u64 {
     h.get_by(|n| {
         n.role() == Role::Button
             && n.label()
-                .is_some_and(|s| s.starts_with("Save ") && !s.starts_with("Save As"))
+                .is_some_and(|s| s == "Save" || s.starts_with("Save Ctrl"))
     })
     .click();
     wait(&mut h, "Save", |app| !app.editor.is_dirty());
