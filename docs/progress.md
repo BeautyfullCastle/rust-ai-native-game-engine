@@ -30,6 +30,7 @@
 - **프로파일러 (2026-12-26, #629)**: `orr profile`, ERP `sim.profile`, 에디터 Profiler 탭에서 시뮬레이션 시스템별 시간을 본다. 기본은 꺼져 있다. GPU 시간과 `orr_app` 창은 재지 않는다. [profiler.md](profiler.md).
 - **Files 탭 (2026-12-26, #630)**: 에디터 아래쪽에서 프로젝트의 장면·모델·이미지·셰이더·소리 파일을 폴더별로 보고, 이름과 종류로 거르고, PNG를 미리 보고, 장면을 두 번 눌러 연다. 읽기 전용이다. 탐색기 열기는 명령 인수만 시험했고 실제로 눌러 보지 않았다. [editor-files.md](editor-files.md).
 - **저장 안 한 장면 확인 (2026-12-26, #631)**: 다른 장면을 열 때 저장하고 열기, 저장하지 않고 열기, 취소를 묻는다. ERP `scene.load`는 묻지 않는다. [editor-files.md](editor-files.md).
+- **편집 중 모델 표시 (2026-12-26, #633)**: 3D 에디터에서 물체를 끌거나 고치는 동안 연결된 모델이 사라지던 문제를 고쳤다. 모델 50개 장면의 배치 계산도 약 2.0 ms에서 0.4~0.6 ms로 줄었다. 같은 순간 선택 외곽선이 사라지는 문제는 남아 있다.
 - **볼록 다면체 충돌 1단계 (2026-12-26, #632)**: `orr_physics3d`에 `Hull`, `HullSet`, `SHAPE_HULL`을 넣었다. 기존 골든 값과 벤치는 그대로다. 화면 표시, 에디터, 모델에서 만들기는 아직 없다. [physics3d-convex-hull.md](physics3d-convex-hull.md).
 - **Arena 플레이어 설정 저장 (2026-12-26, 윈도우)**: `player-settings` 기능이 `%LOCALAPPDATA%\orrery\arena-controls-v1`에 저장한다. 실제 창에서 Apply를 누르는 확인은 하지 않았다. 나눈 리눅스 코드는 리눅스에서 컴파일해 보지 않았다. [player-settings.md](player-settings.md).
 - **입문 문서**: [getting-started.md](getting-started.md). 준비물, 코드로 첫 게임(`cargo run -p orr_sim --example hello`), 시뮬레이션 규칙, 에디터, Room 프로젝트 만들기·실행·내보내기, 에이전트 연결, 문제 해결. 절차는 윈도우에서 직접 따라가 확인했다. 그 과정에서 `type Command = ();`, `orr_sim::fn_systems`, 일반 경로로 출력하는 `orr_new_room`·`orr_export_windows`, 에디터 상태 막대의 `Unsaved: N`을 추가했다.
