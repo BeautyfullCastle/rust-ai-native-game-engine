@@ -351,7 +351,8 @@ impl<X: Extractor3, K: StreamKinds3> FrameEncoder3<X, K> {
             let before = self.prev_index.binary_search_by_key(&item.entity, |(e, _)| *e).map_or(now, |i| self.prev_index[i].1);
             let (shape, size) = match item.style.shape {
                 Shape3::Sphere { radius } => (SHAPE3_SPHERE, [radius, 0.0, 0.0]),
-                Shape3::Box { half } => (SHAPE3_BOX, half),
+                // The stream has no hull shape: its bounding box stands in.
+                Shape3::Box { half } | Shape3::Hull { half, .. } => (SHAPE3_BOX, half),
                 Shape3::Capsule { half_length, radius } => (SHAPE3_CAPSULE, [radius, half_length, 0.0]),
                 Shape3::Plane { half_x, half_z } => (SHAPE3_PLANE, [half_x, 0.0, half_z]),
             };

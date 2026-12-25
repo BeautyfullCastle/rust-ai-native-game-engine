@@ -92,6 +92,13 @@ impl Instance3D {
     }
 }
 
+/// One convex hull: which mesh of [`crate::Renderer3D::set_hull_meshes`], and its instance data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HullInstance {
+    pub hull: u32,
+    pub instance: Instance3D,
+}
+
 /// A debug line segment, drawn with a constant width in pixels (48 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -168,6 +175,8 @@ pub struct RenderList3D {
     pub boxes: Vec<Instance3D>,
     pub capsules: Vec<Instance3D>,
     pub planes: Vec<Instance3D>,
+    /// Convex hulls (see [`RenderList3D::hull`]).
+    pub hulls: Vec<HullInstance>,
     pub lines: Vec<LineInstance3D>,
     pub lighting: Lighting,
     /// Lights beyond the sun of `lighting`, and the layers the sun affects.
@@ -192,6 +201,7 @@ impl RenderList3D {
         self.boxes.clear();
         self.capsules.clear();
         self.planes.clear();
+        self.hulls.clear();
         self.lines.clear();
         self.surfaces.clear();
         self.decals.clear();
@@ -199,7 +209,7 @@ impl RenderList3D {
 
     /// Shapes with the built-in material. Surface instances are not counted.
     pub fn instance_count(&self) -> usize {
-        self.spheres.len() + self.boxes.len() + self.capsules.len() + self.planes.len()
+        self.spheres.len() + self.boxes.len() + self.capsules.len() + self.planes.len() + self.hulls.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -257,6 +267,13 @@ impl RenderList3D {
     /// A horizontal ground rectangle (normal +y) centered at `pos`.
     pub fn plane(&mut self, pos: [f32; 3], half_x: f32, half_z: f32, m: &Material) {
         self.planes.push(Instance3D::new(pos, IDENTITY_ROT, [half_x, 1.0, half_z], 0.0, m));
+    }
+
+    /// The convex hull mesh `hull`, with the origin of the mesh at `pos`.
+    /// [`crate::Renderer3D`] draws nothing for an index it has no mesh for.
+    /// Surface shaders do not apply to hulls, and composed frames do not draw them.
+    pub fn hull(&mut self, pos: [f32; 3], rot: [f32; 4], hull: u32, m: &Material) {
+        self.hulls.push(HullInstance { hull, instance: Instance3D::new(pos, rot, [1.0; 3], 0.0, m) });
     }
 
     /// A line of `width_px` pixels.

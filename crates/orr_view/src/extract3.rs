@@ -32,6 +32,9 @@ pub enum Shape3 {
     Capsule { half_length: f32, radius: f32 },
     /// A horizontal rectangle at the entity's position (local xz, normal local y).
     Plane { half_x: f32, half_z: f32 },
+    /// Convex hull `hull` of the game's hull set, with its origin at the entity's position.
+    /// `half` is the half extents of its local bounding box, for views that do not draw meshes.
+    Hull { hull: u32, half: [f32; 3] },
 }
 
 /// How a 3D entity looks. Not interpolated: the newest value is used.

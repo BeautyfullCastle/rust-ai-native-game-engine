@@ -448,7 +448,7 @@ fn assert_snapshot_fields(frame: &ViewFrame3, snap: &Snapshot) {
         );
         let (shape, size) = match item.style.shape {
             Shape3::Sphere { radius } => (SHAPE3_SPHERE, [radius, 0.0, 0.0]),
-            Shape3::Box { half } => (SHAPE3_BOX, half),
+            Shape3::Box { half } | Shape3::Hull { half, .. } => (SHAPE3_BOX, half),
             Shape3::Capsule {
                 half_length,
                 radius,

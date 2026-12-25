@@ -249,7 +249,7 @@ impl YardFrame {
 }
 fn half_extents(shape: Shape3) -> [f32; 3] {
     match shape {
-        Shape3::Box { half } => half,
+        Shape3::Box { half } | Shape3::Hull { half, .. } => half,
         Shape3::Sphere { radius } => [radius; 3],
         Shape3::Capsule {
             half_length,

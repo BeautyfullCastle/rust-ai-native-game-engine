@@ -1,7 +1,7 @@
 # Convex hull colliders in `orr_physics3d`
 
 The collider lives in `orr_physics3d`. `orr hull` makes one from a model.
-There is no editor support.
+`Renderer3D` draws it. There is no editor support.
 
 ## Where hull data lives
 
@@ -122,7 +122,57 @@ starts from nothing, so that a rollback gives the same result as a straight run.
 - `raycast`, `sphere_cast` and `validate_static_sleeping_support` take no set
   and ignore hulls. The crate has no overlap query.
 - The terrain profile rejects hull bodies.
-- Views and the editor do not draw hulls yet, and the editor cannot author them.
+- The editor cannot author hulls. See "Drawing" for what each view shows.
+
+## Drawing
+
+```mermaid
+flowchart LR
+    set[HullSet] -->|orr_gfx_view::hull_meshes| meshes[one flat shaded mesh per hull]
+    meshes -->|Renderer3D::set_hull_meshes, once| gpu[vertex and index buffer]
+    frame[Frame: Body and Collider] --> extractor[Extractor3: Shape3::Hull]
+    extractor -->|ViewWorld3, interpolated| list[RenderList3D::hull]
+    list --> draw[one instanced draw per hull]
+    gpu --> draw
+```
+
+A game writes three things:
+
+```rust,ignore
+// Once, after the renderer is made. The view reads the same static as the sim.
+renderer.set_hull_meshes(&orr_gfx_view::hull_meshes(&HULLS));
+// In the extractor, for a collider with `shape.kind == SHAPE_HULL`:
+let shape = Shape3::Hull { hull: shape.hull, half: fp_to_vec3(shape.half).to_array() };
+// When the render list is filled from the view items:
+Shape3::Hull { hull, .. } => list.hull(position, rotation, hull, &material),
+```
+
+The mesh is in the hull frame, which is the body frame, so the body pose places
+it. Each face of `Hull::face` becomes a triangle fan with the face normal on
+every corner, wound counter-clockwise from outside like the other meshes. The
+floats are made in `orr_gfx_view`, a view crate.
+
+Hulls use the pipelines, shaders and instance buffer of the built-in shapes, so
+lighting, shadows, MSAA and materials are the same. A list without hulls issues
+the same GPU commands as before. An index without a mesh (outside the set, or no
+`set_hull_meshes` call) draws nothing.
+
+The sample is `HullYard` (`orr_games::hull_yard_game`):
+
+```sh
+cargo run -p orr_sample --release --bin hulls
+cargo run -p orr_sample --release --bin hulls -- --frames 180 --screenshot hulls.png
+```
+
+| View | A hull body shows as |
+|---|---|
+| `Renderer3D` (the `hulls` sample, the 3D yard window) | its faces |
+| composed frames (`ImportedSceneRenderer`, also the editor viewport) | nothing |
+| inside `with_surface` | the built-in material, not the surface shader |
+| view stream, and so its browser and terminal clients | a box of its half extents |
+| editor picking, framing and selection outline | its bounding box |
+| editor irradiance bake | refused as unsupported static geometry |
+| `orr_app` | nothing (its extractor has no hull shape) |
 
 ## Hull files
 

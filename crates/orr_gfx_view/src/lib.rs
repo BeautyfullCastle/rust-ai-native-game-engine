@@ -23,8 +23,23 @@ use orr_gfx::{
     Decal, Environment, Light, PostEffect, PostProcess, RenderLayers, Transform3, EFFECT_AUTO_EXPOSURE, EFFECT_BLOOM, EFFECT_CHROMATIC_ABERRATION, EFFECT_COLOR_GRADE, EFFECT_DEPTH_OF_FIELD, EFFECT_FILM_GRAIN, EFFECT_MOTION_BLUR, EFFECT_SSR, EFFECT_VOLUMETRIC_FOG,
     DECAL_SQUARE, EFFECT_FXAA, EFFECT_LIGHT_SHAFTS, EFFECT_OUTLINE, EFFECT_SSAO, EFFECT_TAA, EFFECT_TOON, EFFECT_UPSCALE, EFFECT_VIGNETTE, LIGHT_DIRECTIONAL, LIGHT_SPOT, PROJECTION_ORTHOGRAPHIC, TONE_CLAMP,
 };
-use orr_physics3d::Body;
+use orr_physics3d::{Body, HullSet};
+use orr_render::mesh::Mesh;
 use orr_render::{Camera3D, Lighting, Projection, RenderList3D, SceneLight, SceneLightKind, SceneLights, ScreenEffect};
+
+/// The mesh of every hull in `set`, by hull index, for
+/// [`orr_render::Renderer3D::set_hull_meshes`].
+pub fn hull_meshes(set: &HullSet) -> Vec<Mesh> {
+    let float = |v: FPVec3| [v.x.to_f32(), v.y.to_f32(), v.z.to_f32()];
+    (0..)
+        .map_while(|index| set.get(index))
+        .map(|hull| {
+            let vertices: Vec<[f32; 3]> = hull.vertices().iter().map(|&v| float(v)).collect();
+            let faces = (0..hull.face_count()).filter_map(|face| hull.face(face));
+            orr_render::mesh::convex(&vertices, faces.map(|(normal, corners)| (float(normal), corners)))
+        })
+        .collect()
+}
 
 /// Bloom as the scene asks for it. The caller passes it to the post chain it uses.
 #[derive(Clone, Copy, Debug, PartialEq)]

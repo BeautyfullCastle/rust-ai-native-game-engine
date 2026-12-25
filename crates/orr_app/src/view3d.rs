@@ -321,6 +321,7 @@ fn fill_items(items: &[RenderItem3], list: &mut RenderList3D, models: &mut Vec<M
             Shape3::Box { half } => list.cuboid(p, r, half, &m),
             Shape3::Capsule { half_length, radius } => list.capsule(p, r, half_length, radius, &m),
             Shape3::Plane { half_x, half_z } => list.plane(p, half_x, half_z, &m),
+            Shape3::Hull { hull, .. } => list.hull(p, r, hull, &m),
         }
     }
 }
