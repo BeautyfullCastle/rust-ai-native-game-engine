@@ -57,14 +57,16 @@ struct Held {
 
 impl Held {
     fn capture(editor: &Editor, entities: Entities) -> Option<Self> {
+        let alive = edit_entity_count(editor)?;
+        let frame = frame_key(editor)?;
         Some(Self {
             entities,
             poses: editor.yard_frame().poses.clone(),
             items: editor.yard_frame().items.clone(),
-            frame: frame_key(editor)?,
+            frame,
             scene_load: editor.scene_load_epoch(),
             despawns_sent: editor.despawns_sent(),
-            alive: edit_entity_count(editor)?,
+            alive,
             refreshed: Instant::now(),
         })
     }
