@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use rustix::fs::{self as unix, Mode};
+use std::fs;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::symlink;
 fn metadata() -> Metadata {
     Metadata {
@@ -10,6 +14,7 @@ fn metadata() -> Metadata {
 // Publisher fixtures are bytes only: package admission is not model decoding.
 const MODEL_BYTES: &[u8] = b"publisher fixture, not a valid model";
 const LICENSE_BYTES: &[u8] = b"User supplied fixture license\n";
+#[cfg(target_os = "linux")]
 #[test]
 fn snapshot_refuses_links_fifo_bounds_and_internal_paths() {
     let temp = tempfile::tempdir().unwrap();
@@ -51,13 +56,65 @@ fn publication_is_complete_exact_and_never_replaces_destination() {
     assert!(publish(&output, b"different", LICENSE_BYTES, &metadata()).is_err());
     assert_eq!(fs::read(output.join(MANIFEST)).unwrap(), before);
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
-    let dangling = temp.path().join("dangling");
-    symlink("absent", &dangling).unwrap();
-    assert!(preflight_output(&dangling).is_err());
-    assert!(publish(&dangling, MODEL_BYTES, LICENSE_BYTES, &metadata()).is_err());
-    let alias = temp.path().join("alias");
-    symlink(temp.path(), &alias).unwrap();
-    assert!(publish(&alias.join("out"), MODEL_BYTES, LICENSE_BYTES, &metadata()).is_err());
+    #[cfg(target_os = "linux")]
+    {
+        let dangling = temp.path().join("dangling");
+        symlink("absent", &dangling).unwrap();
+        assert!(preflight_output(&dangling).is_err());
+        assert!(publish(&dangling, MODEL_BYTES, LICENSE_BYTES, &metadata()).is_err());
+        let alias = temp.path().join("alias");
+        symlink(temp.path(), &alias).unwrap();
+        assert!(publish(&alias.join("out"), MODEL_BYTES, LICENSE_BYTES, &metadata()).is_err());
+    }
+}
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let done = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+#[cfg(windows)]
+#[test]
+fn junctions_streams_and_internal_paths_are_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let target = root.join("target");
+    fs::create_dir_all(target.join("inner")).unwrap();
+    fs::write(target.join("inner/input"), b"abc").unwrap();
+    assert_eq!(snapshot(&target.join("inner/input"), 3).unwrap(), b"abc");
+    assert!(snapshot(&target.join("inner/input"), 2).is_err());
+    assert!(snapshot(&target, 8).is_err());
+    assert!(snapshot(&root.join("target/../target/inner/input"), 8).is_err());
+    let alias = root.join("alias");
+    junction(&alias, &target);
+    assert!(snapshot(&alias.join("inner/input"), 8).is_err());
+    for output in [alias.clone(), alias.join("out"), alias.join("inner/out")] {
+        assert!(preflight_output(&output).is_err(), "{output:?}");
+        assert!(publish(&output, MODEL_BYTES, LICENSE_BYTES, &metadata()).is_err());
+    }
+    for name in ["out:stream", "out.", "out ", ".ORR"] {
+        assert!(preflight_output(&root.join(name)).is_err(), "{name}");
+    }
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+#[test]
+fn spaces_and_korean_letters_publish_and_an_existing_folder_stays() {
+    let temp = tempfile::tempdir().unwrap();
+    let parent = temp.path().join("새 폴더 one");
+    fs::create_dir(&parent).unwrap();
+    let output = parent.join("패키지 결과");
+    let report = publish(&output, MODEL_BYTES, LICENSE_BYTES, &metadata()).unwrap();
+    assert!(report.durability_warning.is_none());
+    assert_eq!(snapshot(&output.join(MODEL), 1024).unwrap(), MODEL_BYTES);
+    let empty = parent.join("비어 있음");
+    fs::create_dir(&empty).unwrap();
+    assert!(publish(&empty, MODEL_BYTES, LICENSE_BYTES, &metadata()).is_err());
+    assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
 }
 #[test]
 fn before_publish_failure_cleans_only_owned_stage_and_after_publish_never_rolls_back() {

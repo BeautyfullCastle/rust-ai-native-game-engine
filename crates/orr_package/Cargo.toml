@@ -16,7 +16,7 @@ stormglass-windows-admission = ["dep:orr_games"]
 stormglass-windows-stage = ["stormglass-windows-snapshot"]
 stormglass-windows-smoke = ["stormglass-windows-stage", "dep:orr_sim", "windows-sys/Win32_Security", "windows-sys/Win32_System_IO", "windows-sys/Win32_System_Threading", "windows-sys/Win32_System_JobObjects", "windows-sys/Win32_System_Pipes", "windows-sys/Win32_System_SystemInformation"]
 stormglass-windows-snapshot = ["stormglass-windows-admission", "dep:windows-sys"]
-model-authoring = ["dep:orr_model", "dep:rustix"]
+model-authoring = ["dep:orr_model", "dep:rustix", "dep:orr_fsid", "dep:windows-sys"]
 animation-authoring = ["model-authoring", "orr_model/animation"]
 sprite-authoring = ["dep:orr_sprite", "orr_sprite/png-import"]
 coop-audio-admission = ["dep:orr_asset_cook"]
@@ -55,6 +55,7 @@ path = "src/main.rs"
 rustix = { version = "1.1.5", features = ["fs"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+orr_fsid = { path = "../orr_fsid", optional = true }
 windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [[bin]]

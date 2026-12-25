@@ -1,0 +1,172 @@
+//! `orr new` as a child process: no host runs, everything is written under a temporary folder.
+// Test harness: the clippy rules of sim code do not apply.
+#![allow(clippy::disallowed_types)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const ORR: &str = env!("CARGO_BIN_EXE_orr");
+
+fn repo() -> PathBuf {
+    std::path::absolute(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
+}
+
+/// `orr` with a host address that nothing listens on, so any connection attempt fails with exit 3.
+fn orr(cwd: &Path, args: &[&str]) -> Output {
+    Command::new(ORR).current_dir(cwd).env("ORR_ERP", "ws://127.0.0.1:1").args(args).output().expect("spawn orr")
+}
+
+fn code(o: &Output) -> i32 {
+    o.status.code().expect("exit code")
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+/// An engine stand-in: only the files that `orr new` looks for.
+fn fake_engine(dir: &Path) {
+    for name in ["orr_app", "orr_sim"] {
+        fs::create_dir_all(dir.join("crates").join(name)).unwrap();
+        fs::write(dir.join("crates").join(name).join("Cargo.toml"), "").unwrap();
+    }
+}
+
+/// The lines of one TOML table, without blank lines and comments.
+fn table(text: &str, header: &str) -> Vec<String> {
+    let mut lines = text.lines().skip_while(|l| l.trim() != header);
+    assert!(lines.next().is_some(), "no {header} in {text}");
+    lines.take_while(|l| !l.starts_with('[')).filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect()
+}
+
+#[test]
+fn writes_the_project_without_a_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = orr(tmp.path(), &["new", "my_game"]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    let project = tmp.path().join("my_game");
+    let read = |f: &str| fs::read_to_string(project.join(f)).unwrap();
+    let manifest = read("Cargo.toml");
+    assert!(manifest.contains("name = \"my_game\""), "{manifest}");
+    assert!(manifest.contains("bytemuck = { version = \"1\", features = [\"derive\"] }"), "{manifest}");
+    assert!(manifest.lines().any(|l| l == "[workspace]"), "{manifest}");
+    let engine_manifest = fs::read_to_string(repo().join("Cargo.toml")).unwrap();
+    for header in ["[profile.release]", "[profile.iterate]"] {
+        assert_eq!(table(&manifest, header), table(&engine_manifest, header), "{header} differs from the engine");
+    }
+    assert!(read("src/main.rs").contains(".title(\"my_game\")"));
+    assert!(read("README.md").starts_with("# my_game"));
+    assert_eq!(read(".gitignore"), "/target\n");
+    assert_eq!(fs::read(project.join("Cargo.lock")).unwrap(), fs::read(repo().join("Cargo.lock")).unwrap());
+}
+
+#[test]
+fn an_empty_folder_is_used_and_a_filled_one_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join("game")).unwrap();
+    assert_eq!(code(&orr(tmp.path(), &["new", "game"])), 0);
+
+    fs::create_dir(tmp.path().join("used")).unwrap();
+    fs::write(tmp.path().join("used/keep.txt"), "mine").unwrap();
+    let out = orr(tmp.path(), &["new", "used"]);
+    assert_eq!(code(&out), 1, "{}", err(&out));
+    assert!(err(&out).contains("is not empty"), "{}", err(&out));
+    assert_eq!(fs::read_dir(tmp.path().join("used")).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(tmp.path().join("used/keep.txt")).unwrap(), "mine");
+
+    fs::write(tmp.path().join("file"), "mine").unwrap();
+    let out = orr(tmp.path(), &["new", "file"]);
+    assert_eq!(code(&out), 1, "{}", err(&out));
+    assert_eq!(fs::read_to_string(tmp.path().join("file")).unwrap(), "mine");
+}
+
+#[test]
+fn invalid_names_ask_for_name_and_create_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    for folder in ["게임", "my game", "1game", "match", "test", "nul", "orr-app"] {
+        let out = orr(tmp.path(), &["new", folder]);
+        assert_eq!(code(&out), 2, "{folder}: {}", err(&out));
+        assert!(err(&out).contains("--name"), "{folder}: {}", err(&out));
+        assert!(!tmp.path().join(folder).exists(), "{folder}");
+    }
+    assert_eq!(code(&orr(tmp.path(), &["new", "ok", "--name", "no space"])), 2);
+    // --name is a global flag elsewhere; for `new` it belongs to the command.
+    let out = orr(tmp.path(), &["new", "게임 폴더", "--name", "my-game"]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    assert!(fs::read_to_string(tmp.path().join("게임 폴더/Cargo.toml")).unwrap().contains("name = \"my-game\""));
+}
+
+#[test]
+fn usage_errors_are_exit_2() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [vec!["new"], vec!["new", "a", "b"], vec!["new", "a", "--nope"], vec!["new", "a", "--engine"]] {
+        let out = orr(tmp.path(), &args);
+        assert_eq!(code(&out), 2, "{args:?}: {}", err(&out));
+    }
+    assert_eq!(code(&orr(tmp.path(), &["help", "new"])), 0);
+}
+
+#[test]
+fn the_engine_path_is_written_for_toml() {
+    let tmp = tempfile::tempdir().unwrap();
+    // An apostrophe, a space and Korean letters; a double quote cannot be in a Windows file name.
+    let engine = tmp.path().join("엔진 it's here");
+    fake_engine(&engine);
+    let out = orr(tmp.path(), &["new", "game", "--engine", "엔진 it's here"]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    let manifest = fs::read_to_string(tmp.path().join("game/Cargo.toml")).unwrap();
+    let line = manifest.lines().find(|l| l.starts_with("orr_app")).unwrap();
+    assert!(line.contains("엔진 it's here/crates/orr_app\" }"), "{line}");
+    assert!(!line.contains('\\') && !line.contains("//?/"), "{line}");
+    assert!(!tmp.path().join("game/Cargo.lock").exists(), "an engine without a lock file gives none");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_verbatim_engine_path_loses_its_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    fake_engine(&tmp.path().join("engine"));
+    let verbatim = tmp.path().join("engine").canonicalize().unwrap();
+    assert!(verbatim.to_str().unwrap().starts_with(r"\\?\"));
+    let out = orr(tmp.path(), &["new", "game", "--engine", verbatim.to_str().unwrap()]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    let manifest = fs::read_to_string(tmp.path().join("game/Cargo.toml")).unwrap();
+    assert!(!manifest.contains('?') && !manifest.contains('\\'), "{manifest}");
+}
+
+#[test]
+fn a_missing_engine_says_to_pass_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = orr(tmp.path(), &["new", "game", "--engine", "nowhere"]);
+    assert_eq!(code(&out), 1, "{}", err(&out));
+    assert!(err(&out).contains("--engine"), "{}", err(&out));
+
+    // A copy of the program outside the repository, run outside it, finds no engine.
+    let exe = tmp.path().join(Path::new(ORR).file_name().unwrap());
+    fs::copy(ORR, &exe).unwrap();
+    let out = Command::new(&exe).current_dir(tmp.path()).args(["new", "game"]).output().unwrap();
+    assert_eq!(code(&out), 1, "{}", err(&out));
+    assert!(err(&out).contains("Pass --engine"), "{}", err(&out));
+    assert!(!tmp.path().join("game").exists());
+
+    // The same copy run inside the repository finds it from the current folder.
+    let out = Command::new(&exe).current_dir(repo().join("crates")).arg("new").arg(tmp.path().join("found")).output().unwrap();
+    assert_eq!(code(&out), 0, "{}", err(&out));
+}
+
+#[test]
+#[ignore = "compiles the engine for the generated project, which takes minutes on a cold target folder"]
+fn the_generated_project_compiles() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(code(&orr(tmp.path(), &["new", "game", "--engine", repo().to_str().unwrap()])), 0);
+    // <target>/<profile>/orr
+    let target = Path::new(ORR).parent().and_then(Path::parent).unwrap();
+    let status = Command::new(env!("CARGO"))
+        .current_dir(tmp.path().join("game"))
+        .env("CARGO_TARGET_DIR", target)
+        .args(["check", "-j", "6", "--profile", "iterate"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

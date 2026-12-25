@@ -30,6 +30,8 @@ mod navigation_export;
 
 #[path = "app/close_review.rs"]
 mod close_review;
+#[path = "app/gizmo.rs"]
+mod gizmo;
 #[path = "app/work_status.rs"]
 mod work_status;
 #[path = "app/export_guide.rs"]
@@ -248,6 +250,8 @@ struct BodyDrag {
 pub struct UiState {
     /// Advisory close review; dismissal never grants permission to exit later.
     close_review: close_review::State,
+    /// The tool and the drag of the 3D viewport handles.
+    gizmo: gizmo::State,
     /// Window-only layout preference. Does not change simulation or input ownership.
     pub viewport_focus: bool,
     /// Where the panels are, and the user's saved layouts (see [`crate::dock`]).
@@ -1427,7 +1431,7 @@ impl EditorApp {
         if editor_escape || ctx.input(|i| !i.focused) {
             // Escape cancels an active drag without changing its inspection
             // target. With no gesture, Escape clears the GUID selection.
-            let cancelling_gesture = self.editor.in_gesture() || terrain_cancelled;
+            let cancelling_gesture = self.editor.in_gesture() || self.ui.gizmo.dragging() || terrain_cancelled;
             #[cfg(feature="mesh-navigation")]
             let cancelling_gesture = cancelling_gesture || self.mesh_light_pick_owns_input() || self.mesh_camera_preview_owns_input();
             #[cfg(feature="mesh-patrol")]
@@ -1452,6 +1456,7 @@ impl EditorApp {
                 if self.mesh_navigation.geometry_vertex_busy() { self.mesh_navigation.cancel_geometry_vertex(); }
                 cancelling_gesture || moving
             };
+            self.gizmo_cancel(&ctx);
             self.editor.cancel_edit();
             if !cancelling_gesture && editor_escape { self.editor.select(None); }
             // Focus loss may hide the physical release. Forget egui's drag
@@ -1487,6 +1492,7 @@ impl EditorApp {
         if !ctx.input(|i| i.pointer.button_down(PointerButton::Primary)) {
             #[cfg(feature="terrain")]
             self.terrain.cancel_sculpt_stroke("Terrain pointer release was not handled; stroke cancelled");
+            self.gizmo_release();
             self.editor.end_edit();
             self.ui.body_drag = None;
             self.ui.anchor_drag = None;
@@ -2708,8 +2714,13 @@ impl EditorApp {
             let picking=picking||self.mesh_patrol_frame_owns_input()||self.mesh_navigation.has_patrol_frame_request();
             #[cfg(feature="terrain-patrol")]
             let picking=picking||self.terrain_patrol_frame_owns_input()||self.navigation.has_patrol_frame_request();
-            if !picking { self.frame_selection_button(ui); }
+            ui.horizontal_wrapped(|ui| {
+                if !picking { self.frame_selection_button(ui); }
+                self.gizmo_toolbar(ui);
+            });
         }
+        #[cfg(not(feature="models"))]
+        ui.horizontal_wrapped(|ui| self.gizmo_toolbar(ui));
         #[cfg(feature="terrain")]
         self.terrain.sync_for_editor(&self.editor);
         #[cfg(all(feature="terrain", feature="irradiance-probes"))]
@@ -3363,11 +3374,13 @@ impl EditorApp {
             }, frame_drawn);
             agent_pointer_consumed || consumed
         };
+        // Handles win over sculpting and picking, but not over a tool that already owns the pointer.
+        let gizmo_consumed = self.gizmo_viewport(ui, &resp, &camera, !prop_moving && !wall_pointer_consumed);
         #[cfg(feature="terrain")]
-        let sculpt_consumed = self.terrain.sculpt_pointer(&self.editor, &resp, &camera, rect, px, frame_drawn || self.render_state.is_none());
+        let sculpt_consumed = !gizmo_consumed && self.terrain.sculpt_pointer(&self.editor, &resp, &camera, rect, px, frame_drawn || self.render_state.is_none());
         #[cfg(not(feature="terrain"))]
         let sculpt_consumed = false;
-        if !sculpt_consumed && !wall_pointer_consumed && !hazard_pointer_consumed && !mission_pointer_consumed && !mesh_play_pointer_consumed && !agent_pointer_consumed && !prop_pointer_consumed && (frame_drawn || !self.editor.has_room_camera()) && resp.clicked_by(PointerButton::Primary) && self.editor.previewing().is_none() {
+        if !gizmo_consumed && !sculpt_consumed && !wall_pointer_consumed && !hazard_pointer_consumed && !mission_pointer_consumed && !mesh_play_pointer_consumed && !agent_pointer_consumed && !prop_pointer_consumed && (frame_drawn || !self.editor.has_room_camera()) && resp.clicked_by(PointerButton::Primary) && self.editor.previewing().is_none() {
             if let Some(at) = resp.interact_pointer_pos() {
                 let pixel = [(at.x-rect.min.x)*ppp, (at.y-rect.min.y)*ppp];
                 #[cfg(feature="navigation")]

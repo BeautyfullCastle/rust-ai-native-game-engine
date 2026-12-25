@@ -1,0 +1,199 @@
+//! `orr new`: writes a standalone `orr_app` game project. Needs no running host.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use crate::{args, out, CliErr};
+
+const MAIN_RS: &str = include_str!("../templates/new_game/main.rs");
+const README_MD: &str = include_str!("../templates/new_game/README.md");
+const GITIGNORE: &str = "/target\n";
+
+/// The profiles of the engine's root `Cargo.toml`: `iterate` inherits `release`, so both are needed.
+const PROFILES: &str = r#"[profile.release]
+debug = 0
+strip = "debuginfo"
+codegen-units = 1
+lto = "thin"
+
+[profile.iterate]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+"#;
+
+/// Names cargo refuses, names that clash with its build folders or Windows devices, and the direct dependencies. '-' counts as '_'.
+const RESERVED: &[&str] = &[
+    "_", "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else", "enum", "extern",
+    "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv",
+    "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "try", "type", "typeof", "unsafe", "unsized",
+    "use", "virtual", "where", "while", "yield", "alloc", "core", "proc_macro", "std", "test", "build", "deps", "examples",
+    "incremental", "con", "prn", "aux", "nul", "bytemuck", "orr_app", "orr_sim",
+];
+
+pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
+    let p = args::parse(rest, &[("--name", true), ("--engine", true)], false)?;
+    let [folder] = p.pos.as_slice() else {
+        return Err(CliErr::Usage("new needs exactly one folder".into()));
+    };
+    if folder.is_empty() {
+        return Err(CliErr::Usage("the folder must not be empty".into()));
+    }
+    let folder = std::path::absolute(folder).map_err(|e| CliErr::Erp(format!("cannot resolve '{folder}': {e}")))?;
+    let name = crate_name(&folder, p.get("--name"))?;
+    let engine = find_engine(p.get("--engine"))?;
+    let files = write_project(&folder, &name, &engine)?;
+    if as_json {
+        out(&json!({"folder": folder.to_string_lossy(), "name": name, "engine": engine.to_string_lossy(), "files": files}).to_string());
+    } else {
+        out(&format!(
+            "created '{name}' in {}\nengine: {}\nrun it:\n  cd \"{}\"\n  cargo run --profile iterate",
+            folder.display(),
+            engine.display(),
+            folder.display()
+        ));
+    }
+    Ok(())
+}
+
+fn crate_name(folder: &Path, given: Option<&str>) -> Result<String, CliErr> {
+    let name = match given {
+        Some(name) => name,
+        None => folder.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
+    };
+    let valid = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && !RESERVED.contains(&name.replace('-', "_").as_str());
+    if valid {
+        return Ok(name.to_string());
+    }
+    let from = if given.is_some() { "" } else { " (taken from the folder name)" };
+    Err(CliErr::Usage(format!(
+        "'{name}'{from} is not a usable crate name. Pass --name with ASCII letters, digits, '-' or '_', not starting with a digit and not a reserved word, for example --name my_game"
+    )))
+}
+
+fn is_engine(dir: &Path) -> bool {
+    dir.join("crates/orr_app/Cargo.toml").is_file() && dir.join("crates/orr_sim/Cargo.toml").is_file()
+}
+
+fn find_engine(given: Option<&str>) -> Result<PathBuf, CliErr> {
+    if let Some(given) = given {
+        let dir = std::path::absolute(given).map_err(|e| CliErr::Erp(format!("cannot resolve --engine '{given}': {e}")))?;
+        return if is_engine(&dir) {
+            Ok(dir)
+        } else {
+            Err(CliErr::Erp(format!("--engine '{given}' is not an Orrery repository: it has no crates/orr_app/Cargo.toml and crates/orr_sim/Cargo.toml")))
+        };
+    }
+    let starts = [std::env::current_exe().ok(), std::env::current_dir().ok()];
+    starts
+        .iter()
+        .flatten()
+        .find_map(|start| start.ancestors().find(|dir| is_engine(dir)))
+        .map(Path::to_path_buf)
+        .ok_or_else(|| CliErr::Erp("cannot find the Orrery repository from this program or the current folder. Pass --engine <repo path>".into()))
+}
+
+/// A path as the content of a TOML basic string: forward slashes, no `\\?\` prefix.
+fn toml_path(path: &Path) -> Result<String, CliErr> {
+    let text = path.to_str().ok_or_else(|| CliErr::Erp(format!("the engine path is not valid Unicode: {}", path.display())))?;
+    let text = if cfg!(windows) {
+        let plain = match text.strip_prefix(r"\\?\UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => text.strip_prefix(r"\\?\").unwrap_or(text).to_string(),
+        };
+        plain.replace('\\', "/")
+    } else {
+        text.to_string()
+    };
+    Ok(toml_escape(&text))
+}
+
+fn toml_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => escaped.extend(['\\', c]),
+            c if c.is_control() => escaped.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+fn cargo_toml(name: &str, engine: &str) -> String {
+    format!(
+        r#"[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+bytemuck = {{ version = "1", features = ["derive"] }}
+orr_app = {{ path = "{engine}/crates/orr_app" }}
+orr_sim = {{ path = "{engine}/crates/orr_sim" }}
+
+# This project is its own workspace, also when it sits inside another one.
+[workspace]
+
+{PROFILES}"#
+    )
+}
+
+/// Refuses a folder that holds anything; a missing one is fine.
+fn refuse_filled(folder: &Path) -> Result<(), CliErr> {
+    let shown = folder.display();
+    match fs::read_dir(folder) {
+        Ok(mut entries) => match entries.next() {
+            Some(_) => Err(CliErr::Erp(format!("{shown} is not empty; choose a new or empty folder"))),
+            None => Ok(()),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(CliErr::Erp(format!("cannot use {shown} as a folder: {e}"))),
+    }
+}
+
+/// The names and contents of the project's files.
+fn project_files(name: &str, engine: &Path) -> Result<Vec<(&'static str, Vec<u8>)>, CliErr> {
+    let mut files = vec![
+        ("Cargo.toml", cargo_toml(name, &toml_path(engine)?).into_bytes()),
+        ("src/main.rs", MAIN_RS.replace("{{name}}", name).into_bytes()),
+        (".gitignore", GITIGNORE.as_bytes().to_vec()),
+        ("README.md", README_MD.replace("{{name}}", name).into_bytes()),
+    ];
+    // The engine's lock file makes the project build the dependency versions the engine was built with.
+    match fs::read(engine.join("Cargo.lock")) {
+        Ok(lock) => files.push(("Cargo.lock", lock)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(CliErr::Erp(format!("cannot read the engine's Cargo.lock: {e}"))),
+    }
+    Ok(files)
+}
+
+/// Writes the files into a new or empty folder and returns their names. Nothing is overwritten or removed.
+fn write_project(folder: &Path, name: &str, engine: &Path) -> Result<Vec<&'static str>, CliErr> {
+    refuse_filled(folder)?;
+    let files = project_files(name, engine)?;
+    let shown = folder.display();
+    let incomplete = |path: &Path, e: std::io::Error| {
+        CliErr::Erp(format!("cannot write {}: {e}. The project in {shown} is incomplete; files already written were left there", path.display()))
+    };
+    let source = folder.join("src");
+    fs::create_dir_all(&source).map_err(|e| incomplete(&source, e))?;
+    for (file, content) in &files {
+        let path = folder.join(file);
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut f| f.write_all(content))
+            .map_err(|e| incomplete(&path, e))?;
+    }
+    Ok(files.into_iter().map(|(file, _)| file).collect())
+}

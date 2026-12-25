@@ -3,7 +3,7 @@ use crate::assembled_package::{create_kind, PackageKind};
 pub use crate::assembled_package::{Metadata, Options, Report};
 use std::ffi::OsString;
 
-pub const USAGE: &str = "orr_pkg create-retextured-model --recipe FILE --asset-id ID.retexture.json --license FILE --name NAME --version EXACT --engine REQUIREMENT --output NEW_DIRECTORY\nLinux model-authoring feature required. Uses built-in Rust texture transformer/package APIs; no --transformer or --package-source executable. User-supplied license is preserved, not verified. Trusted stable, symlink-free input/output ancestry; no overwrite/install. Exit0: published (check durability warning);1: creation failed;2: usage error.";
+pub const USAGE: &str = "orr_pkg create-retextured-model --recipe FILE --asset-id ID.retexture.json --license FILE --name NAME --version EXACT --engine REQUIREMENT --output NEW_DIRECTORY\nLinux or Windows model-authoring feature required. Uses built-in Rust texture transformer/package APIs; no --transformer or --package-source executable. User-supplied license is preserved, not verified. Trusted stable, symlink-free input/output ancestry; no overwrite/install. Exit0: published (check durability warning);1: creation failed;2: usage error.";
 
 /// Validates and replaces the material texture with the existing bounded decoder, then publishes
 /// exactly model.model.json, LICENSE.txt and orr.package.json atomically.

@@ -5,6 +5,7 @@
 //! a few calls to a running host (the editor started with `--erp`, or the
 //! headless `orr_remote_host`), through the same call logic, texts and op
 //! format the MCP adapter `orr_mcp` uses. `orr help` documents the commands.
+//! `orr new` is the exception: it writes a game project and needs no host.
 //!
 //! Exit codes: 0 ok, 1 the command failed (an ERP error), 2 usage error,
 //! 3 connection or authentication error, 4 checks failed (`verify`, `apply`).
@@ -13,6 +14,7 @@ mod args;
 mod cmds;
 mod help;
 mod gameplay;
+mod new_project;
 mod ops;
 mod profile;
 
@@ -180,6 +182,13 @@ fn main() -> ExitCode {
     if help::command(&cmd).is_none() {
         return finish_early(&CliErr::Usage(format!("unknown command '{cmd}'. Run `orr help`.")), g.json);
     }
+    // Before any connection: `new` needs no host.
+    if cmd == "new" {
+        return match new_project::run(&rest[1..], g.json) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => finish(&e, g.json, Some(&cmd)),
+        };
+    }
     let mut bridge = Bridge::to_url(&g.erp, g.token.clone(), Duration::from_secs(g.timeout));
     bridge.style = Style::Cli;
     let mut ctx = Ctx { bridge, json: g.json, url: g.erp.clone(), token: g.token.clone() };
@@ -197,13 +206,17 @@ fn main() -> ExitCode {
     }
 }
 
-fn finish_early(e: &CliErr, json: bool) -> ExitCode {
+fn finish(e: &CliErr, json: bool, usage_of: Option<&str>) -> ExitCode {
     let msg = match e {
         CliErr::Usage(m) | CliErr::Erp(m) | CliErr::Conn(m) => m.clone(),
         CliErr::Checks => String::new(),
     };
-    report(&msg, e.code(), json, None);
+    report(&msg, e.code(), json, usage_of.filter(|_| matches!(e, CliErr::Usage(_))));
     ExitCode::from(e.code())
+}
+
+fn finish_early(e: &CliErr, json: bool) -> ExitCode {
+    finish(e, json, None)
 }
 
 fn report(msg: &str, code: u8, json: bool, usage_of: Option<&str>) {

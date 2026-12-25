@@ -4,6 +4,9 @@ const OVERVIEW: &str = "orr: command line for a running Orrery host (editor with
 
 usage: orr [--erp URL] [--token T] [--json] <command> [args]
 
+Start (no host needed)
+  new <folder>                 create a small standalone game project
+
 Look
   status                       host, game, mode, tick, checksum, unsaved changes, proposals, clients
   scene                        entities (GUID, name, components) and singletons
@@ -36,6 +39,23 @@ Values are JSON when they parse (pos=[6,18], angle=0.5), else bare strings (kind
 
 /// (name, usage line, help text)
 const COMMANDS: &[(&str, &str, &str)] = &[
+    (
+        "new",
+        "orr new <folder> [--name <crate-name>] [--engine <repo path>]",
+        "orr new <folder> [--name <crate-name>] [--engine <repo path>]
+
+Creates a small playable 2D game project that builds on the engine's orr_app. No host is needed.
+The folder must be new or empty; nothing is overwritten.
+  --name NAME    crate name (default: the folder name; needed when that is not a valid crate name)
+  --engine PATH  the engine repository (default: found from where orr is, then from the current folder)
+
+Files: Cargo.toml, Cargo.lock (copied from the engine), src/main.rs, .gitignore, README.md.
+Then: cargo run --profile iterate   (inside the folder)
+
+Examples:
+  orr new C:\\Games\\my_game
+  orr new \"C:\\Games\\My Game\" --name my_game",
+    ),
     (
         "gameplay",
         "orr gameplay describe [intent] | control play|pause|step|stop | act <intent> | capture --out PATH",

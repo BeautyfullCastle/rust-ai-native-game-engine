@@ -52,6 +52,17 @@ pub mod kind {
     pub const SCATTER: Color32 = Color32::from_rgb(0x7F, 0xC0, 0x6F);
 }
 
+/// The handles of the 3D viewport: one color per axis (X, Y, Z), the uniform
+/// scale box, and the two pointer states.
+pub mod gizmo {
+    use egui::Color32;
+
+    pub const AXES: [Color32; 3] = [Color32::from_rgb(0xF2, 0x55, 0x5A), Color32::from_rgb(0x6C, 0xD0, 0x4E), Color32::from_rgb(0x4C, 0x8D, 0xF5)];
+    pub const CENTER: Color32 = Color32::from_rgb(0xC8, 0xCA, 0xCF);
+    pub const HOVER: Color32 = Color32::from_rgb(0xFF, 0xE0, 0x66);
+    pub const ACTIVE: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+}
+
 /// Behind the viewport and the deepest wells.
 pub const BG: Color32 = Color32::from_rgb(0x12, 0x13, 0x15);
 /// Side panels, the bottom panel and windows.

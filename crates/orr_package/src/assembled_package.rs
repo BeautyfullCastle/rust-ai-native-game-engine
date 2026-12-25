@@ -8,7 +8,7 @@ use std::{
 
 mod publish;
 
-pub const USAGE: &str = "orr_pkg create-assembled --recipe FILE --asset-id ID.assemble.json --license FILE --name NAME --version EXACT --engine REQUIREMENT --output NEW_DIRECTORY\nLinux model-authoring feature required. Uses built-in Rust assembler/package APIs; no --assembler or --package-source executable. User-supplied license is preserved, not verified. Trusted stable, symlink-free input/output ancestry; no overwrite/install. Exit0: published (check durability warning);1: creation failed;2: usage error.";
+pub const USAGE: &str = "orr_pkg create-assembled --recipe FILE --asset-id ID.assemble.json --license FILE --name NAME --version EXACT --engine REQUIREMENT --output NEW_DIRECTORY\nLinux or Windows model-authoring feature required. Uses built-in Rust assembler/package APIs; no --assembler or --package-source executable. User-supplied license is preserved, not verified. Trusted stable, symlink-free input/output ancestry; no overwrite/install. Exit0: published (check durability warning);1: creation failed;2: usage error.";
 const MAX_RECIPE: usize = 16 * 1024;
 const MAX_LICENSE: usize = 1024 * 1024;
 const MAX_MODEL: usize = 64 * 1024 * 1024;

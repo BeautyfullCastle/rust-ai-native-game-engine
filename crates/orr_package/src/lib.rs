@@ -16,13 +16,13 @@ pub mod stormglass_windows_snapshot;
 #[path = "source_authoring_core.rs"]
 pub mod source_authoring;
 
-#[cfg(all(feature = "model-authoring", target_os = "linux"))]
+#[cfg(all(feature = "model-authoring", any(target_os = "linux", windows)))]
 pub mod assembled_package;
 
-#[cfg(all(feature = "model-authoring", target_os = "linux"))]
+#[cfg(all(feature = "model-authoring", any(target_os = "linux", windows)))]
 pub mod uv_model_package;
 
-#[cfg(all(feature = "model-authoring", target_os = "linux"))]
+#[cfg(all(feature = "model-authoring", any(target_os = "linux", windows)))]
 pub mod retexture_model_package;
 
 mod preview;
@@ -2280,13 +2280,13 @@ mod tests {
 
 }
 
-#[cfg(all(feature = "animation-authoring", target_os = "linux"))]
+#[cfg(all(feature = "animation-authoring", any(target_os = "linux", windows)))]
 pub mod animated_sequence_package;
 
 #[cfg(feature = "sprite-authoring")]
 pub mod sprite_package;
 
-#[cfg(all(any(feature = "coop-audio-load", feature = "model-authoring", feature = "audio-authoring", feature = "deployment-authoring", feature = "bootstrap-authoring", feature = "coop-web-authoring"), target_os = "linux"))]
+#[cfg(any(all(any(feature = "coop-audio-load", feature = "model-authoring", feature = "audio-authoring", feature = "deployment-authoring", feature = "bootstrap-authoring", feature = "coop-web-authoring"), target_os = "linux"), all(feature = "model-authoring", windows)))]
 mod authoring_io;
 #[cfg(all(feature = "audio-authoring", target_os = "linux"))]
 pub mod coop_audio_bank;

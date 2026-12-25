@@ -1,12 +1,14 @@
-//! Linux no-replace package publication with owned stage cleanup.
-//! Requires trusted stable ancestry; held descriptors are not a hostile-user sandbox.
+//! No-replace package publication with owned stage cleanup on Linux and Windows.
+//! Requires trusted stable ancestry; held handles are not a hostile-user sandbox.
 use super::{Metadata, PackageKind, Report};
-use crate::authoring_io::{directory, error, read_at, recheck_directory, same, DIR_FLAGS};
-use rustix::fs::{self as unix, AtFlags, Mode, OFlags, RenameFlags};
+use crate::authoring_io::{
+    absent, create_private_dir, directory, error, open_child, read_at, recheck_directory,
+    remove_child_dir, remove_file_if_present, rename_no_replace, same_directory, sync_directory,
+    sync_file, write_new, Directory,
+};
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
-    io::Write,
+    fs,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -29,14 +31,36 @@ fn absolute(path: &Path) -> Result<PathBuf, String> {
     {
         return Err("unsafe or oversized path; traversal and .orr are refused".into());
     }
+    #[cfg(windows)]
+    let path = local_disk_path(&path)?;
     Ok(path)
 }
-fn absent(parent: &File, name: &std::ffi::OsStr) -> Result<(), String> {
-    match unix::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Err(rustix::io::Errno::NOENT) => Ok(()),
-        Ok(_) => Err("output already exists; choose a new directory".into()),
-        Err(e) => Err(error(e)),
+/// Drive paths only; refuses names that Windows would rewrite or treat as a stream.
+#[cfg(windows)]
+fn local_disk_path(path: &Path) -> Result<PathBuf, String> {
+    use std::path::Prefix;
+    let mut parts = path.components();
+    if !matches!(parts.next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        || !matches!(parts.next(), Some(Component::RootDir))
+    {
+        return Err("only absolute local drive paths are supported".into());
     }
+    for part in parts {
+        let Component::Normal(name) = part else {
+            continue;
+        };
+        let name = name.to_string_lossy();
+        if name.ends_with(['.', ' ']) || name.contains(':') || name.eq_ignore_ascii_case(".orr") {
+            return Err(
+                "unsafe path component; streams, trailing dots and .orr are refused".into(),
+            );
+        }
+    }
+    Ok(path
+        .components()
+        .filter(|part| !matches!(part, Component::CurDir))
+        .collect())
 }
 pub(super) fn snapshot(path: &Path, max: usize) -> Result<Vec<u8>, String> {
     if max > 64 * 1024 * 1024 {
@@ -50,41 +74,22 @@ pub(super) fn snapshot(path: &Path, max: usize) -> Result<Vec<u8>, String> {
     recheck_directory(parent_path, &parent)?;
     Ok(bytes)
 }
-fn write_at(directory: &File, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let mut file = File::from(
-        unix::openat(
-            directory,
-            name,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::ROTH,
-        )
-        .map_err(error)?,
-    );
-    file.write_all(bytes).map_err(error)?;
-    file.sync_all().map_err(error)
-}
 fn cleanup(
     parent_path: &Path,
-    parent: &File,
+    parent: &Directory,
     name: &str,
-    stage: &File,
+    stage: &Directory,
     names: [&str; 3],
 ) -> Result<(), String> {
     recheck_directory(parent_path, parent)?;
-    let current = File::from(unix::openat(parent, name, DIR_FLAGS, Mode::empty()).map_err(error)?);
-    if !same(
-        &current.metadata().map_err(error)?,
-        &stage.metadata().map_err(error)?,
-    ) {
+    let current = open_child(parent, name)?;
+    if !same_directory(&current, stage)? {
         return Err("stage identity changed; refusing cleanup".into());
     }
     for name in names {
-        match unix::unlinkat(stage, name, AtFlags::empty()) {
-            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
-            Err(e) => return Err(error(e)),
-        }
+        remove_file_if_present(stage, name)?;
     }
-    unix::unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(error)
+    remove_child_dir(parent, name)
 }
 pub(super) fn preflight_output(output: &Path) -> Result<(), String> {
     let output = absolute(output)?;
@@ -156,31 +161,25 @@ fn publish_with_kind(
             SERIAL.fetch_add(1, Ordering::Relaxed)
         );
         checkpoint("stage-candidate", &parent_path.join(&name))?;
-        match unix::mkdirat(&parent, name.as_str(), Mode::RUSR | Mode::WUSR | Mode::XUSR) {
-            Ok(()) => {
-                allocated = Some(name);
-                break;
-            }
-            Err(rustix::io::Errno::EXIST) => continue,
-            Err(e) => return Err(error(e)),
+        if create_private_dir(&parent, &name)? {
+            allocated = Some(name);
+            break;
         }
     }
     let name = allocated.ok_or("could not allocate private stage")?;
     let stage_path = parent_path.join(&name);
-    let stage = File::from(
-        unix::openat(&parent, name.as_str(), DIR_FLAGS, Mode::empty()).map_err(|e| {
-            format!(
-                "created stage could not be opened; inspect {}: {e}",
-                stage_path.display()
-            )
-        })?,
-    );
+    let stage = open_child(&parent, &name).map_err(|e| {
+        format!(
+            "created stage could not be opened; inspect {}: {e}",
+            stage_path.display()
+        )
+    })?;
     let mut published = false;
     let result = (|| -> Result<(), String> {
         checkpoint("stage-created", &stage_path)?;
         recheck_directory(&stage_path, &stage)?;
-        write_at(&stage, model_name, model)?;
-        write_at(&stage, LICENSE, license)?;
+        write_new(&stage, model_name, model)?;
+        write_new(&stage, LICENSE, license)?;
         recheck_directory(parent_path, &parent)?;
         recheck_directory(&stage_path, &stage)?;
         crate::source_authoring::create(&crate::source_authoring::Options {
@@ -236,19 +235,9 @@ fn publish_with_kind(
             return Err("staged package inspection mismatch".into());
         }
         for name in names {
-            File::from(
-                unix::openat(
-                    &stage,
-                    name,
-                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-                    Mode::empty(),
-                )
-                .map_err(error)?,
-            )
-            .sync_all()
-            .map_err(error)?;
+            sync_file(&stage, name)?;
         }
-        stage.sync_all().map_err(error)?;
+        sync_directory(&stage)?;
         checkpoint("before-rename", &stage_path)?;
         recheck_directory(parent_path, &parent)?;
         recheck_directory(&stage_path, &stage)?;
@@ -265,19 +254,12 @@ fn publish_with_kind(
         if final_inventory != expected {
             return Err("staged inventory changed before publication".into());
         }
-        unix::renameat_with(
-            &parent,
-            name.as_str(),
-            &parent,
-            target,
-            RenameFlags::NOREPLACE,
-        )
-        .map_err(error)?;
+        rename_no_replace(&parent, &name, target)?;
         published = true;
         checkpoint("after-rename", &output)?;
         recheck_directory(parent_path, &parent)?;
         recheck_directory(&output, &stage)?;
-        parent.sync_all().map_err(error)?;
+        sync_directory(&parent)?;
         Ok(())
     })();
     match result {
