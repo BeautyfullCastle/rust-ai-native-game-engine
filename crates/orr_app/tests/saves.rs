@@ -594,6 +594,7 @@ fn a_save_two_versions_old_is_converted_and_then_plays_like_a_run_of_the_new_ver
     let info = views.load_game("old").expect("the old save loads");
     let loaded = views.take_load().expect("an accepted load");
     assert_eq!((info.game_version, info.checksum), (1, loaded.frame().checksum()));
+    assert!(loaded.lost().is_empty(), "both steps fill in what changed");
     let frame = loaded.frame();
     assert_eq!((frame.tick(), frame.singleton::<TotalV2>().value, frame.singleton::<TotalV2>().best), (120, 120, 120));
     assert_eq!(frame.count::<Mood>(), frame.count::<Dot>());
@@ -636,6 +637,18 @@ fn an_old_save_without_a_full_path_a_wrong_layout_or_a_refusing_step_does_not_lo
     assert_eq!(load(store(3, vec![refuse, step_2()])), SaveError::Migration { from: 1, why: "the old world is gone".to_string() });
     // The player count of the file still has to fit.
     assert!(matches!(store(3, vec![step_1(), step_2()]).load::<CounterV3>("old", 2, RATE), Err(SaveError::Mismatch(_))));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_step_that_forgets_a_changed_value_still_loads_and_names_it() {
+    let dir = temp_dir("migrate_forgets");
+    save_v1(&dir);
+    let forgets = SaveMigration::new(1, Counter::register, |_, _| Ok(()));
+    let store = SaveStore::at(&dir, "counter", 3).unwrap().with_migrations(vec![forgets, step_2()]).unwrap();
+    let loaded = store.load::<CounterV3>("old", 1, RATE).unwrap();
+    assert_eq!(loaded.frame().singleton::<TotalV2>().value, 0);
+    assert_eq!(loaded.lost(), ["singleton \"Total\" (version 1 to 2)"]);
     let _ = fs::remove_dir_all(dir);
 }
 

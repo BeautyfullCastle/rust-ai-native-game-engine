@@ -157,8 +157,9 @@ impl SaveMigration {
     ///
     /// `convert` gets the old frame and the new one. The new frame already has the tick, all entities,
     /// the random generator and everything whose name and size did not change ([`Frame::carried_to`]);
-    /// `convert` fills in the rest. What it does not fill in stays empty or zero, without an error. An
-    /// `Err` refuses the save with that text.
+    /// `convert` fills in the rest. What it does not fill in stays empty or zero: the save still loads, but
+    /// a value whose size changed and that came out empty is named on stderr and in [`LoadedSave::lost`].
+    /// An `Err` refuses the save with that text.
     pub fn new(from: u32, register: fn(&mut ComponentRegistryBuilder), convert: fn(&Frame, &mut Frame) -> Result<(), String>) -> Self {
         Self { from, register, convert }
     }
@@ -169,12 +170,20 @@ impl SaveMigration {
 pub struct LoadedSave {
     pub info: SaveInfo,
     frame: Frame,
+    lost: Vec<String>,
 }
 
 impl LoadedSave {
     /// The saved frame.
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+
+    /// What the [`SaveMigration`]s probably forgot to convert ([`Frame::lost_in`]), in words like
+    /// `component "Score" (version 1 to 2)`. Empty for a save of this game version. Check in a test with
+    /// a real old save that it is empty, or holds only what you mean to drop.
+    pub fn lost(&self) -> &[String] {
+        &self.lost
     }
 
     /// A new play session that starts at the saved tick with the saved state. `seed` only labels
@@ -374,17 +383,22 @@ impl SaveStore {
         if frame.checksum() != info.checksum || frame.tick() != info.tick {
             return Err(SaveError::Corrupt("the frame is not the one the header describes".to_string()));
         }
+        let mut lost = Vec::new();
         for (i, step) in steps.iter().enumerate() {
             let registry = steps.get(i + 1).map_or_else(Simulation::<G>::build_registry, |next| build_registry_with(next.register));
             let mut next = frame.carried_to(registry);
             (step.convert)(&frame, &mut next).map_err(|why| SaveError::Migration { from: step.from, why })?;
             next.set_tick(info.tick);
+            lost.extend(frame.lost_in(&next).into_iter().map(|what| format!("{what} (version {} to {})", step.from, step.from + 1)));
             frame = next;
         }
         if !steps.is_empty() {
             info.checksum = frame.checksum();
         }
-        Ok(LoadedSave { info, frame })
+        if !lost.is_empty() {
+            eprintln!("the save in slot {slot:?} was converted, but this came out empty: {}. Does the save migration fill it in?", lost.join(", "));
+        }
+        Ok(LoadedSave { info, frame, lost })
     }
 
     /// Every slot of the folder in name order. A file that cannot be used is listed with its error.

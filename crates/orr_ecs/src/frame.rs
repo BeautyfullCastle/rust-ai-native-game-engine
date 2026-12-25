@@ -477,6 +477,47 @@ impl Frame {
         }
         new
     }
+
+    /// What a conversion from this frame to `new` ([`Frame::carried_to`] and then the code of the game)
+    /// probably forgot: every component, singleton and list that both registries have under one name but
+    /// with another size, that holds something here and nothing in `new`. Holding nothing is: a component on
+    /// no entity (while an entity that had it is still there), an all-zero singleton, only empty lists.
+    ///
+    /// Each entry reads like `component "Health"`. It is a hint and not an error, because a conversion can
+    /// mean to clear a value. A name that only one of the registries has is not reported.
+    pub fn lost_in(&self, new: &Frame) -> Vec<String> {
+        let (old, to) = (&self.registry, &new.registry);
+        let mut lost = Vec::new();
+        for (i, store) in self.components.iter().enumerate() {
+            let id = ComponentId(i as u16);
+            let resized = |&j: &u16| old.component_name(id) == to.component_name(ComponentId(j)) && old.component_size(id) != to.component_size(ComponentId(j));
+            if let Some(j) = (0..to.component_count()).find(resized) {
+                if new.components[j as usize].len() == 0 && store.entities().iter().any(|&e| new.exists(e)) {
+                    lost.push(format!("component {:?}", old.component_name(id)));
+                }
+            }
+        }
+        for (i, slot) in self.singletons.iter().enumerate() {
+            let id = SingletonId(i as u16);
+            let resized = |&j: &u16| old.singleton_name(id) == to.singleton_name(SingletonId(j)) && old.singleton_size(id) != to.singleton_size(SingletonId(j));
+            if let Some(j) = (0..to.singleton_count()).find(resized) {
+                let zero = |bytes: &[u8]| bytes.iter().all(|&b| b == 0);
+                if zero(new.singletons[j as usize].bytes()) && !zero(slot.bytes()) {
+                    lost.push(format!("singleton {:?}", old.singleton_name(id)));
+                }
+            }
+        }
+        for (i, pool) in self.lists.iter().enumerate() {
+            let id = ListId(i as u16);
+            let resized = |&j: &u16| old.list_name(id) == to.list_name(ListId(j)) && old.list_size(id) != to.list_size(ListId(j));
+            if let Some(j) = (0..to.list_count()).find(resized) {
+                if new.lists[j as usize].is_empty() && !pool.is_empty() {
+                    lost.push(format!("list {:?}", old.list_name(id)));
+                }
+            }
+        }
+        lost
+    }
 }
 
 fn put_schema_entry(out: &mut Vec<u8>, name: &str, elem_size: u32) {
