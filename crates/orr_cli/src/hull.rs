@@ -7,7 +7,7 @@
 mod model;
 mod reduce;
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 
@@ -76,7 +76,19 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliErr> {
             _ => format!("cannot write '{}': {error}", path.display()),
         })
     };
-    OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut file| file.write_all(bytes)).map_err(cannot)
+    create_new(path, |file| file.write_all(bytes)).map_err(cannot)
+}
+
+/// Creates `path` and fills it with `write`; a failed write leaves no file.
+fn create_new(path: &Path, write: impl FnOnce(&mut File) -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let written = write(&mut file);
+    drop(file);
+    if written.is_err() {
+        // The write error is the one to report, so a failed removal is not.
+        let _ = std::fs::remove_file(path);
+    }
+    written
 }
 
 struct Report<'a> {
@@ -108,4 +120,24 @@ fn report(report: &Report, as_json: bool) {
          shrink: a model point is at most {shrink:.4} units outside the hull ({} model points)",
         report.target, report.file_bytes, size[0], size[1], size[2], report.model_points
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_write_leaves_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("half.hull");
+        let error = create_new(&path, |file| {
+            file.write_all(b"part")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert_eq!(error.unwrap_err().to_string(), "disk full");
+        assert!(!path.exists());
+        write_new(&path, b"whole").unwrap();
+        assert!(write_new(&path, b"again").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"whole");
+    }
 }
