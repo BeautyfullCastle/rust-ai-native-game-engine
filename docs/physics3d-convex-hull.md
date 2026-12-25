@@ -157,6 +157,11 @@ lighting, shadows, MSAA and materials are the same. A list without hulls issues
 the same GPU commands as before. An index without a mesh (outside the set, or no
 `set_hull_meshes` call) draws nothing.
 
+A composed frame draws the hulls of its `ImportedBatch::Procedural` list, after
+`set_hull_meshes` on that batch's renderer. Frustum and occlusion culling leave
+hidden hulls out of the main pass only, and hulls hide nothing. Each hull index in
+a list counts as one draw against the model draw and caster budgets.
+
 The sample is `HullYard` (`orr_games::hull_yard_game`):
 
 ```sh
@@ -167,7 +172,8 @@ cargo run -p orr_sample --release --bin hulls -- --frames 180 --screenshot hulls
 | View | A hull body shows as |
 |---|---|
 | `Renderer3D` (the `hulls` sample, the 3D yard window) | its faces |
-| composed frames (`ImportedSceneRenderer`, also the editor viewport) | nothing |
+| composed frames (`ImportedSceneRenderer`) | its faces, also in sun and spot shadows and motion vectors |
+| the editor viewport | nothing (it sets no hull meshes) |
 | inside `with_surface` | the built-in material, not the surface shader |
 | view stream, and so its browser and terminal clients | a box of its half extents |
 | editor picking, framing and selection outline | its bounding box |
