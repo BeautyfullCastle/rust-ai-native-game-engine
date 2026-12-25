@@ -15,6 +15,8 @@ use orr_editor::editor::{default_scene_path, Editor};
 #[cfg(feature = "mesh-navigation")]
 use orr_editor::game::EditorGame;
 use orr_editor::{EditorApp, Owner};
+use orr_remote::sample::spawn_phys_host;
+use orr_remote::{Auth, LocalHost, ServerConfig};
 
 const SAVE: &str = "Save and open";
 const DISCARD: &str = "Open without saving";
@@ -40,16 +42,28 @@ impl Scenes {
     }
 
     fn harness(&self, render: bool) -> Harness<'static, EditorApp> {
-        let mut editor = Editor::open(&self.current).expect("open the scene");
-        editor.sync();
-        let builder = Harness::builder()
-            .with_size([1100.0, 700.0])
-            .with_step_dt(1.0 / 60.0);
-        let builder = if render { builder.wgpu() } else { builder };
-        let mut h = builder.build_eframe(move |_cc| EditorApp::new(editor, None));
-        h.run_steps(2);
-        h
+        harness_of(Editor::open(&self.current).expect("open the scene"), render)
     }
+}
+
+/// An editor attached to a host of its own that runs `scene` and saves to `path`.
+fn attached(scene: &Path, path: Option<PathBuf>) -> (LocalHost, Editor) {
+    let text = std::fs::read_to_string(scene).unwrap();
+    let host = spawn_phys_host(text, path, ServerConfig::new(Auth::DevNoAuth)).expect("start the host");
+    let mut editor = Editor::attach(host.url().expect("listening"), None).expect("attach");
+    editor.sync();
+    (host, editor)
+}
+
+fn harness_of(mut editor: Editor, render: bool) -> Harness<'static, EditorApp> {
+    editor.sync();
+    let builder = Harness::builder()
+        .with_size([1100.0, 700.0])
+        .with_step_dt(1.0 / 60.0);
+    let builder = if render { builder.wgpu() } else { builder };
+    let mut h = builder.build_eframe(move |_cc| EditorApp::new(editor, None));
+    h.run_steps(2);
+    h
 }
 
 fn edit_scene(h: &mut Harness<'_, EditorApp>) {
@@ -117,6 +131,48 @@ fn the_opened_path_and_clean_state_show_at_once() {
     editor.sync();
     assert_eq!(editor.path().as_deref(), Some(scenes.other.as_path()));
     assert!(!editor.is_dirty());
+}
+
+/// A host apart from the editor reads the scene text but keeps saving to its own file.
+#[test]
+fn an_attached_host_keeps_its_own_path_when_a_scene_is_opened() {
+    let scenes = Scenes::new();
+    let (_host, mut editor) = attached(&scenes.current, Some(scenes.current.clone()));
+    assert!(editor.open_path(&scenes.other));
+    assert_eq!(editor.path().as_deref(), Some(scenes.current.as_path()));
+    assert!(!editor.is_dirty());
+    editor.sync();
+    assert_eq!(editor.path().as_deref(), Some(scenes.current.as_path()));
+    assert!(!editor.is_dirty());
+}
+
+#[test]
+fn save_and_open_without_a_file_keeps_the_edits_and_does_not_open() {
+    let scenes = Scenes::new();
+    let (_host, editor) = attached(&scenes.current, None);
+    let mut h = harness_of(editor, false);
+    edit_scene(&mut h);
+    let edited = h.state().editor.checksum();
+    accept(&mut h, DialogKind::Open, &scenes.other);
+    assert!(asking(&h));
+    answer(&mut h, SAVE);
+    let editor = &mut h.state_mut().editor;
+    let told = editor.log().iter().any(|m| m.error && m.text.contains("has no file yet"));
+    assert!(told, "{:?}", editor.log());
+    editor.sync();
+    assert_eq!(editor.path(), None);
+    assert!(editor.is_dirty());
+    assert_eq!(editor.checksum(), edited);
+
+    // The path dialog is back, and the other answer still opens.
+    assert!(!asking(&h));
+    assert!(h.state().ui.dialog.is_some());
+    accept(&mut h, DialogKind::Open, &scenes.other);
+    answer(&mut h, DISCARD);
+    let editor = &mut h.state_mut().editor;
+    editor.sync();
+    assert!(!editor.is_dirty(), "{:?}", editor.log());
+    assert_ne!(editor.checksum(), edited);
 }
 
 #[test]

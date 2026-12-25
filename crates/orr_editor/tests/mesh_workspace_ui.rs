@@ -549,6 +549,9 @@ fn default_physics_editor_creates_and_opens_mesh_scenes_without_losing_work() {
     let reverted_pixels = viewport_pixels(&mut harness);
     assert_eq!(changed_pixel_count(&baseline_pixels, &reverted_pixels), 0);
 
+    // Undo also drops the loaded model, so the package is loaded again before the next Apply.
+    click(&mut harness, "I have reviewed rights to use this agent art");
+    click(&mut harness, "Load agent art");
     type_field(&mut harness, "Agent art offset X", "0.25");
     type_field(&mut harness, "Agent art offset Y", "0.5");
     type_field(&mut harness, "Agent art offset Z", "0.25");
