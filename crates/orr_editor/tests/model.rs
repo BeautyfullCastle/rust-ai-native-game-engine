@@ -296,6 +296,23 @@ fn the_m4_loop_edit_play_rewind_play_again() {
     assert!(ed.is_dirty());
 }
 
+/// The answer to `sim.play` and the first playing frame come on two channels: `sync` waits for
+/// the frame, so what it leaves is never the paused frame from before Play (#624).
+#[test]
+fn sync_after_play_never_leaves_the_paused_frame() {
+    let mut ed = demo_editor();
+    ed.step(1);
+    ed.sync();
+    for round in 0..300 {
+        ed.play();
+        ed.sync();
+        assert!(ed.timeline().unwrap().playing, "round {round}: sync left the frame from before Play");
+        ed.pause();
+        ed.sync();
+        assert!(!ed.timeline().unwrap().playing, "round {round}: sync left the frame from before Pause");
+    }
+}
+
 #[test]
 fn speed_scales_the_ticks_per_second() {
     let mut ed = demo_editor();
