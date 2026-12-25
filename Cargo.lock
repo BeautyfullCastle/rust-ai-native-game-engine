@@ -3574,6 +3574,7 @@ dependencies = [
  "html5gum",
  "orr_asset_cook",
  "orr_ecs",
+ "orr_fsid",
  "orr_games",
  "orr_model",
  "orr_sim",

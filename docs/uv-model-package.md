@@ -1,6 +1,6 @@
 # Create an installable UV model variant
 
-On Linux, the optional `model-authoring` command connects the existing cooked
+On Linux and Windows, the optional `model-authoring` command connects the existing cooked
 UV transform directly to package creation. Build `orr_pkg` with that feature:
 
 ```sh
@@ -42,14 +42,17 @@ it and save model bindings through the existing workflow.
 
 Publication reuses the static assembly package's bounded, synchronized staging
 and no-replace directory rename. Existing files, directories and links are never
-replaced. Use trusted, stable, symlink-free input/output ancestry. Inputs are
+replaced. On Windows the staging folder inherits the parent access list and the
+rename has no directory sync; see
+[assembled model publication](rust-assembled-model-package.md#publication-guarantees).
+Use trusted, stable, symlink-free input/output ancestry. Inputs are
 bounded: recipe 16 KiB, cooked input plus recipe 64 MiB, license 1 MiB. No child
 executable or installer runs during creation. `--transformer`, executable paths,
 unknown and duplicate flags are rejected.
 
 Exit 0 means published; inspect any durability warning without blindly retrying.
 Exit 1 means creation failed and 2 means usage error. The new command requires
-Linux with `model-authoring`; other builds reject it before opening input/output.
+Linux or Windows with `model-authoring`; other builds reject it before opening input/output.
 The standalone `static_model_uv` example remains a compatibility interface to
 the same transform.
 

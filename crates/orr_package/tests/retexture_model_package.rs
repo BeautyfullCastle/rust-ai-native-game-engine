@@ -1,4 +1,4 @@
-#![cfg(all(feature = "model-authoring", target_os = "linux"))]
+#![cfg(all(feature = "model-authoring", any(target_os = "linux", windows)))]
 #![allow(clippy::float_arithmetic)]
 use orr_model::StaticModel;
 use orr_package::{
@@ -16,9 +16,12 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::in_folder("inputs")
+    }
+    fn in_folder(folder: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let input = root.join("inputs");
+        let input = root.join(folder);
         fs::create_dir(&input).unwrap();
         let model = orr_model::import::import_with_resolver(
             "props/original.glb",
@@ -212,13 +215,16 @@ fn existing_file_directory_and_dangling_link_are_never_replaced() {
     fs::write(options.output.join("keep"), b"retain").unwrap();
     assert!(retexture_model_package::create(&options).is_err());
     assert_eq!(fs::read(options.output.join("keep")).unwrap(), b"retain");
-    options.output = f.root.join("alias");
-    std::os::unix::fs::symlink(f.root.join("absent"), &options.output).unwrap();
-    assert!(retexture_model_package::create(&options).is_err());
-    assert!(fs::symlink_metadata(&options.output)
-        .unwrap()
-        .file_type()
-        .is_symlink());
+    #[cfg(unix)]
+    {
+        options.output = f.root.join("alias");
+        std::os::unix::fs::symlink(f.root.join("absent"), &options.output).unwrap();
+        assert!(retexture_model_package::create(&options).is_err());
+        assert!(fs::symlink_metadata(&options.output)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
 }
 #[test]
 fn linked_and_corrupt_source_reject_without_output() {
@@ -228,9 +234,12 @@ fn linked_and_corrupt_source_reject_without_output() {
         f.input.join("actual.model.json"),
     )
     .unwrap();
-    std::os::unix::fs::symlink("actual.model.json", f.input.join("prop.model.json")).unwrap();
-    assert!(retexture_model_package::create(&f.options).is_err());
-    assert!(!f.options.output.exists());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("actual.model.json", f.input.join("prop.model.json")).unwrap();
+        assert!(retexture_model_package::create(&f.options).is_err());
+        assert!(!f.options.output.exists());
+    }
     let mut options = f.options.clone();
     options.recipe = f.input.join("corrupt.uv.json");
     fs::write(&options.recipe, fs::read(&f.options.recipe).unwrap()).unwrap();
@@ -274,7 +283,61 @@ fn corrupt_and_linked_png_reject_without_partial_publication() {
         include_bytes!("../../orr_model/tests/fixtures/marker.png"),
     )
     .unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink("actual.png", &texture).unwrap();
+    // Windows: the texture name becomes a junction, the reparse point any user can create.
+    #[cfg(windows)]
+    junction(&texture, &f.root);
     assert!(retexture_model_package::create(&f.options).is_err());
     assert!(!f.options.output.exists());
+}
+
+#[cfg(windows)]
+fn junction(link: &std::path::Path, target: &std::path::Path) {
+    let done = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn junctions_in_input_or_output_paths_are_refused() {
+    let f = Fixture::new();
+    let alias = f.root.join("alias");
+    junction(&alias, &f.input);
+    for part in ["recipe", "license", "output"] {
+        let mut options = f.options.clone();
+        match part {
+            "recipe" => options.recipe = alias.join(f.options.recipe.file_name().unwrap()),
+            "license" => options.license = alias.join("LICENSE.txt"),
+            _ => options.output = alias.join("package"),
+        }
+        assert!(retexture_model_package::create(&options).is_err(), "{part}");
+        assert!(!options.output.exists(), "{part}");
+    }
+    assert!(!f.input.join("package").exists());
+}
+
+#[test]
+fn spaces_and_korean_letters_in_paths_publish_the_library_bytes() {
+    let mut f = Fixture::in_folder("입력 자료 one");
+    f.options.output = f.root.join("출력 패키지 one");
+    let output = f.command().output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expected =
+        orr_model::static_retexture::transform_recipe(&f.options.recipe, &f.options.asset_id)
+            .unwrap();
+    assert_eq!(
+        fs::read(f.options.output.join("model.model.json")).unwrap(),
+        expected
+    );
+    assert!(!f.command().output().unwrap().status.success());
 }

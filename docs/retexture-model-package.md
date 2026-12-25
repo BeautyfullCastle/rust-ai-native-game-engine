@@ -1,6 +1,6 @@
 # Package a model with a replacement PNG material
 
-On Linux, build `orr_pkg` with the optional `model-authoring` feature. The
+On Linux or Windows, build `orr_pkg` with the optional `model-authoring` feature. The
 `create-retextured-model` command replaces the texture of one used material and
 saves a complete installable static-model package:
 
@@ -46,7 +46,10 @@ packages panel. Choose the model, assign it and save model bindings through the
 existing workflow. Creation does not install or assign automatically.
 
 Publication reuses the existing synchronized, no-replace static-model package
-publisher. Existing files, directories and links are never overwritten. Inputs
+publisher. Existing files, directories and links are never overwritten. On Windows
+the staging folder inherits the parent access list and the rename has no directory
+sync; see
+[assembled model publication](rust-assembled-model-package.md#publication-guarantees). Inputs
 and output ancestry must be trusted, stable and symlink-free. License text must
 be nonempty UTF-8 (at most 1 MiB); it is preserved, not interpreted. No external
 transformer or shell is run. Unknown, duplicate and external-executable options

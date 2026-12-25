@@ -1,4 +1,4 @@
-# Rust animated sequence package authoring (optional Linux CLI)
+# Rust animated sequence package authoring (optional Linux and Windows CLI)
 
 Build `cargo build --release -p orr_package --bin orr_pkg --features animation-authoring`.
 Neither Python nor separate sequencer/package-source executables are needed:
@@ -22,10 +22,12 @@ at most 1 MiB, bounded metadata/path arguments. Existing decoder budgets remain.
 Input/output ancestors must be trusted, stable and symlink-free. No shell or
 external executable flags are accepted (`--sequencer`, `--package-source`).
 The feature is default-off; unsupported-platform/feature commands fail before
-opening inputs/outputs. This is Linux-tested authoring, not Windows support.
+opening inputs/outputs. The command runs on Linux and Windows.
 
 The shared publisher validates all three files against the requested closed
-profile, syncs a private same-parent stage, and uses Linux no-replace rename.
+profile, syncs a private same-parent stage, and uses a no-replace rename. On Windows
+the stage inherits the parent access list and there is no directory sync; see
+[assembled model publication](rust-assembled-model-package.md#publication-guarantees).
 Existing files, directories and dangling links at the destination are refused.
 Before publication failure, only still-owned staged files are cleaned. After
 rename, a parent-sync failure reports **published, durability uncertain**: do not
