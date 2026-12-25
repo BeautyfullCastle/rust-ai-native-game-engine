@@ -140,6 +140,8 @@ pub struct Inspect {
 pub mod input;
 #[cfg(feature = "static-gameplay")]
 mod erp_gameplay;
+mod profile;
+pub use profile::{SimProfile, SystemRow, Times};
 
 enum Pend {
     Input(u64, input::Op),
@@ -152,6 +154,7 @@ enum Pend {
     Detail(String),
     PreviewRows(String, u64),
     Gesture(u64, gestures::Reply),
+    Profile,
 }
 
 struct Pending {
@@ -318,6 +321,7 @@ pub struct Editor {
     screenshot_queries: BTreeMap<u64, (u64, ScreenshotQueryKind)>,
     screenshot_validations: BTreeMap<u64, ScreenshotValidation>,
     telemetry: Telemetry,
+    profile: profile::ProfileState,
     dirty: Dirty,
     inflight: InFlight,
     change_gen: u64,
@@ -481,6 +485,7 @@ impl Editor {
             screenshot_queries: BTreeMap::new(),
             screenshot_validations: BTreeMap::new(),
             telemetry: Telemetry::default(),
+            profile: profile::ProfileState::default(),
             dirty: Dirty::default(),
             inflight: InFlight::default(),
             change_gen: 0,
@@ -660,7 +665,7 @@ impl Editor {
             && self.pending.values().all(|pending| match &pending.kind {
                 Pend::Input(..) | Pend::Gesture(..) => false,
                 Pend::Rows(..) | Pend::Inspect(..) | Pend::Singletons | Pend::History
-                | Pend::State(..) | Pend::Clients | Pend::Detail(..) | Pend::PreviewRows(..) => true,
+                | Pend::State(..) | Pend::Clients | Pend::Detail(..) | Pend::PreviewRows(..) | Pend::Profile => true,
             })
     }
 
@@ -1304,6 +1309,7 @@ impl Editor {
                 if let Some(message) = self.input.answer(intent, op, r, Instant::now()) { self.error(message); }
             }
             Pend::Gesture(id, reply) => self.gesture_answer(id, reply, r),
+            Pend::Profile => self.profile_answer(r),
             Pend::Rows(gen) => {
                 self.inflight.rows = false;
                 if let Ok(v) = r {
@@ -1492,6 +1498,7 @@ impl Editor {
         self.gesture = gestures::Gestures::default();
         self.input = input::Input::default();
         self.pending.clear();
+        self.profile = profile::ProfileState::default();
         self.screenshot_queries.clear();
         self.screenshot_validations.clear();
         self.down = Some(down);

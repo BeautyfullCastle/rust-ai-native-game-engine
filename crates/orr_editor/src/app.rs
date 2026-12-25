@@ -34,6 +34,8 @@ mod close_review;
 mod work_status;
 #[path = "app/export_guide.rs"]
 mod export_guide;
+#[path = "app/profiler.rs"]
+mod profiler;
 
 #[cfg(test)]
 #[path = "app/export_guide_tests.rs"]
@@ -190,6 +192,8 @@ pub enum BottomTab {
     UnsavedWork,
     /// User-selected guidance to existing export routes, not an export permit.
     ExportGuide,
+    /// Time of each simulation system and the editor's own latencies.
+    Profiler,
 }
 
 /// A path prompt (no native file dialog in the MVP).
@@ -3721,6 +3725,7 @@ impl EditorApp {
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::Agent, "Agent");
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::UnsavedWork, "Unsaved work details");
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::ExportGuide, "Export guide");
+            ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::Profiler, "Profiler");
             #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "arena-project-export"))]
             ui.selectable_value(&mut self.ui.bottom_tab, BottomTab::ArenaExport, "Arena export");
             #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "navigation-export"))]
@@ -3736,6 +3741,7 @@ impl EditorApp {
         match self.ui.bottom_tab {
             BottomTab::UnsavedWork => self.show_close_review(ui),
             BottomTab::ExportGuide => self.show_export_guide(ui),
+            BottomTab::Profiler => self.profiler_tab(ui),
             #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "navigation-export"))]
             BottomTab::NavigationExport => { egui::ScrollArea::vertical().id_salt("navigation_export_scroll").show(ui, |ui| self.show_navigation_export(ui)); },
             #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "arena-project-export"))]
