@@ -144,14 +144,14 @@ fn wait_for(
 
 fn click(harness: &mut Harness<'_, EditorApp>, label: &str) {
     harness.get_by_label(label).scroll_to_me();
-    harness.run_steps(2);
+    harness.run_steps(30);
     harness.get_by_label(label).click();
     settle(harness);
 }
 
 fn click_role(harness: &mut Harness<'_, EditorApp>, role: Role, label: &str) {
     harness.get_by_role_and_label(role, label).scroll_to_me();
-    harness.run_steps(2);
+    harness.run_steps(30);
     harness.get_by_role_and_label(role, label).click();
     settle(harness);
 }

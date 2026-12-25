@@ -584,6 +584,13 @@ fn mesh_agent_art_is_authored_saved_and_reopened_without_its_source_package() {
     assert_eq!(save_as_art["license_sha256"], saved_art["license_sha256"]);
     assert_eq!(save_as_art["license_text"], saved_art["license_text"]);
     assert_eq!(save_as_art["cooked_sha256"], saved_art["cooked_sha256"]);
+    // The package loaded above was never applied, so it holds Play until history resets the form.
+    assert!(harness
+        .get_by_label(LBL_PLAY)
+        .accesskit_node()
+        .is_disabled());
+    click(&mut harness, "Undo agent art");
+    click(&mut harness, "Redo agent art");
     assert!(!harness
         .get_by_label(LBL_PLAY)
         .accesskit_node()
