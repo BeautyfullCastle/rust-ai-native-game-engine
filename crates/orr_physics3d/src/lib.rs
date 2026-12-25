@@ -29,7 +29,8 @@
 //! the set to [`PhysicsSystem::with_hulls`] or [`Scratch::with_hulls`], and
 //! put [`HullSet::content_hash`] into the session's `build_id`. Without the
 //! set, or with an index not in it, a hull collider gets no contacts and no
-//! query hits. See `docs/physics3d-convex-hull.md`.
+//! query hits. [`Hull::from_file_bytes`] loads a hull that `orr hull` made from a
+//! model. See `docs/physics3d-convex-hull.md`.
 //!
 //! # Pipeline (one [`step`])
 //!
@@ -122,7 +123,7 @@
 //!
 //! # Not included yet
 //!
-//! Hull model import and editor support, motorized or limited joints (ball, rod and rope joints exist),
+//! Hull editor support, motorized or limited joints (ball, rod and rope joints exist),
 //! continuous collision detection, sensors/triggers,
 //! gyroscopic torque (angular velocity is integrated as a world-frame
 //! vector, which is stable but not exact for spinning non-spherical
@@ -152,7 +153,7 @@ mod types;
 
 pub use joints::{add_joint, register_joints, Joint, JOINT_BALL, JOINT_HINGE, JOINT_LIMIT, JOINT_MOTOR, JOINT_PRISMATIC, JOINT_ROD, JOINT_ROPE, JOINT_SPRING};
 pub use hull::{
-    Hull, HullError, HullSet, MAX_HULL_COORDINATE, MAX_HULL_FACES, MAX_HULL_FACE_VERTICES, MAX_HULL_INPUT_POINTS,
+    Hull, HullError, HullFileError, HullSet, MAX_HULL_COORDINATE, MAX_HULL_FACES, MAX_HULL_FACE_VERTICES, MAX_HULL_INPUT_POINTS,
     MAX_HULL_VERTICES, MIN_HULL_THICKNESS,
 };
 pub use query::{raycast, raycast_with_hulls, sphere_cast, sphere_cast_with_hulls, QueryFilter, RayHit};
