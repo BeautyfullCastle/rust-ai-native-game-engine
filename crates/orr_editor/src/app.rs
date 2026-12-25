@@ -1023,6 +1023,8 @@ impl EditorApp {
                 replacement.gpu = self.gpu.take();
                 replacement.gpu3d = self.gpu3d.take();
                 replacement.surfaces = std::mem::take(&mut self.surfaces);
+                // The window layout and its store belong to the window, not the document.
+                replacement.ui.dock = std::mem::take(&mut self.ui.dock);
                 #[cfg(feature="scenery")]
                 { replacement.scenery = std::mem::take(&mut self.scenery); }
                 *self = replacement;
@@ -1072,6 +1074,8 @@ impl EditorApp {
                 replacement.gpu = self.gpu.take();
                 replacement.gpu3d = self.gpu3d.take();
                 replacement.surfaces = std::mem::take(&mut self.surfaces);
+                // The window layout and its store belong to the window, not the document.
+                replacement.ui.dock = std::mem::take(&mut self.ui.dock);
                 #[cfg(feature="scenery")]
                 { replacement.scenery = std::mem::take(&mut self.scenery); }
                 let ready = if replacement.editor.game().is_mesh_hazards() {
@@ -1203,6 +1207,8 @@ impl EditorApp {
                 replacement.gpu = self.gpu.take();
                 replacement.gpu3d = self.gpu3d.take();
                 replacement.surfaces = std::mem::take(&mut self.surfaces);
+                // The window layout and its store belong to the window, not the document.
+                replacement.ui.dock = std::mem::take(&mut self.ui.dock);
                 #[cfg(feature="scenery")]
                 { replacement.scenery = std::mem::take(&mut self.scenery); }
                 *self = replacement;

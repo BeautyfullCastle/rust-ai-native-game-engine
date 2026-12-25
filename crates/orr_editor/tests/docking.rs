@@ -272,6 +272,36 @@ fn reset_brings_back_the_default_layout() {
     assert!(present(&h, "Inspector"));
 }
 
+// Switching the mesh workspace replaces the app, like opening a Room project does.
+#[cfg(feature = "mesh-navigation")]
+#[test]
+fn the_layout_and_its_file_survive_opening_another_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("layouts");
+    let scene = dir.path().join("mesh.scene.yaml");
+    let mut h = app(Some(&settings));
+    h.state_mut().ui.dock.dock(Panel::Hierarchy, orr_editor::layout::Edge::Bottom);
+    settle(&mut h);
+    let arranged = h.state().ui.dock.layout().unwrap();
+
+    click(&mut h, "File");
+    click(&mut h, "New mesh scene\u{2026}");
+    h.get_by_role_and_label(Role::TextInput, "Scene path").focus();
+    h.run_steps(2);
+    h.event(Event::Text(scene.display().to_string()));
+    h.run_steps(2);
+    click(&mut h, "Create");
+    settle(&mut h);
+    assert!(h.state().editor.game().is_mesh_navigation());
+    assert_eq!(h.state().ui.dock.layout().unwrap(), arranged);
+
+    open_window_menu(&mut h);
+    click_role(&mut h, Role::CheckBox, "Inspector");
+    settle(&mut h);
+    let written = LayoutStore::at(&settings).read_last().unwrap();
+    assert_eq!(written, Some(h.state().ui.dock.layout().unwrap()));
+}
+
 #[test]
 fn a_saved_preset_and_the_last_layout_come_back_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
