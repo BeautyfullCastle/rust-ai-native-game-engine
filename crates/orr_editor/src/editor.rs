@@ -865,6 +865,9 @@ impl Editor {
         self.inspect.as_ref().filter(|i| Some(&i.target) == self.selection.as_ref())
     }
 
+    /// True while a newer read of the selected entity is pending.
+    pub(crate) fn inspect_stale(&self) -> bool { self.dirty.inspect || self.inflight.inspect }
+
     /// The singletons and their values.
     pub fn singletons(&self) -> &[(String, Value)] {
         &self.singletons
