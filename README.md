@@ -148,6 +148,10 @@ cargo clippy --workspace --all-targets
 
 게임 로직을 고치며 되풀이해 실행할 때는 `--release` 대신 `--profile iterate`를 씁니다. 최적화는 하지만 LTO를 빼서 다시 빌드하는 시간이 짧습니다. 배포와 성능 측정에는 `--release`를 씁니다. 측정값은 [docs/logic-iteration-speed.md](docs/logic-iteration-speed.md)에 있습니다.
 
+### 윈도우 에디터 수용 테스트
+
+`powershell -ExecutionPolicy Bypass -File tools\check_editor_acceptance_windows.ps1` 는 `cargo test` 만으로는 SKIP 또는 ignored 로 지나가는 에디터 GPU 수용 테스트를 모두 실행하고 `target\acc` 에 결과물을 새로 만든 뒤 실패 목록을 출력합니다. 소프트웨어 Vulkan 이나 Linux 가 필요한 테스트는 윈도우에서 실패하며 메시지에 조건이 나옵니다.
+
 ## 윈도우에서 아직 안 되는 것
 
 아래 기능은 코드가 리눅스 전용으로 막혀 있습니다. 윈도우에서 실행하면 지원하지 않는다는 안내가 나옵니다.

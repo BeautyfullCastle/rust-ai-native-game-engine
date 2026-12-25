@@ -58,7 +58,7 @@ fn fixture(root: &Path, source: &Path, authoring: &Path, evidence: &Path) {
     fs::write(source.join("original.orrmodel"), &original_bytes).unwrap();
     let binary = PathBuf::from(
         std::env::var_os("ORR_STATIC_MODEL_RECOLOR_BIN")
-            .expect("current-source static_model_recolor example binary is required"),
+            .expect("set ORR_STATIC_MODEL_RECOLOR_BIN to the current-source static_model_recolor example"),
     );
     assert!(binary.is_absolute() && binary.is_file());
     for (name, color) in [("blue", [0.05_f32, 0.15, 1.0]), ("red", [1.0, 0.05, 0.1])] {

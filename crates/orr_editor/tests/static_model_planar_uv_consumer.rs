@@ -267,7 +267,7 @@ fn checkpoint(h: &mut Harness<'_, EditorApp>, tick: u64) -> (u64, u64, Vec<u8>) 
 #[ignore = "requires current-source absolute CLI, fresh evidence directory, software Vulkan CPU GPU"]
 fn actual_cli_installed_room_assign_undo_redo_save_reopen_hidden_sources_and_frame_parity() {
     let cli = PathBuf::from(
-        std::env::var_os("ORR_STATIC_MODEL_PLANAR_UV_BIN").expect("built current-source CLI"),
+        std::env::var_os("ORR_STATIC_MODEL_PLANAR_UV_BIN").expect("set ORR_STATIC_MODEL_PLANAR_UV_BIN to the current-source CLI"),
     );
     assert!(cli.is_absolute() && cli.is_file());
     let evidence = PathBuf::from(
