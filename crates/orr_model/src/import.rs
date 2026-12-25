@@ -959,6 +959,9 @@ pub fn import_with_resolver(
     for &i in &scene.nodes {
         builder.visit(i, IDENTITY, 0)?;
     }
+    if builder.primitives.is_empty() {
+        return Err(invalid("no mesh in the default scene"));
+    }
     StaticModel::new(ModelSource {
         format: "orr_static_model".into(),
         version: 1,
