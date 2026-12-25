@@ -3375,7 +3375,7 @@ impl EditorApp {
                     || self.terrain.pick(&self.editor, &camera, pixel, px);
                 #[cfg(not(feature="terrain"))]
                 let consumed = navigation_consumed;
-                if !consumed { let target = self.editor.pick3d(pixel, px); self.editor.select(target); }
+                if !consumed { self.editor.click3d(pixel, px); }
             }
         }
         #[cfg(feature="terrain")]
