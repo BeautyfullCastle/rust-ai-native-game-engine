@@ -37,12 +37,19 @@ pub(super) fn packages(root: &Path) -> Vec<String> {
     lock.packages.into_keys().collect()
 }
 
+/// The dialog moves its buttons once, when the license files are listed.
+fn wait_for_layout(h: &mut App) {
+    super::license::wait_until_gone(h, "Looking for license files");
+}
+
 pub(super) fn click(h: &mut App, label: &str) {
+    wait_for_layout(h);
     h.get_by_role_and_label(Role::Button, label).click();
     h.run_steps(3);
 }
 
 pub(super) fn review(h: &mut App) {
+    wait_for_layout(h);
     h.get_by_label(REVIEWED).click();
     h.run_steps(3);
 }
