@@ -323,11 +323,18 @@ mass-1 cube was pressed into the ground and the step refused from mass 125 at
 speed 16; with it 1000:1 runs at speeds up to 32 (spheres, cubes and capsules,
 also on a static slab). This is not a guarantee for every pile.
 
-A heavy box that hits a light one at speed is still thrown back up at
-restitution 0: at speed 16, about 3 units/s at equal mass, 8 at 4:1 and 16 at
-64:1. Ordinary physics on a static floor does the same. A resting body on a much
-lighter one may also slide off it (seen from about 256:1). More
-`velocity_iterations` reduce the rebound only at small ratios.
+A hit on a body that rests on something presses that body between two contacts,
+and the few solver sweeps do not converge: both used to leave upward (at speed 16
+about 5 units/s at equal mass and 15 at 16:1, restitution 0). Such a chain is now
+held back once per substep, support first, in ordinary and terrain physics. A
+contact between two dynamic bodies is a hit when it closes faster than 1 at the
+start of a tick, and stays one while the pair or the body under it overlaps by
+more than one and a half `linear_slop`; `ContactCache::squeezed` carries this
+across ticks. Contacts with restitution keep their bounce and are not held. For a
+box on one box up to 16:1 the rebound is now about 1 unit/s or less in most
+cases (2.2 was the largest of 30 drop heights). Stacks of three under a 16:1 hit
+still fall over. A resting body on a much lighter one may also slide off it (seen
+from about 256:1).
 
 A tick costs, on the machine used for this work (release code, several runs,
 varying by about two times with other load): 100 bodies about 2 to 4 ms, 512
