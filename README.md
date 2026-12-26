@@ -33,6 +33,8 @@ target\release\orr_editor.exe --game arena
 target\release\orr_editor.exe --game yard3d
 ```
 
+윈도우에서 에디터는 터미널 창을 따로 열지 않습니다(Windows 11 24H2보다 오래된 판에서는 잠깐 떴다가 닫힙니다). 터미널에서 실행하면 메시지가 그 터미널에 나옵니다. 더블클릭처럼 터미널 없이 실행해 시작에 실패하면 메시지 상자가 뜨고, 같은 내용과 비정상 종료(panic) 메시지는 `%LOCALAPPDATA%\orrery\editor\error.log`에 남습니다.
+
 ### 3. 내 게임 프로젝트 만들기
 
 코드로 만드는 2D 게임 프로젝트는 `orr new`로 시작합니다. 에디터는 필요 없습니다. 저장소 밖의 새 폴더나 빈 폴더를 줍니다.

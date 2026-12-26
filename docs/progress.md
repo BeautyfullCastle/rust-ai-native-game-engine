@@ -4,6 +4,7 @@
 
 ## 지금 되는 것
 
+- **에디터의 터미널 창 (2026-12-27, 윈도우)**: `orr_editor.exe`를 더블클릭하거나 다른 프로그램에서 실행해도 검은 터미널 창이 남지 않는다. 터미널에서 실행하면 전처럼 셸이 기다리고 출력과 종료 코드를 받는다. 콘솔 프로그램으로 두고 manifest의 `consoleAllocationPolicy=detached`를 쓰며, 그보다 오래된 윈도우에서는 혼자 쓰는 콘솔을 시작할 때 닫는다(이 경우는 잠깐 깜박인다). 창 subsystem은 PowerShell이 기다리지 않고 종료 코드를 잃어 쓰지 않았다. 터미널 없이 시작에 실패하면 메시지 상자와 `%LOCALAPPDATA%\orrery\editor\error.log`에 이유가 남고, `--screenshot`·`--script`나 출력이 연결된 실행에는 상자를 띄우지 않는다. 내보낸 Room·Collect 게임의 `.cmd` 실행 창과 `arena` 같은 `orr_sample` 예제의 터미널은 그대로다.
 - **3D 에디터의 새 물체 위치 (2026-12-27)**: `+ 3D Box`, `+ Terrain Sphere`, `+ Shape`로 넣는 물체가 고정 좌표 (0, 5, 0) 대신 3D 뷰 가운데가 가리키는 표면(지형, 충돌체, y = 0 바닥)에 놓인다. 자리가 차 있으면 움직이는 물체는 위로, 바닥과 벽은 +X로 옮긴다. 하늘을 보면 카메라 초점에 놓는다. 좌표는 0.05 단위다. `+ Light`는 그대로다. Hierarchy의 `Delete`는 filter 칸 오른쪽으로 옮겼다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 규칙은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#where-a-new-body-goes)다.
 - **3D 에디터의 물체 추가와 질량 (2026-12-27)**: Yard3D, ViewYard3D, HullYard, TerrainYard3D의 Hierarchy에 `+ Shape` 메뉴(Box, Sphere, Capsule, Floor, Wall)를 더했다. 움직이는 물체는 엔진의 질량 함수로 밀도 1의 질량과 관성을 받는다. Inspector에 `mass` 칸이 있고, 모양·크기·질량을 바꾸면 전에 모양과 맞던 관성만 같은 Undo 단계에서 따라 바뀐다. 맞지 않으면 안내와 `Fix inertia` 단추를 보여 준다. `orr`의 원격 편집 동작은 바뀌지 않았다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 설명은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#add-a-body)다.
 
