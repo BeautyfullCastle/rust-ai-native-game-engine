@@ -22,6 +22,56 @@ selects its persistent GUID. Hierarchy and viewport selections share one selecte
 entity. Picking finds the nearest oriented collider bounding proxy; it is not
 mesh-accurate picking, and sphere/capsule proxies are conservative boxes.
 
+### Add a body
+
+`+ Shape` (Yard3D, ViewYard3D, HullYard and TerrainYard3D) adds one of these as one
+undo step and selects it. In TerrainYard3D the one-click button is `+ Terrain Sphere`.
+
+| Entry | Collider | Body |
+|---|---|---|
+| Box | half extents 0.5 | dynamic, mass and inertia at density 1 |
+| Sphere | radius 0.5 | the same |
+| Capsule | half length 0.5, radius 0.5 | the same |
+| Floor (static) | half extents 4, 0.25, 4 | static |
+| Wall (static) | half extents 2, 1, 0.25 | static |
+
+#### Where a new body goes
+
+The one-click button and the menu use the same rule.
+
+1. The ray through the middle of the 3D view picks the point: the first terrain or
+   collider it meets (sensors and terrain holes do not count), else the plane y = 0
+   (not in TerrainYard3D), within 200 m.
+2. The new body stands on that surface. On a collider it goes on top of it, moved
+   inward so that it stays over the top. On terrain it stands on the highest point
+   under it, and it is kept inside the terrain.
+3. If nothing is met (the sky), a dynamic body starts at the camera's focus point and
+   a floor or wall stands on the ground below it.
+4. If another body is in that place, a dynamic body goes up, above it. A floor or wall
+   goes along +X, past it.
+5. Positions are multiples of 0.05 and stay within 1000 m of the origin.
+
+Bodies added one after another without moving the camera make a stack. Taken places
+are judged by the upright boxes around the colliders. `+ Light` does not use this
+rule: it adds the light at (0, 4, 0).
+
+### Mass
+
+A dynamic body has a `mass` field under its `orr_physics3d::Body` fields (Edit mode).
+It writes `inv_mass`. Inertia "matches" when it is that of a uniform solid of the
+collider's shape at that mass; an axis set to 0 (locked) is left out.
+
+- A shape change in the Inspector or with the Scale tool keeps the mass. If the inertia
+  matched before the change, `inv_inertia` is updated in the same undo step. Otherwise
+  it is left as written.
+- A mass change updates `inv_inertia` on the same condition.
+- When the inertia does not match, the Inspector says so and `Fix inertia` sets it.
+  A body without mass or with rotation locked has a button for that as well.
+- Static and kinematic bodies are not changed. Edits during Play are not followed.
+- HullYard sets mass and inertia from the shape at density 1 on every shape change
+  ([hull colliders](physics3d-convex-hull.md)); the editor leaves that to the scene.
+- `orr` and other remote clients are not affected: `world.patch` changes only what it names.
+
 Right-drag orbits, middle-drag pans, the wheel zooms. Open **Exact 3D transform**
 to enter decimal XYZ and the entire unit quaternion (x/y/z/w); **Apply XYZ +
 rotation** sends one host transaction. A rejected quaternion rolls back the

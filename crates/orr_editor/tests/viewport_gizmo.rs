@@ -194,6 +194,31 @@ fn rotate_and_scale_each_change_only_their_field() {
 }
 
 #[test]
+fn scaling_a_dynamic_body_updates_its_inertia_in_the_same_step() {
+    let (mut h, target) = selected("gizmo-scale-mass.scene.yaml");
+    let before = document(&mut h);
+    let mass = |h: &mut Harness<'_, EditorApp>| {
+        let editor = &mut h.state_mut().editor;
+        let body = "orr_physics3d::Body";
+        (common::field(editor, &target, body, "inv_mass"), common::field(editor, &target, body, "inv_inertia"))
+    };
+    key(&mut h, Key::R);
+    let from = handle(&mut h, Part::ScaleAll);
+    drag(&mut h, from, from + egui::vec2(60.0, 0.0), Modifiers::NONE);
+    let Some(gizmo::Size::Box(half)) = pose(&mut h).size else { panic!() };
+    assert!(half.x.to_f64() > 0.55, "{half:?}");
+    let (inv_mass, Value::Vec3(inertia)) = mass(&mut h) else { panic!() };
+    // A unit mass cube of half extent a has inertia 2 a^2 / 3.
+    let expected = 1.5 / (half.x.to_f64() * half.x.to_f64());
+    assert_eq!(inv_mass, Value::Fixed(FP::ONE));
+    assert!((inertia.x.to_f64() - expected).abs() < expected * 0.02, "{inertia:?} {expected}");
+    assert_eq!(undo_steps(&h), 1);
+    assert!(h.state_mut().editor.undo());
+    settle(&mut h);
+    assert_eq!(document(&mut h), before);
+}
+
+#[test]
 fn escape_focus_loss_and_a_lost_selection_restore_the_exact_bytes() {
     let (mut h, target) = selected("gizmo-cancel.scene.yaml");
     let before = document(&mut h);

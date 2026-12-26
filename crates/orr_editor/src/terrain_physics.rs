@@ -11,6 +11,8 @@ pub struct TerrainPhysicsView {
     pub identity: String,
     pub revision: Option<[u8; 32]>,
     pub model: Option<Arc<StaticModel>>,
+    /// The ground the bodies collide with.
+    pub terrain: Option<Arc<orr_terrain::Terrain>>,
     pub error: Option<String>,
 }
 impl TerrainPhysicsView {
@@ -41,12 +43,14 @@ impl TerrainPhysicsView {
                     self.identity = terrain.asset_id().to_string();
                     self.revision = Some(terrain.revision());
                     self.model = model;
+                    self.terrain = Some(Arc::new(terrain));
                     self.error = runtime_error;
                 }
                 Err(error) => {
                     self.admitted = false;
                     self.revision = None;
                     self.model = None;
+                    self.terrain = None;
                     self.error = Some(error);
                 }
             }

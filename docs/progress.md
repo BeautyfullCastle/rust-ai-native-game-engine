@@ -4,6 +4,9 @@
 
 ## 지금 되는 것
 
+- **3D 에디터의 새 물체 위치 (2026-12-27)**: `+ 3D Box`, `+ Terrain Sphere`, `+ Shape`로 넣는 물체가 고정 좌표 (0, 5, 0) 대신 3D 뷰 가운데가 가리키는 표면(지형, 충돌체, y = 0 바닥)에 놓인다. 자리가 차 있으면 움직이는 물체는 위로, 바닥과 벽은 +X로 옮긴다. 하늘을 보면 카메라 초점에 놓는다. 좌표는 0.05 단위다. `+ Light`는 그대로다. Hierarchy의 `Delete`는 filter 칸 오른쪽으로 옮겼다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 규칙은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#where-a-new-body-goes)다.
+- **3D 에디터의 물체 추가와 질량 (2026-12-27)**: Yard3D, ViewYard3D, HullYard, TerrainYard3D의 Hierarchy에 `+ Shape` 메뉴(Box, Sphere, Capsule, Floor, Wall)를 더했다. 움직이는 물체는 엔진의 질량 함수로 밀도 1의 질량과 관성을 받는다. Inspector에 `mass` 칸이 있고, 모양·크기·질량을 바꾸면 전에 모양과 맞던 관성만 같은 Undo 단계에서 따라 바뀐다. 맞지 않으면 안내와 `Fix inertia` 단추를 보여 준다. `orr`의 원격 편집 동작은 바뀌지 않았다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 설명은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#add-a-body)다.
+
 아래는 2026-11-11~12에 윈도우 11(NVIDIA RTX 4060)에서 직접 실행해 확인한 항목이다. 실행 방법은 [README](../README.md)에 있다.
 
 - **빌드**: `cargo build-all` 한 줄로 에디터와 게임 실행 파일이 모두 만들어진다.
@@ -155,5 +158,7 @@
 CI (2026-12-21): `.github/workflows/ci.yml` 하나만 둔다. 리눅스(ubuntu-24.04)에서 골든 체크섬 시험(`orr_fp`·`orr_games`·`orr_physics3d`·`orr_terrain_physics3d`·`orr_wasm_bench`·`orr_session` arena)과 `cargo test --locked --workspace --release --no-fail-fast`를 `Swatinem/rust-cache` 캐시와 함께 돈다. `mesa-vulkan-drivers`(Lavapipe)와 `fonts-nanum`을 깔면 이 컨테이너에서 예전 환경 실패(`hdr`, `flow_clarity`)까지 3552 통과·0 실패여서 제외하는 시험은 없다(캐시 없이 이 컨테이너 4코어 77분, GitHub 러너 첫 성공 실행 2시간·잡 제한 240분). 윈도우·GPU 실기·브라우저·`full` 기능은 CI가 보지 않는다. 첫 main 실행에서 러너의 Rust 1.100.1이 시험 실행 파일을 새 배치(`target/<profile>/build/<pkg>/<hash>/…`)에 두어 `orr_ffi`·`orr_tui`의 FFI 시험 5개가 `orr_ffi` cdylib을 못 찾았다. 실행 파일의 가장 가까운 `release`/`debug` 조상을 프로필 폴더로 쓰게 고쳐 1.97·1.100.1 둘 다 통과한다. main에서 도는 중인 실행은 취소하지 않는다(PR만 `cancel-in-progress`).
 
 CI 대기열과 빌드 시간 (2026-12-26): 두 작업이 한 대기열을 써서, 90분짜리 `workspace`를 기다리는 사이 다음 병합이 오면 3분짜리 `golden`까지 취소됐다(최근 60회 중 14회 취소). 이제 `golden`은 main 커밋마다 기다리지 않고 돌고, `workspace`는 기다리는 것 중 최신 커밋만 남긴다. `workspace`의 95분 중 88분은 시험 바이너리를 thin LTO로 링크하는 시간이어서, 이 작업만 LTO를 끄고 `codegen-units = 16`으로 빌드한다(이 컨테이너 4코어에서 캐시 없이 컴파일 11분 23초와 시험 6분 12초, 4087 통과·0 실패. 예전 설정은 2026-12-21에 합쳐 77분). 배포 설정 그대로 보는 것은 `golden`이며, 빠져 있던 `orr_ecs` `serialize`, `orr_physics` `physics`, `orr_games` `hull_yard`, `orr_physics3d` `sensors`·`session_hulls`를 더했다. 그래서 LTO를 켤 때만 나는 결함은 골든 묶음 밖에서는 CI가 잡지 못한다.
+
+CI 색 출력 (2026-12-26): `orr pack` 시험이 들어온 뒤 main의 `workspace`가 끝까지 돈 세 번 모두 `a_failed_build_shows_cargo_errors_and_leaves_no_folder` 하나로 실패했다. CI의 `CARGO_TERM_COLOR=always`가 cargo 오류 글 사이에 색 코드를 넣어 시험이 찾는 문장과 달라졌다. 제품 결함은 아니며, 시험이 띄우는 `orr`에 `CARGO_TERM_COLOR=never`를 준다. cargo 출력 글을 찾는 시험은 색 설정을 직접 정한다.
 
 `main`만 오래 유지한다. 작업마다 짧은 브랜치 하나를 만들고, 빌드와 테스트가 통과하면 바로 `main`에 합친 뒤 브랜치를 지운다. 자세한 규칙은 [AGENTS.md](../AGENTS.md)의 Delivery rules에 있다.

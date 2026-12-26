@@ -32,6 +32,10 @@ mod navigation_export;
 mod close_review;
 #[path = "app/gizmo.rs"]
 mod gizmo;
+#[path = "app/bodies.rs"]
+mod bodies;
+#[path = "app/spawn_place.rs"]
+mod spawn_place;
 #[path = "app/work_status.rs"]
 mod work_status;
 #[path = "app/export_guide.rs"]
@@ -2310,23 +2314,28 @@ impl EditorApp {
 
     fn hierarchy(&mut self, ui: &mut Ui) {
         crate::theme::panel_title(ui, "Hierarchy");
-        ui.horizontal(|ui| {
-            if !(self.editor.can_mutate() && self.editor.previewing().is_none()) { ui.disable(); }
+        let editable = self.editor.can_mutate() && self.editor.previewing().is_none();
+        ui.horizontal_wrapped(|ui| {
+            if !editable { ui.disable(); }
+            // Narrower buttons keep the add row on one line in the default panel.
+            ui.spacing_mut().button_padding.x = crate::theme::space::SM;
+            ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
             if self.editor.game() == crate::game::EditorGame::PhysGame && ui.button("+ Body").on_hover_text("Spawn a dynamic circle at the view center").clicked() {
                 let c = self.editor.camera.center;
                 self.editor.spawn_body(c);
             }
-            if self.editor.game().is_3d() && !self.editor.game().is_room() && !self.editor.game().is_navigation() && !self.editor.game().has_mesh_view() && ui.add_enabled(self.editor.mode()==Mode::Edit, egui::Button::new(if self.editor.game().is_terrain() { "+ Terrain Sphere" } else { "+ 3D Box" })).clicked() {
-                self.editor.spawn_yard_body(orr_fp::FPVec3::new(FP::ZERO,FP::from_int(5),FP::ZERO));
-            }
+            self.add_body_buttons(ui);
             if self.editor.supports_scene_lights() && ui.add_enabled(self.editor.mode()==Mode::Edit, egui::Button::new("+ Light")).on_hover_text("Add an entity with a point light (orr_gfx::Light) above the scene center. Change its kind, color, range, shadows and layers in the inspector.").clicked() {
                 self.editor.spawn_light(orr_fp::FPVec3::new(FP::ZERO,FP::from_int(4),FP::ZERO));
             }
-            if ui.add_enabled(!self.editor.game().is_room() && self.editor.selection().is_some() && self.editor.selected_guids().len() <= 1, egui::Button::new("Delete")).on_disabled_hover_text("Room walls use the validated removal action in Room level authoring.").clicked() {
+        });
+        ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let deletable = editable && !self.editor.game().is_room() && self.editor.selection().is_some() && self.editor.selected_guids().len() <= 1;
+            if ui.add_enabled(deletable, egui::Button::new("Delete")).on_disabled_hover_text("Room walls use the validated removal action in Room level authoring.").clicked() {
                 self.editor.delete_selected();
             }
-        });
-        ui.add(egui::TextEdit::singleline(&mut self.ui.filter).hint_text("filter").desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::singleline(&mut self.ui.filter).hint_text("filter").desired_width(f32::INFINITY));
+        }));
         ui.separator();
         let selected_count = self.editor.selected_guids().len();
         let filter = self.ui.filter.to_lowercase();
@@ -2570,6 +2579,7 @@ impl EditorApp {
         let mut events: Vec<(Owner, InspEvent)> = Vec::new();
         let mut add: Option<String> = None;
         let mut remove: Option<String> = None;
+        let mut mass_actions = Vec::new();
         let selection = self.editor.selection().cloned();
         let inspect = self.editor.inspect().cloned();
         let sample = self.on_sample_scene();
@@ -2654,6 +2664,9 @@ impl EditorApp {
                             }
                             }
                             events.extend(evs.into_iter().map(|e| (Owner::Component(name.clone()), e)));
+                            if name == crate::viewport3d::gizmo::BODY {
+                                bodies::mass_section(ui, base, editor, &ins.components, &mut mass_actions);
+                            }
                             // One row, right-aligned: the action is there when wanted and quiet otherwise.
                             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 18.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.add(egui::Button::new(RichText::new("Remove component").size(crate::theme::text::CAPTION).color(crate::theme::TEXT_WEAK)).frame(false)).clicked() {
@@ -2696,6 +2709,7 @@ impl EditorApp {
             events.push((Owner::Component(orr_gfx::names::MATERIAL.into()), InspEvent::End));
         }
         self.apply_inspector_events(events);
+        self.apply_mass_actions(mass_actions);
         if let Some(n) = add {
             self.editor.add_component(&n);
         }
