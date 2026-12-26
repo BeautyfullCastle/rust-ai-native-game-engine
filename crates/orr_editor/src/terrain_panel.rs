@@ -173,15 +173,18 @@ impl TerrainPanel {
         // The document validates the lexical path and rejects symlinks itself.
         Ok(expected.to_path_buf())
     }
+    /// The terrain document has no entity in it, so this does not wait for
+    /// [`Editor::yard_rows_coherent`]. That is false for a few frames after every scene edit;
+    /// a panel that followed it would move and disable the buttons under the pointer.
     fn require_context(editor: &Editor) -> Result<PathBuf, String> {
         let scene = Self::local_scene(editor)?;
         if editor.mode() != Mode::Edit
             || !editor.can_mutate()
             || editor.previewing().is_some()
-            || !editor.yard_rows_coherent()
+            || editor.snapshot().is_none()
         {
             return Err(
-                "Terrain requires coherent local Yard3D Edit mode without a preview".into(),
+                "Terrain requires local Yard3D Edit mode without a preview".into(),
             );
         }
         Ok(scene)
