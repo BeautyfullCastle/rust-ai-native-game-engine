@@ -355,7 +355,7 @@ fn static_override_linear_color_orthographic_and_legacy_contract() {
             f64::from(metal),
             0.5,
         )
-        .map(|x| x * f64::from(light.intensity));
+        .map(|x| x * oracle::LIGHT_PI * f64::from(light.intensity));
         // Widely separated fragments have identical V in orthographic projection.
         // HDR must ignore exposure/tone mapping and OPAQUE must ignore alpha.
         for (x, y) in [(8, 8), (16, 16), (24, 24)] {
@@ -419,6 +419,43 @@ fn imported_factors_reach_the_pixels_without_a_material_table() {
     assert!(differs(diffuse, smooth), "roughness");
     assert!(differs(smooth, metal), "metallic");
     assert!(differs(metal, rough_metal), "metal roughness");
+}
+
+/// The band for an imported dielectric against legacy diffuse of the same color,
+/// away from the highlight: 10 % of the legacy value plus 0.02, per channel.
+#[test]
+fn imported_dielectric_matches_diffuse_brightness_and_rough_metal_keeps_ambient() {
+    use orr_render::{Camera3D, Lighting, ModelRenderer};
+    let (_guard, g) = gpu();
+    let cam = Camera3D::orthographic([0.0, 0.0, 5.0], [0.0; 3], 1.0);
+    let texture = target(&g, 32, TextureFormat::Rgba16Float);
+    let view = g.create_texture_view(&texture, None);
+    let center = |metallic: f32, roughness: f32, direction: [f32; 3]| {
+        let light = Lighting { direction, intensity: 0.7, ambient: 0.3, shadows: false, ..Default::default() };
+        let mut renderer =
+            ModelRenderer::new(g.clone(), TextureFormat::Rgba16Float, imported_quad(metallic, roughness)).unwrap();
+        renderer.draw(&view, (32, 32), &cam, &light).unwrap();
+        let offset = (16 * 32 + 16) * 8;
+        let pixels = g.read_texture(&texture);
+        decode_rgba16f_texel(pixels[offset..offset + 8].try_into().unwrap())
+    };
+    let sunlit = [-0.6, 0.0, -0.8];
+    let legacy = center(0.0, 1.0, sunlit);
+    for roughness in [0.99, 0.5] {
+        let dielectric = center(0.0, roughness, sunlit);
+        eprintln!("legacy {legacy:?} roughness {roughness} {dielectric:?}");
+        for i in 0..3 {
+            assert!((dielectric[i] - legacy[i]).abs() <= 0.1 * legacy[i] + 0.02, "roughness {roughness} channel {i}");
+        }
+    }
+    // The sun is behind the quad, so only the ambient term is left.
+    let behind = [0.0, 0.0, 1.0];
+    let shaded = center(0.0, 1.0, behind);
+    let metal = center(1.0, 0.8, behind);
+    eprintln!("in shadow: legacy {shaded:?} rough metal {metal:?}");
+    for i in 0..3 {
+        assert!(metal[i] > 0.25 * shaded[i] && metal[i] <= shaded[i], "channel {i}");
+    }
 }
 
 #[cfg(feature = "animation")]
@@ -655,7 +692,7 @@ fn perspective_material_uses_fragment_view_direction_against_analytic_plane_orac
         let response = |v| {
             let brdf = oracle::brdf([0.0, 0.0, 1.0], v, light, base, f64::from(metal), 0.25);
             std::array::from_fn::<_, 3, _>(|i| {
-                brdf[i] * light[2] * f64::from(lighting.color[i]) * f64::from(lighting.intensity)
+                brdf[i] * oracle::LIGHT_PI * light[2] * f64::from(lighting.color[i]) * f64::from(lighting.intensity)
             })
         };
         let wrong_constant_view = response([0.0, 0.0, 1.0]);
@@ -1036,7 +1073,8 @@ fn composed_constant_probe_replaces_hemisphere_and_suppresses_metal_diffuse() {
                 exposure: 1.0,
                 ..Default::default()
             };
-            let sun = brdf.map(|b| b * light[2] * f64::from(lighting.intensity));
+            let sun = brdf.map(|b| b * oracle::LIGHT_PI * light[2] * f64::from(lighting.intensity));
+            let ambient = oracle::ambient(base, f64::from(metal), f64::from(0.45_f32), 1.0);
             for (enabled, sample) in direct_samples.iter_mut().enumerate() {
                 let mut scene =
                     ImportedSceneRenderer::new(g.clone(), TextureFormat::Rgba16Float).unwrap();
@@ -1057,9 +1095,7 @@ fn composed_constant_probe_replaces_hemisphere_and_suppresses_metal_diffuse() {
                     .unwrap();
                 let pixels = g.read_texture(&texture);
                 let indirect = if enabled == 1 { probe } else { [hemisphere; 3] };
-                let expected = std::array::from_fn(|i| {
-                    sun[i] + base[i] * (1.0 - f64::from(metal)) * 0.96 * indirect[i]
-                });
+                let expected = std::array::from_fn(|i| sun[i] + ambient[i] * indirect[i]);
                 for (x, y) in [(16_u32, 32_u32), (32, 32), (48, 32)] {
                     // Analytic world X is in [-.5,.5], Y=Z=0. Grid q is in
                     // [1.25,1.75], hence every edge distance exceeds one cell.
@@ -1083,15 +1119,13 @@ fn composed_constant_probe_replaces_hemisphere_and_suppresses_metal_diffuse() {
         assert!((dielectric_on[2] - dielectric_off[2]).abs() > 0.05);
         // Reject additive hemisphere: the reference contains replacement only,
         // and the discarded fallback is much larger than readback tolerance.
-        assert!(base[2] * 0.96 * hemisphere > 0.03);
-        assert_eq!(metal[0], metal[1], "metal received diffuse probes");
+        assert!(base[2] * hemisphere > 0.03);
+        // The metal reflects the probe instead of the hemisphere.
+        assert!((metal[1][2] - metal[0][2]).abs() > 0.05);
     }
-    // Metal direct-off really is black, but that alone would be vacuous. The
-    // direct-on metal has nonzero independently checked GGX response.
-    assert_eq!(samples[1][0][1], [0.0, 0.0, 0.0, 1.0]);
     assert!(samples[1][1][1][2] > 0.05);
     // A missing (1-metal) factor would visibly add this positive probe signal.
-    assert!(base[2] * 0.96 * probe[2] > 0.1);
+    assert!(base[2] * probe[2] > 0.1);
 }
 
 #[cfg(feature = "imported-scene")]
@@ -1150,7 +1184,7 @@ fn composed_shadow_removes_only_sun_for_dielectric_and_metal() {
             f64::from(metal),
             f64::from(0.45_f32),
         )
-        .map(|b| b * l[2] * f64::from(0.8_f32));
+        .map(|b| b * oracle::LIGHT_PI * l[2] * f64::from(0.8_f32));
         assert!(
             sun[2] > 0.02,
             "weak diffuse/specular sun control: metal={metal}"
@@ -1211,11 +1245,12 @@ fn composed_shadow_removes_only_sun_for_dielectric_and_metal() {
                 );
                 let residual: [f64; 3] = std::array::from_fn(|i| {
                     point_brdf[i]
+                        * oracle::LIGHT_PI
                         * pl[2]
                         * attenuation
                         * f64::from(point.intensity)
                         * f64::from(point.color[i])
-                        + base[i] * (1.0 - f64::from(metal)) * 0.96 * 0.075
+                        + oracle::ambient(base, f64::from(metal), f64::from(0.45_f32), 1.0)[i] * 0.075
                 });
                 assert!(residual[2] > 0.02, "shadowed receiver must not be black");
                 let visibility = if shadow_index == 1 && blocked {

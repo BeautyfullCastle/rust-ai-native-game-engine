@@ -42,6 +42,20 @@ pub fn brdf(
         (1.0 - f) * base[i] * (1.0 - metal) / std::f64::consts::PI + f * d * g / (4.0 * nv * nl)
     })
 }
+/// Sun and point lights carry PI in their intensity, so a white Lambert surface returns their value.
+pub const LIGHT_PI: f64 = std::f64::consts::PI;
+/// What unit hemisphere or probe light returns: Karis' mobile split-sum fit for the
+/// specular lobe, and the diffuse lobe scaled by what that leaves.
+pub fn ambient(base: [f64; 3], metal: f64, rough: f64, nv: f64) -> [f64; 3] {
+    let r = [1.0 - rough, 0.0425 - 0.0275 * rough, 1.04 - 0.572 * rough, -0.04 + 0.022 * rough];
+    let a004 = (r[0] * r[0]).min(2.0_f64.powf(-9.28 * nv)) * r[0] + r[1];
+    let (scale, bias) = (-1.04 * a004 + r[2], 1.04 * a004 + r[3]);
+    std::array::from_fn(|i| {
+        let f0 = 0.04 * (1.0 - metal) + base[i] * metal;
+        let reflected = (f0 * scale + bias).clamp(0.0, 1.0);
+        base[i] * (1.0 - metal) * (1.0 - reflected) + reflected
+    })
+}
 pub fn srgb_decode(v: u8) -> f64 {
     let v = f64::from(v) / 255.0;
     if v <= 0.04045 {
