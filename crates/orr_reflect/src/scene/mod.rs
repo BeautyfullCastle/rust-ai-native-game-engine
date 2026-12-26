@@ -171,6 +171,8 @@ impl Scene {
     /// and every entity reference points at an entity of the scene, so
     /// [`bake`](Self::bake) can only fail if the target `Frame` lacks a type.
     pub fn parse(text: &str, registry: &TypeRegistry) -> Result<Scene, SceneError> {
+        // Notepad and PowerShell can save UTF-8 with a byte order mark.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let root = node::parse(text).map_err(|d| SceneError { diagnostics: vec![d] })?;
         #[cfg(not(feature = "linked-prefabs"))]
         let mut scene = decode::decode_scene(&root, registry).map_err(|diagnostics| SceneError { diagnostics })?;
