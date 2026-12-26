@@ -154,6 +154,26 @@ fn a_box_looked_at_gets_the_new_one_on_top() {
     }
 }
 
+/// A change notice can arrive just before a press. The bodies of the scene are then unknown for a
+/// few frames, and both presses must still add their body, the second on top of the first.
+#[test]
+fn a_press_during_a_scene_refresh_still_adds_the_body() {
+    let mut h = app("spawn-refresh.scene.yaml");
+    look(&mut h, [6.0, 0.0, -4.0], 0.6);
+    let rows = h.state().editor.rows().len();
+    for _ in 0..2 {
+        h.state_mut().editor.host_call("watch.subscribe", serde_json::json!({"topics": ["history"]})).unwrap();
+        assert!(!h.state().editor.yard_rows_coherent());
+        h.get_by_label("+ 3D Box").click();
+        h.step();
+    }
+    settle(&mut h);
+    assert_eq!(h.state().editor.rows().len(), rows + 2, "{:?}", h.state().editor.status());
+    let top = h.state().editor.selection().expect("the last body is selected").clone();
+    near(position(&mut h, &top), 6.0, 1.5, -4.0);
+    assert_eq!(h.state().editor.history().entries.len(), 2);
+}
+
 #[test]
 fn a_static_wall_goes_beside_what_is_in_its_place() {
     let mut h = app("spawn-wall.scene.yaml");

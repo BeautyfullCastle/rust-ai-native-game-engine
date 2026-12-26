@@ -164,4 +164,6 @@ CI 대기열과 빌드 시간 (2026-12-26): 두 작업이 한 대기열을 써�
 
 CI 색 출력 (2026-12-26): `orr pack` 시험이 들어온 뒤 main의 `workspace`가 끝까지 돈 세 번 모두 `a_failed_build_shows_cargo_errors_and_leaves_no_folder` 하나로 실패했다. CI의 `CARGO_TERM_COLOR=always`가 cargo 오류 글 사이에 색 코드를 넣어 시험이 찾는 문장과 달라졌다. 제품 결함은 아니며, 시험이 띄우는 `orr`에 `CARGO_TERM_COLOR=never`를 준다. cargo 출력 글을 찾는 시험은 색 설정을 직접 정한다.
 
+CI 복구 (2026-12-26, 두 번째): main의 `workspace`가 실패하던 원인 둘을 고쳤다. (1) `4ac6c16e`부터 매번: 시험 하네스를 끈 `orr_editor` 실행 파일에 `mod console`이 들어가 `orr_tui` `deps`의 검사에 걸렸다. 윈도우 전용 `console.rs`를 라이브러리로 옮겼고 동작은 같다. 윈도우에서 다시 실행해 보지는 않았다. (2) 간헐(`e17b9189`에서 한 번): 편집 알림 직후 개체 목록을 새로 받는 동안 `+ 3D Box`나 `+ Shape`를 누르면 에디터가 클릭을 버렸다. 이제 3D 화면 클릭처럼 최대 2초 기다렸다가 넣는다. 회귀 시험은 `yard3d_spawn_place`의 `a_press_during_a_scene_refresh_still_adds_the_body`다.
+
 `main`만 오래 유지한다. 작업마다 짧은 브랜치 하나를 만들고, 빌드와 테스트가 통과하면 바로 `main`에 합친 뒤 브랜치를 지운다. 자세한 규칙은 [AGENTS.md](../AGENTS.md)의 Delivery rules에 있다.
