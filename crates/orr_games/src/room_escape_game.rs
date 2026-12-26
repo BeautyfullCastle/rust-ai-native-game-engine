@@ -576,7 +576,7 @@ fn move_axis(frame: &mut Frame, origin: FPVec3, requested: FP, x_axis: bool) -> 
         direction,
         distance,
         PLAYER_RADIUS,
-        QueryFilter { mask: WALL_LAYER },
+        QueryFilter { mask: WALL_LAYER, ..QueryFilter::default() },
     ) {
         Some(hit) => (hit.distance - SKIN).max(FP::ZERO).min(distance),
         None => distance,
@@ -597,7 +597,7 @@ fn can_interact(frame: &mut Frame, from: FPVec3, to: FPVec3) -> bool {
         from,
         delta,
         distance_sq.sqrt(),
-        QueryFilter { mask: WALL_LAYER },
+        QueryFilter { mask: WALL_LAYER, ..QueryFilter::default() },
     )
     .is_none()
 }

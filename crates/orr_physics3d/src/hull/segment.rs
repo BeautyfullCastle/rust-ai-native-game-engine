@@ -29,6 +29,13 @@ struct Segment {
 }
 
 impl Segment {
+    /// The axis of the sphere or capsule `shape` in the frame of `hull`.
+    fn new(shape: &Shape, transform: &Xf, hull: &Xf) -> Segment {
+        let (start, end) = segment_of(shape, transform);
+        let start = hull.to_local(start);
+        Segment { start, delta: hull.to_local(end) - start, radius: shape.radius }
+    }
+
     fn at(&self, t: FP) -> FPVec3 {
         self.start + self.delta * t
     }
@@ -69,14 +76,12 @@ impl Segment {
 pub(super) fn segment_hull(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: &Xf, margin: FP, hulls: &HullSet) -> Manifold {
     let mut manifold = Manifold::default();
     let Some(hull) = hulls.get(b.hull) else { return manifold };
-    let (start, end) = segment_of(a, transform_a);
-    let start = transform_b.to_local(start);
-    let segment = Segment { start, delta: transform_b.to_local(end) - start, radius: a.radius };
+    let segment = Segment::new(a, transform_a, transform_b);
     let shape = hull.view();
     if shape.faces.iter().any(|face| Polytope::clearance(face, &segment.ends()) > segment.radius + margin) {
         return manifold;
     }
-    let inside = segment.clip(shape.faces.iter().map(|face| (face.normal * face.offset, face.normal)));
+    let inside = inside(&shape, &segment);
     let apart = match inside {
         Some(_) => false,
         None => separated(&mut manifold, &shape, &segment, margin),
@@ -91,6 +96,21 @@ pub(super) fn segment_hull(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: 
     }
     manifold.finish();
     manifold
+}
+
+/// Parameter range of the segment inside the hull.
+fn inside(shape: &Polytope, segment: &Segment) -> Option<(FP, FP)> {
+    segment.clip(shape.faces.iter().map(|face| (face.normal * face.offset, face.normal)))
+}
+
+/// True if the sphere or capsule `a` and the hull overlap or touch.
+pub(super) fn segment_touches(a: &Shape, transform_a: &Xf, shape: &Polytope, transform_b: &Xf) -> bool {
+    let segment = Segment::new(a, transform_a, transform_b);
+    if shape.faces.iter().any(|face| Polytope::clearance(face, &segment.ends()) > segment.radius) {
+        return false;
+    }
+    let reach = i128::from(segment.radius.raw());
+    inside(shape, &segment).is_some() || closest(shape, &segment).2 <= reach * reach
 }
 
 /// Closest points of a segment that misses the hull: parameter, hull point,
