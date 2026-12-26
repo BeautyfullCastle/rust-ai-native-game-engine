@@ -1,6 +1,7 @@
 //! The add menu of 3D bodies and the mass section of the Inspector.
 
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use egui::{Id, Ui};
 use orr_fp::{FPVec3, FP};
@@ -9,6 +10,17 @@ use orr_reflect::{FieldDesc, TypeDesc, Value};
 use super::EditorApp;
 use crate::editor::{Editor, MassState, Mode, NewBody};
 use crate::inspector::{show_component, InspEvent};
+
+/// How long a pressed add button waits for the entity rows of the current frame.
+const ADD_WAIT: Duration = Duration::from_secs(2);
+
+/// A pressed add button whose body has no place yet.
+pub(super) struct WaitingBody {
+    /// `None` is the one-click body.
+    shape: Option<NewBody>,
+    scene: u64,
+    until: Instant,
+}
 
 pub(super) enum MassAction {
     Field(InspEvent),
@@ -58,10 +70,7 @@ impl EditorApp {
         let edit = self.editor.mode() == Mode::Edit;
         let usual = if game.is_terrain() { "+ Terrain Sphere" } else { "+ 3D Box" };
         if ui.add_enabled(edit, egui::Button::new(usual)).clicked() {
-            // Both the box and the terrain sphere are a meter across.
-            if let Some(pos) = self.spawn_place(FPVec3::splat(FP::HALF), false) {
-                self.editor.spawn_yard_body(pos);
-            }
+            self.add_body(None);
         }
         let mut chosen = None;
         ui.add_enabled_ui(edit, |ui| {
@@ -74,10 +83,41 @@ impl EditorApp {
                 }
             });
         });
-        if let Some(kind) = chosen {
-            if let Some(pos) = self.spawn_place(kind.half_extents(), kind.is_static()) {
-                self.editor.spawn_shape(kind, pos);
+        if chosen.is_some() {
+            self.add_body(chosen);
+        }
+    }
+
+    /// After any edit, also one of another client, the bodies of the scene are unknown for a few
+    /// frames. A button pressed then waits for them instead of doing nothing.
+    fn add_body(&mut self, shape: Option<NewBody>) {
+        self.ui.waiting_bodies.push_back(WaitingBody { shape, scene: self.editor.scene_load_epoch(), until: Instant::now() + ADD_WAIT });
+        self.add_waiting_bodies();
+    }
+
+    /// Adds the oldest waiting body once its place can be found. Each one changes the scene, so
+    /// the next waits again. Call after the editor took in what the host said.
+    pub(super) fn add_waiting_bodies(&mut self) {
+        let Some(waiting) = self.ui.waiting_bodies.front() else { return };
+        if self.editor.mode() != Mode::Edit || waiting.scene != self.editor.scene_load_epoch() {
+            self.ui.waiting_bodies.clear();
+        } else if self.editor.yard_rows_coherent() {
+            let shape = waiting.shape;
+            self.ui.waiting_bodies.pop_front();
+            match shape {
+                Some(kind) => {
+                    let pos = self.spawn_place(kind.half_extents(), kind.is_static());
+                    self.editor.spawn_shape(kind, pos);
+                }
+                // Both the box and the terrain sphere are a meter across.
+                None => {
+                    let pos = self.spawn_place(FPVec3::splat(FP::HALF), false);
+                    self.editor.spawn_yard_body(pos);
+                }
             }
+        } else if Instant::now() >= waiting.until {
+            self.ui.waiting_bodies.clear();
+            self.editor.error("The scene did not update in time. Add the body again");
         }
     }
 
