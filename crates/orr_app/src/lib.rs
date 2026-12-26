@@ -18,6 +18,8 @@ mod audio_settings;
 mod capture;
 mod cli;
 mod clicks;
+#[cfg(windows)]
+mod console;
 mod dial;
 mod font;
 mod gamepad;

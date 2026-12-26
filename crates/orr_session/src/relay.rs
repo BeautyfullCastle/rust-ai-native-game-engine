@@ -32,6 +32,7 @@ use orr_proto::{
     input_encoded_len, Bundle, Channel, ClientMsg, Hello, InputEntry, Link, LinkEvent, RejectReason, ServerMsg, TimeSync, Welcome,
     FLAG_ABSENT, FLAG_REPEATED, MAX_INPUT_ENTRIES, NO_SLOT,
 };
+use orr_ecs::Frame;
 use orr_sim::{Game, PlayerSlot, RawPlayerSignal, SignalKind, SimCommand};
 
 use crate::dump::DesyncDump;
@@ -573,11 +574,16 @@ struct PendingSnapshot {
 const MICRO: u64 = 1_000_000;
 
 type ConfigFn<G> = Box<dyn FnMut(&Welcome) -> <G as Game>::Config>;
+type FirstFrameFn = Box<dyn Fn(&mut Frame) + Send>;
 
 /// See the module docs.
 pub struct RelayClient<G: Game, L: Link> {
     cfg: RelayClientConfig,
     make_config: ConfigFn<G>,
+    /// Fills the first frame in place of `Game::setup`.
+    first_frame: Option<FirstFrameFn>,
+    /// That frame as it was at tick 0, for a dump made before the first anchor.
+    start: Option<Anchor>,
     dumps: Box<dyn DumpSink>,
     source: Option<RelaySource<G, L>>,
     session: Option<Session<G, RelaySource<G, L>>>,
@@ -634,6 +640,8 @@ impl<G: Game, L: Link> RelayClient<G, L> {
             delay: cfg.min_delay,
             cfg,
             make_config: Box::new(make_config),
+            first_frame: None,
+            start: None,
             dumps: Box::new(dumps),
             source: Some(RelaySource::new(link, redundancy)),
             session: None,
@@ -666,6 +674,13 @@ impl<G: Game, L: Link> RelayClient<G, L> {
             base_anchor: None,
             stats: ClientStats::default(),
         }
+    }
+
+    /// Starts from the frame `fill` makes (a baked scene) in place of `Game::setup`. Every client of
+    /// a room must make the same frame, so put its checksum into the build id.
+    pub fn with_first_frame(mut self, fill: impl Fn(&mut Frame) + Send + 'static) -> Self {
+        self.first_frame = Some(Box::new(fill));
+        self
     }
 
     pub fn state(&self) -> &ClientState {
@@ -1105,7 +1120,15 @@ impl<G: Game, L: Link> RelayClient<G, L> {
         let source = self.source.take().expect("source not yet in a session");
         match snapshot {
             None => {
-                self.session = Some(Session::new(config, cfg, source));
+                self.session = Some(match &self.first_frame {
+                    Some(fill) => {
+                        let session = Session::from_setup(cfg, source, fill);
+                        let frame = session.predicted_frame();
+                        self.start = Some(Anchor { tick: 0, checksum: frame.checksum(), frame_bytes: frame.to_bytes() });
+                        session
+                    }
+                    None => Session::new(config, cfg, source),
+                });
                 self.init_clock();
                 self.submitting = true;
                 self.state = ClientState::Playing;
@@ -1259,7 +1282,7 @@ impl<G: Game, L: Link> RelayClient<G, L> {
             .cloned();
         let (anchor_tick, anchor_checksum, anchor_frame) = match anchor {
             Some(a) => (a.tick, a.checksum, a.frame_bytes),
-            None => (0, 0, Vec::new()),
+            None => self.start.as_ref().map_or((0, 0, Vec::new()), |a| (0, a.checksum, a.frame_bytes.clone())),
         };
         let mut ticks = Vec::new();
         for (expect, (&t, b)) in (anchor_tick + 1..).zip(self.src().log.range(anchor_tick + 1..)) {

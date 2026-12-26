@@ -51,8 +51,13 @@ png = "0.18"
 # Overlay text: reads TrueType and OpenType files and rasterizes glyphs (MIT OR Apache-2.0; already in the lock file through egui).
 ab_glyph = "0.2"
 
+# A game built without a console still says why it failed (`console.rs`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 bytemuck = { version = "1", features = ["derive"] }
+tempfile = "3"
 orr_fp = { path = "../orr_fp" }
 orr_games = { path = "../orr_games" }
 orr_sample = { path = "../orr_sample" }

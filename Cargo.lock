@@ -3212,6 +3212,8 @@ dependencies = [
  "orr_testgame",
  "orr_view",
  "png 0.18.1",
+ "tempfile",
+ "windows-sys 0.61.2",
  "winit",
  "xxhash-rust",
 ]
