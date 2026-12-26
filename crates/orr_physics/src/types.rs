@@ -221,13 +221,13 @@ pub struct Body {
     #[reflect(range = "-30000..=30000")]
     pub pos: FPVec2,
     /// Rotation in radians, kept in `(-pi, pi]` by the integrator.
-    #[reflect(range = "-3.1416..=3.1416")]
+    #[reflect(range = "-3.1416..=3.1416", unit = "rad")]
     pub angle: FP,
     /// Linear velocity.
     #[reflect(range = "-500..=500")]
     pub vel: FPVec2,
     /// Angular velocity (rad/s).
-    #[reflect(range = "-60..=60")]
+    #[reflect(range = "-60..=60", unit = "rad/s")]
     pub omega: FP,
     /// Inverse mass (0 = immovable).
     #[reflect(range = "0..=1000")]
@@ -403,7 +403,7 @@ pub struct PhysicsConfig {
     #[reflect(range = "0..=1000")]
     pub max_linear_speed: FP,
     /// Angular speed clamp for dynamic bodies.
-    #[reflect(range = "0..=1000")]
+    #[reflect(range = "0..=1000", unit = "rad/s")]
     pub max_angular_speed: FP,
     /// Sequential impulse iterations per tick.
     #[reflect(range = "1..=64")]
@@ -417,7 +417,7 @@ pub struct PhysicsConfig {
     #[reflect(range = "0..=100")]
     pub sleep_linear_speed: FP,
     /// Sleep limit for the angular speed (rad/s).
-    #[reflect(range = "0..=100")]
+    #[reflect(range = "0..=100", unit = "rad/s")]
     pub sleep_angular_speed: FP,
 }
 

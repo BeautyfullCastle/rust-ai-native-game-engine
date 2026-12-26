@@ -588,3 +588,18 @@ fn a_rotated_instance_is_marked_on_the_angle_row_and_reverts() {
     wait(&mut h, "the marks to clear", |h| marks(h) == 0);
     assert_eq!(read(&mut h, &instance, "orr_physics3d::Body", "rot"), rot);
 }
+
+#[test]
+fn a_typed_angle_on_an_instance_is_marked_and_reverts() {
+    let (_root, path) = physics_project();
+    let (mut h, a, _) = two_motors(&path);
+    let prop = a["e_00000002"].clone();
+    let original = read(&mut h, &prop, BODY, "angle");
+    select(&mut h, &prop);
+    set(&mut h, &prop, BODY, "angle", fixed(1));
+    wait(&mut h, "the override mark", |h| marks(h) == 1);
+    assert!(h.query_all(egui_kittest::kittest::By::new().value("57.3")).next().is_some(), "shown in degrees");
+    click(&mut h, "Revert");
+    wait(&mut h, "the mark to clear", |h| marks(h) == 0);
+    assert_eq!(read(&mut h, &prop, BODY, "angle"), original);
+}

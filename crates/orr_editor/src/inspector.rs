@@ -18,6 +18,7 @@
 //!   (a shape) a kind combo plus the fields of that kind, lists have
 //!   add/remove buttons. Ranges are shown as hover text and respected by the
 //!   drag; typed values outside them are refused by the document with a message.
+//! - A field with an angle unit is shown, edited and refused in degrees (see the `angle` module).
 //! - A unit quaternion is one row of Euler angles in degrees (see the `rotation` module), with the
 //!   stored x, y, z, w folded under it.
 //! - An asset path is a text field and a list of the matching files under the
@@ -30,10 +31,11 @@
 use egui::{Id, Sense, Ui};
 use orr_fp::{FPVec2, FPVec3, FP};
 use orr_fp::FP32;
-use orr_reflect::{decimal, range_text, Kind, Range, TaggedDesc, TypeDesc, Value};
+use orr_reflect::{decimal, range_text, Kind, Range, TaggedDesc, TypeDesc, Unit, Value};
 
 use crate::editor::{fp_of_f64, fp_to_f64};
 
+mod angle;
 mod rotation;
 
 /// What the user did in the inspector this frame.
@@ -72,14 +74,14 @@ pub fn show_component(ui: &mut Ui, base: Id, desc: &TypeDesc, value: &Value, out
         (Kind::Struct { fields, .. }, Value::Struct(vals)) => {
             for f in fields {
                 match vals.iter().find(|(n, _)| n == &f.name) {
-                    Some((_, v)) => show_field(ui, base, &f.name, &f.ty, v, &f.name, &f.doc, out),
+                    Some((_, v)) => show_field(ui, base, &f.name, &f.ty, f.unit_in(vals), v, &f.name, &f.doc, out),
                     None => {
                         ui.label(format!("{}: missing", f.name));
                     }
                 }
             }
         }
-        _ => show_field(ui, base, "value", desc, value, "", &desc.doc, out),
+        _ => show_field(ui, base, "value", desc, None, value, "", &desc.doc, out),
     }
 }
 
@@ -107,16 +109,19 @@ fn hover_text(doc: &str, ty: &TypeDesc) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn show_field(ui: &mut Ui, base: Id, label: &str, ty: &TypeDesc, value: &Value, path: &str, doc: &str, out: &mut Vec<InspEvent>) {
+fn show_field(ui: &mut Ui, base: Id, label: &str, ty: &TypeDesc, unit: Option<Unit>, value: &Value, path: &str, doc: &str, out: &mut Vec<InspEvent>) {
     let id = base.with(path);
-    let hover = hover_text(doc, ty);
+    let hover = match unit {
+        Some(unit) => angle::hover_text(doc, ty, unit),
+        None => hover_text(doc, ty),
+    };
     match (&ty.kind, value) {
         (Kind::Struct { fields, .. }, Value::Struct(vals)) => {
             let label = &mark_label(ui, label, path);
             crate::theme::header(label).id_salt(id).default_open(true).show(ui, |ui| {
                 for f in fields {
                     if let Some((_, v)) = vals.iter().find(|(n, _)| n == &f.name) {
-                        show_field(ui, base, &f.name, &f.ty, v, &join(path, &f.name), &f.doc, out);
+                        show_field(ui, base, &f.name, &f.ty, f.unit_in(vals), v, &join(path, &f.name), &f.doc, out);
                     }
                 }
             });
@@ -142,7 +147,7 @@ fn show_field(ui: &mut Ui, base: Id, label: &str, ty: &TypeDesc, value: &Value, 
             crate::theme::header(format!("{} [{}]", mark_label(ui, label, path), items.len())).id_salt(id).default_open(true).show(ui, |ui| {
                 for (i, item) in items.iter().enumerate() {
                     let name = format!("[{i}]");
-                    show_field(ui, base, &name, elem, item, &join(path, &name), "", out);
+                    show_field(ui, base, &name, elem, None, item, &join(path, &name), "", out);
                 }
             }).header_response.on_hover_text(&hover);
         }
@@ -150,7 +155,7 @@ fn show_field(ui: &mut Ui, base: Id, label: &str, ty: &TypeDesc, value: &Value, 
             crate::theme::header(format!("{} [{}]", mark_label(ui, label, path), items.len())).id_salt(id).default_open(true).show(ui, |ui| {
                 for (i, item) in items.iter().enumerate() {
                     let name = format!("[{i}]");
-                    show_field(ui, base, &name, elem, item, &join(path, &name), "", out);
+                    show_field(ui, base, &name, elem, None, item, &join(path, &name), "", out);
                 }
                 ui.horizontal(|ui| {
                     if ui.add_enabled(items.len() < *max, egui::Button::new("+ add")).clicked() {
@@ -170,7 +175,10 @@ fn show_field(ui: &mut Ui, base: Id, label: &str, ty: &TypeDesc, value: &Value, 
             // A row wider than the panel wraps instead of widening it, which would shift the viewport mid-drag.
             ui.horizontal_wrapped(|ui| {
                 ui.label(label).on_hover_text(&hover);
-                scalar(ui, id, ty, value, path, label, &hover, out);
+                match unit {
+                    Some(unit) => angle::field(ui, id, ty, unit, value, path, label, &hover, out),
+                    None => scalar(ui, id, ty, value, path, label, &hover, out),
+                }
                 override_mark(ui, path, out);
             });
         }
@@ -203,7 +211,7 @@ fn tagged_fields(ui: &mut Ui, base: Id, id: Id, t: &TaggedDesc, kind: &String, v
     if let Some(var) = t.variants.iter().find(|v| &v.name == kind) {
         for f in &var.fields {
             if let Some((_, v)) = vals.iter().find(|(n, _)| n == &f.name) {
-                show_field(ui, base, &f.name, &f.ty, v, &join(path, &f.name), &f.doc, out);
+                show_field(ui, base, &f.name, &f.ty, None, v, &join(path, &f.name), &f.doc, out);
             }
         }
     }

@@ -7,7 +7,7 @@
 use super::json::Json;
 use super::SCENE_SCHEMA;
 use crate::decimal;
-use crate::desc::{Kind, Range, TypeDesc};
+use crate::desc::{FieldDesc, Kind, Range, TypeDesc};
 use crate::registry::{TypeKind, TypeRegistry};
 use orr_fp::FP;
 
@@ -41,6 +41,17 @@ fn with_doc(j: Json, doc: &str) -> Json {
     } else {
         j.with("description", Json::str(doc))
     }
+}
+
+fn field_schema(field: &FieldDesc) -> Json {
+    let mut j = with_doc(desc_schema(&field.ty), &field.doc);
+    if let Some(unit) = field.unit {
+        j = j.with("x-unit", Json::str(unit.name()));
+        if !field.unit_kinds.is_empty() {
+            j = j.with("x-unit-kinds", Json::Arr(field.unit_kinds.iter().map(|k| Json::str(k)).collect()));
+        }
+    }
+    j
 }
 
 fn desc_schema(desc: &TypeDesc) -> Json {
@@ -87,7 +98,7 @@ fn desc_schema(desc: &TypeDesc) -> Json {
             ("maxItems", Json::num(max)),
         ]),
         Kind::Struct { fields, .. } => {
-            let props = fields.iter().map(|f| (f.name.clone(), with_doc(desc_schema(&f.ty), &f.doc))).collect();
+            let props = fields.iter().map(|f| (f.name.clone(), field_schema(f))).collect();
             Json::obj(vec![
                 ("type", Json::str("object")),
                 ("properties", Json::Obj(props)),

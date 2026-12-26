@@ -35,7 +35,7 @@
 use core::mem::{offset_of, size_of};
 
 use orr_fp::{fp, FPVec2, FP};
-use orr_reflect::{FieldDesc, Reflect, TaggedDesc, TypeDesc, TypeRegistry, Value, VariantDesc, ViewField};
+use orr_reflect::{FieldDesc, Reflect, TaggedDesc, TypeDesc, TypeRegistry, Unit, Value, VariantDesc, ViewField};
 
 use crate::types::{MAX_POLY_VERTS, SHAPE_CAPSULE, SHAPE_CIRCLE, SHAPE_POLYGON};
 use crate::joints::UNRECORDED;
@@ -251,7 +251,8 @@ impl Reflect for Joint {
                 FieldDesc::new("anchor_b", offset_of!(Joint, anchor_b), vec2("-1000..=1000"))
                     .with_doc("Anchor on b, in b's own frame."),
                 FieldDesc::new("length", offset_of!(Joint, length), fixed("-3.1416..=1000"))
-                    .with_doc("Distance between the anchors of a rod, the most of a rope, or the rest length of a spring. A prismatic joint's slide axis as an angle in radians in a's own frame."),
+                    .with_doc("Distance between the anchors of a rod, the most of a rope, or the rest length of a spring. A prismatic joint's slide axis as an angle in radians in a's own frame.")
+                    .with_unit_for(Unit::Radians, &["prismatic"]),
                 FieldDesc::new(
                     "kind",
                     offset_of!(Joint, kind),
@@ -274,11 +275,14 @@ impl Reflect for Joint {
                 )
                 .with_doc("A pin's or slide's motor and limits."),
                 FieldDesc::new("lower", offset_of!(Joint, lower), fixed("-1000..=1000"))
-                    .with_doc("Lowest relative angle of a pin in radians, measured from the pose at the first step, or lowest slide of a prismatic joint in meters, as the gap between the anchors along the axis (0 when the anchors coincide)."),
+                    .with_doc("Lowest relative angle of a pin in radians, measured from the pose at the first step, or lowest slide of a prismatic joint in meters, as the gap between the anchors along the axis (0 when the anchors coincide).")
+                    .with_unit_for(Unit::Radians, &["pin"]),
                 FieldDesc::new("upper", offset_of!(Joint, upper), fixed("-1000..=1000"))
-                    .with_doc("Highest relative angle of a pin in radians, or highest slide of a prismatic joint in meters."),
+                    .with_doc("Highest relative angle of a pin in radians, or highest slide of a prismatic joint in meters.")
+                    .with_unit_for(Unit::Radians, &["pin"]),
                 FieldDesc::new("motor_speed", offset_of!(Joint, motor_speed), fixed("-100..=100"))
-                    .with_doc("Turn rate in radians per second a pin motor aims for, or slide speed of a prismatic motor. A spring's frequency in hertz; 0 is rigid like a rod."),
+                    .with_doc("Turn rate in radians per second a pin motor aims for, or slide speed of a prismatic motor. A spring's frequency in hertz; 0 is rigid like a rod.")
+                    .with_unit_for(Unit::RadiansPerSecond, &["pin"]),
                 FieldDesc::new("max_motor_torque", offset_of!(Joint, max_motor_torque), fixed("0..=100000"))
                     .with_doc("Largest torque the motor applies, or force for a prismatic motor. A spring's damping ratio: 0 never settles, 1 settles without overshoot."),
             ],
@@ -301,4 +305,25 @@ impl Reflect for Joint {
 /// Call it in a game that calls [`crate::register_joints`].
 pub fn register_joints_reflect(types: &mut TypeRegistry) {
     types.register_component::<Joint>("orr_physics::Joint");
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn joint_numbers_are_angles_only_for_some_kinds() {
+        let mut types = TypeRegistry::new();
+        register_reflect(&mut types);
+        register_joints_reflect(&mut types);
+        let unit = |name: &str, field: &str| {
+            let orr_reflect::Kind::Struct { fields, .. } = &types.get(name).unwrap().desc().kind else { panic!("{name}") };
+            let found = fields.iter().find(|f| f.name == field).unwrap();
+            (found.unit.map(|u| u.name()), found.unit_kinds.join(" "))
+        };
+        assert_eq!(unit("orr_physics::Body", "angle"), (Some("rad"), String::new()));
+        assert_eq!(unit("orr_physics::Body", "vel"), (None, String::new()));
+        assert_eq!(unit("orr_physics::Joint", "lower"), (Some("rad"), "pin".to_string()));
+        assert_eq!(unit("orr_physics::Joint", "max_motor_torque"), (None, String::new()));
+    }
 }
