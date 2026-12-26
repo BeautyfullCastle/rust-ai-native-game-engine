@@ -28,6 +28,21 @@ orr status                                            # is it there? game, mode,
 - `--json` on any command prints the raw structured result instead of text. `--name <agent>` is informational; the host's token decides the name in the history.
 - `orr help` lists the commands; `orr help <command>` (or `orr <command> --help`) documents one with examples.
 
+## A running game of your own
+
+A game made with `orr new` (or any `orr_app` game with a `.scene(..)` level) is a host too, when it is built with the `erp` feature and asked for it. In the project folder:
+
+```sh
+cargo run --profile iterate --features orr_app/erp -- --erp --erp-dev   # 127.0.0.1:7777, no token
+```
+
+- `--erp [port|addr]` with `--erp-dev` (loopback only) or `--erp-token name:token:capabilities`. It is refused with `--host`, `--connect` and `--ticks`, and `orr pack` builds without it.
+- The game starts playing. The commands below work with the game's own component and singleton types (those its level file can hold).
+- `orr set`, `apply`, `undo` and `orr save --write` change the level, so stop first: `orr sim stop`. The window then shows the level as you change it. `orr sim start` and `orr sim play` run it again.
+- `orr save --write` writes the project's level file and no other. Closing the game drops unsaved changes.
+- `orr verify` and `orr apply` replay with idle input (`--idle`, `--last-play`): the game gives no metrics of its own and no scripted players. A bot of `App::bot` does not run under `--erp`, and views get no player signals.
+- The editor cannot attach to such a game yet (`orr_editor --connect` knows only the engine's own games).
+
 ## The workflow
 
 1. **Look first.** `orr status`; `orr scene` (entities, GUIDs, component types; `--filter <text>`, `--has <Type>`, `--components` for values); `orr get <entity> [Component.path]` (an entity is a GUID or an exact display name); `orr schema --types` and `orr schema <type>` for fields, ranges and docs. Never guess a GUID or a field name.

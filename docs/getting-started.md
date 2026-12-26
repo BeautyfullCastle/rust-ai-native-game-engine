@@ -223,6 +223,27 @@ target\release\orr.exe pack C:\Games\my_game
 target\release\orr.exe new C:\Games\my_3d_game --template 3d
 ```
 
+### 실행 중인 내 게임 보고 고치기
+
+프로젝트 폴더에서 `erp` 기능을 켜고 `--erp`로 실행하면 게임이 평소처럼 돌면서 `orr`에 응답합니다.
+
+```powershell
+cargo run --profile iterate --features orr_app/erp -- --erp --erp-dev
+```
+
+다른 터미널에서 씁니다(`set`의 이름과 필드는 2D 템플릿 기준입니다. 3D는 `Body.pos=[3,3,1]`처럼 씁니다).
+
+```powershell
+target\release\orr.exe scene --components      # 개체와 내 컴포넌트
+target\release\orr.exe sim stop                # 레벨을 고치려면 먼저 멈춥니다. 창은 레벨을 그립니다
+target\release\orr.exe set player Pos.x=3
+target\release\orr.exe save --write            # scenes/level.scene.yaml에 저장
+target\release\orr.exe sim start
+target\release\orr.exe sim play
+```
+
+`sim pause`, `sim step 10`, `undo`, `redo`, `apply`도 됩니다. `--erp-dev`는 이 컴퓨터의 모든 프로그램에 모든 권한을 줍니다. 토큰을 쓰려면 대신 `--erp-token 이름:토큰:권한`을 씁니다. `--erp-dev`는 루프백 주소에서만 됩니다. 네트워크 게임(`--host`, `--connect`)에서는 거절합니다. `orr pack`은 이 기능 없이 빌드합니다. `--erp` 실행에서는 게임 저장 칸, 자동 저장, `App::bot`이 동작하지 않고, 뷰는 플레이어 신호를 받지 않습니다. 에디터는 아직 이런 게임에 붙지 못합니다.
+
 3D 템플릿의 레벨(바닥, 벽, 상자, 보석, 공, 해)은 물리와 조명 컴포넌트만 써서 에디터에서 그대로 열립니다. 엔진 폴더에서 실행하고, 고친 뒤 `File > Save`를 누르고 게임을 다시 실행합니다.
 
 ```powershell
@@ -298,7 +319,7 @@ target\release\orr_editor.exe --erp 127.0.0.1:7777 --erp-dev
 target\release\orr.exe status
 ```
 
-`orr`는 실행 중인 에디터에 붙어 씬을 읽고, 개체를 고치고, Play를 제어하는 명령 도구입니다. 명령 목록은 `orr help`로 봅니다. MCP를 쓰는 에이전트는 `orr_mcp`를 씁니다. 사용법은 [AGENTS.md](AGENTS.md)에 있습니다.
+`orr`는 실행 중인 에디터(또는 [`--erp`로 실행한 내 게임](#실행-중인-내-게임-보고-고치기))에 붙어 씬을 읽고, 개체를 고치고, Play를 제어하는 명령 도구입니다. 명령 목록은 `orr help`로 봅니다. MCP를 쓰는 에이전트는 `orr_mcp`를 씁니다. 사용법은 [AGENTS.md](AGENTS.md)에 있습니다.
 
 ## 8. 문제 해결
 

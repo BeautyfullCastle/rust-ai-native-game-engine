@@ -15,6 +15,26 @@ To save a picture of the game after 240 ticks without playing:
 cargo run --profile iterate -- --ticks 240 --screenshot shot.png
 ```
 
+## Look at the running game
+
+```sh
+cargo run --profile iterate --features orr_app/erp -- --erp --erp-dev
+```
+
+The game runs as usual and also answers `orr` from another terminal (`orr` is the engine tool that made this project):
+
+```sh
+orr scene --components          # entities and your components
+orr sim stop                    # stop to change the level; the window shows it
+orr set player Pos.x=3
+orr save --write                # keep it in scenes/level.scene.yaml
+orr sim start
+orr sim play
+```
+
+`orr undo` takes a change back, and `orr sim pause` and `orr sim step` stop and step a running game.
+`--erp-dev` lets every program on this computer do this. `orr pack` builds the game without it.
+
 ## Share
 
 ```sh
