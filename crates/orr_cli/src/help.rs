@@ -93,7 +93,9 @@ RUSTFLAGS and cargo config apply, and pack adds its flags to them; without RUSTF
 target flags, which makes cargo skip a `[build] rustflags` config entry. Put such flags in
 RUSTFLAGS or under [target.x86_64-pc-windows-msvc].
 Linux: the same command with a normal release build, which replaces the `cargo run --release`
-one; the player needs the same or a newer glibc. Not tested on Linux.
+one. The player needs the same or a newer glibc, the libraries libasound.so.2, libudev.so.1 and, on
+X11, libxkbcommon-x11.so.0 (most desktops have them), and a Vulkan driver. Started without a terminal,
+a failing orr_app game shows why in a dialog, if zenity, kdialog or notify-send is installed.
 
 --json prints {\"folder\", \"program\", \"files\", \"bytes\"}; cargo's progress and errors go to stderr.
 

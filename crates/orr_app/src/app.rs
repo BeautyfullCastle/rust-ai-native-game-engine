@@ -758,10 +758,10 @@ impl<G: Game> App<G> {
     /// Reads the command line (see `--help`) and runs until the window closes,
     /// Escape is pressed, or the requested screenshot is saved.
     pub fn run(self) -> Result<(), Error> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         crate::console::attach();
         let ran = self.run_command_line();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if let Err(error) = &ran {
             crate::console::report(&error.to_string());
         }
