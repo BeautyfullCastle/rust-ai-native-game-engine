@@ -85,6 +85,10 @@ pub enum ImportNote {
     MaterialIgnored { material: Item },
     /// The image was not read.
     ImageIgnored { image: Item },
+    /// The pixels are used as stored; glTF ignores EXIF orientation.
+    ImageOrientationIgnored { image: Item },
+    /// The pixels are read as sRGB.
+    ColorProfileIgnored { image: Item },
     AttributeIgnored { mesh: Item, primitive: usize, attribute: String },
     CameraIgnored { camera: Item },
     ExtensionIgnored { extension: String, owner: Owner },
@@ -131,6 +135,8 @@ impl fmt::Display for ImportNote {
             Self::SamplerApproximated { sampler } => write!(f, "sampler {sampler}: filtering without mipmaps"),
             Self::MaterialIgnored { material } => write!(f, "material {material}: not read"),
             Self::ImageIgnored { image } => write!(f, "image {image}: not read"),
+            Self::ImageOrientationIgnored { image } => write!(f, "image {image}: EXIF orientation ignored"),
+            Self::ColorProfileIgnored { image } => write!(f, "image {image}: color profile ignored, read as sRGB"),
             Self::AttributeIgnored { mesh, primitive, attribute } => {
                 write!(f, "mesh {mesh}, primitive {primitive}: attribute {attribute:?} ignored")
             }

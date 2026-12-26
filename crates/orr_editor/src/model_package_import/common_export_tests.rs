@@ -9,16 +9,20 @@ mod export_fixture;
 
 /// The strict importer refuses it; `edit` changes the document before packing.
 pub(crate) fn common_glb(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+    glb_with_color(export_fixture::PNG, "image/png", edit)
+}
+
+fn glb_with_color(color: &[u8], mime: &str, edit: impl FnOnce(&mut Value)) -> Vec<u8> {
     let (mut document, mut bin) = export_fixture::cube();
-    let png = export_fixture::PNG;
     let views = document["bufferViews"].as_array_mut().unwrap();
     let view = views.len();
-    views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": png.len()}));
-    bin.extend_from_slice(png);
+    views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": color.len()}));
+    bin.extend_from_slice(color);
     bin.resize(bin.len().next_multiple_of(4), 0);
     for image in document["images"].as_array_mut().unwrap() {
         image.as_object_mut().unwrap().remove("uri");
         image["bufferView"] = view.into();
+        image["mimeType"] = mime.into();
     }
     document["buffers"] = json!([{"byteLength": bin.len()}]);
     edit(&mut document);
@@ -91,6 +95,23 @@ fn kept_factors_are_listed_only_when_they_cannot_be_drawn() {
     };
     assert!(texts(true).is_empty());
     assert_eq!(texts(false), ["material 0 \"Material\": metallic 0.8 and roughness 0.3 kept, only scalar shading draws them"]);
+}
+
+#[test]
+fn a_jpeg_base_color_is_published_as_decoded_pixels() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let jpeg = include_bytes!("../../../orr_model/tests/fixtures/jpeg/progressive.jpg");
+    let source = glb_with_color(jpeg, "image/jpeg", |_| {});
+
+    let report = import_package(request(&root, &source)).unwrap();
+
+    let published = fs::read(report.root.join("model.orrmodel")).unwrap();
+    let model = orr_model::StaticModel::from_bytes(&published).unwrap();
+    let image = &model.source().images[0];
+    assert_eq!((image.width, image.height), (24, 16));
+    let red = &image.rgba8[(4 * 24 + 6) * 4..][..4];
+    assert!(red[0] > 200 && red[1] < 50 && red[2] < 50 && red[3] == 255, "{red:?}");
 }
 
 #[test]

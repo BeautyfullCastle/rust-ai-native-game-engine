@@ -31,8 +31,14 @@ struct Sanitizer {
     notes: Vec<ImportNote>,
 }
 
-/// The document, the notes and, for [`Target::Model`], the carried factors per material.
-pub(super) type Sanitized = (Document, Vec<ImportNote>, Vec<Option<ScalarFactors>>);
+pub(super) struct Sanitized {
+    pub document: Document,
+    pub notes: Vec<ImportNote>,
+    /// For [`Target::Model`], the carried factors per material.
+    pub factors: Vec<Option<ScalarFactors>>,
+    /// For [`Target::Model`], the source entry of every image that is left.
+    pub images: Vec<Item>,
+}
 
 pub(super) fn sanitize(json: &[u8], target: Target) -> Result<Sanitized, Error> {
     let mut root = unique::parse(json)?;
@@ -43,11 +49,11 @@ pub(super) fn sanitize(json: &[u8], target: Target) -> Result<Sanitized, Error> 
     for (index, animation) in take_array(object, "animations")?.iter().enumerate() {
         state.notes.push(ImportNote::AnimationIgnored { animation: Item::new(index, animation) });
     }
-    let factors = match target {
+    let (factors, images) = match target {
         Target::Model => materials::approximate(object, &mut state.notes)?,
         Target::Geometry => {
             materials::remove(object, &mut state.notes)?;
-            Vec::new()
+            Default::default()
         }
     };
     state.extensions(object)?;
@@ -57,7 +63,7 @@ pub(super) fn sanitize(json: &[u8], target: Target) -> Result<Sanitized, Error> 
         reject_encoded_uris(object, "images")?;
     }
     let document = Document::deserialize(root).map_err(|e| invalid(format!("glTF: {e}")))?;
-    Ok((document, state.notes, factors))
+    Ok(Sanitized { document, notes: state.notes, factors, images })
 }
 
 impl Sanitizer {

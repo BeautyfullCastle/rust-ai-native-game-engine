@@ -20,14 +20,16 @@ pub fn import_with_resolver(
     // `animated` admits the accessor forms of ignored attributes and scans floats.
     let mut factors = Vec::new();
     let mut loaded = load_document(asset_id, bytes, resolver, true, |json| {
-        let (document, ignored, scalar) = sanitize(json, Target::Model)?;
-        notes = ignored;
-        factors = scalar;
+        let sanitized = sanitize(json, Target::Model)?;
+        let document = sanitized.document;
+        notes = sanitized.notes;
+        factors = sanitized.factors;
         if document.skins.is_some() || document.nodes.iter().any(|node| node.skin.is_some()) {
             return Err(crate::invalid("static importer does not support skins"));
         }
-        Ok(document)
+        Ok((document, cfg!(feature = "import-jpeg").then_some(sanitized.images)))
     })?;
+    notes.append(&mut loaded.image_notes);
     // Same order as the source materials; an appended default material stays diffuse.
     for (material, scalar) in loaded.materials.iter_mut().zip(factors) {
         material.scalar = scalar;

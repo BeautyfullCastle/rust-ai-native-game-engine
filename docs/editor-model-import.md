@@ -54,7 +54,8 @@ package verification and model loading perform their own checks.
 
 A static GLB that the strict importer refuses is read again with
 `orr_model::import::common` (double-sided, other metallic or roughness values,
-extra vertex attributes, no material and so on; the table is in
+extra vertex attributes, JPEG base color textures, no material and so on; the
+table is in
 [the model crate README](../crates/orr_model/README.md#common-exporter-files)).
 
 ```mermaid

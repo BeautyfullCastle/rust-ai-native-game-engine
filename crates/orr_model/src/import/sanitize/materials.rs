@@ -29,8 +29,9 @@ pub(super) fn remove(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>)
 
 /// Turns the materials into the opaque single-sided diffuse form and keeps
 /// only the base color textures and their images. Returns the factors each
-/// material had, `None` where they are diffuse or unusable.
-pub(super) fn approximate(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>) -> Result<Vec<Option<ScalarFactors>>, Error> {
+/// material had, `None` where they are diffuse or unusable, and the source
+/// entries of the kept images.
+pub(super) fn approximate(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>) -> Result<(Vec<Option<ScalarFactors>>, Vec<Item>), Error> {
     let texture_count = root.get("textures").and_then(Value::as_array).map_or(0, Vec::len);
     let materials = array_mut(root, "materials")?;
     if materials.len() > MAX_MATERIALS {
@@ -44,9 +45,9 @@ pub(super) fn approximate(root: &mut Map<String, Value>, notes: &mut Vec<ImportN
     }
     default_material(root, notes)?;
     let textures = keep_base_color_textures(root)?;
-    keep_images(root, &textures, notes)?;
+    let images = keep_images(root, &textures, notes)?;
     samplers(root, notes)?;
-    Ok(factors)
+    Ok((factors, images))
 }
 
 fn diffuse(material: &mut Map<String, Value>, item: &Item, textures: usize, notes: &mut Vec<ImportNote>) -> Result<Option<ScalarFactors>, Error> {
@@ -154,18 +155,20 @@ fn keep_base_color_textures(root: &mut Map<String, Value>) -> Result<Vec<Value>,
 }
 
 /// Keeps the images of `textures`, so no other image is read.
-fn keep_images(root: &mut Map<String, Value>, textures: &[Value], notes: &mut Vec<ImportNote>) -> Result<(), Error> {
+fn keep_images(root: &mut Map<String, Value>, textures: &[Value], notes: &mut Vec<ImportNote>) -> Result<Vec<Item>, Error> {
     let images = take_array(root, "images")?;
     if images.len() > MAX_IMAGES {
         return Err(invalid("glTF collection budget exceeded"));
     }
     let mut kept = BTreeMap::new();
     let mut list = Vec::new();
+    let mut items = Vec::new();
     let mut remapped = textures.to_vec();
     for texture in &mut remapped {
         let source = texture.get("source").unwrap_or(&Value::Null);
         let old = index_below(source, images.len(), "texture image")?;
         let new = *kept.entry(old).or_insert_with(|| {
+            items.push(Item::new(old, &images[old]));
             list.push(images[old].clone());
             list.len() - 1
         });
@@ -178,7 +181,7 @@ fn keep_images(root: &mut Map<String, Value>, textures: &[Value], notes: &mut Ve
     }
     root.insert("images".into(), Value::Array(list));
     root.insert("textures".into(), Value::Array(remapped));
-    Ok(())
+    Ok(items)
 }
 
 fn samplers(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>) -> Result<(), Error> {

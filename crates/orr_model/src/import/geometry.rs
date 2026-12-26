@@ -40,9 +40,9 @@ pub fn read_with_resolver(
 ) -> Result<Geometry, Error> {
     let mut notes = Vec::new();
     let Loaded { doc, buffers, .. } = load_document(asset_id, bytes, resolver, true, |json| {
-        let (document, ignored, _) = sanitize(json, Target::Geometry)?;
-        notes = ignored;
-        Ok(document)
+        let sanitized = sanitize(json, Target::Geometry)?;
+        notes = sanitized.notes;
+        Ok((sanitized.document, None))
     })?;
     admit_source(&doc, &buffers)?;
     let (parents, locals) = node_graph(&doc)?;
