@@ -42,6 +42,8 @@ mod profiler;
 mod files;
 #[path = "app/open_review.rs"]
 mod open_review;
+#[path = "app/file_drop.rs"]
+mod file_drop;
 
 #[cfg(test)]
 #[path = "app/export_guide_tests.rs"]
@@ -271,6 +273,7 @@ pub struct UiState {
     /// The open prompt is accepted on the next frame, as if OK was pressed.
     accept_dialog: bool,
     files: files::State,
+    file_drop: file_drop::State,
     open_review: open_review::State,
     #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "project-create", feature = "collect-ui"))]
     collect_project: collect_project::Panel,
@@ -1480,11 +1483,16 @@ impl EditorApp {
             // ownership so later moves cannot revive it; a fresh press starts
             // a fresh gesture even when the old pointer-up never arrived.
             ctx.stop_dragging();
+            if ctx.input(|i| !i.focused) {
+                egui::DragAndDrop::clear_payload(&ctx);
+            }
             self.editor.end_edit();
             self.ui.body_drag = None;
             self.ui.anchor_drag = None;
         }
         self.shortcuts(&ctx);
+        #[cfg(feature = "models")]
+        self.finish_file_drop();
 
         let bar = if self.editor.is_playing_mode() { crate::theme::play_bar_frame() } else { crate::theme::bar_frame() };
         egui::Panel::top("top").frame(bar).show(ui, |ui| self.top_bar(ui));
@@ -1515,6 +1523,7 @@ impl EditorApp {
             self.ui.anchor_drag = None;
         }
         self.dialogs(&ctx);
+        self.file_drag_label(&ctx);
         self.ui.dock.prompts(&ctx);
         #[cfg(feature="mesh-mission")]
         {
@@ -3488,6 +3497,7 @@ impl EditorApp {
         ui.painter().text(rect.left_top()+egui::vec2(10.0,10.0),egui::Align2::LEFT_TOP,viewport_hint,egui::FontId::proportional(12.0),Color32::WHITE);
         }
         if self.editor.previewing().is_some(){ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,"3D proposal preview unavailable; displaying live host snapshot",egui::FontId::proportional(14.0),crate::theme::WARN);}
+        self.file_drop_viewport(ui, &resp, &camera);
     }
 
     // ---- viewport ----

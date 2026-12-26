@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use egui::{Align, Layout, Response, TextWrapMode, Ui};
+use egui::{Align, Layout, Response, Sense, TextWrapMode, Ui};
 
 use super::close_review::SCENE_ITEM;
 use super::{Dialog, DialogKind, EditorApp};
@@ -22,6 +22,14 @@ const FILE_INDENT: f32 = 16.0;
 #[path = "files_state.rs"]
 mod state;
 pub(super) use state::State;
+
+/// A listed file on its way from the list to a viewport.
+#[derive(Clone, Debug)]
+pub(super) struct FileDrag {
+    pub(super) path: PathBuf,
+    pub(super) name: String,
+    pub(super) kind: Kind,
+}
 use state::{Picture, Row};
 
 impl EditorApp {
@@ -96,9 +104,23 @@ impl EditorApp {
         });
     }
 
+    /// Whether the list still holds `path` and it is still a plain file inside the project.
+    pub(super) fn file_is_listed(&self, path: &std::path::Path) -> bool {
+        let listing = &self.ui.files.listing;
+        let plain = std::fs::symlink_metadata(path).is_ok_and(|data| data.is_file());
+        let inside = || {
+            Some(
+                path.canonicalize()
+                    .ok()?
+                    .starts_with(listing.root.canonicalize().ok()?),
+            )
+        };
+        listing.assets.iter().any(|asset| asset.path == path) && plain && inside() == Some(true)
+    }
+
     /// Opens through the File > Open scene dialog, so its checks and its
     /// question about unsaved scene edits apply.
-    fn open_scene_file(&mut self, path: PathBuf, ctx: &egui::Context) {
+    pub(super) fn open_scene_file(&mut self, path: PathBuf, ctx: &egui::Context) {
         if let Some(reason) = self.files_open_blocker() {
             self.editor.error(reason);
             return;
@@ -111,7 +133,7 @@ impl EditorApp {
         ctx.request_repaint();
     }
 
-    fn files_open_blocker(&self) -> Option<&'static str> {
+    pub(super) fn files_open_blocker(&self) -> Option<&'static str> {
         if !self.can_open_scene() || self.ui.dialog.is_some() {
             return Some("Finish the current operation before opening a scene from Files");
         }
@@ -186,6 +208,13 @@ fn list(ui: &mut Ui, state: &mut State) -> Option<PathBuf> {
                 let asset = &state.listing.assets[index];
                 let selected = state.selected.as_ref() == Some(&asset.path);
                 let response = file_row(ui, asset, selected);
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    response.dnd_set_drag_payload(FileDrag {
+                        path: asset.path.clone(),
+                        name: asset.name.clone(),
+                        kind: asset.kind,
+                    });
+                }
                 if response.clicked() && !selected {
                     clicked = Some(index);
                 }
@@ -218,6 +247,7 @@ fn file_row(ui: &mut Ui, asset: &Asset, selected: bool) -> Response {
     ui.horizontal(|ui| {
         ui.add_space(FILE_INDENT);
         let response = ui.selectable_label(selected, &asset.name);
+        let response = response.interact(Sense::click_and_drag());
         ui.weak(asset.kind.label());
         response
     })

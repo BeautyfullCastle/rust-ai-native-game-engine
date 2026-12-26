@@ -18,6 +18,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 mod draft_preview;
 pub(crate) use draft_preview::DraftPlacement;
 mod batch;
+mod file_drop;
+pub(crate) use file_drop::FileModel;
 mod fit;
 mod rotation;
 mod scene_check;

@@ -44,6 +44,37 @@ flowchart LR
 - **Copy path** copies the full path. **Show in File Explorer** selects the file (Windows only).
 - Double-click a scene to open it through the same checks as **File > Open scene**.
 
+## Drag a file into the viewport
+
+In a Yard3D or HullYard scene a row can be dragged onto the 3D viewport. While it is dragged, the
+file name and what a release would do (or why it cannot drop) are shown at the pointer.
+
+| File | Release on | Result |
+|---|---|---|
+| Scene | anywhere in the viewport | The same as a double-click, with the same question. |
+| `.orrmodel` | an object (outlined) | The model is connected to it, like assigning in the Inspector. |
+| `.orrmodel` | the floor or nothing (marked) | A box is made there, as **+ 3D Box** does, and gets the model. |
+| `.glb`, `.gltf` | | Refused: import it first (**File > Content packages**). Nothing is imported. |
+| other | | Refused. |
+
+- A model binding names an installed package asset, not a loose file. The dropped file must have the
+  same bytes as a `.orrmodel` in an installed package with the `models` capability, else it is refused.
+- Model bindings need a Yard3D scene. In HullYard only scenes can be dropped.
+- Bindings are opened (or created in memory) if needed. **Save model bindings** writes them.
+- The floor is the wide static slab drawn as the ground (more than 20 m in half width and depth).
+  A smaller floor counts as an object. With no hit the box goes on the plane y = 0, or 10 m ahead.
+- Dropping is refused in Play mode, on a read-only host, and while an edit, transaction, preview,
+  dialog or unconfirmed edit is pending.
+- Escape, a release outside the viewport or a file that is gone changes nothing.
+- If the model is refused after the new box was made, that box is deleted. Undo brings it back.
+
+### Undo
+
+- On an object: one **model binding** undo. The scene is not edited.
+- New box: one scene undo (Ctrl+Z) removes the box, so its model is no longer drawn, and redo brings
+  both back. The scene and the bindings keep separate histories, so the unused binding entry stays in
+  the bindings. **Model binding undo** or **Remove orphan model bindings** takes it out.
+
 ## Unsaved edits
 
 When the scene has unsaved edits, accepting a scene path (**File > Open scene**, **New mesh
@@ -64,4 +95,4 @@ is not covered by this question: the existing checks still refuse, and the Files
 
 ## Not included
 
-Moving, renaming, deleting, drag and drop, and import settings.
+Moving, renaming, deleting, import settings, and dragging into the 2D viewport or other scene types.
