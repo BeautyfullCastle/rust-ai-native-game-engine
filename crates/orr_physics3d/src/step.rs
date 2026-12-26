@@ -948,11 +948,17 @@ impl Scratch {
             };
             self.pool.push(contact);
             crate::checked_solver::prepare(core::slice::from_mut(&mut constraint), &mut self.pool, &self.current_binv, &self.vw, cfg).map_err(|_| StaticContactError::NumericOverflow)?;
-            // restitution answers the speed at the start of the tick, not of this substep
+            // restitution answers the speed at the surface, derived from the start of the tick
             // (sleep validation has no tick and no start velocities)
-            if let (Some(p), Some(va), Some(vb)) = (self.pool.last_mut(), self.start_vw.get(a), self.start_vw.get(b)) {
-                p.rest = crate::checked_solver::rel_vel(va, vb, normal, &p.rows[0])
-                    .and_then(|vn0| crate::checked_solver::rest_speed(constraint.restitution, vn0, cfg))
+            if let (Some(p), Some(va), Some(vb), Some(pa), Some(pb)) =
+                (self.pool.last_mut(), self.start_vw.get(a), self.start_vw.get(b), self.pw.get(a), self.pw.get(b))
+            {
+                let row = &p.rows[0];
+                p.rest = crate::checked_solver::rel_vel(pa, pb, normal, row)
+                    .and_then(|moved| {
+                        let vn0 = crate::checked_solver::rel_vel(va, vb, normal, row)?;
+                        crate::checked_solver::static_rest_speed(constraint.restitution, vn0, normal, point.separation, moved, b == body_index, cfg)
+                    })
                     .map_err(|_| StaticContactError::NumericOverflow)?;
             }
             self.cons.push(constraint);

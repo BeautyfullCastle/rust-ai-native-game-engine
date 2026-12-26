@@ -161,6 +161,33 @@ pub(crate) fn rest_speed(restitution: FP, vn0: FP, cfg: &PhysicsConfig) -> Resul
     }
 }
 
+/// [`rest_speed`] for a static contact, at the speed it has when it reaches the surface.
+/// `moved` is the separation change since the start of the tick, when `vn0` was taken.
+pub(crate) fn static_rest_speed(
+    restitution: FP,
+    vn0: FP,
+    normal: FPVec3,
+    separation: FP,
+    moved: FP,
+    dynamic_is_b: bool,
+    cfg: &PhysicsConfig,
+) -> Result<FP> {
+    if restitution == FP::ZERO || vn0 >= neg(cfg.restitution_threshold)? {
+        return Ok(FP::ZERO);
+    }
+    let along = shift(dot(cfg.gravity, normal)?)?;
+    let closing = if dynamic_is_b { neg(along)? } else { along };
+    // semi-implicit Euler conserves energy at the half-step speed `v + g h / 2`, not at `v`
+    let h = FP::from_raw(cfg.dt.raw() / i64::from(cfg.substeps.max(1)));
+    let half_kick = mul(closing, FP::from_raw(h.raw() / 2))?;
+    let start = sub(half_kick, vn0)?;
+    // gravity adds speed over the height the body had left at the start of the tick
+    let height = sub(separation, moved)?.max(FP::ZERO);
+    let gained = mul(add(closing, closing)?, height)?;
+    let squared = add(mul(start, start)?, gained)?.max(FP::ZERO);
+    add(mul(restitution, squared.sqrt())?, half_kick)
+}
+
 pub(crate) fn update_targets(
     cons: &[Constraint],
     pool: &mut [ContactPt],
