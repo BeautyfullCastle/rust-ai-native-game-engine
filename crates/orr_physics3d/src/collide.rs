@@ -88,9 +88,11 @@ fn mid(a: FPVec3, b: FPVec3) -> FPVec3 {
 // ---------------------------------------------------------------------
 
 fn seg_seg(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf, margin: FP) -> Manifold {
-    let (p1, q1) = segment_of(a, xa);
-    let (p2, q2) = segment_of(b, xb);
-    let (ra, rb) = (a.radius, b.radius);
+    seg_seg_ends(segment_of(a, xa), a.radius, segment_of(b, xb), b.radius, margin)
+}
+
+/// Contacts of two segments grown by their radii, given by world end points.
+pub(crate) fn seg_seg_ends((p1, q1): (FPVec3, FPVec3), ra: FP, (p2, q2): (FPVec3, FPVec3), rb: FP, margin: FP) -> Manifold {
     let rsum = ra + rb;
     let mut m = Manifold::default();
     let (s, t) = closest_seg_seg(p1, q1, p2, q2);
@@ -255,8 +257,11 @@ pub(crate) fn segment_box_touch(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf) -> bool 
 }
 
 fn seg_box(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf, margin: FP) -> Manifold {
-    let (w0, w1) = segment_of(a, xa);
-    let r = a.radius;
+    seg_box_ends(segment_of(a, xa), a.radius, b, xb, margin)
+}
+
+/// [`seg_box`] for a segment given by its world end points.
+pub(crate) fn seg_box_ends((w0, w1): (FPVec3, FPVec3), r: FP, b: &Shape, xb: &Xf, margin: FP) -> Manifold {
     let h = b.half;
     let p0 = xb.to_local(w0);
     let p1 = xb.to_local(w1);

@@ -166,6 +166,11 @@ impl Scratch {
         Scratch { hulls: Some(hulls), ..Scratch::default() }
     }
 
+    /// The hull set given to [`Scratch::with_hulls`].
+    pub fn hull_set(&self) -> Option<Arc<HullSet>> {
+        self.hulls.clone()
+    }
+
     pub(crate) fn hulls(&self) -> Option<&Arc<HullSet>> {
         self.hulls.as_ref()
     }
@@ -795,6 +800,8 @@ impl Scratch {
             }
         }
         crate::checked_solver::restitute(&self.cons, &mut self.pool, &mut self.vw).map_err(|_| StaticContactError::NumericOverflow)?;
+        // the adapter admits only velocities within the limits, also right after a rebound
+        self.clamp_velocities(cfg);
         // Retain the endpoint's actual feature ownership. A body can leave a
         // finite surface in any integration; its old contact must not survive
         // in the cache or let it fall asleep above a newly reached hole. Only

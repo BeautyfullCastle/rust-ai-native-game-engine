@@ -31,9 +31,12 @@ struct Segment {
 impl Segment {
     /// The axis of the sphere or capsule `shape` in the frame of `hull`.
     fn new(shape: &Shape, transform: &Xf, hull: &Xf) -> Segment {
-        let (start, end) = segment_of(shape, transform);
+        Segment::from_ends(segment_of(shape, transform), shape.radius, hull)
+    }
+
+    fn from_ends((start, end): (FPVec3, FPVec3), radius: FP, hull: &Xf) -> Segment {
         let start = hull.to_local(start);
-        Segment { start, delta: hull.to_local(end) - start, radius: shape.radius }
+        Segment { start, delta: hull.to_local(end) - start, radius }
     }
 
     fn at(&self, t: FP) -> FPVec3 {
@@ -74,9 +77,14 @@ impl Segment {
 /// Contacts of the sphere or capsule `a` against the hull `b`; the normal
 /// points from `a` to `b`. A hull index not in `hulls` gives no contacts.
 pub(super) fn segment_hull(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: &Xf, margin: FP, hulls: &HullSet) -> Manifold {
+    ends_hull(segment_of(a, transform_a), a.radius, b, transform_b, margin, hulls)
+}
+
+/// [`segment_hull`] for a segment given by its world end points.
+pub(super) fn ends_hull(ends: (FPVec3, FPVec3), radius: FP, b: &Shape, transform_b: &Xf, margin: FP, hulls: &HullSet) -> Manifold {
     let mut manifold = Manifold::default();
     let Some(hull) = hulls.get(b.hull) else { return manifold };
-    let segment = Segment::new(a, transform_a, transform_b);
+    let segment = Segment::from_ends(ends, radius, transform_b);
     let shape = hull.view();
     if shape.faces.iter().any(|face| Polytope::clearance(face, &segment.ends()) > segment.radius + margin) {
         return manifold;
@@ -184,6 +192,10 @@ fn penetrating(manifold: &mut Manifold, shape: &Polytope, segment: &Segment, mid
             continue;
         }
         let mut normal = unit(edge.direction.cross(along));
+        // parallel to the edge after rounding: no axis, the faces cover it
+        if normal == FPVec3::ZERO {
+            continue;
+        }
         if normal.dot(normals[0] + normals[1]) < FP::ZERO {
             normal = -normal;
         }

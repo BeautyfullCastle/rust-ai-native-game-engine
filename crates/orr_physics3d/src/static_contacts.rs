@@ -1,9 +1,11 @@
 //! Fallible adapter boundary for immutable, non-convex static geometry.
 
+use std::sync::Arc;
+
 use orr_ecs::{Entity, Frame};
 use orr_fp::{FPVec3, FP};
 
-use crate::{Body, Collider, PhysicsConfig, Scratch};
+use crate::{Body, Collider, HullSet, PhysicsConfig, Scratch};
 
 /// A real frame entity backed by external static geometry, with its material.
 ///
@@ -172,6 +174,16 @@ pub fn validate_static_sleeping_support<E>(
     provider: &mut impl FnMut(&[StaticContactBody], FP, &mut Vec<StaticContact>) -> Result<(), E>,
 ) -> Result<(), StaticContactError<E>> {
     crate::step::validate_static_sleeping_support(frame, objects, provider, None)
+}
+
+/// [`validate_static_sleeping_support`] that also counts hull contacts.
+pub fn validate_static_sleeping_support_with_hulls<E>(
+    frame: &Frame,
+    objects: &[StaticContactObject],
+    provider: &mut impl FnMut(&[StaticContactBody], FP, &mut Vec<StaticContact>) -> Result<(), E>,
+    hulls: Option<&Arc<HullSet>>,
+) -> Result<(), StaticContactError<E>> {
+    crate::step::validate_static_sleeping_support(frame, objects, provider, hulls)
 }
 
 fn valid_config(cfg: &PhysicsConfig) -> bool {
