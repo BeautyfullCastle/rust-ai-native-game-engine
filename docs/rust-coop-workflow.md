@@ -1,12 +1,23 @@
 # Rust web recipes and asset staging
 
-With `orr_pkg` built on Linux using optional `coop-web-authoring`:
+With `orr_pkg` built on Linux or Windows using optional `coop-web-authoring`:
 
 ```sh
 orr_pkg build-coop-recipe --recipe project.json --output new-game.html
 orr_pkg copy-coop-web-assets --source-dir crates/orr_coop_defense_web/web --output dist/new
 bash tools/build_coop_defense_web.sh dist/new-delivery
 ```
+
+On Windows the official script is not needed. These four commands make one HTML file from the repository root (needs the `wasm32-unknown-unknown` target; no wasm-bindgen, Python or Node without authored Scene or animation):
+
+```powershell
+cargo build --release -p orr_package --bin orr_pkg --features coop-web-authoring
+cargo build -p orr_coop_defense_web --target wasm32-unknown-unknown --profile web
+target\release\orr_pkg.exe copy-coop-web-assets --source-dir crates\orr_coop_defense_web\web --output C:\Games\web --wasm target\wasm32-unknown-unknown\web\orr_coop_defense_web.wasm
+target\release\orr_pkg.exe pack-coop-offline --build-dir C:\Games\web --output C:\Games\stormglass.html
+```
+
+Open the HTML from a web server (`https` or `localhost`): a `file:` page without `crypto.subtle` cannot load the game core. On Windows reparse points (links and junctions) are refused by path checks instead of held descriptors, new outputs are still never overwritten, and directories are not synced.
 
 ## Portable recipe
 

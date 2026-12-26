@@ -156,8 +156,7 @@ cargo clippy --workspace --all-targets
 
 아래 기능은 코드가 리눅스 전용으로 막혀 있습니다. 윈도우에서 실행하면 지원하지 않는다는 안내가 나옵니다.
 
-- `orr_pkg`의 번들·웹·배포 관련 하위 명령. `export-source`, `create-sprite`, `create-assembled`, `create-uv-model`, `create-retextured-model`, `create-animated-sequence`는 윈도우에서 됩니다. 윈도우용 게임 묶음은 `orr_export_windows`로 만듭니다.
-- `examples/static-game-starter`의 `bundle` 도구
+- `orr_pkg`의 `pack-coop-native`와 `bootstrap-user-game`. 나머지 `orr_pkg` 명령은 윈도우에서도 됩니다. 게임 묶음은 `orr_export_windows`나 `examples/static-game-starter`의 `bundle` 도구로 만듭니다([사용법](examples/static-game-starter/README.md)).
 
 ## 저장소 구조
 

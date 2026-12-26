@@ -1,7 +1,7 @@
 # Rust CoopDefense soundbank authoring
 
 Build `cargo build --release -p orr_package --bin orr_pkg --features audio-authoring`.
-The default-off Linux frontend needs no Python, Node or external importer:
+The default-off Linux or Windows frontend needs no Python, Node or external importer. On Windows `--cue NAME=PATH` must be Unicode, links and junctions are refused by path checks and directories are not synced:
 
 ```sh
 orr_pkg create-coop-audio-bank --cue attack-light=light.pcm ... \

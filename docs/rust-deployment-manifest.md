@@ -1,7 +1,7 @@
 # Rust deployment manifest records
 
 Build `cargo build --release -p orr_package --bin orr_pkg --features deployment-authoring`.
-This optional Linux CLI replaces the user-facing Python manifest workflow:
+This optional Linux or Windows CLI replaces the user-facing Python manifest workflow. On Windows `--binary LABEL=PATH` must be Unicode, links and junctions are refused by path checks and directories are not synced:
 
 ```sh
 orr_pkg deployment create --game arena --game-code-identity release-1 \

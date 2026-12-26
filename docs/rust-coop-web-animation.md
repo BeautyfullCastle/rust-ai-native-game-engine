@@ -1,6 +1,6 @@
 # Rust web animation authoring and composition
 
-Optional Linux tools, built with `cargo build --release -p orr_package --bin orr_pkg --features coop-web-authoring`:
+Optional Linux or Windows tools, built with `cargo build --release -p orr_package --bin orr_pkg --features coop-web-authoring`:
 
 ```
 orr_pkg create-coop-animation --assets-dir assets --output new.json --role unit:0 --image unit.png --frame idle 0 0 32 32 --clip idle 10 loop
