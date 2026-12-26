@@ -300,11 +300,21 @@ pub(crate) fn call<G: Game>(
             require_edit_mode(t, "scene.load")?;
             let text = p.str("text")?;
             let path = scene_path_param(lim, &p)?;
+            let discard = p.opt_bool("discard_unsaved")?.unwrap_or(false);
+            // An open transaction has its own refusal (`tx_open`).
+            let unsaved = if t.doc.in_tx() { 0 } else { t.doc.unsaved_edits() };
+            if unsaved > 0 && !discard {
+                return Err(unsaved_changes(lim, unsaved));
+            }
             t.doc.load_yaml(text)?;
             if path.is_some() {
                 fx.scene_path = path;
             }
-            Ok(json!({"entities": t.doc.scene().entities.len(), "checksum": checksum_text(t.doc.checksum())}))
+            let mut o = json!({"entities": t.doc.scene().entities.len(), "checksum": checksum_text(t.doc.checksum())});
+            if unsaved > 0 {
+                o["discarded_unsaved_edits"] = json!(unsaved);
+            }
+            Ok(o)
         }
         "sim.state" => Ok(state_json(t, lim)),
         "sim.checksum" => sim_checksum(t, &p),
@@ -1001,6 +1011,16 @@ fn singleton_patch<G: Game>(t: &mut ErpTarget<'_, G>, ctx: &CallCtx<'_>, p: &P<'
 }
 
 // ---- scene ----
+
+fn unsaved_changes(lim: &HostLimits, edits: usize) -> RpcError {
+    let file = lim.scene_path.as_deref().and_then(|path| path.file_name());
+    let file = file.map_or_else(|| "a scene with no file".to_string(), |name| name.to_string_lossy().into_owned());
+    let message = format!(
+        "not loaded: {edits} unsaved edit(s) in {file} would be lost. Save first (`scene.save` with write: true, `orr save --write`), \
+         or repeat with discard_unsaved: true (`orr load <file> --discard-unsaved`)"
+    );
+    RpcError::state("unsaved_changes", message).with("unsaved_edits", json!(edits))
+}
 
 /// The `path` parameter of `scene.save` / `scene.load`, if the host allows one.
 fn scene_path_param(lim: &HostLimits, p: &P<'_>) -> Result<Option<PathBuf>, RpcError> {

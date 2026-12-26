@@ -1306,7 +1306,7 @@ impl Editor {
                         self.clear_room_camera();
                         self.select(None);
                     }
-                    self.feed.push(list.iter().filter_map(FeedEntry::from_json).collect());
+                    self.take_activity(list.iter().filter_map(FeedEntry::from_json).collect());
                 }
             }
             _ => {}
@@ -1412,9 +1412,25 @@ impl Editor {
         self.history.in_tx = self.sim.in_tx;
     }
 
+    /// Adds host activity to the feed and tells the person when another client replaced the scene.
+    fn take_activity(&mut self, entries: Vec<FeedEntry>) {
+        // The first read is a backlog from before this editor, not news.
+        if self.feed.last_seq > 0 {
+            let loads: Vec<String> = entries
+                .iter()
+                .filter(|e| e.seq > self.feed.last_seq && e.ok && e.method == "scene.load" && e.client != self.feed.own)
+                .map(|e| format!("agent {} opened another scene: {}", e.client, e.summary))
+                .collect();
+            for text in loads {
+                self.info(text);
+            }
+        }
+        self.feed.push(entries);
+    }
+
     fn apply_activity_list(&mut self, v: &J) {
         if let Some(list) = v.get("entries").and_then(J::as_array) {
-            self.feed.push(list.iter().filter_map(FeedEntry::from_json).collect());
+            self.take_activity(list.iter().filter_map(FeedEntry::from_json).collect());
         }
         if let Some(ms) = v.get("now_ms").and_then(J::as_u64) {
             self.server_now_ms = ms;
@@ -2066,8 +2082,17 @@ impl Editor {
         self.open_path(path)
     }
 
-    /// Replaces the document with a scene file. Refused in play mode.
+    /// Replaces the document with a scene file. Refused in play mode and over unsaved edits.
     pub fn open_path(&mut self, path: &Path) -> bool {
+        self.load_path(path, false)
+    }
+
+    /// [`open_path`](Self::open_path) after the person chose to lose the unsaved edits.
+    pub fn open_path_discarding(&mut self, path: &Path) -> bool {
+        self.load_path(path, true)
+    }
+
+    fn load_path(&mut self, path: &Path, discard_unsaved: bool) -> bool {
         if self.sim.mode == Mode::Play {
             self.error("stop play before opening a scene");
             return false;
@@ -2087,7 +2112,14 @@ impl Editor {
                 return false;
             }
         };
-        match self.call("scene.load", if self.game().has_pinned_scene() { json!({"text": text}) } else { json!({"text": text, "path": path.display().to_string()}) }) {
+        let mut params = json!({"text": text});
+        if !self.game().has_pinned_scene() {
+            params["path"] = json!(path.display().to_string());
+        }
+        if discard_unsaved {
+            params["discard_unsaved"] = json!(true);
+        }
+        match self.call("scene.load", params) {
             Ok(r) => {
                 { self.scene_load_epoch = next_scene_load_epoch(); }
                 self.clear_room_camera();

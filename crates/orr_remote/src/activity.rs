@@ -514,7 +514,10 @@ pub(crate) fn summarize(method: &str, params: &J, res: Option<&J>, verify: Optio
         "editor.gameplay.control"|"editor.gameplay.submit"|"editor.gameplay.cancel"=>format!("{} request={} intent={} action={} command={} result={}",method,sv(params,"request_key"),sv(params,"intent"),sv(params,"action"),res.map(|value|sv(value,"command_id")).unwrap_or_default(),res.map(|value|sv(value,"status")).unwrap_or_default()),
         "history.undo" | "history.redo" => method.to_string(),
         "scene.load" => match arg("entities").and_then(J::as_u64) {
-            Some(n) => format!("scene.load ({})", plural(n, "entity", "entities")),
+            Some(n) => match res.and_then(|r| r.get("discarded_unsaved_edits")).and_then(J::as_u64) {
+                Some(lost) => format!("scene.load ({}, discarded {})", plural(n, "entity", "entities"), plural(lost, "unsaved edit", "unsaved edits")),
+                None => format!("scene.load ({})", plural(n, "entity", "entities")),
+            },
             None => "scene.load".to_string(),
         },
         _ => method.to_string(),

@@ -100,6 +100,8 @@ pub struct EditorDoc {
     redo: Vec<Entry>,
     /// History id at the last load or save (0 = start).
     clean_id: u64,
+    /// History ids in effect at the last load or save.
+    saved: Vec<u64>,
     next_id: u64,
     pub(crate) next_guid: u32,
     tx: Option<Tx>,
@@ -197,6 +199,7 @@ impl EditorDoc {
             undo: Vec::new(),
             redo: Vec::new(),
             clean_id: 0,
+            saved: Vec::new(),
             next_id: 1,
             next_guid,
             tx: None,
@@ -229,6 +232,7 @@ impl EditorDoc {
         self.undo.clear();
         self.redo.clear();
         self.clean_id = 0;
+        self.saved.clear();
         self.proposals.clear();
         self.revision += 1;
         Ok(())
@@ -252,6 +256,7 @@ impl EditorDoc {
             undo: Vec::new(),
             redo: Vec::new(),
             clean_id: 0,
+            saved: Vec::new(),
             next_id: 1,
             next_guid: self.next_guid,
             tx: None,
@@ -287,6 +292,7 @@ impl EditorDoc {
         let text = self.to_yaml();
         self.source = Some(text.clone());
         self.clean_id = self.top_id();
+        self.saved = self.undo.iter().map(|e| e.id).collect();
         text
     }
 
@@ -294,6 +300,15 @@ impl EditorDoc {
     /// to the saved state makes it clean again.
     pub fn is_dirty(&self) -> bool {
         self.top_id() != self.clean_id || self.tx.as_ref().is_some_and(|t| !t.steps.is_empty())
+    }
+
+    /// How many history entries separate the document from the last load or
+    /// save: the ones made since, plus the saved ones taken back. 0 when clean.
+    pub fn unsaved_edits(&self) -> usize {
+        let added = self.undo.iter().filter(|e| !self.saved.contains(&e.id)).count();
+        let removed = self.saved.iter().filter(|id| !self.undo.iter().any(|e| e.id == **id)).count();
+        let open = usize::from(self.tx.as_ref().is_some_and(|t| !t.steps.is_empty()));
+        added + removed + open
     }
 
     fn top_id(&self) -> u64 {
@@ -530,6 +545,7 @@ impl EditorDoc {
         staged.undo = self.undo.clone();
         staged.redo = self.redo.clone();
         staged.clean_id = self.clean_id;
+        staged.saved = self.saved.clone();
         staged.next_id = self.next_id;
         staged.revision = self.revision;
 
@@ -544,6 +560,7 @@ impl EditorDoc {
             self.undo = staged.undo;
             self.redo = staged.redo;
             self.clean_id = staged.clean_id;
+            self.saved = staged.saved;
             self.next_id = staged.next_id;
             self.next_guid = staged.next_guid;
             self.revision = staged.revision;
