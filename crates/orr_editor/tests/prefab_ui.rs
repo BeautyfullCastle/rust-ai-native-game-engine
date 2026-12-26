@@ -552,3 +552,39 @@ fn screenshot_of_the_inspector_with_override_marks() {
     h.run_steps(4);
     h.render().expect("GPU readback").save(dest.join("prefab_inspector_after_apply.png")).unwrap();
 }
+
+#[test]
+fn a_rotated_instance_is_marked_on_the_angle_row_and_reverts() {
+    let (_root, editor) = project(YARD, EditorGame::Yard3D);
+    let mut h = app(editor);
+    assert!(h.state_mut().editor.select_named("box_left"));
+    settle(&mut h);
+    name_prefab(&mut h, "box.prefab.yaml");
+    click(&mut h, "Create prefab from selection");
+    let instance = list(&mut h)[0]["instance"].as_str().unwrap().to_string();
+    select(&mut h, &instance);
+    assert_eq!(marks(&h), 0);
+    let rot = read(&mut h, &instance, "orr_physics3d::Body", "rot");
+    let half = Value::Fixed("0.70711".parse().unwrap());
+    let zero = fixed(0);
+    let parts = [("x", zero.clone()), ("y", half.clone()), ("z", zero), ("w", half)];
+    set(&mut h, &instance, "orr_physics3d::Body", "rot", Value::Variant("unit".into(), parts.map(|(n, v)| (n.to_string(), v)).to_vec()));
+    wait(&mut h, "one mark for the whole rotation", |h| marks(h) == 1);
+    let history = h.state().editor.history().entries.len();
+    click(&mut h, "Revert");
+    wait(&mut h, "the mark to clear", |h| marks(h) == 0);
+    assert_eq!(read(&mut h, &instance, "orr_physics3d::Body", "rot"), rot);
+    assert_eq!(h.state().editor.history().entries.len(), history + 1);
+
+    // Revert beside a folded-open component restores the whole quaternion too.
+    assert!(h.state_mut().editor.undo());
+    wait(&mut h, "the mark to return", |h| marks(h) == 1);
+    click(&mut h, "rot quaternion \u{25CF}");
+    h.run_steps(30);
+    assert_eq!(marks(&h), 5, "the row and x, y, z, w");
+    h.get_all_by_label("Revert").last().unwrap().scroll_to_me();
+    h.run_steps(3);
+    h.get_all_by_label("Revert").last().unwrap().click();
+    wait(&mut h, "the marks to clear", |h| marks(h) == 0);
+    assert_eq!(read(&mut h, &instance, "orr_physics3d::Body", "rot"), rot);
+}
