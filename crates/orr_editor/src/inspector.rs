@@ -18,6 +18,8 @@
 //!   (a shape) a kind combo plus the fields of that kind, lists have
 //!   add/remove buttons. Ranges are shown as hover text and respected by the
 //!   drag; typed values outside them are refused by the document with a message.
+//! - A unit quaternion is one row of Euler angles in degrees (see the `rotation` module), with the
+//!   stored x, y, z, w folded under it.
 //! - An asset path is a text field and a list of the matching files under the
 //!   scene's folder (see [`set_asset_root`]).
 //! - A number that is the id of an asset (a `ViewRef`) is a combo box of the matching files under
@@ -28,9 +30,11 @@
 use egui::{Id, Sense, Ui};
 use orr_fp::{FPVec2, FPVec3, FP};
 use orr_fp::FP32;
-use orr_reflect::{decimal, range_text, Kind, Range, TypeDesc, Value};
+use orr_reflect::{decimal, range_text, Kind, Range, TaggedDesc, TypeDesc, Value};
 
 use crate::editor::{fp_of_f64, fp_to_f64};
+
+mod rotation;
 
 /// What the user did in the inspector this frame.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,26 +122,21 @@ fn show_field(ui: &mut Ui, base: Id, label: &str, ty: &TypeDesc, value: &Value, 
             });
         }
         (Kind::Tagged(t), Value::Variant(kind, vals)) => {
-            let label = &mark_label(ui, label, path);
-            crate::theme::header(label).id_salt(id).default_open(true).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("kind");
-                    egui::ComboBox::from_id_salt(id.with("kind")).selected_text(kind.as_str()).show_ui(ui, |ui| {
-                        for v in &t.variants {
-                            if ui.selectable_label(&v.name == kind, &v.name).on_hover_text(&v.doc).clicked() && &v.name != kind {
-                                out.push(InspEvent::Set { path: join(path, "kind"), value: Value::Enum(v.name.clone()) });
-                            }
-                        }
-                    });
-                });
-                if let Some(var) = t.variants.iter().find(|v| &v.name == kind) {
-                    for f in &var.fields {
-                        if let Some((_, v)) = vals.iter().find(|(n, _)| n == &f.name) {
-                            show_field(ui, base, &f.name, &f.ty, v, &join(path, &f.name), &f.doc, out);
-                        }
+            if let Some(q) = rotation::quaternion(t, kind, vals) {
+                rotation::row(ui, id, label, path, q, doc, out);
+                let title = mark_label(ui, &format!("{label} quaternion"), path);
+                let first = out.len();
+                crate::theme::header(title).id_salt(id).default_open(false).show(ui, |ui| tagged_fields(ui, base, id, t, kind, vals, path, out));
+                // A quaternion is overridden and reverted as a whole.
+                for event in &mut out[first..] {
+                    if matches!(event, InspEvent::Revert(_)) {
+                        *event = InspEvent::Revert(path.to_string());
                     }
                 }
-            });
+            } else {
+                let label = &mark_label(ui, label, path);
+                crate::theme::header(label).id_salt(id).default_open(true).show(ui, |ui| tagged_fields(ui, base, id, t, kind, vals, path, out));
+            }
         }
         (Kind::Array { elem, .. }, Value::Array(items)) => {
             crate::theme::header(format!("{} [{}]", mark_label(ui, label, path), items.len())).id_salt(id).default_open(true).show(ui, |ui| {
@@ -172,13 +171,40 @@ fn show_field(ui: &mut Ui, base: Id, label: &str, ty: &TypeDesc, value: &Value, 
             ui.horizontal_wrapped(|ui| {
                 ui.label(label).on_hover_text(&hover);
                 scalar(ui, id, ty, value, path, label, &hover, out);
-                if marked(&override_marks(ui.ctx()), path) {
-                    ui.label(egui::RichText::new("\u{25CF}").color(crate::theme::ACCENT)).on_hover_text("Overridden: differs from the prefab");
-                    if ui.small_button("Revert").on_hover_text("Restore the prefab value (one undo step)").clicked() {
-                        out.push(InspEvent::Revert(path.to_string()));
-                    }
-                }
+                override_mark(ui, path, out);
             });
+        }
+    }
+}
+
+/// The mark and Revert button of a field that differs from its prefab.
+fn override_mark(ui: &mut Ui, path: &str, out: &mut Vec<InspEvent>) {
+    if marked(&override_marks(ui.ctx()), path) {
+        ui.label(egui::RichText::new("\u{25CF}").color(crate::theme::ACCENT)).on_hover_text("Overridden: differs from the prefab");
+        if ui.small_button("Revert").on_hover_text("Restore the prefab value (one undo step)").clicked() {
+            out.push(InspEvent::Revert(path.to_string()));
+        }
+    }
+}
+
+/// The kind combo of a tagged value and the fields of that kind.
+#[allow(clippy::too_many_arguments)]
+fn tagged_fields(ui: &mut Ui, base: Id, id: Id, t: &TaggedDesc, kind: &String, vals: &[(String, Value)], path: &str, out: &mut Vec<InspEvent>) {
+    ui.horizontal(|ui| {
+        ui.label("kind");
+        egui::ComboBox::from_id_salt(id.with("kind")).selected_text(kind.as_str()).show_ui(ui, |ui| {
+            for v in &t.variants {
+                if ui.selectable_label(&v.name == kind, &v.name).on_hover_text(&v.doc).clicked() && &v.name != kind {
+                    out.push(InspEvent::Set { path: join(path, "kind"), value: Value::Enum(v.name.clone()) });
+                }
+            }
+        });
+    });
+    if let Some(var) = t.variants.iter().find(|v| &v.name == kind) {
+        for f in &var.fields {
+            if let Some((_, v)) = vals.iter().find(|(n, _)| n == &f.name) {
+                show_field(ui, base, &f.name, &f.ty, v, &join(path, &f.name), &f.doc, out);
+            }
         }
     }
 }
