@@ -467,6 +467,11 @@ fn decode_fields(
     let mut out = Vec::with_capacity(fields.len());
     for (name, ty) in fields {
         let Some((_, v)) = entries.iter().find(|(k, _)| k.key_text() == Some(name)) else {
+            // A flag bit added by an opt-in is off in scenes saved without it.
+            if matches!(ty.kind, Kind::Bool { mask, .. } if mask != 0) {
+                out.push(((*name).to_string(), Value::Bool(false)));
+                continue;
+            }
             return Err(Diag::new(node.pos, format!("missing field '{name}'")));
         };
         out.push(((*name).to_string(), decode_value(ty, v, ctx)?));

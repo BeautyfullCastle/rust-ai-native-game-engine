@@ -206,6 +206,20 @@ impl TypeRegistry {
         self
     }
 
+    /// Adds a field to the struct descriptor of a registered type, keeping its other fields
+    /// and its [`FollowUp`]. Panics if `name` is not a registered struct or the field does not fit.
+    pub fn add_field(&mut self, name: &str, field: FieldDesc) -> &mut Self {
+        let info = self.types.get_mut(name).unwrap_or_else(|| panic!("orr_reflect: '{name}' is not registered"));
+        let Kind::Struct { fields, .. } = &mut info.desc.kind else {
+            panic!("orr_reflect: '{name}' is not a struct");
+        };
+        fields.push(field);
+        if let Err(e) = info.desc.check_layout(info.size) {
+            panic!("orr_reflect: bad field for '{name}': {e}");
+        }
+        self
+    }
+
     // ---- listing ----
 
     /// Every type, sorted by name.
