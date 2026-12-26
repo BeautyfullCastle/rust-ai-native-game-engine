@@ -189,7 +189,9 @@ impl EditorApp {
             ui.weak("none");
             return;
         }
-        let editing = self.editor.mode() == Mode::Edit;
+        let frames = !self.editor.game().is_hosted();
+        let editing = self.editor.mode() == Mode::Edit && frames;
+        let no_preview = if frames { "Preview needs edit mode" } else { crate::editor::NO_PREVIEW };
         let mut toggle: Option<(String, bool)> = None;
         egui::ScrollArea::vertical().id_salt("agent_open_scroll").auto_shrink([false, false]).show(ui, |ui| {
             for info in infos {
@@ -203,7 +205,7 @@ impl EditorApp {
                 ui.horizontal(|ui| {
                     ui.weak(format!("{} \u{b7} {} op{}", info.origin, info.op_count, if info.op_count == 1 { "" } else { "s" }));
                     let b = ui.add_enabled(editing, egui::Button::new(LBL_PREVIEW).selected(previewing));
-                    if b.on_hover_text("Draw the proposal's staged scene in the viewport (view only)").on_disabled_hover_text("Preview needs edit mode").clicked() {
+                    if b.on_hover_text("Draw the proposal's staged scene in the viewport (view only)").on_disabled_hover_text(no_preview).clicked() {
                         toggle = Some((info.id.clone(), !previewing));
                     }
                 });

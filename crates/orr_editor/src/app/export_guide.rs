@@ -65,6 +65,13 @@ pub(super) fn route(game: EditorGame) -> Route {
         EditorGame::Arena => arena_route(),
         #[cfg(feature = "collect-dodge")]
         EditorGame::CollectDodge => cli_route("orr_export_collect"),
+        EditorGame::Hosted { .. } => Route {
+            title: "Your own game",
+            target: "The editor does not build your game.",
+            instructions: "Run `orr pack` in the game's project folder to make a folder you can hand out.",
+            limits: "Save the level here first: `orr pack` copies the files on disk.",
+            settings: None,
+        },
         _ => Route {
             title: "No packaged export route for this profile",
             target: "Editor Play is not a standalone exported game.",

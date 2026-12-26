@@ -55,6 +55,7 @@ pub mod diagnostics;
 pub mod dock;
 pub mod editor;
 pub mod flow;
+mod hosted;
 pub mod inspector;
 pub mod layout;
 #[cfg(feature = "custom-inspector")]

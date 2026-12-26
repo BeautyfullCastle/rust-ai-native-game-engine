@@ -2,7 +2,7 @@
 use super::*;
 impl EditorApp {
     fn frame_selection_allowed(&self, ctx: &egui::Context) -> bool {
-        if !(self.editor.game().is_room() || self.editor.game() == crate::game::EditorGame::Yard3D)
+        if !(self.editor.game().is_room() || matches!(self.editor.game(), crate::game::EditorGame::Yard3D | crate::game::EditorGame::Hosted { bodies: true }))
             || self.editor.mode() != Mode::Edit
             || self.editor.previewing().is_some()
             || self.editor.in_gesture()
@@ -67,7 +67,7 @@ impl EditorApp {
         }
     }
     pub(super) fn frame_selection_button(&mut self, ui: &mut Ui) {
-        if !(self.editor.game().is_room() || self.editor.game() == crate::game::EditorGame::Yard3D)
+        if !(self.editor.game().is_room() || matches!(self.editor.game(), crate::game::EditorGame::Yard3D | crate::game::EditorGame::Hosted { bodies: true }))
         {
             return;
         }

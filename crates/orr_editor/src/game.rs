@@ -48,9 +48,19 @@ pub enum EditorGame {
     MeshNavigation,
     #[cfg(feature = "mesh-hazards")]
     MeshHazardsV1,
+    /// A game of the host that the editor was not compiled with (see [`crate::hosted`]).
+    /// Its types come from the host, and only `--connect` reaches it.
+    Hosted {
+        /// It has `orr_physics3d` bodies for the 3D view.
+        bodies: bool,
+    },
 }
 
 impl EditorGame {
+    pub fn is_hosted(self) -> bool {
+        matches!(self, Self::Hosted { .. })
+    }
+
     #[cfg(feature = "static-gameplay")]
     pub fn gameplay(self) -> Option<crate::static_adapter::RegisteredGameplay> {
         if let Self::Gameplay(game) = self { Some(game) } else { None }
@@ -72,6 +82,9 @@ impl EditorGame {
         #[cfg(feature = "static-gameplay")]
         if let Some(game) = self.gameplay() {
             return game.spatial().map(|p| EditorSpatialPosition { component:p.component, field:p.field });
+        }
+        if self == (Self::Hosted { bodies: false }) {
+            return None;
         }
         Some(EditorSpatialPosition {
             component: self.position_component(), field: self.position_field(),
@@ -150,6 +163,7 @@ impl EditorGame {
             Self::Gameplay(_) => None,
             #[cfg(feature = "static-games")]
             Self::Registered(_) => None,
+            Self::Hosted { .. } => None,
             Self::PhysGame => Some("physics"),
             Self::Arena => Some("arena"),
             #[cfg(feature = "collect-dodge")]
@@ -171,7 +185,7 @@ impl EditorGame {
     }
 
     pub fn name(self) -> &'static str {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(game) => game.name(), #[cfg(feature = "static-games")] Self::Registered(game) => game.name(), Self::PhysGame => "PhysGame", Self::Arena => "Arena", #[cfg(feature = "collect-dodge")] Self::CollectDodge => "CollectDodgeV1", #[cfg(feature = "room-project")] Self::RoomEscape => "RoomEscapeV1", Self::Yard3D => "Yard3D", Self::ViewYard3D => "ViewYard3D", Self::HullYard => "HullYard", #[cfg(feature = "terrain-physics")] Self::TerrainYard3D => "TerrainYard3D", #[cfg(feature = "navigation")] Self::NavigationYard3D => "NavigationYard3D", #[cfg(feature = "mesh-navigation")] Self::MeshNavigation => "MeshNavigation", #[cfg(feature = "mesh-hazards")] Self::MeshHazardsV1 => "MeshHazardsV1" }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(game) => game.name(), #[cfg(feature = "static-games")] Self::Registered(game) => game.name(), Self::PhysGame => "PhysGame", Self::Arena => "Arena", #[cfg(feature = "collect-dodge")] Self::CollectDodge => "CollectDodgeV1", #[cfg(feature = "room-project")] Self::RoomEscape => "RoomEscapeV1", Self::Yard3D => "Yard3D", Self::ViewYard3D => "ViewYard3D", Self::HullYard => "HullYard", #[cfg(feature = "terrain-physics")] Self::TerrainYard3D => "TerrainYard3D", #[cfg(feature = "navigation")] Self::NavigationYard3D => "NavigationYard3D", #[cfg(feature = "mesh-navigation")] Self::MeshNavigation => "MeshNavigation", #[cfg(feature = "mesh-hazards")] Self::MeshHazardsV1 => "MeshHazardsV1", Self::Hosted { .. } => "your game" }
     }
 
     pub fn is_collect(self) -> bool {
@@ -195,6 +209,7 @@ impl EditorGame {
         if self.is_collect() { "position" } else { "pos" } }
     pub fn is_3d(self) -> bool {
         self == Self::Yard3D || self == Self::ViewYard3D || self == Self::HullYard || self.is_room() || self.is_terrain() || self.is_navigation() || self.has_mesh_view()
+            || self == (Self::Hosted { bodies: true })
     }
 
     /// Whether the `orr_physics3d` bodies of a scene can be drawn with a model of its `.models.json`.
@@ -255,6 +270,8 @@ impl EditorGame {
             Self::Yard3D => orr_sample::yard3d_game::register_reflect(&mut types),
             Self::ViewYard3D => orr_sample::view_yard3d_game::register_reflect(&mut types),
             Self::HullYard => orr_sample::hull_yard_game::register_reflect(&mut types),
+            // The host's types arrive at discovery and are kept by the backend.
+            Self::Hosted { .. } => {}
             #[cfg(feature = "terrain-physics")]
             Self::TerrainYard3D => return orr_remote::terrain_yard3d::terrain_yard3d_types(),
             #[cfg(feature = "navigation")]
@@ -282,6 +299,7 @@ impl EditorGame {
             Self::Yard3D => Vec::new(),
             Self::ViewYard3D => Vec::new(),
             Self::HullYard => Vec::new(),
+            Self::Hosted { .. } => Vec::new(),
             #[cfg(feature = "terrain-physics")]
             Self::TerrainYard3D => Vec::new(),
             #[cfg(feature = "navigation")]
@@ -311,7 +329,7 @@ impl EditorGame {
 
     /// Spatial-only legacy API. Use `spatial_position` for optional capabilities.
     pub fn position_component(self) -> &'static str {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(game) => game.spatial().expect("embedded gameplay has no spatial position").component, #[cfg(feature = "static-games")] Self::Registered(game) => game.position().component, Self::PhysGame => "orr_physics::Body", Self::Arena => "Position", #[cfg(feature = "collect-dodge")] Self::CollectDodge => "CollectDodgeV1::Actor", #[cfg(feature = "room-project")] Self::RoomEscape => "orr_physics3d::Body", Self::Yard3D => "orr_physics3d::Body", Self::ViewYard3D => "orr_physics3d::Body", Self::HullYard => "orr_physics3d::Body", #[cfg(feature = "terrain-physics")] Self::TerrainYard3D => "orr_physics3d::Body", #[cfg(feature = "navigation")] Self::NavigationYard3D => "NavigationAgent", #[cfg(feature = "mesh-navigation")] Self::MeshNavigation => "MeshAgent", #[cfg(feature = "mesh-hazards")] Self::MeshHazardsV1 => "MeshAgent" }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(game) => game.spatial().expect("embedded gameplay has no spatial position").component, #[cfg(feature = "static-games")] Self::Registered(game) => game.position().component, Self::PhysGame => "orr_physics::Body", Self::Arena => "Position", #[cfg(feature = "collect-dodge")] Self::CollectDodge => "CollectDodgeV1::Actor", #[cfg(feature = "room-project")] Self::RoomEscape => "orr_physics3d::Body", Self::Yard3D => "orr_physics3d::Body", Self::ViewYard3D => "orr_physics3d::Body", Self::HullYard => "orr_physics3d::Body", #[cfg(feature = "terrain-physics")] Self::TerrainYard3D => "orr_physics3d::Body", #[cfg(feature = "navigation")] Self::NavigationYard3D => "NavigationAgent", #[cfg(feature = "mesh-navigation")] Self::MeshNavigation => "MeshAgent", #[cfg(feature = "mesh-hazards")] Self::MeshHazardsV1 => "MeshAgent", Self::Hosted { .. } => "orr_physics3d::Body" }
     }
 
     /// Default scene for a locally started game, preferring the current
@@ -344,6 +362,7 @@ impl EditorGame {
             Self::MeshNavigation => "mesh_navigation_blank.scene.yaml",
             #[cfg(feature = "mesh-hazards")]
             Self::MeshHazardsV1 => "mesh_navigation_blank.scene.yaml",
+            Self::Hosted { .. } => unreachable!("a hosted game is only attached to, never started"),
         };
         let local = PathBuf::from("scenes").join(filename);
         if local.exists() {
@@ -376,6 +395,8 @@ pub enum EditorStream {
     MeshNavigation(RemoteBridge<orr_remote::mesh_navigation::MeshNavigation>),
     #[cfg(feature = "mesh-hazards")]
     MeshHazards(RemoteBridge<orr_remote::mesh_navigation::hazards::MeshHazardNavigation>),
+    /// No frames: a hosted game's frame has types this program cannot decode.
+    Documents,
 }
 
 impl EditorStream {
@@ -402,6 +423,7 @@ impl EditorStream {
             EditorGame::MeshNavigation => RemoteBridge::connect(cfg).map(Self::MeshNavigation),
             #[cfg(feature = "mesh-hazards")]
             EditorGame::MeshHazardsV1 => RemoteBridge::connect(cfg).map(Self::MeshHazards),
+            EditorGame::Hosted { .. } => Ok(Self::Documents),
         }
     }
 
@@ -428,38 +450,39 @@ impl EditorStream {
             EditorGame::MeshNavigation => RemoteBridge::connect_transport(transport, cfg).map(Self::MeshNavigation),
             #[cfg(feature = "mesh-hazards")]
             EditorGame::MeshHazardsV1 => RemoteBridge::connect_transport(transport, cfg).map(Self::MeshHazards),
+            EditorGame::Hosted { .. } => Ok(Self::Documents),
         }
     }
 
     pub fn poll_view(&mut self) -> ViewUpdate<PresentationEvent> {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => normalize(s.poll_view()), #[cfg(feature = "static-games")] Self::Registered(s) => normalize(s.poll_view()), Self::Phys(s) => normalize(s.poll_view()), Self::Arena(s) => normalize(s.poll_view()), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => normalize_collect(s.poll_view()), #[cfg(feature = "room-project")] Self::RoomEscape(s) => normalize(s.poll_view()), Self::Yard3D(s) => normalize(s.poll_view()), Self::ViewYard3D(s) => normalize(s.poll_view()), Self::HullYard(s) => normalize(s.poll_view()), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => normalize(s.poll_view()), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => normalize(s.poll_view()), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => normalize(s.poll_view()), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => normalize(s.poll_view()) }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => normalize(s.poll_view()), #[cfg(feature = "static-games")] Self::Registered(s) => normalize(s.poll_view()), Self::Phys(s) => normalize(s.poll_view()), Self::Arena(s) => normalize(s.poll_view()), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => normalize_collect(s.poll_view()), #[cfg(feature = "room-project")] Self::RoomEscape(s) => normalize(s.poll_view()), Self::Yard3D(s) => normalize(s.poll_view()), Self::ViewYard3D(s) => normalize(s.poll_view()), Self::HullYard(s) => normalize(s.poll_view()), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => normalize(s.poll_view()), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => normalize(s.poll_view()), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => normalize(s.poll_view()), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => normalize(s.poll_view()), Self::Documents => ViewUpdate { snapshot: None, events: Vec::new(), resync: None } }
     }
 
     #[cfg(test)]
     pub fn snapshot(&self) -> Option<orr_bridge::Snapshot> {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(_) => None, #[cfg(feature = "static-games")] Self::Registered(_) => None, Self::Phys(s) => s.snapshot(), Self::Arena(s) => s.snapshot(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.snapshot(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.snapshot(), Self::Yard3D(s) => s.snapshot(), Self::ViewYard3D(s) => s.snapshot(), Self::HullYard(s) => s.snapshot(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.snapshot(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.snapshot(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.snapshot(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.snapshot() }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(_) => None, #[cfg(feature = "static-games")] Self::Registered(_) => None, Self::Phys(s) => s.snapshot(), Self::Arena(s) => s.snapshot(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.snapshot(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.snapshot(), Self::Yard3D(s) => s.snapshot(), Self::ViewYard3D(s) => s.snapshot(), Self::HullYard(s) => s.snapshot(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.snapshot(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.snapshot(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.snapshot(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.snapshot(), Self::Documents => None }
     }
 
     #[cfg(test)]
     pub fn request(&self, method: &str, params: serde_json::Value) -> Result<(), orr_bridge::BridgeError> {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(_) => Err(orr_bridge::BridgeError::Disconnected), #[cfg(feature = "static-games")] Self::Registered(_) => Err(orr_bridge::BridgeError::Disconnected), Self::Phys(s) => s.request(method, params), Self::Arena(s) => s.request(method, params), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.request(method, params), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.request(method, params), Self::Yard3D(s) => s.request(method, params), Self::ViewYard3D(s) => s.request(method, params), Self::HullYard(s) => s.request(method, params), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.request(method, params), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.request(method, params), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.request(method, params), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.request(method, params) }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(_) => Err(orr_bridge::BridgeError::Disconnected), #[cfg(feature = "static-games")] Self::Registered(_) => Err(orr_bridge::BridgeError::Disconnected), Self::Phys(s) => s.request(method, params), Self::Arena(s) => s.request(method, params), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.request(method, params), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.request(method, params), Self::Yard3D(s) => s.request(method, params), Self::ViewYard3D(s) => s.request(method, params), Self::HullYard(s) => s.request(method, params), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.request(method, params), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.request(method, params), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.request(method, params), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.request(method, params), Self::Documents => Err(orr_bridge::BridgeError::Disconnected) }
     }
 
     pub fn take_errors(&self) -> Vec<RpcError> {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => s.take_errors(), #[cfg(feature = "static-games")] Self::Registered(s) => s.take_errors(), Self::Phys(s) => s.take_errors(), Self::Arena(s) => s.take_errors(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.take_errors(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.take_errors(), Self::Yard3D(s) => s.take_errors(), Self::ViewYard3D(s) => s.take_errors(), Self::HullYard(s) => s.take_errors(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.take_errors(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.take_errors(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.take_errors(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.take_errors() }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => s.take_errors(), #[cfg(feature = "static-games")] Self::Registered(s) => s.take_errors(), Self::Phys(s) => s.take_errors(), Self::Arena(s) => s.take_errors(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.take_errors(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.take_errors(), Self::Yard3D(s) => s.take_errors(), Self::ViewYard3D(s) => s.take_errors(), Self::HullYard(s) => s.take_errors(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.take_errors(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.take_errors(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.take_errors(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.take_errors(), Self::Documents => Vec::new() }
     }
 
     pub fn is_alive(&self) -> bool {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => s.is_alive(), #[cfg(feature = "static-games")] Self::Registered(s) => s.is_alive(), Self::Phys(s) => s.is_alive(), Self::Arena(s) => s.is_alive(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.is_alive(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.is_alive(), Self::Yard3D(s) => s.is_alive(), Self::ViewYard3D(s) => s.is_alive(), Self::HullYard(s) => s.is_alive(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.is_alive(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.is_alive(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.is_alive(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.is_alive() }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => s.is_alive(), #[cfg(feature = "static-games")] Self::Registered(s) => s.is_alive(), Self::Phys(s) => s.is_alive(), Self::Arena(s) => s.is_alive(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.is_alive(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.is_alive(), Self::Yard3D(s) => s.is_alive(), Self::ViewYard3D(s) => s.is_alive(), Self::HullYard(s) => s.is_alive(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.is_alive(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.is_alive(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.is_alive(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.is_alive(), Self::Documents => true }
     }
 
     pub fn view_delivery(&self) -> RemoteViewDelivery {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => s.view_delivery(), #[cfg(feature = "static-games")] Self::Registered(s) => s.view_delivery(), Self::Phys(s) => s.view_delivery(), Self::Arena(s) => s.view_delivery(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.view_delivery(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.view_delivery(), Self::Yard3D(s) => s.view_delivery(), Self::ViewYard3D(s) => s.view_delivery(), Self::HullYard(s) => s.view_delivery(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.view_delivery(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.view_delivery(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.view_delivery(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.view_delivery() }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => s.view_delivery(), #[cfg(feature = "static-games")] Self::Registered(s) => s.view_delivery(), Self::Phys(s) => s.view_delivery(), Self::Arena(s) => s.view_delivery(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.view_delivery(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.view_delivery(), Self::Yard3D(s) => s.view_delivery(), Self::ViewYard3D(s) => s.view_delivery(), Self::HullYard(s) => s.view_delivery(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.view_delivery(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.view_delivery(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.view_delivery(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.view_delivery(), Self::Documents => RemoteViewDelivery::Fenced }
     }
 
     #[cfg(feature = "static-gameplay")]
     pub fn frame_evidence(&self) -> Option<orr_remote::RemoteFrameEvidence> {
-        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => s.frame_evidence(), #[cfg(feature = "static-games")] Self::Registered(s) => s.frame_evidence(), Self::Phys(s) => s.frame_evidence(), Self::Arena(s) => s.frame_evidence(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.frame_evidence(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.frame_evidence(), Self::Yard3D(s) => s.frame_evidence(), Self::ViewYard3D(s) => s.frame_evidence(), Self::HullYard(s) => s.frame_evidence(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.frame_evidence(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.frame_evidence(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.frame_evidence(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.frame_evidence() }
+        match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(s) => s.frame_evidence(), #[cfg(feature = "static-games")] Self::Registered(s) => s.frame_evidence(), Self::Phys(s) => s.frame_evidence(), Self::Arena(s) => s.frame_evidence(), #[cfg(feature = "collect-dodge")] Self::CollectDodge(s) => s.frame_evidence(), #[cfg(feature = "room-project")] Self::RoomEscape(s) => s.frame_evidence(), Self::Yard3D(s) => s.frame_evidence(), Self::ViewYard3D(s) => s.frame_evidence(), Self::HullYard(s) => s.frame_evidence(), #[cfg(feature = "terrain-physics")] Self::TerrainYard3D(s) => s.frame_evidence(), #[cfg(feature = "navigation")] Self::NavigationYard3D(s) => s.frame_evidence(), #[cfg(feature = "mesh-navigation")] Self::MeshNavigation(s) => s.frame_evidence(), #[cfg(feature = "mesh-hazards")] Self::MeshHazards(s) => s.frame_evidence(), Self::Documents => None }
     }
 }
 
