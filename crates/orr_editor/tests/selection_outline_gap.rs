@@ -153,7 +153,7 @@ fn a_reused_handle_play_and_a_scene_load_never_carry_the_outline_over() {
     assert_eq!(h.state().editor.selected_item().unwrap().entity.index, old.index, "the slot is reused");
 
     let path = h.state().editor.path().unwrap();
-    assert!(h.state_mut().editor.open_path(&path));
+    assert!(h.state_mut().editor.open_path_discarding(&path));
     let loaded = frames(&mut h, 10);
     assert!(loaded.iter().all(Option::is_none), "{loaded:?}");
 

@@ -1203,7 +1203,7 @@ mod tests {
         assert_eq!(h.state().1.checksum(), checksum);
         assert_eq!(h.state().1.history().entries.len(), history_len);
         assert_eq!(std::fs::read_to_string(&scene).unwrap(), scene_text);
-        assert!(h.state_mut().1.open_path(&other));
+        assert!(h.state_mut().1.open_path_discarding(&other));
         h.state_mut().1.sync();
         h.run_steps(3);
         assert!(!h.state().0.scene_matches(&h.state().1));

@@ -124,7 +124,7 @@ fn the_opened_path_and_clean_state_show_at_once() {
     let mut h = scenes.harness(false);
     edit_scene(&mut h);
     let editor = &mut h.state_mut().editor;
-    assert!(editor.open_path(&scenes.other));
+    assert!(editor.open_path_discarding(&scenes.other));
     assert_eq!(editor.path().as_deref(), Some(scenes.other.as_path()));
     assert!(!editor.is_dirty());
     // The host agrees.
