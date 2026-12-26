@@ -7,6 +7,7 @@ use egui::{Id, Ui};
 use orr_fp::{FPQuat, FP};
 use orr_reflect::{Kind, Range, TaggedDesc, Value};
 
+use super::angle::PI_Q32;
 use super::{axis_fields, override_mark, InspEvent};
 use crate::editor::{fp_of_f64, fp_to_f64};
 
@@ -35,7 +36,6 @@ pub(super) fn quaternion(tagged: &TaggedDesc, kind: &str, values: &[(String, Val
 /// Sine and cosine of half an angle given in degrees (raw `FP`).
 fn half_angle(degrees: i64) -> (FP, FP) {
     const TURN: i64 = 360 << 16;
-    const PI_Q32: i128 = 13_493_037_705;
     // Within half a turn, so that whole turns give the same sign of quaternion.
     let mut d = degrees.rem_euclid(TURN);
     if d > TURN / 2 {
