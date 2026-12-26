@@ -33,7 +33,7 @@ Hold Ctrl (Command) while dragging to snap: move in steps of 0.5 units, rotation
 
 - Move handles follow the world axes. Scale handles follow the entity's own axes.
 - Body rings turn around world axes. `Transform3` rings are the pitch, yaw and roll axes, so each ring changes exactly one angle. They are not the world axes once the entity is rotated.
-- A box collider scales per axis. A sphere or capsule scales uniformly only. Scaling a collider does not recompute mass or inertia.
+- A box collider scales per axis. A sphere or capsule scales uniformly only. Scaling a collider keeps the mass; inertia that matched the shape is updated in the same undo step ([mass](editor-yard3d-authoring.md#mass)).
 - A `Transform3` on an entity with a body is ignored, as it is by the engine.
 - An axis that points at the camera, and a plane seen edge-on, have no handle. Orbit the camera to reach them.
 - No 2D viewport handles and no multi-selection.

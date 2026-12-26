@@ -22,6 +22,38 @@ selects its persistent GUID. Hierarchy and viewport selections share one selecte
 entity. Picking finds the nearest oriented collider bounding proxy; it is not
 mesh-accurate picking, and sphere/capsule proxies are conservative boxes.
 
+### Add a body
+
+`+ Shape` (Yard3D, ViewYard3D, HullYard and TerrainYard3D) adds one of these as one
+undo step and selects it. In TerrainYard3D the one-click button is `+ Terrain Sphere`.
+
+| Entry | Collider | Body |
+|---|---|---|
+| Box | half extents 0.5 | dynamic, at (0, 5, 0), mass and inertia at density 1 |
+| Sphere | radius 0.5 | the same |
+| Capsule | half length 0.5, radius 0.5 | the same |
+| Floor (static) | half extents 4, 0.25, 4 | static, standing on y = 0 |
+| Wall (static) | half extents 2, 1, 0.25 | static, standing on y = 0 |
+
+A new body is not moved away from bodies that are already at that place.
+
+### Mass
+
+A dynamic body has a `mass` field under its `orr_physics3d::Body` fields (Edit mode).
+It writes `inv_mass`. Inertia "matches" when it is that of a uniform solid of the
+collider's shape at that mass; an axis set to 0 (locked) is left out.
+
+- A shape change in the Inspector or with the Scale tool keeps the mass. If the inertia
+  matched before the change, `inv_inertia` is updated in the same undo step. Otherwise
+  it is left as written.
+- A mass change updates `inv_inertia` on the same condition.
+- When the inertia does not match, the Inspector says so and `Fix inertia` sets it.
+  A body without mass or with rotation locked has a button for that as well.
+- Static and kinematic bodies are not changed. Edits during Play are not followed.
+- HullYard sets mass and inertia from the shape at density 1 on every shape change
+  ([hull colliders](physics3d-convex-hull.md)); the editor leaves that to the scene.
+- `orr` and other remote clients are not affected: `world.patch` changes only what it names.
+
 Right-drag orbits, middle-drag pans, the wheel zooms. Open **Exact 3D transform**
 to enter decimal XYZ and the entire unit quaternion (x/y/z/w); **Apply XYZ +
 rotation** sends one host transaction. A rejected quaternion rolls back the
