@@ -654,7 +654,10 @@ mod tests {
     use super::*;
 
     fn temporary() -> tempfile::TempDir {
-        tempfile::TempDir::new_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+        let root = std::env::temp_dir();
+        // On Windows this gives the `\\?\` form, which project creation refuses.
+        let root = if cfg!(windows) { root } else { root.canonicalize().unwrap() };
+        tempfile::TempDir::new_in(root).unwrap()
     }
 
     fn copy_tree(source: &Path, destination: &Path) {
