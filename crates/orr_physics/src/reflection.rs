@@ -312,19 +312,18 @@ mod unit_tests {
     use super::*;
 
     #[test]
-    fn the_schema_states_which_joint_numbers_are_angles() {
+    fn joint_numbers_are_angles_only_for_some_kinds() {
         let mut types = TypeRegistry::new();
         register_reflect(&mut types);
         register_joints_reflect(&mut types);
         let unit = |name: &str, field: &str| {
-            let schema = types.type_json_schema(name).unwrap();
-            let line = schema.split(&format!("\"{field}\": {{")).nth(1).unwrap();
-            let body = &line[..line.find('}').unwrap()];
-            (body.contains("\"x-unit\""), body.contains("x-unit-kinds"))
+            let orr_reflect::Kind::Struct { fields, .. } = &types.get(name).unwrap().desc().kind else { panic!("{name}") };
+            let found = fields.iter().find(|f| f.name == field).unwrap();
+            (found.unit.map(|u| u.name()), found.unit_kinds.join(" "))
         };
-        assert_eq!(unit("orr_physics::Body", "angle"), (true, false));
-        assert_eq!(unit("orr_physics::Body", "vel"), (false, false));
-        assert_eq!(unit("orr_physics::Joint", "lower"), (true, true));
-        assert_eq!(unit("orr_physics::Joint", "max_motor_torque"), (false, false));
+        assert_eq!(unit("orr_physics::Body", "angle"), (Some("rad"), String::new()));
+        assert_eq!(unit("orr_physics::Body", "vel"), (None, String::new()));
+        assert_eq!(unit("orr_physics::Joint", "lower"), (Some("rad"), "pin".to_string()));
+        assert_eq!(unit("orr_physics::Joint", "max_motor_torque"), (None, String::new()));
     }
 }
