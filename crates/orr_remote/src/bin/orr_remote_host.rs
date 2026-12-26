@@ -305,7 +305,7 @@ fn run_terrain_yard3d(args: Args) -> ExitCode {
         Ok(server) => server,
         Err(error) => { eprintln!("error: {error}"); return ExitCode::FAILURE; }
     };
-    println!("orr_remote_host: TerrainYard3D admitted {} (sphere-only, 60 Hz, seed 42)", args.scene.display());
+    println!("orr_remote_host: TerrainYard3D admitted {} (60 Hz, seed 42)", args.scene.display());
     println!("orr_remote_host: ERP listening on {}", server.url());
     let mut host = Host::<TerrainYard3D>::new(doc, server);
     host.run(&AtomicBool::new(false), Duration::from_millis(1));

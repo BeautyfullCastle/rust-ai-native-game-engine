@@ -183,16 +183,17 @@ fn invalid_revision_identity_shapes_and_numeric_profiles_leave_doc_atomic() {
             value: Value::Int(1),
         },
     ];
+    // Below the smallest supported size.
     for shape in [
         Value::Variant(
             "box".into(),
-            vec![("half_extents".into(), Value::Vec3(FPVec3::splat(FP::HALF)))],
+            vec![("half_extents".into(), Value::Vec3(FPVec3::splat(fp!(0.1))))],
         ),
         Value::Variant(
             "capsule".into(),
             vec![
                 ("half_length".into(), Value::Fixed(FP::HALF)),
-                ("radius".into(), Value::Fixed(FP::HALF)),
+                ("radius".into(), Value::Fixed(fp!(0.1))),
             ],
         ),
     ] {
@@ -208,6 +209,23 @@ fn invalid_revision_identity_shapes_and_numeric_profiles_leave_doc_atomic() {
         assert!(doc.apply(op, Origin::User).is_err());
         assert_eq!(snapshot(&doc), before);
     }
+    // A supported box is admitted.
+    let before = doc.frame().to_bytes();
+    doc.apply(
+        Op::SetField {
+            guid: guid(),
+            component: COLLIDER.into(),
+            path: "shape".into(),
+            value: Value::Variant(
+                "box".into(),
+                vec![("half_extents".into(), Value::Vec3(FPVec3::splat(FP::HALF)))],
+            ),
+        },
+        Origin::User,
+    )
+    .unwrap();
+    doc.undo().unwrap();
+    assert_eq!(doc.frame().to_bytes(), before);
     // Filter exclusion cannot hide an unsupported proxy from this game policy.
     doc.apply(
         Op::SetField {
@@ -224,12 +242,9 @@ fn invalid_revision_identity_shapes_and_numeric_profiles_leave_doc_atomic() {
         .apply(
             Op::SetField {
                 guid: guid(),
-                component: COLLIDER.into(),
-                path: "shape".into(),
-                value: Value::Variant(
-                    "box".into(),
-                    vec![("half_extents".into(), Value::Vec3(FPVec3::splat(FP::HALF)))]
-                )
+                component: BODY.into(),
+                path: "kind".into(),
+                value: Value::Enum("static".into())
             },
             Origin::User
         )

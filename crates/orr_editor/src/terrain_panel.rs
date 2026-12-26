@@ -838,7 +838,7 @@ impl TerrainPanel {
         if editor.game().is_terrain() {
             crate::theme::collapsing(ui, "Terrain collision", |ui| {
                 let admitted = editor.admitted_terrain();
-                ui.label("Admitted Frame-owned terrain · dynamic spheres only");
+                ui.label("Admitted Frame-owned terrain · dynamic spheres, capsules and boxes");
                 ui.weak("No hidden floor, mixed rain or input spawning. Terrain and body edits are blocked during Play");
                 ui.label(format!("Asset: {}", admitted.identity));
                 ui.label(format!("Scene-relative source: {}", admitted.source));

@@ -1,4 +1,4 @@
-//! Opt-in, sphere-only terrain scene. No implicit floor, walls, rain or recycling.
+//! Opt-in terrain scene. No implicit floor, walls, rain or recycling.
 //! Scene admission installs the immutable heightfield in the Frame before play.
 //! Simulation never resolves paths or accesses an editor asset cache.
 use bytemuck::{Pod, Zeroable};
@@ -98,17 +98,17 @@ impl TerrainStepStatus {
 }
 
 /// Strict game-level policy: every authored physics object is a dynamic sphere,
-/// even if its collision filter would currently exclude the terrain.
+/// capsule or box (this game has no hull set), even if its collision filter would currently exclude the terrain.
 pub fn validate_scene_frame(frame: &Frame) -> Result<(), String> {
     let (entities, colliders) = frame.dense::<orr_physics3d::Collider>();
     for (entity, collider) in entities.iter().zip(colliders) {
         let body = frame
             .get::<orr_physics3d::Body>(*entity)
-            .ok_or("terrain sphere collider requires a Body")?;
+            .ok_or("terrain collider requires a Body")?;
         if body.kind != orr_physics3d::BODY_DYNAMIC
-            || collider.shape.kind != orr_physics3d::SHAPE_SPHERE
+            || collider.shape.kind == orr_physics3d::SHAPE_HULL
         {
-            return Err("TerrainYard3D admits dynamic spheres only; boxes, capsules and static floor proxies are unsupported".into());
+            return Err("TerrainYard3D admits dynamic spheres, capsules and boxes only; hulls and static floor proxies are unsupported".into());
         }
     }
     if frame
@@ -117,7 +117,7 @@ pub fn validate_scene_frame(frame: &Frame) -> Result<(), String> {
         .iter()
         .any(|entity| !frame.has::<orr_physics3d::Collider>(*entity))
     {
-        return Err("terrain sphere Body requires a Collider".into());
+        return Err("terrain Body requires a Collider".into());
     }
     orr_terrain_physics3d::validate_frame(frame).map_err(|e| e.to_string())
 }
