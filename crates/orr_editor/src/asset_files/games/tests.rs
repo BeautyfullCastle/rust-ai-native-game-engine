@@ -11,7 +11,7 @@ fn scenes() -> PathBuf {
 /// The first game listed for a scene, seen from a window of `here`.
 fn game_of(here: EditorGame, scene: &str) -> EditorGame {
     let scene = scenes().join(scene);
-    match Checker::new(here, Path::new("")).check(&scene, 0) {
+    match Readers::new(here, Path::new("")).classify(&scene, 0) {
         SceneUse::Here => here,
         SceneUse::Elsewhere(games) => games[0],
         SceneUse::Unreadable(error) => panic!("{}: {error}", scene.display()),
@@ -45,8 +45,8 @@ fn every_sample_scene_is_classified_for_a_game_that_opens_it() {
         }
     }
     for blank in ["navigation_blank.scene.yaml", "mesh_navigation_blank.scene.yaml"] {
-        let checker = Checker::new(EditorGame::Arena, Path::new(""));
-        assert_eq!(checker.check(&scenes().join(blank), 0), SceneUse::Here, "{blank}");
+        let games = Readers::new(EditorGame::Arena, Path::new(""));
+        assert_eq!(games.classify(&scenes().join(blank), 0), SceneUse::Here, "{blank}");
     }
     // No sample scene is left out of the table above.
     let count = |folder: PathBuf| {
@@ -67,12 +67,12 @@ fn a_broken_scene_gives_its_first_error_and_a_large_one_is_not_checked() {
     let dir = tempfile::tempdir().unwrap();
     let scene = dir.path().join("broken.scene.yaml");
     std::fs::write(&scene, "schema: orr.scene/1\nsingletons:\n  Nope: {}\nentities: {}\n").unwrap();
-    let checker = Checker::new(EditorGame::Yard3D, Path::new(""));
-    let SceneUse::Unreadable(error) = checker.check(&scene, 10) else {
+    let games = Readers::new(EditorGame::Yard3D, Path::new(""));
+    let SceneUse::Unreadable(error) = games.classify(&scene, 10) else {
         panic!("not unreadable");
     };
     assert!(error.contains("Nope"), "{error}");
-    assert_eq!(checker.check(&scene, MAX_CHECKED_BYTES + 1), SceneUse::Here);
+    assert_eq!(games.classify(&scene, PARSE_LIMIT + 1), SceneUse::Here);
 }
 
 #[test]
@@ -105,4 +105,15 @@ fn a_project_game_opens_only_from_its_project_folder() {
     let args = window_args(game, &scene).unwrap();
     assert_eq!(args, ["--collect-project".into(), dir.path().as_os_str().to_owned()]);
     assert!(window_args(game, &dir.path().join("other.scene.yaml")).is_err());
+}
+
+#[cfg(feature = "terrain-physics")]
+#[test]
+fn a_pinned_window_offers_its_own_game_for_another_scene() {
+    let games = Readers::new(EditorGame::TerrainYard3D, Path::new(""));
+    let other = games.classify(&scenes().join("terrain_sphere.scene.yaml"), 0);
+    let SceneUse::Elsewhere(offered) = other else {
+        panic!("{other:?}");
+    };
+    assert_eq!(offered[0], EditorGame::TerrainYard3D);
 }

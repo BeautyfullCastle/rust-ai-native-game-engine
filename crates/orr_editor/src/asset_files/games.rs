@@ -9,8 +9,8 @@ use orr_reflect::{Scene, TypeRegistry};
 use super::find_project_root;
 use crate::game::EditorGame;
 
-/// Larger scenes are not checked and stay in the list.
-const MAX_CHECKED_BYTES: u64 = 8 * 1024 * 1024;
+/// Larger scenes are not parsed and stay in the list.
+const PARSE_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// What opening a listed scene means for this window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,27 +46,27 @@ fn known_games() -> Vec<EditorGame> {
 }
 
 /// The type registries of one scan.
-pub(super) struct Checker {
+pub(super) struct Readers {
     here: EditorGame,
     open_scene: PathBuf,
     games: Vec<(EditorGame, TypeRegistry)>,
 }
 
-impl Checker {
-    pub(super) fn new(here: EditorGame, open_scene: &Path) -> Checker {
+impl Readers {
+    pub(super) fn new(here: EditorGame, open_scene: &Path) -> Readers {
         let mut games = known_games();
         if !games.contains(&here) {
             games.push(here);
         }
-        Checker {
+        Readers {
             here,
             open_scene: open_scene.to_path_buf(),
             games: games.into_iter().map(|game| (game, game.types())).collect(),
         }
     }
 
-    pub(super) fn check(&self, path: &Path, bytes: u64) -> SceneUse {
-        if bytes > MAX_CHECKED_BYTES {
+    pub(super) fn classify(&self, path: &Path, bytes: u64) -> SceneUse {
+        if bytes > PARSE_LIMIT {
             return SceneUse::Here;
         }
         let text = match std::fs::read_to_string(path) {
@@ -87,7 +87,11 @@ impl Checker {
         }
         // A terrain or navigation host stays on the scene it started with.
         let pinned = self.here.has_pinned_scene() && path != self.open_scene;
-        if readers.contains(&self.here) && !pinned {
+        // A new window of this game comes first when this game reads it.
+        if let Some(at) = readers.iter().position(|game| *game == self.here) {
+            readers.swap(0, at);
+        }
+        if readers.first() == Some(&self.here) && !pinned {
             SceneUse::Here
         } else if readers.is_empty() {
             SceneUse::Unreadable(closest.map_or_else(String::new, |(_, error)| error))

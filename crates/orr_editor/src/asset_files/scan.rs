@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::games::Checker;
+use super::games::Readers;
 use super::{find_project_root, Asset, Kind};
 use crate::game::EditorGame;
 
@@ -97,13 +97,13 @@ pub(crate) fn scan_project(
         .ok_or("the scene path has no folder")?;
     let mut listing = scan_folder(root, LIMITS, cancel)?;
     if let Some(game) = context.game {
-        let checker = Checker::new(game, &scene);
+        let readers = Readers::new(game, &scene);
         let scenes = listing.assets.iter_mut().filter(|asset| asset.kind == Kind::Scene);
         for asset in scenes {
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
-            asset.scene_use = Some(checker.check(&asset.path, asset.bytes));
+            asset.scene_use = Some(readers.classify(&asset.path, asset.bytes));
         }
     }
     #[cfg(feature = "models")]

@@ -25,11 +25,16 @@ impl EditorApp {
         let file = scene.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let (text, args) = match window_args(game, scene) {
             Ok(args) => {
+                let here = self.editor.game();
+                let why = if game == here {
+                    format!("This {} window stays on the scene it started with.", here.name())
+                } else {
+                    let (theirs, ours) = (game.name(), here.name());
+                    format!("It is a scene of {theirs}. This window runs {ours}.")
+                };
                 let text = format!(
-                    "{file} is a scene of {}. This window runs {}. Open it in a new editor window? \
-                     This window and its unsaved edits stay as they are.",
-                    game.name(),
-                    self.editor.game().name()
+                    "{file}: {why} Open it in a new editor window? \
+                     This window and its unsaved edits stay as they are."
                 );
                 (text, Some(args))
             }
