@@ -97,6 +97,7 @@ impl EditorApp {
     pub(in crate::app) fn glb_import_dialog(&mut self, ctx: &Context) {
         self.finish_license_chooser();
         self.finish_glb_import(ctx);
+        self.close_stale_glb_import();
         let can_choose = self.can_choose_license();
         let state = &mut self.ui.glb_import;
         let choosing = state.choosing.is_some();
@@ -153,6 +154,16 @@ impl EditorApp {
         }
     }
 
+    /// A question about a drop on a scene that is gone cannot be answered.
+    fn close_stale_glb_import(&mut self) {
+        let epoch = self.editor.scene_load_epoch();
+        let asked = self.ui.glb_import.form.as_ref();
+        if asked.is_some_and(|form| matches!(form.stage, Stage::Asking) && form.epoch != epoch) {
+            self.ui.glb_import.form = None;
+            self.editor.error("Model import closed: another scene was opened");
+        }
+    }
+
     fn finish_glb_import(&mut self, ctx: &Context) {
         let blocker = self.edit_blocker();
         // Placing needs rows that match the scene; wait for them.
@@ -180,7 +191,12 @@ impl EditorApp {
             .added
             .then(|| Box::new(move || remove(&root, &package)) as _);
         let stale = form.epoch != self.editor.scene_load_epoch();
-        if let Some(reason) = blocker.or(stale.then_some("Another scene was opened")) {
+        if stale {
+            self.ui.glb_import.form = None;
+            self.editor.error("Not imported: another scene was opened");
+            return self.undo_install(undo);
+        }
+        if let Some(reason) = blocker {
             (form.stage, form.error) = (Stage::Asking, Some(format!("Not imported: {reason}.")));
             return self.undo_install(undo);
         }

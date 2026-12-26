@@ -3948,6 +3948,13 @@ impl EditorApp {
             });
         });
         if accept && !dialog.text.trim().is_empty() {
+            // The import installs for this scene; its result would be thrown away.
+            #[cfg(feature = "package-manager")]
+            if self.ui.glb_import.is_running() {
+                self.editor.error("Wait for the model import to finish before changing the scene path");
+                self.ui.dialog = Some(dialog);
+                return;
+            }
             #[cfg(feature = "tilemap")]
             if self.tilemap.is_some() {
                 self.editor.error("Tilemap scene identity is fixed; reopen a complete project instead of scene Open/Save As");
