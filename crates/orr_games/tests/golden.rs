@@ -62,10 +62,10 @@ fn golden_phys_mixer150() {
 fn golden_yard60() {
     // The checksum covers the registered type list, so these values depend on every
     // type Yard3D registers, physics joints and the orr_gfx rendering components included.
-    assert_eq!(yard(YardConfig::new(60), 300), 0x2366_6882_4d9b_5115);
+    assert_eq!(yard(YardConfig::new(60), 300), 0xe844_376d_0bce_03c9);
 }
 
 #[test]
 fn golden_yard150() {
-    assert_eq!(yard(YardConfig::new(150), 200), 0x6602_76a1_3475_78c4);
+    assert_eq!(yard(YardConfig::new(150), 200), 0x2e66_5f91_105e_735e);
 }

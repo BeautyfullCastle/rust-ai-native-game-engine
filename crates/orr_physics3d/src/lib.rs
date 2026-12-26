@@ -73,7 +73,10 @@
 //!    corrected with Baumgarte and slop, approach of separated points is
 //!    limited to the gap (speculative contacts). A substep with a
 //!    correction then relaxes those contacts after the move, so the
-//!    correction speed does not stay in the velocity. Restitution is applied
+//!    correction speed does not stay in the velocity. A hit between two dynamic
+//!    bodies that rest on something (closing faster than 1, until the overlap
+//!    is gone) also holds each body of that chain once, support first, so the
+//!    body between two contacts is not thrown back up. Restitution is applied
 //!    once, after the last substep: a point that needed an impulse and closed
 //!    faster than the threshold at the start of the tick leaves at
 //!    `restitution` times that speed. A static contact instead derives the
@@ -178,6 +181,7 @@ mod segment_contacts;
 mod sensors;
 mod sleep;
 mod solver;
+mod squeeze;
 mod step;
 mod static_contacts;
 mod system;

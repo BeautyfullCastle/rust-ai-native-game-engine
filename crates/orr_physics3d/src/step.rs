@@ -21,6 +21,7 @@ use crate::geom::Xf;
 use crate::hull::HullSet;
 use crate::sensors::{self, OverlapPair, TriggerEvent};
 use crate::solver::{self, BodyInv, Constraint, ContactPt, Vw};
+use crate::squeeze::Squeeze;
 use crate::static_contacts::{StaticContact, StaticContactBody, StaticContactError, StaticContactObject};
 use crate::types::{
     Body, Collider, ContactCache, PhysicsConfig, PhysicsState, BODY_DYNAMIC, BODY_STATIC, SHAPE_BOX, SHAPE_HULL, SHAPE_SPHERE,
@@ -141,6 +142,7 @@ pub struct Scratch {
     last_cons: Vec<Constraint>,
     current_binv: Vec<BodyInv>,
     joints: Vec<crate::joints::JointRow>,
+    squeeze: Squeeze,
     /// Per body: held by a joint, so it does not fall asleep.
     held: Vec<bool>,
     /// External support seen in the incoming cache or any substep. Endpoint
@@ -528,7 +530,7 @@ impl Scratch {
             if flip {
                 m.normal = -m.normal;
             }
-            let con = Constraint {
+            let mut con = Constraint {
                 a: lo as u32,
                 b: hi as u32,
                 normal: m.normal,
@@ -550,6 +552,8 @@ impl Scratch {
             while ci < old_cache.len() && (old_cache[ci].a, old_cache[ci].b) < (ea, eb) {
                 ci += 1;
             }
+            // by pair, not by feature: the touching features change while a hit is pushed out
+            con.squeezed = old_cache[ci..].iter().take_while(|c| (c.a, c.b) == (ea, eb)).any(|c| c.squeezed != 0);
             let mut cj = ci;
             for k in 0..con.count as usize {
                 let id = self.pool[first + k].id;
@@ -635,6 +639,7 @@ impl Scratch {
         let (base, rem) = (cfg.dt.raw() / subs as i64, cfg.dt.raw() % subs as i64);
         self.pw.clear();
         self.pw.resize(self.ents.len(), Vw::default());
+        self.squeeze.sort_supports(&self.cons, cfg.gravity, self.ents.len());
         for sub in 0..subs {
             let h = FP::from_raw(base + i64::from((sub as i64) < rem));
             let g = cfg.gravity * h;
@@ -675,6 +680,10 @@ impl Scratch {
                     solver::relax(&self.cons, &mut self.pool, &mut self.vw, it);
                     crate::joints::solve(&mut self.joints, &mut self.vw);
                 }
+            }
+            if !self.squeeze.order.is_empty() {
+                solver::hold(&self.cons, &mut self.pool, &mut self.vw, &self.squeeze.order);
+                crate::joints::solve(&mut self.joints, &mut self.vw);
             }
         }
         solver::restitute(&self.cons, &mut self.pool, &mut self.vw);
@@ -768,6 +777,10 @@ impl Scratch {
             // keeps solving and the cache forward merge in pair/feature order.
             let pool = &self.pool;
             self.cons.sort_by_key(|constraint| (constraint.a, constraint.b, pool[constraint.first as usize].id));
+            // only now are the external supports known
+            if sub == 0 {
+                self.squeeze.find_hits(&mut self.cons, &self.pool, &self.start_vw, cfg);
+            }
             let h = FP::from_raw(base + i64::from(i64::from(sub) < rem));
             let g = cfg.gravity * h;
             for &i in &self.movers {
@@ -799,6 +812,11 @@ impl Scratch {
                 crate::checked_solver::relax(&self.cons, &mut self.pool, &mut self.vw).map_err(|_| StaticContactError::NumericOverflow)?;
                 self.clamp_velocities(cfg);
             }
+            self.squeeze.sort_supports(&self.cons, cfg.gravity, self.ents.len());
+            if !self.squeeze.order.is_empty() {
+                crate::checked_solver::hold(&self.cons, &mut self.pool, &mut self.vw, &self.squeeze.order).map_err(|_| StaticContactError::NumericOverflow)?;
+                self.clamp_velocities(cfg);
+            }
             crate::checked_solver::store_friction(&self.cons, &mut self.pool).map_err(|_| StaticContactError::NumericOverflow)?;
             self.static_cache.clear();
             for constraint in self.cons.iter().filter(|constraint| constraint.refreshed) {
@@ -807,8 +825,8 @@ impl Scratch {
                     a: self.ents[constraint.a as usize].index,
                     b: self.ents[constraint.b as usize].index,
                     id: point.id,
-                    // scratch copy only: carries `hit` over the refreshes of one tick
-                    _pad: u32::from(point.hit),
+                    // scratch copy only: the flag field carries `hit` over the refreshes of one tick
+                    squeezed: u32::from(point.hit),
                     normal_impulse: point.jn,
                     tangent_impulse: point.jt,
                 });
@@ -980,7 +998,7 @@ impl Scratch {
             if let Ok(index) = self.static_cache.binary_search_by_key(&key, |cached| (cached.a, cached.b, cached.id)) {
                 contact.jn = self.static_cache[index].normal_impulse;
                 contact.jt = self.static_cache[index].tangent_impulse;
-                contact.hit = self.static_cache[index]._pad != 0;
+                contact.hit = self.static_cache[index].squeezed != 0;
             }
             let mut constraint = Constraint {
                 a: a as u32,
@@ -1115,7 +1133,7 @@ impl Scratch {
                 ci += 1;
             }
             for p in &self.pool[c.first as usize..(c.first + c.count) as usize] {
-                self.new_cache.push(ContactCache { a: ea, b: eb, id: p.id, _pad: 0, normal_impulse: p.jn, tangent_impulse: p.jt });
+                self.new_cache.push(ContactCache { a: ea, b: eb, id: p.id, squeezed: u32::from(c.squeezed), normal_impulse: p.jn, tangent_impulse: p.jt });
             }
         }
         self.new_cache.extend_from_slice(&self.carried[ci..]);
@@ -1404,6 +1422,9 @@ fn step_impl<E>(
             solver::prepare(&mut sc.cons, &mut sc.pool, &sc.binv, &sc.vw, &cfg);
         }
         sc.joints = crate::joints::prepare(frame, &sc.ents, &sc.bslot, bd, &sc.binv, &mut sc.held);
+        if source.is_none() {
+            sc.squeeze.find_hits(&mut sc.cons, &sc.pool, &sc.vw, &cfg);
+        }
         probe(Phase::Prepare);
         if let Some(source) = source.as_mut() {
             sc.run_static_substeps(bd, cd, old_cache, &cfg, source)?;

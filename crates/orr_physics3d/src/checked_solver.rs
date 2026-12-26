@@ -265,6 +265,29 @@ pub(crate) fn relax(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [Vw]) 
     Ok(())
 }
 
+/// The checked form of [`crate::solver::hold`].
+pub(crate) fn hold(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [Vw], order: &[(u32, bool)]) -> Result<()> {
+    for &(k, a_lower) in order {
+        let c = &cons[k as usize];
+        let (a, b) = (c.a as usize, c.b as usize);
+        let (mut va, mut vb) = (vw[a], vw[b]);
+        let (ima, imb) = if a_lower { (FP::ZERO, c.imb) } else { (c.ima, FP::ZERO) };
+        for p in &mut pool[c.first as usize..(c.first + c.count) as usize] {
+            let row = &p.rows[0];
+            let angular = if a_lower { dot(row.wbd, row.rbd)? } else { dot(row.wad, row.rad)? };
+            let kk = add(add(ima, imb)?, shift(angular)?)?;
+            let vn = rel_vel(&va, &vb, c.normal, row)?;
+            let mass = if kk > FP::ZERO { crate::fastmath::div(FP::ONE, kk) } else { FP::ZERO };
+            let new_jn = add(p.jn, mul(mass, sub(p.target.min(FP::ZERO), vn)?)?)?.clamp(FP::ZERO, p.jn);
+            apply(&mut va, &mut vb, c.normal, ima, imb, row, sub(new_jn, p.jn)?)?;
+            p.jn = new_jn;
+        }
+        vw[a] = va;
+        vw[b] = vb;
+    }
+    Ok(())
+}
+
 /// Current endpoint separation using the same checked anchor-motion terms
 /// as target updates. Refreshed geometry already supplies endpoint separation.
 pub(crate) fn endpoint_separation(

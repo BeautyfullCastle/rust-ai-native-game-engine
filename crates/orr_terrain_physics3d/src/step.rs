@@ -344,7 +344,7 @@ fn validate(
         previous = Some(key);
         if !positive(c.normal_impulse, MAX_NORMAL_IMPULSE)
             || !vec_in(c.tangent_impulse, -MAX_TANGENT_IMPULSE, MAX_TANGENT_IMPULSE)
-            || c._pad != 0
+            || c.squeezed > 1
         {
             return Err(bad("unsafe cached contact impulse"));
         }
