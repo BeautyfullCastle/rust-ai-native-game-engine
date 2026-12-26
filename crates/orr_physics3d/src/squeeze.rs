@@ -18,10 +18,20 @@ pub(crate) struct Squeeze {
     depth: Vec<u32>,
     /// Per body: a hit presses on it.
     pressed: Vec<bool>,
-    /// (depth of the lower body, contact, `a` is the lower body).
-    supports: Vec<(u32, u32, bool)>,
+    /// Every contact that holds weight.
+    edges: Vec<Support>,
+    /// (depth of the lower body, edge) of the contacts to hold.
+    supports: Vec<(u32, u32)>,
     /// The contacts under the hits as (index, `a` is the lower body), support first.
     pub(crate) order: Vec<(u32, bool)>,
+}
+
+#[derive(Clone, Copy)]
+struct Support {
+    lower: u32,
+    upper: u32,
+    contact: u32,
+    a_lower: bool,
 }
 
 /// The body below, the body above and whether `a` is the one below, or `None` for a contact
@@ -53,7 +63,8 @@ impl Squeeze {
         // `pressed` holds here the bodies that overlap their support deeply
         self.pressed.clear();
         self.pressed.resize(vw.len(), false);
-        for c in cons.iter() {
+        let any_held = cons.iter().any(|c| c.squeezed);
+        for c in cons.iter().filter(|_| any_held) {
             let Some((_, upper, _)) = ends(c, cfg.gravity, least) else { continue };
             if deep(c) {
                 self.pressed[upper] = true;
@@ -82,38 +93,62 @@ impl Squeeze {
             return;
         }
         let least = least_support(gravity);
-        self.measure_depths(cons, gravity, least, bodies);
+        self.edges.clear();
+        self.edges.extend(cons.iter().enumerate().filter_map(|(k, c)| {
+            let (lower, upper, a_lower) = ends(c, gravity, least)?;
+            Some(Support { lower: lower as u32, upper: upper as u32, contact: k as u32, a_lower })
+        }));
+        // only what lies under a hit matters, which is usually a small part of the scene
+        self.press_hits(bodies);
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for e in &self.edges {
+                if self.pressed[e.upper as usize] && !self.pressed[e.lower as usize] {
+                    self.pressed[e.lower as usize] = true;
+                    changed = true;
+                }
+            }
+        }
+        let pressed = &self.pressed;
+        self.edges.retain(|e| pressed[e.upper as usize]);
+        self.measure_depths(cons, bodies);
         self.supports.clear();
-        for (k, c) in cons.iter().enumerate() {
-            let Some((lower, upper, a_lower)) = ends(c, gravity, least) else { continue };
-            let movable = if a_lower { c.imb } else { c.ima } != FP::ZERO;
-            // only a chain that ends on something immovable squeezes
-            if movable && self.depth[lower] != u32::MAX && self.depth[lower] < self.depth[upper] {
-                self.supports.push((self.depth[lower], k as u32, a_lower));
+        for (i, e) in self.edges.iter().enumerate() {
+            let c = &cons[e.contact as usize];
+            let movable = if e.a_lower { c.imb } else { c.ima } != FP::ZERO;
+            let (below, above) = (self.depth[e.lower as usize], self.depth[e.upper as usize]);
+            // only a chain that ends on something immovable squeezes (`u32::MAX` is never below)
+            if movable && below < above {
+                self.supports.push((below, i as u32));
             }
         }
         self.supports.sort_unstable();
-        self.pressed.clear();
-        self.pressed.resize(bodies, false);
-        for &i in &self.hits {
-            self.pressed[i as usize] = true;
-        }
-        for &(_, k, a_lower) in self.supports.iter().rev() {
-            let c = &cons[k as usize];
-            let (lower, upper) = if a_lower { (c.a, c.b) } else { (c.b, c.a) };
-            if self.pressed[upper as usize] {
-                self.pressed[lower as usize] = true;
-                self.order.push((k, a_lower));
+        self.press_hits(bodies);
+        for &(_, i) in self.supports.iter().rev() {
+            let e = self.edges[i as usize];
+            if self.pressed[e.upper as usize] {
+                self.pressed[e.lower as usize] = true;
+                self.order.push((e.contact, e.a_lower));
             }
         }
         self.order.reverse();
     }
 
+    fn press_hits(&mut self, bodies: usize) {
+        self.pressed.clear();
+        self.pressed.resize(bodies, false);
+        for &i in &self.hits {
+            self.pressed[i as usize] = true;
+        }
+    }
+
     /// Fills `depth`; a body with no chain down to something immovable stays at `u32::MAX`.
-    fn measure_depths(&mut self, cons: &[Constraint], gravity: FPVec3, least: FP, bodies: usize) {
+    fn measure_depths(&mut self, cons: &[Constraint], bodies: usize) {
         self.depth.clear();
         self.depth.resize(bodies, u32::MAX);
-        for c in cons {
+        for e in &self.edges {
+            let c = &cons[e.contact as usize];
             if c.ima == FP::ZERO {
                 self.depth[c.a as usize] = 0;
             }
@@ -124,11 +159,10 @@ impl Squeeze {
         let mut changed = true;
         while changed {
             changed = false;
-            for c in cons {
-                let Some((lower, upper, _)) = ends(c, gravity, least) else { continue };
-                let next = self.depth[lower].saturating_add(1);
-                if next < self.depth[upper] {
-                    self.depth[upper] = next;
+            for e in &self.edges {
+                let next = self.depth[e.lower as usize].saturating_add(1);
+                if next < self.depth[e.upper as usize] {
+                    self.depth[e.upper as usize] = next;
                     changed = true;
                 }
             }
