@@ -15,11 +15,11 @@ use crate::asset::{terrain_view, TerrainView};
 use crate::convex::{convex_contacts, hull_profile};
 use crate::geometry::{sphere_contacts, GeometryError};
 use orr_ecs::{Entity, Frame};
-use orr_fp::{fp, FPVec3, FP};
+use orr_fp::{fp, FPQuat, FPVec3, FP};
 use orr_physics3d::{
     Body, Collider, ContactCache, PhysicsConfig, PhysicsState, Scratch, StaticContact,
     StaticContactBody, StaticContactObject, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, SHAPE_BOX,
-    SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, HullSet,
+    SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, HullSet, Shape,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -214,6 +214,45 @@ fn check_body(
     }
 }
 
+/// The last contacts of each body within one call. Validation, the first substep and the
+/// endpoint ask for the same pose again, and a resting body keeps one pose all tick.
+#[derive(Default)]
+struct Memo(Vec<Option<Posed>>);
+
+struct Posed {
+    /// Everything `check_body` reads that can change within one call.
+    key: (Entity, FPVec3, FPQuat, Shape, FP),
+    contacts: Vec<crate::TerrainContact>,
+}
+
+impl Memo {
+    #[allow(clippy::too_many_arguments)]
+    fn contacts(
+        &mut self,
+        entity: Entity,
+        view: &TerrainView<'_>,
+        b: &Body,
+        c: &Collider,
+        cfg: &PhysicsConfig,
+        hulls: Option<&HullSet>,
+        displacement: FP,
+        margin: FP,
+    ) -> Result<&[crate::TerrainContact], GeometryError> {
+        let slot = entity.index as usize;
+        if slot >= self.0.len() {
+            self.0.resize_with(slot + 1, || None);
+        }
+        let key = (entity, b.pos, b.rot, c.shape, margin);
+        let hit = self.0[slot].as_ref().is_some_and(|p| p.key == key);
+        // the kind is not part of the key, so a body that may not be here never hits
+        if !hit || b.kind != BODY_DYNAMIC {
+            let contacts = check_body(view, b, c, cfg, hulls, displacement, margin)?;
+            self.0[slot] = Some(Posed { key, contacts });
+        }
+        Ok(self.0[slot].as_ref().map_or(&[], |p| &p.contacts))
+    }
+}
+
 fn validate_physics_registration(frame: &Frame) -> Result<(), TerrainStepError> {
     if frame.registry().singleton_id::<PhysicsState>().is_none()
         || frame.registry().component_id::<Body>().is_none()
@@ -238,6 +277,14 @@ pub fn validate_frame(frame: &Frame) -> Result<(), TerrainStepError> {
 pub fn validate_frame_with_hulls(
     frame: &Frame,
     hulls: Option<&Arc<HullSet>>,
+) -> Result<(), TerrainStepError> {
+    validate(frame, hulls, &mut Memo::default())
+}
+
+fn validate(
+    frame: &Frame,
+    hulls: Option<&Arc<HullSet>>,
+    memo: &mut Memo,
 ) -> Result<(), TerrainStepError> {
     validate_physics_registration(frame)?;
     let view = terrain_view(frame).map_err(|e| bad(&e.to_string()))?;
@@ -268,14 +315,17 @@ pub fn validate_frame_with_hulls(
         if let Some(view) = &view {
             if permits(view, c) {
                 let set = hulls.map(|h| h.as_ref());
-                let contacts = check_body(view, b, c, &cfg, set, displacement, cfg.contact_margin)
+                let contacts = memo
+                    .contacts(e, view, b, c, &cfg, set, displacement, cfg.contact_margin)
                     .map_err(|e| bad(&e.to_string()))?;
-                let cached_support = cache.iter().any(|p| {
-                    p.normal_impulse > FP::ZERO
-                        && ((p.a == e.index && p.b == view.asset.entity.index)
-                            || (p.b == e.index && p.a == view.asset.entity.index))
-                });
-                if b.sleep & orr_physics3d::SLEEP_FLAG != 0 && cached_support && contacts.is_empty()
+                // the cache is searched last: most bodies are awake or touching
+                if b.sleep & orr_physics3d::SLEEP_FLAG != 0
+                    && contacts.is_empty()
+                    && cache.iter().any(|p| {
+                        p.normal_impulse > FP::ZERO
+                            && ((p.a == e.index && p.b == view.asset.entity.index)
+                                || (p.b == e.index && p.a == view.asset.entity.index))
+                    })
                 {
                     return Err(bad(
                         "sleeping body has stale terrain support; wake after teleporting",
@@ -310,18 +360,22 @@ pub fn validate_frame_with_hulls(
     orr_physics3d::validate_static_sleeping_support_with_hulls(
         frame,
         &objects,
-        &mut |bodies, margin, out| provide(view, displacement, &cfg, set, bodies, margin, out),
+        &mut |bodies, margin, out| {
+            provide(view, displacement, &cfg, set, memo, bodies, margin, out)
+        },
         hulls,
     )
     .map_err(|e| bad(&format!("terrain sleeping support: {e:?}")))?;
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn provide(
     view: &TerrainView<'_>,
     displacement: FP,
     cfg: &PhysicsConfig,
     hulls: Option<&HullSet>,
+    memo: &mut Memo,
     bodies: &[StaticContactBody],
     margin: FP,
     out: &mut Vec<StaticContact>,
@@ -332,7 +386,17 @@ fn provide(
         if !permits(view, &b.collider) {
             continue;
         }
-        for p in check_body(view, &b.body, &b.collider, cfg, hulls, displacement, margin)? {
+        let found = memo.contacts(
+            b.entity,
+            view,
+            &b.body,
+            &b.collider,
+            cfg,
+            hulls,
+            displacement,
+            margin,
+        )?;
+        for p in found {
             out.push(StaticContact {
                 body: b.entity,
                 static_body: view.asset.entity,
@@ -371,7 +435,8 @@ pub fn terrain_step(frame: &mut Frame, scratch: &mut Scratch) -> Result<(), Terr
         return Ok(());
     }
     let hulls = scratch.hull_set();
-    validate_frame_with_hulls(frame, hulls.as_ref())?;
+    let mut memo = Memo::default();
+    validate(frame, hulls.as_ref(), &mut memo)?;
     let source = frame.clone();
     let cfg = source.singleton::<PhysicsState>().config;
     let displacement = validate_config(&cfg)?;
@@ -391,13 +456,13 @@ pub fn terrain_step(frame: &mut Frame, scratch: &mut Scratch) -> Result<(), Terr
         &objects,
         &mut |bodies, margin, out| {
             let set = hulls.as_deref();
-            provide(&view, displacement, &cfg, set, bodies, margin, out)
+            provide(&view, displacement, &cfg, set, &mut memo, bodies, margin, out)
         },
     );
     result.map_err(|e| bad(&format!("terrain physics step: {e:?}")))?;
     // Validate the newly produced cache as well. Keep rejection atomic even if
     // another ordinary collider made a solver impulse exceed the profile.
-    if let Err(e) = validate_frame_with_hulls(frame, hulls.as_ref()) {
+    if let Err(e) = validate(frame, hulls.as_ref(), &mut memo) {
         frame.copy_from(&source);
         return Err(e);
     }

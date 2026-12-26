@@ -189,24 +189,15 @@ pub(crate) fn cross(a: Wide, b: Wide) -> Result<Wide, GeometryError> {
         determinant(a[0], b[1], a[1], b[0])?,
     ])
 }
-fn isqrt(n: u128) -> u128 {
-    if n < 2 {
-        return n;
-    }
-    let mut x = 1u128 << (128 - n.leading_zeros()).div_ceil(2);
-    loop {
-        let y = (x + n / x) / 2;
-        if y >= x {
-            return x;
-        }
-        x = y;
-    }
+/// Floor square root of a non-negative value.
+fn root(n: i128) -> i128 {
+    u64::try_from(n).map_or_else(|_| (n as u128).isqrt() as i128, |n| i128::from(n.isqrt()))
 }
 pub(crate) fn normal_distance(v: Wide, fallback: Wide) -> Result<(FPVec3, FP), GeometryError> {
     let d2 = dot(v, v)?;
-    let distance = isqrt(d2 as u128) as i128;
+    let distance = root(d2);
     let (v, length) = if distance == 0 {
-        (fallback, isqrt(dot(fallback, fallback)? as u128) as i128)
+        (fallback, root(dot(fallback, fallback)?))
     } else {
         (v, distance)
     };
@@ -215,7 +206,12 @@ pub(crate) fn normal_distance(v: Wide, fallback: Wide) -> Result<(FPVec3, FP), G
     }
     let mut n = [0; 3];
     for i in 0..3 {
-        n[i] = checked(v[i].checked_mul(ONE))? / length;
+        let scaled = checked(v[i].checked_mul(ONE))?;
+        // same quotient, without the slow 128-bit division
+        n[i] = match (i64::try_from(scaled), i64::try_from(length)) {
+            (Ok(a), Ok(b)) => i128::from(a / b),
+            _ => scaled / length,
+        };
     }
     Ok((
         point(n)?,
@@ -296,6 +292,19 @@ fn local_minimum(
     Ok(true)
 }
 
+fn box_distance_squared(p: FPVec3, triangle: [FPVec3; 3]) -> i128 {
+    let [a, b, c] = triangle.map(raw);
+    raw(p)
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let (lo, hi) = (a[i].min(b[i]).min(c[i]), a[i].max(b[i]).max(c[i]));
+            let gap = (lo - v).max(v - hi).max(0);
+            gap * gap
+        })
+        .sum()
+}
+
 /// Contacts against the finite canonical triangles. Holes remove both triangles
 /// and produce no bottom or wall. Two-sided face normals point toward the sphere;
 /// rims and ridges use the actual nearest finite edge/vertex normal.
@@ -346,6 +355,17 @@ pub fn sphere_contacts(
         return Err(GeometryError("terrain candidate budget"));
     }
     let mut contacts = Vec::new();
+    let (mut low, mut high) = (i64::MAX, i64::MIN);
+    for z in z0..=z1 + 1 {
+        for x in x0..=x1 + 1 {
+            let height = vertex(view, z * a.width + x)?.y.raw();
+            (low, high) = (low.min(height), high.max(height));
+        }
+    }
+    let y = i128::from(center.y.raw());
+    if y - reach > i128::from(high) || y + reach < i128::from(low) {
+        return Ok(contacts);
+    }
     for z in z0..=z1 {
         for x in x0..=x1 {
             let Some(triangles) = cell_triangles(view, x, z) else {
@@ -357,6 +377,10 @@ pub fn sphere_contacts(
                     vertex(view, ids[1])?,
                     vertex(view, ids[2])?,
                 ];
+                // the closest point lies in the triangle's box, so a far box cannot touch
+                if box_distance_squared(center, tri) > reach * reach {
+                    continue;
+                }
                 let q = closest_point_on_triangle(center, tri)?;
                 let radial = sub(raw(center), raw(q.point))?;
                 if dot(radial, radial)? > checked(reach.checked_mul(reach))? {

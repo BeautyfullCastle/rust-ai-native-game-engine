@@ -288,6 +288,10 @@ it into the ground and the step is refused: on a mass-1 cube this began at mass
 hard box-on-box hit at a ratio of about 125:1 or more also throws the heavy box
 back up even with restitution 0.
 
+A tick costs, on the machine used for this work (release code, several runs,
+varying by about two times with other load): 100 bodies about 2 to 4 ms, 512
+bodies about 3 to 33 ms depending on shape and packing, capsules highest.
+
 These independent bounds are necessary but not sufficient: the displacement
 and penetration checks below must also pass. Large spheres over finely spaced
 terrain can exceed the candidate budget even when both inputs individually fit
