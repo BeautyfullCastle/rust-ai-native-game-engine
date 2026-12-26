@@ -100,8 +100,7 @@ Needs a build with `package-manager` (in `full`) and a Yard3D scene.
    window (File Explorer) also works; the pointer position is unknown then, so it always gets a new
    box in the middle of the view.
 2. Check the dialog: the package name (made from the file name, `model-<hash>` without Latin
-   letters), the license file (preselected for `<model>.license.txt`, or the only `LICENSE*` or
-   `*.license.txt` beside the model; else type its path), and tick the rights acknowledgement.
+   letters) and the license file (see below), then tick the rights acknowledgement.
 3. **Import and place** runs the raw GLB package import into a temporary folder and installs that
    package into the project. The install copies the files into `.orr/packages`, so the temporary
    source is removed. Keep your `.glb` to import it again.
@@ -111,7 +110,38 @@ Needs a build with `package-manager` (in `full`) and a Yard3D scene.
   refused: type another.
 - On failure nothing is installed and the dialog shows why. When the model cannot be placed, the new
   package is taken out of the lock again (its stored files stay in the `.orr` cache).
-- One import at a time. The window asks again before closing while it runs.
+- One import at a time.
+
+### The license file
+
+The importer needs a text file that is not empty (UTF-8, at most 1 MiB, not a link). It is copied
+into the package. The editor does not read its terms and does not write one for you.
+
+One is preselected only when it is clear: `<model>.license.txt`, or the only license file beside the
+model. A license file is `LICENSE*`, `LICENCE*` or `COPYING*` without an extension or with `.txt` or
+`.md`, or `*.license.txt`.
+
+| Way | Detail |
+|---|---|
+| Click a found file | From the model's folder and its parents up to the project root (only its own folder when the model is outside), then from installed packages. At most 8 of each. |
+| **Choose file...** | The Windows file dialog, on its own thread, one at a time. The editor window waits behind it. |
+| Drop a file from File Explorer | `.txt`, `.md`, or a license name without an extension, while the dialog is asking. |
+| Type the path | Relative paths start at the model's folder. |
+
+Any change of the license file clears the rights acknowledgement. It is never preselected.
+
+### Closing and other scenes
+
+| While the dialog is | Close the window | Open another scene |
+|---|---|---|
+| Asking | Closes. Nothing was installed. | The dialog closes and says so. |
+| Importing | Refused, see **Unsaved work details**. Close again after the import. | **File > Open scene** and **Save As** wait for the import. If an agent loads another scene, the new package is taken out again. |
+
+### When a drop is refused
+
+The reason is shown at the pointer and in the status line, and nothing changes: a remote or
+read-only host, Play, a proposal preview, an open transaction, a running or unconfirmed edit, another
+dialog, an import dialog or a running import, and a scene that is not Yard3D or HullYard.
 
 ### Undo
 

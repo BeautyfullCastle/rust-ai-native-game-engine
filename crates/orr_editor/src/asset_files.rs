@@ -1,6 +1,8 @@
 //! The asset files of the project folder that holds a scene: what they are,
 //! how the folder is scanned, and image previews. Nothing here draws.
 
+#[cfg(all(windows, feature = "package-manager"))]
+mod choose;
 mod games;
 #[cfg(feature = "models")]
 mod installed;
@@ -9,6 +11,8 @@ mod preview;
 mod reveal;
 mod scan;
 
+#[cfg(all(windows, feature = "package-manager"))]
+pub(crate) use choose::{active_window, choose_text_file};
 pub(crate) use games::{window_args, SceneUse};
 pub(crate) use job::Job;
 pub(crate) use preview::{load_preview, Preview};
