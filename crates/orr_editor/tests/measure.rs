@@ -113,7 +113,9 @@ fn drag_to_viewport_latency() {
     let start_world = h.state().editor.camera.screen_to_world([at.x - rect.min.x, at.y - rect.min.y], vp);
     let (mut frames, mut millis) = (Vec::new(), Vec::new());
     for i in 1..=40 {
-        let pointer = at + egui::vec2(i as f32 * 3.0, 0.0);
+        // Starts past egui's 6 px click distance: a shorter first move only becomes a drag after 0.8 s.
+        let moved_px = 6.0 + i as f32 * 3.0;
+        let pointer = at + egui::vec2(moved_px, 0.0);
         let world = h.state().editor.camera.screen_to_world([pointer.x - rect.min.x, pointer.y - rect.min.y], vp);
         let want_x = p[0] + (world[0] - start_world[0]);
         h.event(Event::PointerMoved(pointer));
@@ -123,7 +125,7 @@ fn drag_to_viewport_latency() {
             h.step();
             n += 1;
             // Within a pixel or two of where the pointer put it (the pointer steps are whole pixels).
-            let px_world = (world[0] - start_world[0]).abs() / (i as f32 * 3.0);
+            let px_world = (world[0] - start_world[0]).abs() / moved_px;
             let shown = h.state().editor.bodies().iter().any(|b| (b.pos[1] - p[1]).abs() < 0.5 && (b.pos[0] - want_x).abs() < 2.5 * px_world);
             if shown || n >= 200 {
                 break;

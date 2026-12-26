@@ -743,7 +743,11 @@ fn room_animated_package_ui_save_reopen_playback_and_export() {
         wait_for(&mut harness, "same-App animated Room export", |app| {
             !app.windows_export.busy()
         });
-        assert!(harness.state().windows_export.last_output.is_some());
+        assert!(
+            harness.state().windows_export.last_output.is_some(),
+            "export failed: {}",
+            harness.state().windows_export.status
+        );
         assert!(path_matches(
             harness.state().windows_export.last_output.as_deref(),
             &export_output

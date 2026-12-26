@@ -73,7 +73,7 @@ fn fixture(root: &Path, source: &Path, authoring: &Path, evidence: &Path) {
     fs::write(source.join("original.orrmodel"), &original_bytes).unwrap();
     let binary = PathBuf::from(
         std::env::var_os("ORR_STATIC_MODEL_SAMPLER_BIN")
-            .expect("current-source static_model_sampler example binary is required"),
+            .expect("set ORR_STATIC_MODEL_SAMPLER_BIN to the current-source static_model_sampler example"),
     );
     assert!(binary.is_absolute() && binary.is_file());
     for (name, linear_filter) in [("nearest", false), ("linear", true)] {

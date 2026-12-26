@@ -2,7 +2,7 @@
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use egui::accesskit::Role;
-use egui_kittest::{kittest::Queryable, Harness};
+use egui_kittest::{kittest::{NodeT, Queryable}, Harness};
 use orr_editor::{game::EditorGame, Editor, EditorApp, HostSpec};
 use orr_model_bindings::model_bindings::{self, Binding, Document, LocalTransform};
 use orr_package::{Project, Runtime};
@@ -269,16 +269,15 @@ fn production_windows_export_ui_measures_trusted_runtime_and_publishes_admitted_
         "Export destination",
         &output.display().to_string(),
     );
-    click_role(&mut harness, Role::Button, "Export Windows game");
-    assert!(!harness.state().windows_export.busy());
-    assert!(harness.state().windows_export.last_output.is_none());
-    assert!(!harness.state().windows_export.trusted_runtime);
+    assert!(harness
+        .get_by_role_and_label(Role::Button, "Export Windows game")
+        .accesskit_node()
+        .is_disabled());
     assert!(
         harness
-            .query_all_by_label_contains("\u{26A0} Explicitly confirm")
-            .next()
+            .query_by_label_contains("Required: explicitly confirm runtime trust")
             .is_some(),
-        "the refusal is marked inside the export window"
+        "the window says why the export button is disabled"
     );
     click_role(
         &mut harness,

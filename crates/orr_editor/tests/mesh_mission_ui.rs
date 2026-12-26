@@ -103,7 +103,7 @@ impl Fixture {
         let mut editor = Editor::open_game(scene, game).unwrap();
         editor.sync();
         Harness::builder()
-            .with_size([1500.0, 1000.0])
+            .with_size([1500.0, 1100.0])
             .with_step_dt(1.0 / 60.0)
             .wgpu_setup(hardware_vulkan_setup())
             .build_eframe(move |context| EditorApp::new(editor, context.wgpu_render_state.clone()))

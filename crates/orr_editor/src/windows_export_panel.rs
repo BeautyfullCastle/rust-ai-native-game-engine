@@ -206,6 +206,9 @@ impl Panel {
                 }
                 field(ui, "Export destination", &mut self.output);
                 ui.checkbox(&mut self.trusted_runtime, "I trust this runtime executable");
+                if !self.trusted_runtime {
+                    ui.label("Required: explicitly confirm runtime trust; a hash does not establish trust.");
+                }
                 let editable_room = editor.game().is_room() && editor.mode() == Mode::Edit && !editor.is_dirty() && !presentation_dirty;
                 if ui.add_enabled(editable_room && self.trusted_runtime, egui::Button::new("Export Windows game")).clicked() {
                     self.export(editor, presentation_dirty);

@@ -191,7 +191,7 @@ fn fixture(root: &Path, source: &Path, authoring: &Path, evidence: &Path) {
     )
     .unwrap();
     let binary = PathBuf::from(
-        std::env::var_os("ORR_STATIC_MODEL_CONE_BIN").expect("current-source CLI required"),
+        std::env::var_os("ORR_STATIC_MODEL_CONE_BIN").expect("set ORR_STATIC_MODEL_CONE_BIN to the current-source CLI"),
     );
     assert!(binary.is_absolute() && binary.is_file());
     for (name, radius, height, segments) in [("tall", 0.55, 2.0, 32), ("wide", 1.0, 0.65, 16)] {

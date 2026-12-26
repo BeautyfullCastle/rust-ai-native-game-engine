@@ -51,7 +51,11 @@ impl Fixture {
             "set ORR_MESH_VERTEX_VIEW_ACCEPTANCE=1 to run the GPU acceptance"
         );
         assert_eq!(std::env::var("ORR_REQUIRE_GPU").as_deref(), Ok("1"));
-        assert_eq!(std::env::var("WGPU_BACKEND").as_deref(), Ok("vulkan"));
+        assert_eq!(
+            std::env::var("WGPU_BACKEND").as_deref(),
+            Ok("vulkan"),
+            "this acceptance requires WGPU_BACKEND=vulkan"
+        );
         let temporary = tempfile::tempdir().unwrap();
         let capture_directory = PathBuf::from(
             std::env::var_os("ORR_MESH_VERTEX_VIEW_CAPTURE_DIR")
