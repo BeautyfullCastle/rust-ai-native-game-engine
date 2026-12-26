@@ -1,6 +1,7 @@
 use super::*;
 use crate::delivery::DeliveryGame;
 use std::os::unix::fs::symlink;
+use std::thread;
 
 struct Fixture {
     root: tempfile::TempDir,
