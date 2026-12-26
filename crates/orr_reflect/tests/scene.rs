@@ -240,6 +240,16 @@ fn schema_level_errors_have_positions() {
 }
 
 #[test]
+fn a_byte_order_mark_and_windows_line_ends_change_nothing() {
+    let text = format!("# first line\n{}", one_entity("Transform: { pos: [1, 2], rot: 0 }"));
+    let windows = format!("\u{feff}{}", text.replace('\n', "\r\n"));
+    assert_eq!(parse(&windows).to_yaml(), parse(&text).to_yaml());
+    assert!(parse(&windows).to_yaml().contains("# first line"));
+    let e = err("\u{feff}schema: orr.scene/1\nentities: {}\nextra: 1\n");
+    assert_eq!(e.first().pos, orr_reflect::ScenePos { line: 3, col: 1 });
+}
+
+#[test]
 fn ranges_are_checked_where_the_value_is() {
     expect_err(&one_entity("Health: { current: 1, max: ¦0, alive: true }"), "outside [1, 1000]");
     expect_err(&one_entity("Health: { current: 1, max: ¦1001, alive: true }"), "outside [1, 1000]");
