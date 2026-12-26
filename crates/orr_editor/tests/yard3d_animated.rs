@@ -17,6 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Two devices in one process can hang in the driver.
+static GPU_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn scene(root: &Path) -> PathBuf {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     Project::open_for_install(root, Runtime::content_only().engine_version)
@@ -229,6 +232,9 @@ fn pixels(h: &Harness<'_, EditorApp>, name: &str) -> Vec<u8> {
 }
 #[test]
 fn production_main_viewport_animated_ticks_pause_seek_stop_save_reopen_and_mixed_content() {
+    let _serial = GPU_SERIAL
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     match Wgpu::headless(WgpuOptions::default()) {
         Ok(gpu) => eprintln!(
             "Yard animated adapter: {} software={}",
@@ -488,6 +494,9 @@ fn animated_kind_clip_loop_assignment_uses_real_inspector_widgets() {
 #[test]
 fn mixed_viewport_rejects_foreign_pose_and_combined_limits_before_resize_or_visible_mutation() {
     use orr_editor::viewport3d::{AnimatedPlacement, Viewport3dGpu};
+    let _serial = GPU_SERIAL
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let gpu = match Wgpu::headless(WgpuOptions::default()) {
         Ok(gpu) => gpu,
         Err(e) => {
