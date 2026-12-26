@@ -71,10 +71,12 @@
 //!    (friction along two tangents, then normal; the sweep direction
 //!    alternates) and moves the bodies by the substep. Penetration is
 //!    corrected with Baumgarte and slop, approach of separated points is
-//!    limited to the gap (speculative contacts), restitution applies above
-//!    a closing speed. A substep with such a correction then relaxes those
-//!    contacts after the move (the correction target is dropped, restitution
-//!    stays), so the correction speed does not stay in the velocity.
+//!    limited to the gap (speculative contacts). A substep with a
+//!    correction then relaxes those contacts after the move, so the
+//!    correction speed does not stay in the velocity. Restitution is applied
+//!    once, after the last substep: a point that needed an impulse and closed
+//!    faster than the threshold at the start of the tick leaves at
+//!    `restitution` times that speed.
 //!    Substeps instead of iterations is what keeps a stack up: 8 x 1 holds
 //!    a 20 box stack, 1 x 8 does not hold 12.
 //! 5. Sleep timers and islands (union-find over contacts between dynamic

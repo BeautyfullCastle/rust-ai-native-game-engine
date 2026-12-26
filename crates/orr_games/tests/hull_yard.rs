@@ -15,7 +15,7 @@ fn golden_hull_yard() {
     assert_eq!(dynamic.len() as u32, DROPS);
     // Nothing fell through the floor.
     assert!(dynamic.iter().all(|b| b.pos.y > orr_fp::FP::ZERO), "{dynamic:?}");
-    assert_eq!(sim.checksum(), 0xc77c_e9ac_14f6_1eef);
+    assert_eq!(sim.checksum(), 0x6957_9c26_2dee_c68f);
 }
 
 #[test]
