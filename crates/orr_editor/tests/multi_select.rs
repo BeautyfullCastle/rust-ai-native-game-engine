@@ -216,7 +216,7 @@ fn scene_replacement_clears_selection_and_modes_refuse_batch_edits() {
     observer
         .call(
             "scene.load",
-            json!({"text":include_str!("../../../scenes/arena_blank.scene.yaml")}),
+            json!({"text":include_str!("../../../scenes/arena_blank.scene.yaml"), "discard_unsaved": true}),
         )
         .unwrap();
     editor.sync();

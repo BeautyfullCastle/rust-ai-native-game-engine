@@ -2519,7 +2519,8 @@ impl EditorApp {
                     if self.editor.room_character().is_none() { self.room_character = None; }
                     if let Some(panel) = &mut self.room_character { panel.show(ui, &mut self.editor, &mut self.models); }
                 }
-                if !self.editor.has_room_camera() { self.room_camera = None; }
+                // Another client's load retires the camera view; unsaved edits stay in the panel to be saved.
+                if !self.editor.has_room_camera() && self.room_camera.as_ref().is_some_and(|camera| !camera.dirty()) { self.room_camera = None; }
                 if !self.room_camera_capture.owns_history() {
                 if let Some(panel) = &mut self.room_camera {
                     let editable = self.editor.mode()==Mode::Edit && self.editor.can_mutate()
@@ -4073,7 +4074,7 @@ impl EditorApp {
                 self.ui.dialog = Some(dialog);
                 return;
             }
-            if dialog.kind != DialogKind::SaveAs && !discard && self.hold_for_review() {
+            if dialog.kind != DialogKind::SaveAs && !discard && self.hold_for_review(dialog.kind) {
                 self.ui.dialog = Some(dialog);
                 ctx.request_repaint();
                 return;

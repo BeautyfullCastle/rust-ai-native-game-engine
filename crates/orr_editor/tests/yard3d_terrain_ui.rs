@@ -266,7 +266,7 @@ fn play_preview_scene_switch_and_invalid_numeric_indices_are_fail_closed() {
     std::fs::write(&other, FIXTURE).unwrap();
     {
         let app = h.state_mut();
-        assert!(app.editor.open_path(&other));
+        assert!(app.editor.open_path_discarding(&other));
         app.editor.sync();
         app.terrain.sync_for_editor(&app.editor);
         assert!(!app.terrain.scene_matches(&app.editor));

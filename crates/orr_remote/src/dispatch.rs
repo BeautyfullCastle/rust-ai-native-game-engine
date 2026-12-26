@@ -4,14 +4,15 @@
 //! to capture immutable inputs and execute it on a bounded worker; other methods
 //! run on the host thread (a [`crate::LocalHost`] or the headless loop).
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[path = "dispatch/scene_save_file.rs"]
 mod scene_save_file;
 
 use orr_ecs::Entity;
-use orr_edit::{EditorDoc, EntityInfo, Op, Origin, PlayController, StoppedPlay, Target, View};
+use orr_edit::{EditorDoc, EntityInfo, Op, Origin, PlayController, ProposalInfo, StoppedPlay, Target, View};
 use orr_reflect::{Guid, TypeInfo, TypeKind, Value};
 use orr_session::{ControlOp, PlayMode, Speed};
 use orr_sim::{EventKey, Game, PlayerSlot, SimCommand};
@@ -303,16 +304,28 @@ pub(crate) fn call<G: Game>(
             let discard = p.opt_bool("discard_unsaved")?.unwrap_or(false);
             // An open transaction has its own refusal (`tx_open`).
             let unsaved = if t.doc.in_tx() { 0 } else { t.doc.unsaved_edits() };
-            if unsaved > 0 && !discard {
-                return Err(unsaved_changes(lim, unsaved));
+            let proposals = if t.doc.in_tx() { Vec::new() } else { t.doc.list_proposals() };
+            if (unsaved > 0 || !proposals.is_empty()) && !discard {
+                return Err(unsaved_changes(lim, t.doc.is_detached(), unsaved, &proposals));
             }
+            // The file the next `scene.save` would write.
+            let detached = path.as_deref().or(lim.scene_path.as_deref()).is_some_and(|file| holds_other_text(file, text));
             t.doc.load_yaml(text)?;
+            if detached {
+                t.doc.mark_detached();
+            }
             if path.is_some() {
                 fx.scene_path = path;
             }
             let mut o = json!({"entities": t.doc.scene().entities.len(), "checksum": checksum_text(t.doc.checksum())});
             if unsaved > 0 {
                 o["discarded_unsaved_edits"] = json!(unsaved);
+            }
+            if !proposals.is_empty() {
+                o["discarded_proposals"] = json!(proposals.len());
+            }
+            if detached {
+                o["not_from_scene_file"] = json!(true);
             }
             Ok(o)
         }
@@ -1012,14 +1025,56 @@ fn singleton_patch<G: Game>(t: &mut ErpTarget<'_, G>, ctx: &CallCtx<'_>, p: &P<'
 
 // ---- scene ----
 
-fn unsaved_changes(lim: &HostLimits, edits: usize) -> RpcError {
-    let file = lim.scene_path.as_deref().and_then(|path| path.file_name());
-    let file = file.map_or_else(|| "a scene with no file".to_string(), |name| name.to_string_lossy().into_owned());
+fn file_label(path: Option<&Path>) -> String {
+    let file = path.and_then(Path::file_name);
+    file.map_or_else(|| "a scene with no file".to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+/// True unless `file` holds `text`, line endings aside. A missing file has nothing to lose.
+fn holds_other_text(file: &Path, text: &str) -> bool {
+    match std::fs::read_to_string(file) {
+        Ok(disk) => disk.replace("\r\n", "\n") != text.replace("\r\n", "\n"),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+fn unsaved_changes(lim: &HostLimits, detached: bool, edits: usize, proposals: &[ProposalInfo]) -> RpcError {
+    let mut lost = Vec::new();
+    let mut ways = Vec::new();
+    if edits > 0 {
+        lost.push(format!("{edits} unsaved edit(s) in {}", file_label(lim.scene_path.as_deref())));
+        ways.push(if detached {
+            "Save first (`scene.save` with write: true and overwrite: true, `orr save --write --overwrite`)"
+        } else {
+            "Save first (`scene.save` with write: true, `orr save --write`)"
+        });
+    }
+    if !proposals.is_empty() {
+        let mut owners = BTreeMap::new();
+        for proposal in proposals {
+            *owners.entry(proposal.origin.to_string()).or_insert(0_usize) += 1;
+        }
+        let owners: Vec<String> = owners.into_iter().map(|(owner, count)| format!("{owner} {count}")).collect();
+        lost.push(format!("{} open proposal(s) ({})", proposals.len(), owners.join(", ")));
+        ways.push(if edits > 0 { "accept or reject the proposals" } else { "Accept or reject the proposals" });
+    }
     let message = format!(
-        "not loaded: {edits} unsaved edit(s) in {file} would be lost. Save first (`scene.save` with write: true, `orr save --write`), \
-         or repeat with discard_unsaved: true (`orr load <file> --discard-unsaved`)"
+        "not loaded: {} would be lost. {}, or repeat with discard_unsaved: true (`orr load <file> --discard-unsaved`)",
+        lost.join(" and "),
+        ways.join(", ")
     );
-    RpcError::state("unsaved_changes", message).with("unsaved_edits", json!(edits))
+    let error = RpcError::state("unsaved_changes", message).with("unsaved_edits", json!(edits));
+    error.with("open_proposals", json!(proposals.len()))
+}
+
+fn not_from_scene_file(lim: &HostLimits, path: &Path) -> RpcError {
+    let file = file_label(Some(path));
+    let other = if lim.allow_scene_paths && !lim.reject_scene_path_overrides { ", name a file with `path` (editor: Save As)" } else { "" };
+    let message = format!(
+        "not written: the loaded scene did not come from {file}, which would be overwritten. Load that file again with `scene.load`{other}, \
+         or repeat with overwrite: true (`orr save --write --overwrite`)"
+    );
+    RpcError::state("not_from_scene_file", message)
 }
 
 /// The `path` parameter of `scene.save` / `scene.load`, if the host allows one.
@@ -1056,6 +1111,9 @@ fn scene_save<G: Game>(t: &mut ErpTarget<'_, G>, lim: &HostLimits, p: &P<'_>, fx
         .ok_or_else(|| RpcError::state("no_scene_path", "the server was started without a scene file, so it cannot write one"))?;
     if t.doc.in_tx() {
         return Err(RpcError::state("tx_open", "a transaction is open; commit or roll it back before saving"));
+    }
+    if named.is_none() && t.doc.is_detached() && !p.opt_bool("overwrite")?.unwrap_or(false) {
+        return Err(not_from_scene_file(lim, path));
     }
     let text = t.doc.to_yaml();
     scene_save_file::write_atomic(path, text.as_bytes()).map_err(|e| {

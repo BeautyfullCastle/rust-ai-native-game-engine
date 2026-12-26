@@ -423,7 +423,7 @@ fn sampled_flatten_height_drives_stamp_and_frozen_stroke() {
     let detached = bytes(&h);
     let other = root.join("other.scene.yaml");
     std::fs::write(&other, FIXTURE).unwrap();
-    assert!(h.state_mut().editor.open_path(&other));
+    assert!(h.state_mut().editor.open_path_discarding(&other));
     h.state_mut().editor.sync();
     h.run_steps(2);
     assert!(h
@@ -639,7 +639,7 @@ fn invalid_text_bounds_admission_and_play_preserve_redo_mesh_and_query() {
     std::fs::write(&other, FIXTURE).unwrap();
     {
         let app = h.state_mut();
-        assert!(app.editor.open_path(&other));
+        assert!(app.editor.open_path_discarding(&other));
         app.editor.sync();
         app.terrain.sync_for_editor(&app.editor);
         assert!(app.terrain.apply_sculpt_stamp(&app.editor).is_err());

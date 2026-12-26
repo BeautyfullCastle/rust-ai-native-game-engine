@@ -102,6 +102,8 @@ pub struct EditorDoc {
     clean_id: u64,
     /// History ids in effect at the last load or save.
     saved: Vec<u64>,
+    /// The loaded text is not what the scene file holds.
+    detached: bool,
     next_id: u64,
     pub(crate) next_guid: u32,
     tx: Option<Tx>,
@@ -200,6 +202,7 @@ impl EditorDoc {
             redo: Vec::new(),
             clean_id: 0,
             saved: Vec::new(),
+            detached: false,
             next_id: 1,
             next_guid,
             tx: None,
@@ -233,6 +236,7 @@ impl EditorDoc {
         self.redo.clear();
         self.clean_id = 0;
         self.saved.clear();
+        self.detached = false;
         self.proposals.clear();
         self.revision += 1;
         Ok(())
@@ -257,6 +261,7 @@ impl EditorDoc {
             redo: Vec::new(),
             clean_id: 0,
             saved: Vec::new(),
+            detached: false,
             next_id: 1,
             next_guid: self.next_guid,
             tx: None,
@@ -271,7 +276,7 @@ impl EditorDoc {
     /// text of that load or save. Otherwise regenerated, with the comments
     /// of the entities and components that still exist.
     pub fn to_yaml(&self) -> String {
-        if !self.is_dirty() {
+        if !self.has_history_changes() {
             if let Some(s) = &self.source {
                 return s.clone();
             }
@@ -293,12 +298,27 @@ impl EditorDoc {
         self.source = Some(text.clone());
         self.clean_id = self.top_id();
         self.saved = self.undo.iter().map(|e| e.id).collect();
+        self.detached = false;
         text
     }
 
-    /// True if the document differs from the last load or save. Undoing back
-    /// to the saved state makes it clean again.
+    /// True if the document differs from the last load or save, or is
+    /// [detached](Self::is_detached). Undoing back to the saved state makes it clean again.
     pub fn is_dirty(&self) -> bool {
+        self.detached || self.has_history_changes()
+    }
+
+    /// True while the document was loaded from something other than its scene file.
+    pub fn is_detached(&self) -> bool {
+        self.detached
+    }
+
+    /// Records that the last load did not come from the scene file, until the next load or save.
+    pub fn mark_detached(&mut self) {
+        self.detached = true;
+    }
+
+    fn has_history_changes(&self) -> bool {
         self.top_id() != self.clean_id || self.tx.as_ref().is_some_and(|t| !t.steps.is_empty())
     }
 

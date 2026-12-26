@@ -344,7 +344,8 @@ pub fn render(discover: &J, types: &J, schema: &J, groups: ToolGroups) -> String
     line("- Despawning an entity that another entity still points at is refused: change the reference first (same `apply`).");
     line("- While a play session runs (`orr sim`), the scene document cannot be accepted into or undone; `orr sim stop` first.");
     line("- `orr save --write` overwrites the host's scene file: do it only when asked to keep the change.");
-    line("- `orr load` (ERP `scene.load`) is refused while the scene has unsaved edits, a person's included. Ask before repeating it with `--discard-unsaved` (`discard_unsaved: true`): there is no undo.");
+    line("- `orr load` (ERP `scene.load`) is refused while the scene has unsaved edits or open proposals, a person's or another agent's included. Ask before repeating it with `--discard-unsaved` (`discard_unsaved: true`): there is no undo.");
+    line("- After a load of a scene the host's scene file does not hold, `orr save --write` is refused. Ask before adding `--overwrite` (`overwrite: true`): it replaces that file.");
     line("");
 
     line("## MCP alternative");

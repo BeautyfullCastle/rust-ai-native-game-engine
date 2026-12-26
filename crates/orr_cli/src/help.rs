@@ -348,8 +348,8 @@ See docs/profiler.md for what is measured.",
     ),
     (
         "save",
-        "orr save [--write]",
-        "orr save [--write]\n\nPrints the scene as YAML. With --write the host writes its scene file and marks the document saved (needs scene_edit).\n\nExamples:\n  orr save > backup.scene.yaml\n  orr save --write",
+        "orr save [--write [--overwrite]]",
+        "orr save [--write [--overwrite]]\n\nPrints the scene as YAML. With --write the host writes its scene file and marks the document saved (needs scene_edit).\nRefused (exit 1, nothing is written) after a load of a scene the file does not hold:\nload the file again, or add --overwrite to replace it.\n\nExamples:\n  orr save > backup.scene.yaml\n  orr save --write\n  orr save --write --overwrite",
     ),
     (
         "load",
@@ -358,8 +358,9 @@ See docs/profiler.md for what is measured.",
 
 Replaces the host's scene with a scene file and clears the undo history (needs scene_edit, edit mode).
 The file becomes the host's scene file if the host lets clients choose one (the editor does).
-Refused (exit 1, nothing changes) while the scene has unsaved edits, yours or another client's:
-save them first (orr save --write), or repeat with --discard-unsaved to lose them.
+Refused (exit 1, nothing changes) while the scene has unsaved edits or open proposals, yours or
+another client's: save or decide on them first, or repeat with --discard-unsaved to lose them.
+If the host keeps its own scene file and it differs, `orr save --write` then needs --overwrite.
 
 Examples:
   orr load levels/two.scene.yaml
