@@ -40,6 +40,10 @@ const MAX_WAKE_ROUNDS: u32 = 3;
 
 const NONE: u32 = u32::MAX;
 
+/// With external geometry, a body in a contact island with one over this many times its mass
+/// gets a last pass over its external contacts, so the heavy one does not press it through.
+const HEAVY_RATIO: i32 = 16;
+
 /// Bounding box in sweep order, raw `FP` units.
 #[derive(Clone, Copy, Default)]
 struct SweepBox {
@@ -129,6 +133,12 @@ pub struct Scratch {
     static_bodies: Vec<StaticContactBody>,
     static_points: Vec<StaticContact>,
     static_cache: Vec<ContactCache>,
+    /// Per island root: the smallest inverse mass in the island.
+    island_inv_mass: Vec<FP>,
+    /// Per body: shares an island with a much heavier body.
+    weighed: Vec<bool>,
+    /// The external contacts of those bodies, solved once more.
+    last_cons: Vec<Constraint>,
     current_binv: Vec<BodyInv>,
     joints: Vec<crate::joints::JointRow>,
     /// Per body: held by a joint, so it does not fall asleep.
@@ -735,6 +745,7 @@ impl Scratch {
             }
         }
         self.start_vw.clone_from(&self.vw);
+        self.mark_weighed();
         for sub in 0..subs {
             self.refresh_static_bodies(bd, cd);
             self.static_points.clear();
@@ -770,6 +781,10 @@ impl Scratch {
                 correcting = crate::checked_solver::update_targets(&self.cons, &mut self.pool, &self.pw, cfg, h).map_err(|_| StaticContactError::NumericOverflow)?;
                 crate::checked_solver::warm_start(&self.cons, &self.pool, &mut self.vw).map_err(|_| StaticContactError::NumericOverflow)?;
                 crate::checked_solver::solve(&mut self.cons, &mut self.pool, &mut self.vw, cfg.velocity_iterations).map_err(|_| StaticContactError::NumericOverflow)?;
+                self.last_cons.clear();
+                let weighed = &self.weighed;
+                self.last_cons.extend(self.cons.iter().filter(|c| c.refreshed && (weighed[c.a as usize] || weighed[c.b as usize])));
+                crate::checked_solver::solve(&mut self.last_cons, &mut self.pool, &mut self.vw, 1).map_err(|_| StaticContactError::NumericOverflow)?;
             }
             // Optional geometry adapters may admit movement using this bound;
             // the convex-only path retains its original end-of-tick clamp.
@@ -821,6 +836,30 @@ impl Scratch {
         self.cons.sort_by_key(|constraint| (constraint.a, constraint.b, pool[constraint.first as usize].id));
         self.build_static_sleep_support(cfg)?;
         Ok(())
+    }
+
+    /// Fills `weighed` from the islands of the contacts between dynamic bodies.
+    fn mark_weighed(&mut self) {
+        let n = self.ents.len();
+        self.parent.clear();
+        self.parent.extend(0..n as u32);
+        for c in &self.cons {
+            if self.binv[c.a as usize].inv_mass > FP::ZERO && self.binv[c.b as usize].inv_mass > FP::ZERO {
+                let (ra, rb) = (find(&mut self.parent, c.a), find(&mut self.parent, c.b));
+                self.parent[ra.max(rb) as usize] = ra.min(rb);
+            }
+        }
+        self.island_inv_mass.clear();
+        self.island_inv_mass.extend(self.binv.iter().map(|b| b.inv_mass));
+        for i in 0..n {
+            let root = find(&mut self.parent, i as u32) as usize;
+            self.island_inv_mass[root] = self.island_inv_mass[root].min(self.binv[i].inv_mass);
+        }
+        self.weighed.clear();
+        for i in 0..n {
+            let root = find(&mut self.parent, i as u32) as usize;
+            self.weighed.push(self.binv[i].inv_mass > self.island_inv_mass[root] * HEAVY_RATIO);
+        }
     }
 
     /// Under nonzero gravity, proximity alone cannot ground a body. Build

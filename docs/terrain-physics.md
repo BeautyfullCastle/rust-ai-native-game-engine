@@ -315,11 +315,19 @@ in one substep (6.1e7). Every narrow conversion of the solver is checked, so an
 intermediate outside the Q48.16 product range refuses the step and never wraps.
 
 A large mass ratio is a solver question, not an arithmetic one. With the default
-single velocity iteration a heavy body that lands on a much lighter one presses
-it into the ground and the step is refused: on a mass-1 cube this began at mass
-125 at speed 16. Sixteen iterations ran 1000:1 and 64000:1 without refusal. A
-hard box-on-box hit at a ratio of about 125:1 or more also throws the heavy box
-back up even with restitution 0.
+single velocity iteration the light body under a heavy one keeps a downward
+speed. Therefore, in every substep, a body whose contact island holds a dynamic
+body over 16 times its mass has its terrain contacts solved once more, after all
+others. Islands with smaller ratios step exactly as before. Without this pass a
+mass-1 cube was pressed into the ground and the step refused from mass 125 at
+speed 16; with it 1000:1 runs at speeds up to 32 (spheres, cubes and capsules,
+also on a static slab). This is not a guarantee for every pile.
+
+A heavy box that hits a light one at speed is still thrown back up at
+restitution 0: at speed 16, about 3 units/s at equal mass, 8 at 4:1 and 16 at
+64:1. Ordinary physics on a static floor does the same. A resting body on a much
+lighter one may also slide off it (seen from about 256:1). More
+`velocity_iterations` reduce the rebound only at small ratios.
 
 A tick costs, on the machine used for this work (release code, several runs,
 varying by about two times with other load): 100 bodies about 2 to 4 ms, 512
