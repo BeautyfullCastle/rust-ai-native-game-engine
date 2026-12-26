@@ -68,6 +68,7 @@ fn only_a_game_with_hulls_offers_them_in_its_schema() {
     for game in [EditorGame::Yard3D, EditorGame::ViewYard3D] {
         let text = schema(game);
         assert!(!text.contains("wedge") && !text.contains("convex hull"), "{}", game.name());
+        assert!(!text.contains("\"sensor\""), "{}", game.name());
     }
 }
 
@@ -204,4 +205,56 @@ fn the_viewport_draws_a_hull_with_its_own_faces() {
     eprintln!("wedge covers {wedge} pixels, its bounding box {block}");
     assert!(wedge > 1000, "the wedge is drawn: {wedge}");
     assert!(wedge * 10 < block * 9, "the wedge has its own faces, not its bounding box: {wedge} of {block}");
+}
+
+#[test]
+fn the_sensor_flag_is_set_over_erp_and_in_the_inspector() {
+    let path = scene("sensor.scene.yaml", "{ kind: box, half_extents: [1, 1, 1] }");
+    let mut editor = open(&path);
+    let subject = target_named(&editor, "subject");
+    let entity = subject.param();
+    editor
+        .agent_client("sensor-agent")
+        .unwrap()
+        .call("world.patch", json!({"entity": entity, "component": COLLIDER, "path": "sensor", "value": true}))
+        .unwrap();
+    editor.sync();
+    assert_eq!(field(&mut editor, &subject, COLLIDER, "sensor"), Value::Bool(true));
+    assert!(editor.yard_frame().items.iter().all(|item| orr_sample::yard3d_view::is_sensor_style(&item.style)));
+    assert!(editor.undo());
+    editor.sync();
+    assert_eq!(field(&mut editor, &subject, COLLIDER, "sensor"), Value::Bool(false));
+
+    assert!(editor.select_named("subject"));
+    let mut harness = Harness::builder().with_size([1400.0, 1600.0]).build_eframe(move |_| EditorApp::new(editor, None));
+    settle(&mut harness);
+    // The inspector checkbox has no label of its own: take the one on the row named "sensor".
+    let row = harness.get_by_label("sensor").rect().center().y;
+    harness
+        .get_all_by_role(Role::CheckBox)
+        .find(|node| (node.rect().center().y - row).abs() < 8.0)
+        .expect("a checkbox on the sensor row")
+        .click();
+    settle(&mut harness);
+    let editor = &mut harness.state_mut().editor;
+    assert_eq!(field(editor, &subject, COLLIDER, "sensor"), Value::Bool(true));
+    assert!(editor.save(), "{:?}", editor.status());
+    let mut reopened = open(&path);
+    assert_eq!(field(&mut reopened, &subject, COLLIDER, "sensor"), Value::Bool(true));
+}
+
+#[test]
+fn a_click_goes_through_a_sensor_to_the_solid_it_holds() {
+    let path = scene("sensor-pick.scene.yaml", "{ kind: sphere, radius: 0.5 }");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&format!(
+        "  e_00000002:\n    name: zone\n    {BODY}: {{ pos: [0, 0, 0], rot: {{ kind: unit, x: 0, y: 0, z: 0, w: 1 }}, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }}\n    {COLLIDER}: {{ shape: {{ kind: box, half_extents: [2, 2, 2] }}, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295, sensor: true }}\n"
+    ));
+    std::fs::write(&path, text).unwrap();
+    let mut editor = open(&path);
+    editor.camera3d = orr_render::OrbitCamera::new([0.0, 0.0, 0.0], 0.6, 0.5, 12.0);
+    let (subject, zone) = (target_named(&editor, "subject"), target_named(&editor, "zone"));
+    assert_eq!(editor.pick3d([400.0, 300.0], (800, 600)), Some(subject));
+    // Off the sphere but still on the zone.
+    assert_eq!(editor.pick3d([400.0, 240.0], (800, 600)), Some(zone));
 }

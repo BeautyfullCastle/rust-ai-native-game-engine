@@ -60,6 +60,7 @@ pub use orr_testgame as arena_game;
 pub mod arena_audio;
 pub mod net_client;
 pub mod hull_yard_view;
+pub mod wire;
 pub use orr_games::hull_yard_game;
 pub mod physics_app;
 pub use orr_games::physics_game;

@@ -17,6 +17,14 @@ const SPHERE_COLOR: [f32; 3] = [0.05, 0.50, 0.48];
 const BOX_COLOR: [f32; 3] = [0.80, 0.26, 0.05];
 const CAPSULE_COLOR: [f32; 3] = [0.50, 0.12, 0.70];
 const HULL_COLOR: [f32; 3] = [0.75, 0.55, 0.08];
+/// Alpha below one marks a sensor: [`fill_list`] draws it as a wire, not a solid.
+const SENSOR_COLOR: [f32; 4] = [0.15, 0.95, 0.40, 0.9];
+
+/// True for the style of a sensor collider.
+pub fn is_sensor_style(style: &Style3) -> bool {
+    style.color[3] < 1.0
+}
+
 /// Speed (units per second) at which a body is shown at full brightness.
 const FULL_BRIGHT_SPEED: f32 = 6.0;
 
@@ -75,7 +83,7 @@ pub fn editor_bake_bodies(frame: FrameView<'_>) -> Result<Vec<EditorBakeBody>, S
     }
     Ok(frame.iter::<Body>().map(|(entity, body)| {
         let collider = frame.get::<Collider>(entity);
-        let item = collider.map(|collider| {
+        let item = collider.filter(|c| !c.is_sensor()).map(|collider| {
             let extracted = extract_body(entity, body, collider, orr_gfx_view::layers_of(frame, entity));
             RenderItem3 { entity, transform: extracted.transform, style: extracted.style }
         });
@@ -104,7 +112,7 @@ pub fn editor_static_bake_bodies<'a>(frame: FrameView<'a>) -> Result<impl Iterat
             entity,
             is_static: true,
             pose: fp_to_transform3(body.pos, body.rot),
-            item: collider.map(|collider| {
+            item: collider.filter(|c| !c.is_sensor()).map(|collider| {
                 let extracted = extract_body(entity, body, collider, orr_gfx_view::layers_of(frame, entity));
                 RenderItem3 { entity, transform: extracted.transform, style: extracted.style }
             }),
@@ -122,7 +130,7 @@ fn extract_body(entity: Entity, body: &Body, collider: &Collider, layers: u32) -
     let (shape3, base, material) = match shape.kind {
         SHAPE_BOX => {
             let half = [fp_to_f32(shape.half.x), fp_to_f32(shape.half.y), fp_to_f32(shape.half.z)];
-            if !dynamic && half[0] > 20.0 && half[2] > 20.0 {
+            if !dynamic && !collider.is_sensor() && half[0] > 20.0 && half[2] > 20.0 {
                 // The floor slab: draw its top face as a checkered plane.
                 transform.pos.y += half[1];
                 let style = Style3 {
@@ -157,9 +165,10 @@ fn extract_body(entity: Entity, body: &Body, collider: &Collider, layers: u32) -
     } else {
         1.0
     };
+    let color = if collider.is_sensor() { SENSOR_COLOR } else { [base[0] * k, base[1] * k, base[2] * k, 1.0] };
     let style = Style3 {
         shape: shape3,
-        color: [base[0] * k, base[1] * k, base[2] * k, 1.0],
+        color,
         roughness: material.0,
         metallic: material.1,
         checker: false,
@@ -173,6 +182,12 @@ pub fn fill_list(items: &[RenderItem3], list: &mut RenderList3D) {
     for item in items {
         let (p, r) = (item.transform.pos.to_array(), item.transform.rot.to_array());
         let s = &item.style;
+        if is_sensor_style(s) {
+            for (a, b) in crate::wire::segments(item).into_iter().flatten() {
+                list.line(a, b, 2.0, s.color);
+            }
+            continue;
+        }
         let m = Material { color: [s.color[0], s.color[1], s.color[2]], roughness: s.roughness, metallic: s.metallic, emissive: 0.0, checker: s.checker, layers: s.layers };
         match s.shape {
             Shape3::Sphere { radius } => list.sphere(p, r, radius, &m),

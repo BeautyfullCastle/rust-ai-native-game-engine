@@ -183,6 +183,37 @@ fn a_drag_that_also_sets_the_mass_stays_one_group_of_ops() {
 }
 
 #[test]
+fn a_sensor_flag_is_toggled_with_undo_and_kept_by_save_and_load() {
+    use orr_sample::hull_yard_game::{register_reflect, HullYard};
+
+    const COLLIDER: &str = "orr_physics3d::Collider";
+    // Saved before the game had sensors: the field is off when left out.
+    let yaml = "schema: orr.scene/1\nentities:\n  e_00000001:\n    name: block\n    orr_physics3d::Body: { pos: [0, 0, 0], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 1, inv_inertia: [6, 6, 6], linear_damping: 0, angular_damping: 0, kind: static }\n    orr_physics3d::Collider: { shape: { kind: sphere, radius: 1 }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }\n";
+    let load = |yaml: &str| {
+        let mut types = orr_reflect::TypeRegistry::new();
+        register_reflect(&mut types);
+        let registry = orr_sim::Simulation::<HullYard>::build_registry();
+        orr_edit::EditorDoc::from_yaml(yaml, types, registry, 1).unwrap()
+    };
+    let mut doc = load(yaml);
+    let block = guid_named(&doc, "block");
+    let sensor = |doc: &orr_edit::EditorDoc| doc.view().field(&block.clone().into(), COLLIDER, "sensor").unwrap();
+    assert_eq!(sensor(&doc), Value::Bool(false));
+    let before = state(&doc);
+    doc.apply(set(&block, COLLIDER, "sensor", Value::Bool(true)), Origin::User).unwrap();
+    assert_eq!(sensor(&doc), Value::Bool(true));
+    let after = state(&doc);
+    doc.undo().unwrap();
+    assert_eq!(state(&doc), before);
+    doc.redo().unwrap();
+    assert_eq!(state(&doc), after);
+
+    let saved = doc.to_yaml();
+    assert!(saved.contains("sensor: true"), "{saved}");
+    assert_eq!(sensor(&load(&saved)), Value::Bool(true));
+}
+
+#[test]
 fn empty_transaction_and_noop_edits_leave_no_history() {
     let mut doc = demo_doc();
     doc.begin_tx("nothing", Origin::User).unwrap();
