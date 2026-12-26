@@ -52,7 +52,7 @@ impl Default for State {
 }
 
 impl State {
-    pub(super) fn scan(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn scan(&mut self, ctx: &egui::Context) {
         let Some(scene) = self.scene.clone() else {
             return;
         };

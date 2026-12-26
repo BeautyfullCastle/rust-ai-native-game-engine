@@ -36,12 +36,12 @@ fn install(root: &Path) {
     std::fs::write(root.join(STRAY), cooked("background.glb")).unwrap();
 }
 
-fn bound(h: &App) -> usize {
+pub(super) fn bound(h: &App) -> usize {
     let bindings = h.state().models.bindings.as_ref();
     bindings.map_or(0, |bindings| bindings.document().bindings.len())
 }
 
-fn drawn(h: &App) -> usize {
+pub(super) fn drawn(h: &App) -> usize {
     let app = h.state();
     app.models.placements(&app.editor).len()
 }
@@ -210,7 +210,7 @@ fn the_model_filter_says_how_to_get_a_model_only_without_one() {
     let dir = tempfile::tempdir().unwrap();
     let (root, scene) = project(dir.path());
     let mut h = open(&scene, false);
-    wait_for_row(&mut h, SOURCE_GLB);
+    wait_for_row(&mut h, SOURCE_GLTF);
     assert!(!says(&h, "Installed models"));
     choose_kind(&mut h, "Model");
     assert_eq!(says(&h, LINE), cfg!(feature = "package-manager"));

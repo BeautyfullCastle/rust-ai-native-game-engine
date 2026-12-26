@@ -44,6 +44,9 @@ mod files;
 mod open_review;
 #[path = "app/file_drop.rs"]
 mod file_drop;
+#[cfg(feature = "package-manager")]
+#[path = "app/glb_import.rs"]
+mod glb_import;
 
 #[cfg(test)]
 #[path = "app/export_guide_tests.rs"]
@@ -274,6 +277,8 @@ pub struct UiState {
     accept_dialog: bool,
     files: files::State,
     file_drop: file_drop::State,
+    #[cfg(feature = "package-manager")]
+    glb_import: glb_import::State,
     open_review: open_review::State,
     #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64", feature = "project-create", feature = "collect-ui"))]
     collect_project: collect_project::Panel,
@@ -1493,6 +1498,8 @@ impl EditorApp {
         self.shortcuts(&ctx);
         #[cfg(feature = "models")]
         self.finish_file_drop();
+        #[cfg(feature = "package-manager")]
+        self.take_os_drops(&ctx);
 
         let bar = if self.editor.is_playing_mode() { crate::theme::play_bar_frame() } else { crate::theme::bar_frame() };
         egui::Panel::top("top").frame(bar).show(ui, |ui| self.top_bar(ui));
@@ -1523,6 +1530,8 @@ impl EditorApp {
             self.ui.anchor_drag = None;
         }
         self.dialogs(&ctx);
+        #[cfg(feature = "package-manager")]
+        self.glb_import_dialog(&ctx);
         self.file_drag_label(&ctx);
         self.ui.dock.prompts(&ctx);
         #[cfg(feature="mesh-mission")]

@@ -67,6 +67,8 @@ impl EditorApp {
             if self.terrain_surface.state.busy() { self.ui.close_review.blocked = true; }
             if self.navigation_export_busy() { self.ui.close_review.blocked = true; }
             if self.mesh_animation_import_busy() { self.ui.close_review.blocked = true; }
+            #[cfg(feature = "package-manager")]
+            if self.ui.glb_import.is_running() { self.ui.close_review.blocked = true; }
             if self.ui.close_review.blocked {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             }
@@ -102,6 +104,10 @@ impl EditorApp {
         let mut items = Vec::new();
         #[cfg(feature = "terrain-surface")]
         if self.terrain_surface.state.busy() { items.push(Item { name: "Terrain appearance · unsaved or pending", action: "Save appearance, cancel Preview or explicitly discard appearance work before closing.", last_close: false }); }
+        #[cfg(feature = "package-manager")]
+        if self.ui.glb_import.is_running() {
+            items.push(Item { name: "Model import · worker owned", action: "Wait for the import to finish, then close again. Closing now could leave the package writer lock behind.", last_close: false });
+        }
         if self.mesh_animation_import_busy() {
             items.push(Item { name: "Mesh animation import · worker owned", action: "Wait for import worker completion and join, then explicitly close again. A published package is not automatically applied or saved.", last_close: false });
         }
