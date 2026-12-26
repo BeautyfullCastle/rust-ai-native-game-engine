@@ -111,6 +111,12 @@ mod decoded {
     }
 
     #[test]
+    fn grayscale_with_an_adobe_marker_decodes() {
+        let marked = with_segment(GRAY, 0xee, b"Adobe\0\x64\0\0\0\0\0");
+        assert_quadrants(&import(&marked).unwrap().0, GRAYS);
+    }
+
+    #[test]
     fn a_uri_without_mime_type_a_data_uri_and_a_buffer_view_work() {
         let (mut by_uri, mut bin) = document(None);
         assert_quadrants(&read(&by_uri, &bin, BASELINE).unwrap().0, COLORS);

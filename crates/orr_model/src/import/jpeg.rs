@@ -92,7 +92,7 @@ fn scan(bytes: &[u8]) -> Result<Header, String> {
     }
     let mut at = 2;
     let (mut frame, mut turned, mut profile, mut ends) = (None, false, false, Vec::new());
-    let (mut progressive, mut first_scan) = (false, true);
+    let (mut progressive, mut first_scan, mut untransformed) = (false, true, false);
     loop {
         let marker = next_marker(bytes, &mut at)?;
         if marker == EOI {
@@ -108,10 +108,8 @@ fn scan(bytes: &[u8]) -> Result<Header, String> {
             0xc0..=0xcf => return Err("only one baseline or progressive Huffman frame is supported".into()),
             APP1 => turned |= body.strip_prefix(b"Exif\0\0").and_then(orientation).is_some_and(|o| (2..=8).contains(&o)),
             APP2 => profile |= body.starts_with(b"ICC_PROFILE\0"),
-            // Adobe transform 0 means the three channels are stored without a YCbCr transform.
-            APP14 if body.starts_with(b"Adobe") && body.get(11) != Some(&1) => {
-                return Err("CMYK, YCCK and RGB-stored (Adobe marker) files are not supported".into());
-            }
+            // Any other Adobe transform than 1 means the channels are not YCbCr.
+            APP14 => untransformed |= body.starts_with(b"Adobe") && body.get(11) != Some(&1),
             SOS => {
                 at = scan_data_end(bytes, at, &mut ends)?;
                 // The decoder must see the marker that ends the first progressive scan inside it.
@@ -124,6 +122,7 @@ fn scan(bytes: &[u8]) -> Result<Header, String> {
         }
     }
     match frame {
+        Some((_, _, 3)) if untransformed => Err("RGB-stored (Adobe marker) files are not supported".into()),
         Some((width, height, channels)) if !first_scan => Ok(Header { width, height, channels, turned, profile, ends }),
         _ => Err("no image data".into()),
     }
