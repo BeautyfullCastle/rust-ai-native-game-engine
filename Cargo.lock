@@ -3280,10 +3280,13 @@ dependencies = [
 name = "orr_cli"
 version = "0.0.1"
 dependencies = [
+ "bytemuck",
+ "orr_app",
  "orr_ecs",
  "orr_edit",
  "orr_fp",
  "orr_games",
+ "orr_gfx",
  "orr_mcp",
  "orr_model",
  "orr_physics3d",

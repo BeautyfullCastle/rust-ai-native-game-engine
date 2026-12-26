@@ -29,7 +29,11 @@ orr_model = { path = "../orr_model", features = ["animation", "import"] }
 orr_physics3d = { path = "../orr_physics3d" }
 
 [dev-dependencies]
+# tests/template_3d.rs compiles the 3D template of `orr new`.
+bytemuck = { version = "1", features = ["derive"] }
+orr_app = { path = "../orr_app", default-features = false }
 orr_ecs = { path = "../orr_ecs" }
+orr_gfx = { path = "../orr_gfx" }
 orr_games = { path = "../orr_games", features = ["coop-defense"] }
 orr_edit = { path = "../orr_edit" }
 orr_reflect = { path = "../orr_reflect" }

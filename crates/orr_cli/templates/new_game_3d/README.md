@@ -1,0 +1,58 @@
+# {{name}}
+
+A small 3D physics game made with the Orrery engine. Roll the blue ball with the arrow keys or W A S D, push the crates around and collect the five gold gems.
+
+## Run
+
+```sh
+cargo run --profile iterate
+```
+
+The first build compiles the engine and takes several minutes. Later builds only compile what changed.
+Close the window or press Escape to quit. To save a picture of the game after 60 ticks without playing:
+
+```sh
+cargo run --profile iterate -- --ticks 60 --screenshot shot.png
+```
+
+## Change the level
+
+`scenes/level.scene.yaml` is the start of the level: the ball, the floor, the walls, the crates, the gems and the sun.
+Change a number, for example a `pos`, save and run again. No rebuild of the code is needed.
+
+To move things with the mouse, open the file in the Orrery editor. Run this in the engine folder:
+
+```sh
+cargo run --release -p orr_editor -- --game yard3d --scene <this folder>/scenes/level.scene.yaml
+```
+
+Pick a body in the Hierarchy, move it with the gizmo, then use `File > Save`. Saving writes one field per line.
+
+- The editor shows the level with its own colors and camera, not the ones of your game.
+- `Play` in the editor runs the physics only. Your rules in `src/main.rs` (keys, gems, score) are not part of the editor.
+- The editor cannot attach to your running game. Save, then start the game again.
+
+## Share
+
+```sh
+orr pack
+```
+
+`orr` is the engine tool that made this project. If it is not on your PATH, type its full path.
+Builds a release version into `dist/{{name}}`: the program and the `scenes` and `assets` folders.
+Give the whole folder to the player, who double-clicks the program. `orr help pack` has the details.
+
+## Play over the network
+
+The game starts with one seat. For two windows, add `.players(2)` after `App::<Roll>::new()`, then
+run one with `--host` (or `--host 0.0.0.0:7777` for another PC) and one with `--connect <addr>`,
+as in `cargo run --profile iterate -- --host`.
+Every player needs the same `scenes` folder and build. The second player moves nothing until
+`push_player` in `src/main.rs` reads `PlayerSlot(1)`.
+
+## Change the rules
+
+- `src/main.rs` holds the whole game: the rules first, then the drawing.
+- Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.
+- `Cargo.toml` points at the engine folder. Update the `path` values if you move the engine.
+- The engine tutorial is in `docs/tutorial` of the engine folder.

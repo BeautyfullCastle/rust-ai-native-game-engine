@@ -203,7 +203,7 @@ target\release\orr_editor.exe --game yard3d
 
 ## 5. 내 프로젝트 만들고 실행하기
 
-Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다.
+Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`를 붙입니다(기본은 `2d`).
 
 ```powershell
 target\release\orr.exe new C:\Games\my_game
@@ -216,6 +216,20 @@ cargo run --profile iterate
 ```powershell
 target\release\orr.exe pack C:\Games\my_game
 ```
+
+3D 템플릿은 방향키나 W A S D로 공을 굴려 상자를 밀고 보석 다섯 개를 모으는 3D 물리 게임입니다. 카메라는 공을 따라갑니다.
+
+```powershell
+target\release\orr.exe new C:\Games\my_3d_game --template 3d
+```
+
+3D 템플릿의 레벨(바닥, 벽, 상자, 보석, 공, 해)은 물리와 조명 컴포넌트만 써서 에디터에서 그대로 열립니다. 엔진 폴더에서 실행하고, 고친 뒤 `File > Save`를 누르고 게임을 다시 실행합니다.
+
+```powershell
+target\release\orr_editor.exe --game yard3d --scene C:\Games\my_3d_game\scenes\level.scene.yaml
+```
+
+에디터는 자체 색과 카메라로 그립니다. `Play`는 물리만 돌리며 게임 규칙(키, 보석, 점수)은 들어 있지 않고, 실행 중인 게임에는 붙지 못합니다. 2D 템플릿의 레벨은 게임 전용 컴포넌트를 써서 에디터에서 열리지 않습니다.
 
 폴더는 없거나 비어 있어야 합니다. 이름을 크레이트 이름으로 쓸 수 없으면(한글, 공백, 숫자로 시작) `--name`을 주고, `orr.exe`를 다른 곳에 두었으면 `--engine <저장소 경로>`를 줍니다. 아래는 에디터에서 여는 프로젝트입니다.
 

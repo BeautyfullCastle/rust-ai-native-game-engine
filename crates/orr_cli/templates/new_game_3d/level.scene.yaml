@@ -1,0 +1,88 @@
+# The start of the level. x goes right, y goes up, z goes toward the camera. A box is given by half of its size.
+# The collision layer says what a body is: 2 is the player, 4 is a gem, 1 is everything else.
+# A body with `kind: static` never moves. inv_mass and inv_inertia are 1 / mass and 1 / inertia: smaller means heavier.
+schema: orr.scene/1
+entities:
+  e_00000001:
+    name: player
+    orr_physics3d::Body: { pos: [0, 0.5, 4], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0.955, inv_inertia: [9.549, 9.549, 9.549], linear_damping: 1.2, angular_damping: 1, kind: dynamic }
+    orr_physics3d::Collider: { shape: { kind: sphere, radius: 0.5 }, restitution: 0, friction: 0.5, layer: 2, mask: 4294967295 }
+  e_00000002:
+    name: floor
+    orr_physics3d::Body: { pos: [0, -0.5, 0], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [8, 0.5, 8] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_00000003:
+    name: wall_north
+    orr_physics3d::Body: { pos: [0, 0.6, -8.5], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [9, 0.6, 0.5] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_00000004:
+    name: wall_south
+    orr_physics3d::Body: { pos: [0, 0.6, 8.5], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [9, 0.6, 0.5] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_00000005:
+    name: wall_west
+    orr_physics3d::Body: { pos: [-8.5, 0.6, 0], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [0.5, 0.6, 8] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_00000006:
+    name: wall_east
+    orr_physics3d::Body: { pos: [8.5, 0.6, 0], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [0.5, 0.6, 8] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_00000007:
+    name: crate_1
+    orr_physics3d::Body: { pos: [-1, 0.5, 0], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 2.5, inv_inertia: [15, 15, 15], linear_damping: 0.2, angular_damping: 0.2, kind: dynamic }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [0.5, 0.5, 0.5] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_00000008:
+    name: crate_2
+    orr_physics3d::Body: { pos: [0.1, 0.5, 0], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 2.5, inv_inertia: [15, 15, 15], linear_damping: 0.2, angular_damping: 0.2, kind: dynamic }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [0.5, 0.5, 0.5] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_00000009:
+    name: crate_top
+    orr_physics3d::Body: { pos: [-0.45, 1.5, 0], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 2.5, inv_inertia: [15, 15, 15], linear_damping: 0.2, angular_damping: 0.2, kind: dynamic }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [0.5, 0.5, 0.5] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_0000000a:
+    name: crate_3
+    orr_physics3d::Body: { pos: [3.5, 0.5, 2.5], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 2.5, inv_inertia: [15, 15, 15], linear_damping: 0.2, angular_damping: 0.2, kind: dynamic }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [0.5, 0.5, 0.5] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_0000000b:
+    name: crate_4
+    orr_physics3d::Body: { pos: [-4, 0.5, -3], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 2.5, inv_inertia: [15, 15, 15], linear_damping: 0.2, angular_damping: 0.2, kind: dynamic }
+    orr_physics3d::Collider: { shape: { kind: box, half_extents: [0.5, 0.5, 0.5] }, restitution: 0, friction: 0.5, layer: 1, mask: 4294967295 }
+  e_0000000c:
+    name: gem_1
+    orr_physics3d::Body: { pos: [-3.5, 0.5, 3], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: sphere, radius: 0.3 }, restitution: 0, friction: 0.5, layer: 4, mask: 0 }
+  e_0000000d:
+    name: gem_2
+    orr_physics3d::Body: { pos: [0, 0.5, -3], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: sphere, radius: 0.3 }, restitution: 0, friction: 0.5, layer: 4, mask: 0 }
+  e_0000000e:
+    name: gem_3
+    orr_physics3d::Body: { pos: [4, 0.5, -1], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: sphere, radius: 0.3 }, restitution: 0, friction: 0.5, layer: 4, mask: 0 }
+  e_0000000f:
+    name: gem_4
+    orr_physics3d::Body: { pos: [-5.5, 0.5, -5], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: sphere, radius: 0.3 }, restitution: 0, friction: 0.5, layer: 4, mask: 0 }
+  e_00000010:
+    name: gem_5
+    orr_physics3d::Body: { pos: [5.5, 0.5, 5], rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }, vel: [0, 0, 0], omega: [0, 0, 0], inv_mass: 0, inv_inertia: [0, 0, 0], linear_damping: 0, angular_damping: 0, kind: static }
+    orr_physics3d::Collider: { shape: { kind: sphere, radius: 0.3 }, restitution: 0, friction: 0.5, layer: 4, mask: 0 }
+  e_00000011:
+    name: sun
+    # rotation is pitch, yaw, roll in degrees: a pitch of 50 shines down at 50 degrees.
+    orr_gfx::Transform3: { position: [0, 10, 0], rotation: [48, 130, 0], scale: [1, 1, 1] }
+    orr_gfx::Light:
+      kind: directional
+      color: [1, 0.93, 0.8]
+      intensity: 1.5
+      cast_shadows: true
+      shadow_strength: 0.75
+      shadow_softness: 2
+      shadow_range: 18
+      shadow_sharp_range: 0
+      shadow_cascades: 1
+      enabled: true
+      layers: [default]
+      range: 10
+      inner_angle: 20
+      outer_angle: 30

@@ -79,6 +79,42 @@ fn writes_the_project_without_a_host() {
 }
 
 #[test]
+fn the_3d_template_writes_a_complete_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = orr(tmp.path(), &["new", "ball_game", "--template", "3d"]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    let project = tmp.path().join("ball_game");
+    let read = |f: &str| fs::read_to_string(project.join(f)).unwrap();
+    let manifest = read("Cargo.toml");
+    let crates: Vec<String> = table(&manifest, "[dependencies]").iter().map(|l| l.split(' ').next().unwrap().to_string()).collect();
+    assert_eq!(crates, ["bytemuck", "orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"]);
+    assert!(read("src/main.rs").contains(".title(\"ball_game\")"));
+    assert!(read("README.md").starts_with("# ball_game"));
+    assert_eq!(read(".gitignore"), "/target\n/dist\n");
+    assert!(read("scenes/level.scene.yaml").contains("orr_physics3d::Body"));
+    assert!(project.join("Cargo.lock").is_file());
+}
+
+#[test]
+fn the_default_template_is_2d() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(code(&orr(tmp.path(), &["new", "plain", "--name", "game"])), 0);
+    assert_eq!(code(&orr(tmp.path(), &["new", "named", "--name", "game", "--template=2d"])), 0);
+    for file in ["Cargo.toml", "src/main.rs", "scenes/level.scene.yaml", "README.md"] {
+        assert_eq!(fs::read(tmp.path().join("plain").join(file)).unwrap(), fs::read(tmp.path().join("named").join(file)).unwrap(), "{file}");
+    }
+}
+
+#[test]
+fn an_unknown_template_lists_the_choices_and_creates_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = orr(tmp.path(), &["new", "game", "--template", "4d"]);
+    assert_eq!(code(&out), 2, "{}", err(&out));
+    assert!(err(&out).contains("unknown template '4d'; choose one of: 2d, 3d"), "{}", err(&out));
+    assert!(!tmp.path().join("game").exists());
+}
+
+#[test]
 fn an_empty_folder_is_used_and_a_filled_one_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir(tmp.path().join("game")).unwrap();
@@ -173,17 +209,20 @@ fn a_missing_engine_says_to_pass_it() {
 }
 
 #[test]
-#[ignore = "compiles the engine for the generated project, which takes minutes on a cold target folder"]
+#[ignore = "compiles the engine for the generated projects, which takes minutes on a cold target folder"]
 fn the_generated_project_compiles() {
     let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(code(&orr(tmp.path(), &["new", "game", "--engine", repo().to_str().unwrap()])), 0);
     // <target>/<profile>/orr
     let target = Path::new(ORR).parent().and_then(Path::parent).unwrap();
-    let status = Command::new(env!("CARGO"))
-        .current_dir(tmp.path().join("game"))
-        .env("CARGO_TARGET_DIR", target)
-        .args(["check", "-j", "6", "--profile", "iterate"])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    for template in ["2d", "3d"] {
+        let name = format!("game_{template}");
+        assert_eq!(code(&orr(tmp.path(), &["new", &name, "--template", template, "--engine", repo().to_str().unwrap()])), 0);
+        let status = Command::new(env!("CARGO"))
+            .current_dir(tmp.path().join(&name))
+            .env("CARGO_TARGET_DIR", target)
+            .args(["check", "-j", "6", "--profile", "iterate"])
+            .status()
+            .unwrap();
+        assert!(status.success(), "{template}");
+    }
 }
