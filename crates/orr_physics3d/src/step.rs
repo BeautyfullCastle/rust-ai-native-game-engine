@@ -138,7 +138,7 @@ pub struct Scratch {
     island_inv_mass: Vec<FP>,
     /// Per body: shares an island with a much heavier body.
     weighed: Vec<bool>,
-    /// The external contacts of those bodies, solved once more.
+    /// The immovable contacts of those bodies, solved once more.
     last_cons: Vec<Constraint>,
     current_binv: Vec<BodyInv>,
     joints: Vec<crate::joints::JointRow>,
