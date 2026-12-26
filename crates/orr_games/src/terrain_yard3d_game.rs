@@ -97,18 +97,16 @@ impl TerrainStepStatus {
     }
 }
 
-/// Strict game-level policy: every authored physics object is a dynamic sphere,
-/// capsule or box (this game has no hull set), even if its collision filter would currently exclude the terrain.
+/// Strict game-level policy: every authored physics object is a sphere, capsule
+/// or box (this game has no hull set).
 pub fn validate_scene_frame(frame: &Frame) -> Result<(), String> {
     let (entities, colliders) = frame.dense::<orr_physics3d::Collider>();
     for (entity, collider) in entities.iter().zip(colliders) {
-        let body = frame
-            .get::<orr_physics3d::Body>(*entity)
-            .ok_or("terrain collider requires a Body")?;
-        if body.kind != orr_physics3d::BODY_DYNAMIC
-            || collider.shape.kind == orr_physics3d::SHAPE_HULL
-        {
-            return Err("TerrainYard3D admits dynamic spheres, capsules and boxes only; hulls and static floor proxies are unsupported".into());
+        if !frame.has::<orr_physics3d::Body>(*entity) {
+            return Err("terrain collider requires a Body".into());
+        }
+        if collider.shape.kind == orr_physics3d::SHAPE_HULL {
+            return Err("TerrainYard3D admits spheres, capsules and boxes only; it has no hull set".into());
         }
     }
     if frame

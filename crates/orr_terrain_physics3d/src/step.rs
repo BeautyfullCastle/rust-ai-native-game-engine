@@ -19,7 +19,7 @@ use orr_fp::{fp, FPQuat, FPVec3, FP};
 use orr_physics3d::{
     Body, Collider, ContactCache, PhysicsConfig, PhysicsState, Scratch, StaticContact,
     StaticContactBody, StaticContactObject, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, SHAPE_BOX,
-    SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, HullSet, Shape,
+    SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, HullSet, Shape, MAX_HULL_COORDINATE,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -134,18 +134,24 @@ fn validate_body(b: &Body, c: &Collider, cfg: &PhysicsConfig) -> Result<(), Terr
         return Err(bad("unsupported collider material or flags"));
     }
     let s = c.shape;
-    let radius_ok = (fp!(0.25)..=fp!(8)).contains(&s.radius);
+    // only dynamic bodies touch the terrain; the others get the sizes of ordinary physics
+    let (small, large, hull) = if b.kind == BODY_DYNAMIC {
+        (fp!(0.25), fp!(8), fp!(14))
+    } else {
+        (fp!(0.05), fp!(1000), MAX_HULL_COORDINATE)
+    };
+    let radius_ok = (small..=large).contains(&s.radius);
     let shape_ok = match s.kind {
         SHAPE_SPHERE => radius_ok && s.half == FPVec3::ZERO,
-        SHAPE_BOX => s.radius == FP::ZERO && vec_in(s.half, fp!(0.25), fp!(8)),
+        SHAPE_BOX => s.radius == FP::ZERO && vec_in(s.half, small, large),
         SHAPE_CAPSULE => {
             radius_ok
                 && s.half.x == FP::ZERO
                 && s.half.z == FP::ZERO
-                && positive(s.half.y, fp!(8))
-                && s.half.y + s.radius <= fp!(8)
+                && positive(s.half.y, large)
+                && s.half.y + s.radius <= large
         }
-        SHAPE_HULL => s.radius == FP::ZERO && vec_in(s.half, FP::ZERO, fp!(14)),
+        SHAPE_HULL => s.radius == FP::ZERO && vec_in(s.half, FP::ZERO, hull),
         _ => false,
     };
     if !shape_ok {
@@ -191,7 +197,7 @@ fn check_sphere(
     Ok(contacts)
 }
 
-/// Terrain contacts of one permitted body, or why it cannot be on terrain.
+/// Terrain contacts of one permitted dynamic body, or why it cannot be on terrain.
 fn check_body(
     view: &TerrainView<'_>,
     b: &Body,
@@ -201,11 +207,6 @@ fn check_body(
     displacement: FP,
     margin: FP,
 ) -> Result<Vec<crate::TerrainContact>, GeometryError> {
-    if b.kind != BODY_DYNAMIC {
-        return Err(GeometryError(
-            "terrain supports only filter-permitted dynamic bodies",
-        ));
-    }
     match c.shape.kind {
         SHAPE_SPHERE => check_sphere(view, b, c, displacement, margin),
         SHAPE_HULL if hull_profile(&c.shape, hulls).is_none() => Err(GeometryError(
@@ -241,8 +242,7 @@ impl Memo {
     ) -> Result<&[crate::TerrainContact], GeometryError> {
         let key = (b.pos, b.rot, c.shape, margin);
         let hit = self.0.get(&entity).is_some_and(|p| p.key == key);
-        // the kind is not part of the key, so a body that may not be here never hits
-        if !hit || b.kind != BODY_DYNAMIC {
+        if !hit {
             let contacts = check_body(view, b, c, cfg, hulls, displacement, margin)?;
             self.0.insert(entity, Posed { key, contacts });
         }
@@ -262,9 +262,9 @@ fn validate_physics_registration(frame: &Frame) -> Result<(), TerrainStepError> 
 }
 
 /// Validates present terrain physics without changing frame state. Empty
-/// optional terrain uses the original physics numerical contract. Unsupported
-/// bodies are rejected whenever their filters permit terrain, even far away,
-/// asleep, or not currently overlapping its triangles. Hulls need
+/// optional terrain uses the original physics numerical contract. A dynamic body
+/// whose filters permit terrain is checked against it, even far away or asleep.
+/// Static and kinematic bodies never touch the terrain. Hulls need
 /// [`validate_frame_with_hulls`].
 pub fn validate_frame(frame: &Frame) -> Result<(), TerrainStepError> {
     validate_frame_with_hulls(frame, None)
@@ -310,7 +310,11 @@ fn validate(
             .ok_or_else(|| bad("body without collider"))?;
         validate_body(b, c, &cfg)?;
         if let Some(view) = &view {
-            if permits(view, c) {
+            let fixed_hull = b.kind != BODY_DYNAMIC && c.shape.kind == SHAPE_HULL;
+            if fixed_hull && permits(view, c) && hulls.is_none_or(|h| h.get(c.shape.hull).is_none()) {
+                return Err(bad("hull is missing from the hull set"));
+            }
+            if b.kind == BODY_DYNAMIC && permits(view, c) {
                 let set = hulls.map(|h| h.as_ref());
                 let contacts = memo
                     .contacts(e, view, b, c, &cfg, set, displacement, cfg.contact_margin)

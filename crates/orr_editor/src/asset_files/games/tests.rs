@@ -31,6 +31,7 @@ fn every_sample_scene_is_classified_for_a_game_that_opens_it() {
         ("forest_valley/forest_valley.scene.yaml", "yard3d"),
         ("hull_yard.scene.yaml", "hull-yard"),
         ("terrain_sphere.scene.yaml", "terrain-yard3d"),
+        ("terrain_level.scene.yaml", "terrain-yard3d"),
         ("navigation_point.scene.yaml", "navigation-yard3d"),
         ("view_yard3d/view_yard3d.scene.yaml", "view-yard3d"),
         ("collect_dodge_v1.scene.yaml", "collect-dodge-v1"),

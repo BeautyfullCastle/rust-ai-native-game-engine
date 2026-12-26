@@ -149,6 +149,24 @@ fn saved_scene_pins_full_asset_and_every_edit_undo_redo_proposal_readmits() {
 }
 
 #[test]
+fn the_level_scene_rests_on_its_bridge_and_stops_at_its_wall() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scenes/terrain_level.scene.yaml");
+    let doc = terrain_yard3d_doc_from_path(&fs::canonicalize(path).unwrap()).unwrap();
+    let mut play =
+        PlayController::<TerrainYard3D>::start_play(&doc, doc.play_config(2, 60)).unwrap();
+    play.control(ControlOp::Step(300));
+    let frame = play.session().frame();
+    assert_eq!(frame.singleton::<TerrainStepStatus>().failed, 0);
+    assert!((y(&doc, frame, "e_00000003") - fp!(0.75)).abs() < fp!(0.02));
+    assert!((y(&doc, frame, "e_00000004") - FP::HALF).abs() < fp!(0.02));
+    let ball = doc.index().entity(&Guid::parse("e_00000004").unwrap()).unwrap();
+    match doc.types().get_field(frame, ball, BODY, "pos.z").unwrap() {
+        Value::Fixed(z) => assert!(z > fp!(-2.8) && z < fp!(-2.5), "{z}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn invalid_revision_identity_shapes_and_numeric_profiles_leave_doc_atomic() {
     let fixture = Fixture::new();
     let mut doc = fixture.doc();
@@ -165,12 +183,6 @@ fn invalid_revision_identity_shapes_and_numeric_profiles_leave_doc_atomic() {
         },
         Op::RemoveSingleton {
             singleton: PIN_NAME.into(),
-        },
-        Op::SetField {
-            guid: guid(),
-            component: BODY.into(),
-            path: "kind".into(),
-            value: Value::Enum("static".into()),
         },
         Op::SetSingletonField {
             singleton: "orr_physics3d::PhysicsState".into(),
@@ -226,30 +238,23 @@ fn invalid_revision_identity_shapes_and_numeric_profiles_leave_doc_atomic() {
     .unwrap();
     doc.undo().unwrap();
     assert_eq!(doc.frame().to_bytes(), before);
-    // Filter exclusion cannot hide an unsupported proxy from this game policy.
-    doc.apply(
-        Op::SetField {
-            guid: guid(),
-            component: COLLIDER.into(),
-            path: "mask".into(),
-            value: Value::Int(0),
-        },
-        Origin::User,
-    )
-    .unwrap();
-    let before = snapshot(&doc);
-    assert!(doc
-        .apply(
+    // Static and kinematic bodies are admitted.
+    let admitted = doc.frame().to_bytes();
+    for kind in ["static", "kinematic"] {
+        doc.apply(
             Op::SetField {
                 guid: guid(),
                 component: BODY.into(),
                 path: "kind".into(),
-                value: Value::Enum("static".into())
+                value: Value::Enum(kind.into()),
             },
-            Origin::User
+            Origin::User,
         )
-        .is_err());
-    assert_eq!(snapshot(&doc), before);
+        .unwrap();
+        doc.undo().unwrap();
+        assert_eq!(doc.frame().to_bytes(), admitted);
+    }
+    let before = snapshot(&doc);
     // A valid, freshly cooked different revision is still a stale pin.
     let mut changed = orr_terrain::TerrainDocument::new(orr_terrain::Terrain::load(ASSET).unwrap());
     changed

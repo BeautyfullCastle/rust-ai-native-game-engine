@@ -1,9 +1,9 @@
 # Optional bounded terrain physics
 
 This is a **static-heightfield slice of #102** for dynamic spheres, capsules,
-boxes and convex hulls. The wider terrain collision issue remains open. It does
-not implement a moving terrain mesh, static or kinematic bodies on terrain,
-editable collision geometry during play, or continuous collision detection
+boxes and convex hulls, with static and kinematic bodies beside them. The wider
+terrain collision issue remains open. It does not implement a moving terrain
+mesh, editable collision geometry during play, or continuous collision detection
 (CCD).
 
 The optional `orr_terrain_physics3d` crate joins `orr_terrain`, `orr_ecs`, and
@@ -33,6 +33,9 @@ For local agent access to that editor's host, add
 the standalone host and editor listener on the same port at the same time.
 `--dev-no-auth`/`--erp-dev` are local development modes, not deployment defaults.
 
+`scenes/terrain_level.scene.yaml` uses the same ground with a static box as a
+bridge over the hole, a static wall of length 20, a crate and a ball.
+
 The fixture contains two radius-0.5 dynamic spheres: one falls onto a solid patch
 and the other falls through a two-by-two-cell hole. The host runs at 60 Hz with
 seed 42, build ID 0, and two idle input slots. It has no player-spawn system,
@@ -48,6 +51,35 @@ def69009fd03724f628d6f8a2c4e1bd8da147450db183307ef0c2ffab238d465
 These are launch instructions, not a claim of a successful native-window smoke
 run. Headless integration tests, compilation, and offscreen rendering evidence
 must be reported separately from actual interactive window verification.
+
+## Static and kinematic bodies
+
+Static and kinematic bodies may stand next to, above or inside the terrain. They
+never collide with it: the author places them, so a floor or a wall may be sunk
+into the ground. Dynamic bodies collide with the terrain and with them.
+
+- A dynamic body at rest on a static or kinematic body falls asleep, also when
+  that body overlaps the terrain
+- A kinematic body moves by its own `vel` and `omega`, as in ordinary physics.
+  A moving one wakes the sleepers it touches, and they ride on it through
+  friction. The game has to change its velocity; `TerrainYard3D` has no system
+  that drives it
+- Speed limits of the configuration apply to the authored velocity of every
+  body, and every body center stays within -1024 to +1024. A kinematic body that
+  drifts out of that range refuses the step
+- A kinematic body that presses a dynamic body deep into the terrain refuses the
+  step like any other deep overlap, and `TerrainYard3D` then halts physics
+- As for every body in a terrain world, call `wake` after moving a support by
+  writing its position. A restored sleeper without support refuses the step
+
+The size limits of dynamic bodies belong to their terrain contacts. The smallest
+size keeps the substep displacement and penetration guards usable, and the
+largest keeps the candidate triangle and contact budgets and the cached impulses
+bounded. A body without terrain contacts needs none of them, so static and
+kinematic shapes take the sizes of ordinary physics: sphere and capsule radius
+and box half extents 0.05 to 1000, capsule half length plus radius at most 1000,
+hull bounds at most 100 (the hull builder's limit). Contacts between bodies are
+those of ordinary physics, including its precision on very large shapes.
 
 ## Authoritative state and admission
 
@@ -254,7 +286,8 @@ the host validates that runtime profile before publication.
 | Quantity | Limit |
 | --- | --- |
 | Ordinary physics bodies | At most 512; each Body has exactly one Collider |
-| Dynamic terrain-contact shapes | Sphere or capsule radius 0.25–8 (capsule half length plus radius at most 8), box half extents 0.25–8, hulls as above |
+| Dynamic body shapes | Sphere or capsule radius 0.25–8 (capsule half length plus radius at most 8), box half extents 0.25–8, hulls as above |
+| Static and kinematic shapes | Sphere or capsule radius 0.05–1000 (capsule half length plus radius at most 1000), box half extents 0.05–1000, hull bounds at most 100 |
 | Body center coordinates | Each axis −1024 to +1024 |
 | Dynamic inverse mass | 65 raw units (mass about 1008) to 64 |
 | Principal inverse inertia | Each axis 0–1024 |
@@ -304,9 +337,9 @@ Do not reuse ordinary physics' default speed cap of 500 for terrain.
 
 At the crate adapter boundary, a body whose two-way collision filter excludes
 terrain can continue using ordinary convex physics within the numeric profile. A
-filter-permitted static or kinematic body is rejected even when it is asleep or
-far away. The `TerrainYard3D` host is stricter: all authored physics objects must
-be dynamic spheres, capsules or boxes, regardless of filtering.
+static or kinematic hull needs the hull set when its filter permits terrain. The
+`TerrainYard3D` host is stricter: authored physics objects must be spheres,
+capsules or boxes, of any body kind.
 
 ## Discrete motion guard; no CCD claim
 
