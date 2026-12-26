@@ -13,23 +13,32 @@ use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use orr_bridge::{BridgeConfig, RelayHost, RelayHostOptions, StatusFn, Threaded, ThreadedConfig};
+use orr_bridge::{BridgeConfig, ConnectError, RelayHost, RelayHostOptions, StatusFn, Threaded, ThreadedConfig};
+use orr_proto::RejectReason;
 use orr_relay_net::{connect, listen, ConnectOptions, DirSink, ListenOptions, TransportKind, Trust};
 use orr_server::serve::run_wall_clock;
 use orr_server::{RelayServer, RoomConfig};
 use orr_session::{RelayClient, RelayClientConfig};
-use orr_sim::{build_hash_of, frame_build_id, Game, PlayerSlot};
+use orr_sim::{build_hash_of, frame_build_id, Frame, Game, PlayerSlot};
 
 /// The one room of an in-process server.
 const ROOM: u64 = 1;
 /// How long a window waits for the other players before it gives up.
 const WAIT_FOR_PLAYERS: Duration = Duration::from_secs(600);
 
-/// Identifies the game to the server: the same program on both sides gives the same number,
-/// and a window of another game is refused at the handshake.
-pub(crate) fn build_id<G: Game>() -> u64 {
+/// The scene file of a networked run: every client bakes it into its first frame.
+pub(crate) struct NetScene {
+    /// Of the baked frame; two files that bake the same frame give the same number.
+    pub checksum: u64,
+    pub bake: Box<dyn Fn(&mut Frame) + Send>,
+}
+
+/// Identifies the game, and its scene if it has one, to the server: the same program with the same
+/// scene gives the same number, and any other window is refused at the handshake.
+pub(crate) fn build_id<G: Game>(scene: Option<&NetScene>) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in std::any::type_name::<G>().bytes() {
+    let scene_bytes = scene.map(|scene| scene.checksum.to_le_bytes());
+    for byte in std::any::type_name::<G>().bytes().chain(scene_bytes.into_iter().flatten()) {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
@@ -37,9 +46,9 @@ pub(crate) fn build_id<G: Game>() -> u64 {
 }
 
 /// The room of `--host`: `players` seats, and the game starts when all of them are taken.
-pub(crate) fn room_config<G: Game>(players: u8, tick_rate: u32, seed: u64) -> RoomConfig {
+pub(crate) fn room_config<G: Game>(players: u8, tick_rate: u32, seed: u64, scene: Option<&NetScene>) -> RoomConfig {
     let mut cfg = RoomConfig::new(players, tick_rate, seed, std::mem::size_of::<G::Input>() as u32);
-    cfg.build_hash = build_hash_of(build_id::<G>(), 0);
+    cfg.build_hash = build_hash_of(build_id::<G>(scene), 0);
     cfg
 }
 
@@ -123,29 +132,40 @@ pub(crate) struct Joined<G: Game> {
 
 /// Connects to the server and waits until the game has started. Blocks: with an unfilled room
 /// that means until the other players joined.
-pub(crate) fn join<G: Game>(join: Join, config: G::Config) -> Result<Joined<G>, String> {
+pub(crate) fn join<G: Game>(join: Join, config: G::Config, scene: Option<NetScene>) -> Result<Joined<G>, String> {
     let (seat_tx, seat_rx) = mpsc::channel();
     let bridge = Threaded::try_spawn(
         move || {
             let link = connect(&ConnectOptions::new(join.addr.clone(), TransportKind::Ws, Trust::InsecureDev))?;
-            let mut cfg = RelayClientConfig::new(ROOM, build_id::<G>());
+            let mut cfg = RelayClientConfig::new(ROOM, build_id::<G>(scene.as_ref()));
             cfg.want_slot = join.slot.map(PlayerSlot);
             cfg.token = join.token;
             cfg.player_data = join.player_data;
             let mut config = Some(config);
-            let client = RelayClient::<G, _>::new(
+            let mut client = RelayClient::<G, _>::new(
                 cfg,
                 link,
                 move |_welcome| config.take().expect("the client starts its game once"),
                 DirSink::new(PathBuf::from("desync")),
             );
+            let has_scene = scene.is_some();
+            if let Some(scene) = scene {
+                client = client.with_first_frame(scene.bake);
+            }
             let options = RelayHostOptions::<G> {
                 connect_timeout: WAIT_FOR_PLAYERS,
                 on_status: Some(Box::new(|state: &str| eprintln!("[net] {state}")) as StatusFn),
                 commands_from_input: None,
                 metrics: None,
             };
-            let host = RelayHost::connect(client, options).map_err(|e| e.to_string())?;
+            let host = RelayHost::connect(client, options).map_err(|e| match e {
+                ConnectError::Rejected(RejectReason::BuildHashMismatch { .. }) if has_scene => {
+                    "the server refused this window: the scene files differ, or the programs do. \
+                     Every player needs the same scenes folder and the same build of the game"
+                        .to_string()
+                }
+                other => other.to_string(),
+            })?;
             let welcome = host.client().welcome().ok_or("the server sent no welcome")?;
             let _ = seat_tx.send((welcome.slot, welcome.player_count, welcome.token));
             Ok(host)
@@ -156,6 +176,10 @@ pub(crate) fn join<G: Game>(join: Join, config: G::Config) -> Result<Joined<G>, 
     let (slot, players, token) = seat_rx.recv().map_err(|_| "the window did not get a seat".to_string())?;
     Ok(Joined { bridge, slot, players, token })
 }
+
+#[cfg(test)]
+#[path = "net_scene_tests.rs"]
+mod scene_tests;
 
 #[cfg(test)]
 mod tests {
@@ -170,11 +194,11 @@ mod tests {
 
     fn local_server(players: u8) -> Hosted {
         let bind: SocketAddr = "127.0.0.1:0".parse().unwrap();
-        Hosted::start(bind, room_config::<Roster>(players, 60, 7), 7).unwrap()
+        Hosted::start(bind, room_config::<Roster>(players, 60, 7, None), 7).unwrap()
     }
 
     fn join_slot(server: &Hosted, slot: u8, token: u64) -> Result<Joined<Roster>, String> {
-        join::<Roster>(Join { addr: server.client_address(), slot: Some(slot), token, player_data: Vec::new() }, ())
+        join::<Roster>(Join { addr: server.client_address(), slot: Some(slot), token, player_data: Vec::new() }, (), None)
     }
 
     /// Plays `window` for `ms` milliseconds of real time and keeps the verified signals it saw.
@@ -202,14 +226,14 @@ mod tests {
 
     #[test]
     fn the_build_id_names_the_game() {
-        assert_ne!(build_id::<Roster>(), 0);
-        assert_ne!(build_id::<Roster>(), build_id::<orr_testgame::Arena>());
+        assert_ne!(build_id::<Roster>(None), 0);
+        assert_ne!(build_id::<Roster>(None), build_id::<orr_testgame::Arena>(None));
     }
 
     #[test]
     fn a_window_that_cannot_reach_a_server_fails_with_a_message() {
         let nobody = Join { addr: "127.0.0.1:1".to_string(), slot: None, token: 0, player_data: Vec::new() };
-        let error = join::<Roster>(nobody, ()).err().unwrap();
+        let error = join::<Roster>(nobody, (), None).err().unwrap();
         assert!(!error.is_empty());
     }
 

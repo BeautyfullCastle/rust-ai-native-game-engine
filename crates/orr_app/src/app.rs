@@ -29,7 +29,7 @@ use crate::cli::{Args, RunMode, USAGE};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::overlay::{Overlay, TextPass};
 use crate::input::{Device, InputContext};
-use crate::net::{self, Hosted, Join};
+use crate::net::{self, Hosted, Join, NetScene};
 use crate::pace::{presses_seen, Advance, Outcome, Pacer};
 use crate::models::ModelScene;
 use crate::mouse::{Eye, WheelEcho};
@@ -142,9 +142,9 @@ enum FontChoice {
     File(PathBuf),
 }
 
-struct SceneSource {
-    path: PathBuf,
-    register: fn(&mut TypeRegistry),
+pub(crate) struct SceneSource {
+    pub(crate) path: PathBuf,
+    pub(crate) register: fn(&mut TypeRegistry),
 }
 
 /// Where the bytes of a sound file come from (see [`App::sound_file`] and [`App::sound_bytes`]).
@@ -712,6 +712,17 @@ impl<G: Game> App<G> {
     /// Reads the command line (see `--help`) and runs until the window closes,
     /// Escape is pressed, or the requested screenshot is saved.
     pub fn run(self) -> Result<(), Error> {
+        #[cfg(windows)]
+        crate::console::attach();
+        let ran = self.run_command_line();
+        #[cfg(windows)]
+        if let Err(error) = &ran {
+            crate::console::report(&error.to_string());
+        }
+        ran
+    }
+
+    fn run_command_line(self) -> Result<(), Error> {
         let args = Args::from_env()?;
         if args.help {
             println!("{USAGE}");
@@ -816,33 +827,31 @@ impl<G: Game> App<G> {
     }
 
     /// What a networked run needs from the builder: the number of players the room waits for
-    /// (every window plays one slot, so the larger of `players` and `local_players`) and the
-    /// config of the game.
-    fn net_parts(&mut self) -> Result<(u8, G::Config), Error> {
+    /// (every window plays one slot, so the larger of `players` and `local_players`), the
+    /// config of the game, and its scene file.
+    fn net_parts(&mut self) -> Result<(u8, G::Config, Option<NetScene>), Error> {
         self.check_player_data()?;
-        if self.scene.is_some() {
-            return Err(Error("a scene file is not supported with --host or --connect yet".to_string()));
-        }
+        let scene = self.scene.take().map(|source| NetScene::load::<G>(&source)).transpose()?;
         let config = self.config.take().ok_or_else(|| Error("the app was already run".to_string()))?;
-        Ok((self.players.max(self.local_players), config))
+        Ok((self.players.max(self.local_players), config, scene))
     }
 
     /// `--host`: a relay server in this process, and a client of it for this window (slot 0).
     fn build_hosted(&mut self, bind: std::net::SocketAddr) -> Result<(Driver<G>, Hosted), Error> {
-        let (players, config) = self.net_parts()?;
-        let room = net::room_config::<G>(players, self.tick_rate, self.seed);
+        let (players, config, scene) = self.net_parts()?;
+        let room = net::room_config::<G>(players, self.tick_rate, self.seed, scene.as_ref());
         let server = Hosted::start(bind, room, self.seed)?;
         eprintln!("hosting {players} players on {} (other windows: --connect {})", server.addr(), server.client_address());
         let join = Join { addr: server.client_address(), slot: Some(0), token: 0, player_data: std::mem::take(&mut self.player_data) };
-        let joined = net::join::<G>(join, config)?;
+        let joined = net::join::<G>(join, config, scene)?;
         Ok((Driver::Net(Box::new(joined.bridge)), server))
     }
 
     /// `--connect`: this window is a client of the server at `addr`.
     fn build_joined(&mut self, addr: String, args: &Args) -> Result<Driver<G>, Error> {
-        let (_, config) = self.net_parts()?;
+        let (_, config, scene) = self.net_parts()?;
         let join = Join { addr: addr.clone(), slot: args.slot, token: args.token, player_data: std::mem::take(&mut self.player_data) };
-        let joined = net::join::<G>(join, config)?;
+        let joined = net::join::<G>(join, config, scene)?;
         eprintln!(
             "playing as slot {} of {}. To take the seat again after closing this window: --connect {} --slot {} --token {}",
             joined.slot, joined.players, addr, joined.slot, joined.token
@@ -969,7 +978,8 @@ impl<G: Game> App<G> {
     }
 }
 
-fn session_from_scene<G: Game>(cfg: PlayConfig, source: &SceneSource) -> Result<PlaySession<G>, Error> {
+/// The scene file and the types that read it, checked against the types of `G`.
+fn read_scene<G: Game>(source: &SceneSource) -> Result<(Scene, TypeRegistry), Error> {
     let text = std::fs::read_to_string(&source.path).map_err(|e| Error(format!("read {}: {e}", source.path.display())))?;
     let mut types = TypeRegistry::new();
     (source.register)(&mut types);
@@ -978,6 +988,11 @@ fn session_from_scene<G: Game>(cfg: PlayConfig, source: &SceneSource) -> Result<
         return Err(Error(format!("the registered types do not match the game: {mismatch:?}")));
     }
     let scene = Scene::parse(&text, &types).map_err(|e| Error(format!("{}: {e}", source.path.display())))?;
+    Ok((scene, types))
+}
+
+fn session_from_scene<G: Game>(cfg: PlayConfig, source: &SceneSource) -> Result<PlaySession<G>, Error> {
+    let (scene, types) = read_scene::<G>(source)?;
     let mut bake_error = None;
     let session = PlaySession::<G>::from_setup(cfg, |frame| {
         if let Err(e) = scene.bake(&types, frame) {
@@ -987,6 +1002,29 @@ fn session_from_scene<G: Game>(cfg: PlayConfig, source: &SceneSource) -> Result<
     match bake_error {
         Some(e) => Err(Error(format!("{}: {e}", source.path.display()))),
         None => Ok(session),
+    }
+}
+
+impl NetScene {
+    /// Reads and bakes the file once, so that a broken one fails before anybody joins.
+    pub(crate) fn load<G: Game>(source: &SceneSource) -> Result<Self, Error> {
+        let (scene, types) = read_scene::<G>(source)?;
+        let mut bake_error = None;
+        let first = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, 0, 0, |frame| {
+            if let Err(e) = scene.bake(&types, frame) {
+                bake_error = Some(e.to_string());
+            }
+        });
+        if let Some(e) = bake_error {
+            return Err(Error(format!("{}: {e}", source.path.display())));
+        }
+        Ok(NetScene {
+            // The first frame is the canonical form: comments, line endings and number spellings are gone.
+            checksum: first.checksum(),
+            bake: Box::new(move |frame| {
+                scene.bake(&types, frame).expect("the same scene was baked a moment ago");
+            }),
+        })
     }
 }
 

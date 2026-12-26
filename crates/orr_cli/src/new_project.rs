@@ -10,7 +10,8 @@ use crate::{args, out, CliErr};
 
 const MAIN_RS: &str = include_str!("../templates/new_game/main.rs");
 const README_MD: &str = include_str!("../templates/new_game/README.md");
-const GITIGNORE: &str = "/target\n";
+const LEVEL: &str = include_str!("../templates/new_game/level.scene.yaml");
+const GITIGNORE: &str = "/target\n/dist\n";
 
 /// The profiles of the engine's root `Cargo.toml`: `iterate` inherits `release`, so both are needed.
 const PROFILES: &str = r#"[profile.release]
@@ -32,7 +33,7 @@ const RESERVED: &[&str] = &[
     "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv",
     "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "try", "type", "typeof", "unsafe", "unsized",
     "use", "virtual", "where", "while", "yield", "alloc", "core", "proc_macro", "std", "test", "build", "deps", "examples",
-    "incremental", "con", "prn", "aux", "nul", "bytemuck", "orr_app", "orr_sim",
+    "incremental", "con", "prn", "aux", "nul", "bytemuck", "orr_app", "orr_reflect", "orr_sim",
 ];
 
 pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
@@ -137,6 +138,7 @@ publish = false
 [dependencies]
 bytemuck = {{ version = "1", features = ["derive"] }}
 orr_app = {{ path = "{engine}/crates/orr_app" }}
+orr_reflect = {{ path = "{engine}/crates/orr_reflect" }}
 orr_sim = {{ path = "{engine}/crates/orr_sim" }}
 
 # This project is its own workspace, also when it sits inside another one.
@@ -164,6 +166,7 @@ fn project_files(name: &str, engine: &Path) -> Result<Vec<(&'static str, Vec<u8>
     let mut files = vec![
         ("Cargo.toml", cargo_toml(name, &toml_path(engine)?).into_bytes()),
         ("src/main.rs", MAIN_RS.replace("{{name}}", name).into_bytes()),
+        ("scenes/level.scene.yaml", LEVEL.as_bytes().to_vec()),
         (".gitignore", GITIGNORE.as_bytes().to_vec()),
         ("README.md", README_MD.replace("{{name}}", name).into_bytes()),
     ];
@@ -184,8 +187,10 @@ fn write_project(folder: &Path, name: &str, engine: &Path) -> Result<Vec<&'stati
     let incomplete = |path: &Path, e: std::io::Error| {
         CliErr::Erp(format!("cannot write {}: {e}. The project in {shown} is incomplete; files already written were left there", path.display()))
     };
-    let source = folder.join("src");
-    fs::create_dir_all(&source).map_err(|e| incomplete(&source, e))?;
+    for sub in ["src", "scenes"] {
+        let dir = folder.join(sub);
+        fs::create_dir_all(&dir).map_err(|e| incomplete(&dir, e))?;
+    }
     for (file, content) in &files {
         let path = folder.join(file);
         OpenOptions::new()

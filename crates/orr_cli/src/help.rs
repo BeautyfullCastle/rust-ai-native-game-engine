@@ -6,6 +6,7 @@ usage: orr [--erp URL] [--token T] [--json] <command> [args]
 
 Start (no host needed)
   new <folder>                 create a small standalone game project
+  pack [<project folder>]      build a game project into a folder to give to players
   hull <model> --out <file>    make a convex hull collider from a glTF model
 
 Look
@@ -51,12 +52,52 @@ The folder must be new or empty; nothing is overwritten.
   --name NAME    crate name (default: the folder name; needed when that is not a valid crate name)
   --engine PATH  the engine repository (default: found from where orr is, then from the current folder)
 
-Files: Cargo.toml, Cargo.lock (copied from the engine), src/main.rs, .gitignore, README.md.
-Then: cargo run --profile iterate   (inside the folder)
+Files: Cargo.toml, Cargo.lock (copied from the engine), src/main.rs, scenes/level.scene.yaml,
+.gitignore, README.md.
+Then: cargo run --profile iterate   (inside the folder); orr pack to share it
 
 Examples:
   orr new C:\\Games\\my_game
   orr new \"C:\\Games\\My Game\" --name my_game",
+    ),
+    (
+        "pack",
+        "orr pack [<project folder>] [--out <folder>]",
+        "orr pack [<project folder>] [--out <folder>]
+
+Builds a game project (a package that depends on orr_app) in release and writes a new folder
+with the program and the project's `assets` and `scenes` folders. No host is needed.
+  <project folder>  default: the current folder
+  --out FOLDER      default: <project>/dist/<program name>; an existing path is refused
+
+Give the whole folder to the player, who double-clicks the program. Put every file the game reads
+while it runs under `assets` or `scenes`, and open it relative to the program's folder, as
+`data_file` in an `orr new` project does. Nothing else of the project is copied.
+
+Windows: an x86-64 MSVC build with a static C runtime, so the player needs neither Rust nor the
+Visual C++ runtime, only a Direct3D 12 or Vulkan graphics driver. It is built under
+target/x86_64-pc-windows-msvc, apart from `cargo run`: the first pack compiles everything, the next
+ones only what changed.
+
+The packed game opens without a console window (`cargo run` keeps its console). If an orr_app game
+fails to start or panics, a message box shows why. Started from a terminal, its text goes to that
+terminal, but the shell does not wait for it: the prompt returns at once and the text follows it.
+`start /wait` (cmd) or `Start-Process -Wait` waits.
+
+Folders of this PC (home, cargo home, project, engine, build folder) are replaced in the program,
+so panic messages do not carry your user name. A path a crate takes from env!() is not replaced.
+
+RUSTFLAGS and cargo config apply, and pack adds its flags to them; without RUSTFLAGS they become
+target flags, which makes cargo skip a `[build] rustflags` config entry. Put such flags in
+RUSTFLAGS or under [target.x86_64-pc-windows-msvc].
+Linux: the same command with a normal release build, which replaces the `cargo run --release`
+one; the player needs the same or a newer glibc. Not tested on Linux.
+
+--json prints {\"folder\", \"program\", \"files\", \"bytes\"}; cargo's progress and errors go to stderr.
+
+Examples:
+  orr pack
+  orr pack C:\\Games\\my_game --out \"C:\\Games\\My Game\"",
     ),
     (
         "hull",
