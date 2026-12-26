@@ -21,6 +21,7 @@ cargo run --profile iterate -- --ticks 240 --screenshot shot.png
 orr pack
 ```
 
+`orr` is the engine tool that made this project. If it is not on your PATH, type its full path.
 Builds a release version into `dist/{{name}}`: the program and the `scenes` and `assets` folders.
 Give the whole folder to the player, who double-clicks the program. `orr help pack` has the details.
 
