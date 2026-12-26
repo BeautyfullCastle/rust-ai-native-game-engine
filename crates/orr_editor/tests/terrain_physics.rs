@@ -49,7 +49,7 @@ fn actual_play_controls_use_pinned_frame_and_disable_terrain_play_edits() {
         .build_eframe(move |_| EditorApp::new(editor, None));
     h.run_steps(3);
     click(&mut h, "Terrain collision");
-    h.get_by_label("Admitted Frame-owned terrain · dynamic spheres, capsules and boxes");
+    h.get_by_label("Admitted Frame-owned terrain · spheres, capsules and boxes");
     click(&mut h, LBL_PLAY);
     assert_eq!(h.state().editor.mode(), Mode::Play);
     click(&mut h, LBL_PAUSE);

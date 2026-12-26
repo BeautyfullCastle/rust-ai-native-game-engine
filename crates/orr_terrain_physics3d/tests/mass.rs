@@ -89,15 +89,30 @@ fn the_heaviest_body_hits_the_lightest_with_sixteen_iterations() {
     }
 }
 
-// Too few iterations for the mass ratio: the light body is pressed into the ground.
+// One velocity iteration cannot stop the heavy body; the light one must still stay on the ground.
 #[test]
-fn a_heavy_hit_on_a_light_body_is_refused_whole_with_one_iteration() {
-    let mut f = world();
-    add(&mut f, fp!(16), FP::HALF, FP::ONE, 0);
-    add(&mut f, fp!(16.1), fp!(1.5), MIN_TERRAIN_INV_MASS, 16);
-    let before = f.checksum();
-    assert!(terrain_step(&mut f, &mut Scratch::new()).is_err());
-    assert_eq!(f.checksum(), before);
+fn a_heavy_hit_does_not_press_light_bodies_into_the_ground() {
+    for (speed, substeps, stack) in [(16, 8, 1), (16, 8, 3), (32, 16, 1), (32, 16, 3)] {
+        let mut f = world();
+        let config = &mut f.singleton_mut::<PhysicsState>().config;
+        config.substeps = substeps;
+        config.max_linear_speed = FP::from_int(speed);
+        let light: Vec<Entity> = (0..stack)
+            .map(|i| add(&mut f, fp!(16), FP::from_int(i) + FP::HALF, FP::ONE, 0))
+            .collect();
+        let y = FP::from_int(stack) + FP::ONE;
+        add(&mut f, fp!(16.1), y, MIN_TERRAIN_INV_MASS, speed);
+        let mut scratch = Scratch::new();
+        for tick in 0..300 {
+            step(&mut f, &mut scratch, 1);
+            // a light cube may be shot off the edge, but never into the ground
+            for &e in &light {
+                let p = get(&f, e).pos;
+                let over = p.x > FP::ZERO && p.x < fp!(32) && p.z > FP::ZERO && p.z < fp!(32);
+                assert!(!over || p.y > fp!(0.45), "{speed} {stack} tick {tick}: {}", p.y);
+            }
+        }
+    }
 }
 
 #[test]

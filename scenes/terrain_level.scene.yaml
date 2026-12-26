@@ -1,0 +1,124 @@
+# Static boxes in a terrain world: a bridge sunk over the 2x2-cell hole and a wall
+# longer than the ground is wide. Run with the terrain-physics feature.
+schema: orr.scene/1
+singletons:
+  TerrainScenePin:
+    source_len: 24
+    identity_len: 24
+    source_path: [116, 101, 114, 114, 97, 105, 110, 47, 115, 112, 104, 101, 114, 101, 95, 100, 101, 109, 111, 46, 111, 114, 114, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    asset_id: [116, 101, 114, 114, 97, 105, 110, 47, 115, 112, 104, 101, 114, 101, 95, 100, 101, 109, 111, 46, 111, 114, 114, 116, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    revision: [222, 246, 144, 9, 253, 3, 114, 79, 98, 141, 111, 138, 44, 78, 27, 216, 218, 20, 116, 80, 219, 24, 51, 7, 239, 12, 47, 250, 178, 56, 212, 101]
+    friction: 0.6
+    restitution: 0
+    layer: 1
+    mask: 4294967295
+  orr_physics3d::PhysicsState:
+    config:
+      gravity: [0, -10, 0]
+      dt: 0.0166666667
+      baumgarte: 0.2
+      linear_slop: 0.01
+      contact_margin: 0.02
+      restitution_threshold: 1
+      max_correction_speed: 6
+      max_linear_speed: 16
+      max_angular_speed: 16
+      velocity_iterations: 1
+      substeps: 8
+      sleep_ticks: 30
+      sleep_linear_speed: 0.05
+      sleep_angular_speed: 0.05
+entities:
+  e_00000001:
+    name: bridge
+    orr_physics3d::Body:
+      pos: [2, 0, 1]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0
+      inv_inertia: [0, 0, 0]
+      linear_damping: 0
+      angular_damping: 0
+      kind: static
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [1.5, 0.25, 1.5] }
+      restitution: 0
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_00000002:
+    name: wall
+    orr_physics3d::Body:
+      pos: [0, 0.5, -3.5]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0
+      inv_inertia: [0, 0, 0]
+      linear_damping: 0
+      angular_damping: 0
+      kind: static
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [10, 1, 0.25] }
+      restitution: 0
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_00000003:
+    name: crate_over_hole
+    orr_physics3d::Body:
+      pos: [2, 3, 1]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1
+      inv_inertia: [6, 6, 6]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [0.5, 0.5, 0.5] }
+      restitution: 0
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_00000004:
+    name: ball_to_wall
+    orr_physics3d::Body:
+      pos: [-2, 0.5, 0]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, -4]
+      omega: [0, 0, 0]
+      inv_mass: 1
+      inv_inertia: [10, 10, 10]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: sphere, radius: 0.5 }
+      restitution: 0
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_00000005:
+    name: sun
+    orr_gfx::Transform3:
+      position: [0, 20, 0]
+      rotation: [46.120, -142.620, 0.000]
+      scale: [1, 1, 1]
+    orr_gfx::Light:
+      color: [1, 0.94, 0.82]
+      intensity: 2.1
+      range: 10
+      inner_angle: 20
+      outer_angle: 30
+      shadow_strength: 1
+      shadow_range: 0
+      shadow_softness: 1
+      shadow_sharp_range: 0
+      kind: directional
+      enabled: true
+      cast_shadows: true
+      layers: [default, layer2, layer3, layer4, layer5, layer6, layer7, layer8]
+      shadow_cascades: 1
