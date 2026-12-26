@@ -5,7 +5,7 @@
 mod fixture;
 
 use orr_model::import::{self, common, ImportNote, Item, MaterialMap, Owner};
-use orr_model::{Error, StaticModel};
+use orr_model::{Error, ScalarFactors, StaticModel};
 use serde_json::{json, Value};
 
 /// Serves only the buffer and the base color image; any other request fails the test.
@@ -49,7 +49,7 @@ fn a_common_export_is_read_and_every_change_is_noted() {
         ImportNote::CameraIgnored { camera: item(0, "Camera") },
         ImportNote::DoubleSided { material: material.clone() },
         ImportNote::MaterialMapIgnored { material: material.clone(), map: MaterialMap::Normal },
-        ImportNote::Roughness { material: material.clone(), factor: 0.5 },
+        ImportNote::ScalarFactorsKept { material: material.clone(), metallic: 0.0, roughness: 0.5 },
         ImportNote::ImageIgnored { image: item(1, "normal") },
         ImportNote::SamplerApproximated { sampler: Item { index: 0, name: None } },
         extension("KHR_lights_punctual", Owner::Document),
@@ -75,7 +75,44 @@ fn a_missing_material_and_pbr_defaults_are_noted() {
     assert_eq!(model.source().materials.len(), 2);
     assert_eq!(model.source().primitives[0].material, 1);
     assert!(notes.contains(&ImportNote::DefaultMaterial { mesh: item(0, "Cube"), primitive: 0 }));
-    assert!(notes.contains(&ImportNote::Metallic { material: item(0, "Material"), factor: 1.0 }));
+    assert!(notes.contains(&ImportNote::ScalarFactorsKept { material: item(0, "Material"), metallic: 1.0, roughness: 1.0 }));
+    // The authored material takes the glTF defaults; the appended white one stays diffuse.
+    assert_eq!(model.source().materials[0].scalar, Some(ScalarFactors { metallic: 1.0, roughness: 1.0 }));
+    assert_eq!(model.source().materials[1].scalar, None);
+}
+
+#[test]
+fn scalar_factors_are_carried_into_the_cooked_model() {
+    let factors = |metallic: f64, roughness: f64| {
+        let (mut document, bin) = fixture::cube();
+        let pbr = &mut document["materials"][0]["pbrMetallicRoughness"];
+        pbr["metallicFactor"] = json!(metallic);
+        pbr["roughnessFactor"] = json!(roughness);
+        lenient(&document, &bin).unwrap()
+    };
+    let (model, notes) = factors(0.8, 0.3);
+    let carried = Some(ScalarFactors { metallic: 0.8, roughness: 0.3 });
+    assert_eq!(model.source().materials[0].scalar, carried);
+    let note = ImportNote::ScalarFactorsKept { material: item(0, "Material"), metallic: 0.8, roughness: 0.3 };
+    assert!(notes.contains(&note), "{notes:#?}");
+    assert!(!notes.iter().any(|n| matches!(n, ImportNote::Metallic { .. } | ImportNote::Roughness { .. })));
+    assert_eq!(StaticModel::from_bytes(&model.to_bytes().unwrap()).unwrap().source().materials[0].scalar, carried);
+
+    // Diffuse factors add nothing to the cooked file.
+    let (model, notes) = factors(0.0, 1.0);
+    assert_eq!(model.source().materials[0].scalar, None);
+    assert!(!String::from_utf8(model.to_bytes().unwrap()).unwrap().contains("scalar"));
+    assert!(!notes.iter().any(|n| matches!(n, ImportNote::ScalarFactorsKept { .. })));
+
+    // Out of range factors are not carried, and the replacement is noted.
+    let (model, notes) = factors(1.5, 0.3);
+    assert_eq!(model.source().materials[0].scalar, None);
+    assert!(notes.contains(&ImportNote::Metallic { material: item(0, "Material"), factor: 1.5 }));
+    assert!(notes.contains(&ImportNote::Roughness { material: item(0, "Material"), factor: 0.3 }));
+
+    let mut source = factors(0.8, 0.3).0.source().clone();
+    source.materials[0].scalar = Some(ScalarFactors { metallic: f32::NAN, roughness: 0.3 });
+    assert!(StaticModel::new(source).is_err());
 }
 
 #[test]

@@ -142,6 +142,7 @@ fn models() -> Result<[StaticModel; 3], String> {
                 transform: IDENTITY,
             }],
             materials: vec![orr_model::Material {
+                scalar: None,
                 base_color: COLORS[index],
                 image: 0,
                 linear_filter: false,

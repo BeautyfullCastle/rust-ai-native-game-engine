@@ -1,7 +1,7 @@
 //! Opt-in presentation-only scalar metallic/roughness shading.
 //!
 //! These immutable runtime overrides do not change cooked model formats or glTF
-//! import support. Existing constructors select [`MaterialShading::LegacyDiffuse`].
+//! import support. Materials without factors select [`MaterialShading::LegacyDiffuse`].
 //! Base color stays in the model: factors are linear and its sRGB texture is
 //! decoded by the texture format before filtering and shading.
 
@@ -54,8 +54,8 @@ impl ScalarMaterial {
     }
 }
 
-/// Select explicitly per imported material; feature unification never upgrades
-/// old assets or constructors to a different shading model.
+/// Constructors without a table use the model's own factors. A model without
+/// them stays diffuse, so feature unification never changes an old asset.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum MaterialShading {
     #[default]
@@ -63,6 +63,13 @@ pub enum MaterialShading {
     MetallicRoughness(ScalarMaterial),
 }
 impl MaterialShading {
+    /// The shading a model material asks for: its own factors, else diffuse.
+    pub fn of(material: &orr_model::Material) -> Self {
+        material
+            .scalar
+            .and_then(|s| ScalarMaterial::new(s.metallic, s.roughness).ok())
+            .map_or(Self::LegacyDiffuse, Self::MetallicRoughness)
+    }
     pub(crate) fn uniform(self) -> [f32; 4] {
         match self {
             Self::LegacyDiffuse => [0.0; 4],

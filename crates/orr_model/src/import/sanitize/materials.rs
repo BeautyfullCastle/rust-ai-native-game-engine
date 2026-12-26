@@ -1,7 +1,7 @@
 //! Materials, textures and images of a common exporter file.
 use super::super::notes::{short, ImportNote, Item, MaterialMap};
 use super::{array_mut, index_below, take_array};
-use crate::{invalid, Error, MAX_IMAGES, MAX_MATERIALS};
+use crate::{invalid, Error, ScalarFactors, MAX_IMAGES, MAX_MATERIALS};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -28,25 +28,28 @@ pub(super) fn remove(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>)
 }
 
 /// Turns the materials into the opaque single-sided diffuse form and keeps
-/// only the base color textures and their images.
-pub(super) fn approximate(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>) -> Result<(), Error> {
+/// only the base color textures and their images. Returns the factors each
+/// material had, `None` where they are diffuse or unusable.
+pub(super) fn approximate(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>) -> Result<Vec<Option<ScalarFactors>>, Error> {
     let texture_count = root.get("textures").and_then(Value::as_array).map_or(0, Vec::len);
     let materials = array_mut(root, "materials")?;
     if materials.len() > MAX_MATERIALS {
         return Err(invalid("glTF collection budget exceeded"));
     }
+    let mut factors = Vec::new();
     for (index, material) in materials.iter_mut().enumerate() {
         let item = Item::new(index, material);
         let material = material.as_object_mut().ok_or_else(|| invalid("material must be an object"))?;
-        diffuse(material, &item, texture_count, notes)?;
+        factors.push(diffuse(material, &item, texture_count, notes)?);
     }
     default_material(root, notes)?;
     let textures = keep_base_color_textures(root)?;
     keep_images(root, &textures, notes)?;
-    samplers(root, notes)
+    samplers(root, notes)?;
+    Ok(factors)
 }
 
-fn diffuse(material: &mut Map<String, Value>, item: &Item, textures: usize, notes: &mut Vec<ImportNote>) -> Result<(), Error> {
+fn diffuse(material: &mut Map<String, Value>, item: &Item, textures: usize, notes: &mut Vec<ImportNote>) -> Result<Option<ScalarFactors>, Error> {
     if let Some(mode) = material.get("alphaMode").and_then(Value::as_str).filter(|&mode| mode != "OPAQUE") {
         return Err(invalid(format!("material {item}: alpha mode {:?} is not supported", short(mode))));
     }
@@ -78,16 +81,22 @@ fn diffuse(material: &mut Map<String, Value>, item: &Item, textures: usize, note
     }
     // glTF defaults both factors to 1.
     let metallic = factor(pbr, "metallicFactor")?;
-    if metallic != 0.0 {
-        notes.push(ImportNote::Metallic { material: item.clone(), factor: metallic });
-    }
     let roughness = factor(pbr, "roughnessFactor")?;
-    if roughness != 1.0 {
-        notes.push(ImportNote::Roughness { material: item.clone(), factor: roughness });
+    let mut scalar = None;
+    if (metallic, roughness) != (0.0, 1.0) && [metallic, roughness].iter().all(|v| (0.0..=1.0).contains(v)) {
+        scalar = Some(ScalarFactors { metallic: metallic as f32, roughness: roughness as f32 });
+        notes.push(ImportNote::ScalarFactorsKept { material: item.clone(), metallic, roughness });
+    } else {
+        if metallic != 0.0 {
+            notes.push(ImportNote::Metallic { material: item.clone(), factor: metallic });
+        }
+        if roughness != 1.0 {
+            notes.push(ImportNote::Roughness { material: item.clone(), factor: roughness });
+        }
     }
     pbr.insert("metallicFactor".into(), json!(0));
     pbr.insert("roughnessFactor".into(), json!(1));
-    Ok(())
+    Ok(scalar)
 }
 
 fn factor(pbr: &Map<String, Value>, key: &str) -> Result<f64, Error> {

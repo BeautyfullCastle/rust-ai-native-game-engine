@@ -47,6 +47,7 @@ fn placement() -> DraftPlacement {
             transform: orr_model::IDENTITY,
         }],
         materials: vec![orr_model::Material {
+            scalar: None,
             base_color: [1.0; 4],
             image: 0,
             linear_filter: false,

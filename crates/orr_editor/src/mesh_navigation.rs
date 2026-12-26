@@ -1377,6 +1377,7 @@ fn build_view_model(
         ]
         .into_iter()
         .map(|rgba| Material {
+            scalar: None,
             base_color: rgba.map(|channel| channel as f32 / 255.0),
             image: 0,
             linear_filter: false,

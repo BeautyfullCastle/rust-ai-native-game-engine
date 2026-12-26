@@ -224,6 +224,7 @@ fn build_overlay(view: &HostNavigationView, stale: bool) -> Result<StaticModel, 
         });
         let material = source.materials.len() as u32;
         source.materials.push(Material {
+            scalar: None,
             base_color: [1.0; 4],
             image,
             linear_filter: false,

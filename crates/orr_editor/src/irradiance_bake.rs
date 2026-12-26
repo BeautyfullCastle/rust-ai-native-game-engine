@@ -1825,6 +1825,7 @@ mod tests {
                 transform: node,
             }],
             materials: vec![orr_model::Material {
+                scalar: None,
                 base_color: [0.6, 0.4, 0.2, 0.1],
                 image: 0,
                 linear_filter: true,

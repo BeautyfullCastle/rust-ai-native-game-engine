@@ -142,8 +142,8 @@ impl Settings {
         model: &StaticModel,
     ) -> Result<Vec<orr_render::MaterialShading>, String> {
         self.validate(model)?;
-        let mut table =
-            vec![orr_render::MaterialShading::LegacyDiffuse; model.source().materials.len()];
+        let mut table: Vec<_> =
+            model.source().materials.iter().map(orr_render::MaterialShading::of).collect();
         for slot in &self.slots {
             table[slot.material as usize] = orr_render::MaterialShading::MetallicRoughness(
                 orr_render::ScalarMaterial::new(slot.metallic, slot.roughness)

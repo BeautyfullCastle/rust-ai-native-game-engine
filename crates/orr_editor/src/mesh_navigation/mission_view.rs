@@ -68,6 +68,7 @@ fn primitive(source: &ModelSource, material_index: usize) -> Primitive {
 
 fn material(rgba: [u8; 4]) -> Material {
     Material {
+        scalar: None,
         base_color: rgba.map(|channel| f32::from(channel) / 255.0),
         image: 0,
         linear_filter: false,

@@ -288,6 +288,7 @@ pub fn author_cone(recipe_bytes: &[u8], recipe_asset_id: &str) -> Result<StaticM
         primitives,
         materials: vec![
             Material {
+                scalar: None,
                 base_color: [1.0; 4],
                 image: 0,
                 linear_filter: false,

@@ -3,7 +3,7 @@
 //! still rejects it.
 use super::notes::{is_appearance_extension, short, ImportNote, Item, Owner};
 use super::{Document, TEXTURE_TRANSFORM};
-use crate::{invalid, Error};
+use crate::{invalid, Error, ScalarFactors};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -31,7 +31,10 @@ struct Sanitizer {
     notes: Vec<ImportNote>,
 }
 
-pub(super) fn sanitize(json: &[u8], target: Target) -> Result<(Document, Vec<ImportNote>), Error> {
+/// The document, the notes and, for [`Target::Model`], the carried factors per material.
+pub(super) type Sanitized = (Document, Vec<ImportNote>, Vec<Option<ScalarFactors>>);
+
+pub(super) fn sanitize(json: &[u8], target: Target) -> Result<Sanitized, Error> {
     let mut root = unique::parse(json)?;
     let mut state = Sanitizer { target, used: BTreeSet::new(), seen: BTreeSet::new(), notes: Vec::new() };
     let object = root.as_object_mut().ok_or_else(|| invalid("glTF JSON must be an object"))?;
@@ -40,10 +43,13 @@ pub(super) fn sanitize(json: &[u8], target: Target) -> Result<(Document, Vec<Imp
     for (index, animation) in take_array(object, "animations")?.iter().enumerate() {
         state.notes.push(ImportNote::AnimationIgnored { animation: Item::new(index, animation) });
     }
-    match target {
+    let factors = match target {
         Target::Model => materials::approximate(object, &mut state.notes)?,
-        Target::Geometry => materials::remove(object, &mut state.notes)?,
-    }
+        Target::Geometry => {
+            materials::remove(object, &mut state.notes)?;
+            Vec::new()
+        }
+    };
     state.extensions(object)?;
     state.primitives(object)?;
     reject_encoded_uris(object, "buffers")?;
@@ -51,7 +57,7 @@ pub(super) fn sanitize(json: &[u8], target: Target) -> Result<(Document, Vec<Imp
         reject_encoded_uris(object, "images")?;
     }
     let document = Document::deserialize(root).map_err(|e| invalid(format!("glTF: {e}")))?;
-    Ok((document, state.notes))
+    Ok((document, state.notes, factors))
 }
 
 impl Sanitizer {

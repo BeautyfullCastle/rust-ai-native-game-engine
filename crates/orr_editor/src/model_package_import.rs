@@ -704,9 +704,15 @@ fn convert_static_glb(bytes: &[u8]) -> Result<Option<Converted>, String> {
         return Ok(None);
     }
     let failed = |error| format!("static GLB import: {error}");
-    let (model, notes) = orr_model::import::common::import_with_resolver("model.glb", bytes, refuse_external)
+    let (model, mut notes) = orr_model::import::common::import_with_resolver("model.glb", bytes, refuse_external)
         .map_err(failed)?;
+    listed_notes(&mut notes, orr_render::SCALAR_SHADING);
     Ok(Some((model.to_bytes().map_err(failed)?, notes)))
+}
+
+/// Kept factors that this build draws are neither ignored nor approximated.
+fn listed_notes(notes: &mut Vec<ImportNote>, scalar_shading: bool) {
+    notes.retain(|note| !(scalar_shading && matches!(note, ImportNote::ScalarFactorsKept { .. })));
 }
 
 fn validate_glb(bytes: &[u8], kind: ModelKind) -> Result<(), String> {

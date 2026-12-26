@@ -118,7 +118,7 @@ pub fn terrain_model(terrain: &TerrainRef, width: u32, height: u32, heights: &[f
         asset_id: asset_id.clone(),
         dependencies: vec![Dependency { uri: "$source".into(), sha256: fingerprint(heights) }],
         primitives: vec![Primitive { id: format!("{asset_id}#node=terrain"), vertices, indices, material: 0, transform: IDENTITY }],
-        materials: vec![Material { base_color: [0.32, 0.42, 0.2, 1.0], image: 0, linear_filter: false, wrap_s: Wrap::Clamp, wrap_t: Wrap::Clamp }],
+        materials: vec![Material { scalar: None, base_color: [0.32, 0.42, 0.2, 1.0], image: 0, linear_filter: false, wrap_s: Wrap::Clamp, wrap_t: Wrap::Clamp }],
         images: vec![Image { width: 1, height: 1, rgba8: vec![255, 255, 255, 255] }],
     })
     .map_err(|e| format!("the terrain mesh is not valid: {e}"))

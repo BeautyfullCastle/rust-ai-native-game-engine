@@ -18,13 +18,19 @@ pub fn import_with_resolver(
 ) -> Result<(StaticModel, Vec<ImportNote>), Error> {
     let mut notes = Vec::new();
     // `animated` admits the accessor forms of ignored attributes and scans floats.
-    let loaded = load_document(asset_id, bytes, resolver, true, |json| {
-        let (document, ignored) = sanitize(json, Target::Model)?;
+    let mut factors = Vec::new();
+    let mut loaded = load_document(asset_id, bytes, resolver, true, |json| {
+        let (document, ignored, scalar) = sanitize(json, Target::Model)?;
         notes = ignored;
+        factors = scalar;
         if document.skins.is_some() || document.nodes.iter().any(|node| node.skin.is_some()) {
             return Err(crate::invalid("static importer does not support skins"));
         }
         Ok(document)
     })?;
+    // Same order as the source materials; an appended default material stays diffuse.
+    for (material, scalar) in loaded.materials.iter_mut().zip(factors) {
+        material.scalar = scalar;
+    }
     Ok((build_static(asset_id, loaded)?, notes))
 }

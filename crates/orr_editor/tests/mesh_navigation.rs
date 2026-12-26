@@ -143,6 +143,7 @@ fn ramp_bridge_model_bytes() -> Vec<u8> {
             transform: IDENTITY,
         }],
         materials: vec![Material {
+            scalar: None,
             base_color: [0.7, 0.7, 0.7, 1.0],
             image: 0,
             linear_filter: false,

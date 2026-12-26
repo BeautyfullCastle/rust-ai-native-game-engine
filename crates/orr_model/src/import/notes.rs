@@ -70,6 +70,8 @@ pub enum Owner {
 pub enum ImportNote {
     /// The primitive had no material and got a white one.
     DefaultMaterial { mesh: Item, primitive: usize },
+    /// The model keeps the factors; only scalar shading draws them.
+    ScalarFactorsKept { material: Item, metallic: f64, roughness: f64 },
     /// Metalness was replaced by 0.
     Metallic { material: Item, factor: f64 },
     /// Roughness was replaced by 1.
@@ -118,6 +120,10 @@ impl fmt::Display for ImportNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::DefaultMaterial { mesh, primitive } => write!(f, "mesh {mesh}, primitive {primitive}: no material, used white"),
+            Self::ScalarFactorsKept { material, metallic, roughness } => write!(
+                f,
+                "material {material}: metallic {metallic} and roughness {roughness} kept, only scalar shading draws them"
+            ),
             Self::Metallic { material, factor } => write!(f, "material {material}: metallic {factor} read as 0"),
             Self::Roughness { material, factor } => write!(f, "material {material}: roughness {factor} read as 1"),
             Self::DoubleSided { material } => write!(f, "material {material}: double-sided, back faces are not drawn"),

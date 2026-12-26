@@ -136,6 +136,16 @@ pub struct Material {
     pub linear_filter: bool,
     pub wrap_s: Wrap,
     pub wrap_t: Wrap,
+    /// Absent means diffuse (metallic 0, roughness 1), and is left out of the cooked file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scalar: Option<ScalarFactors>,
+}
+/// Linear glTF metallic and roughness factors, each in 0..=1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScalarFactors {
+    pub metallic: f32,
+    pub roughness: f32,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -224,6 +234,7 @@ impl StaticModel {
                     .base_color
                     .iter()
                     .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                || m.scalar.is_some_and(|s| [s.metallic, s.roughness].iter().any(|v| !(0.0..=1.0).contains(v)))
             {
                 return Err(invalid("invalid material image/factor"));
             }

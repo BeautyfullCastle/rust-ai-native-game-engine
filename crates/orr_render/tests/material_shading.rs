@@ -252,6 +252,7 @@ fn panel() -> orr_model::StaticModel {
             indices: vec![0, 1, 2, 0, 2, 3],
         }],
         materials: vec![Material {
+            scalar: None,
             base_color: [0.7, 0.4, 0.9, 0.2],
             image: 0,
             linear_filter: true,
@@ -370,6 +371,54 @@ fn static_override_linear_color_orthographic_and_legacy_contract() {
         original,
         "runtime override mutated immutable asset"
     );
+}
+
+/// A quad facing the camera, read by the common import path the editor uses.
+fn imported_quad(metallic: f32, roughness: f32) -> orr_model::StaticModel {
+    let floats = [
+        -0.9_f32, -0.9, 0.0, 0.9, -0.9, 0.0, 0.9, 0.9, 0.0, -0.9, 0.9, 0.0, // positions
+        0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, // normals
+    ];
+    let mut bin: Vec<u8> = floats.iter().flat_map(|v| v.to_le_bytes()).collect();
+    bin.extend([0_u16, 1, 2, 0, 2, 3].iter().flat_map(|v| v.to_le_bytes()));
+    let document = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],
+        "materials":[{{"pbrMetallicRoughness":{{"baseColorFactor":[0.8,0.5,0.2,1],"metallicFactor":{metallic},"roughnessFactor":{roughness}}}}}],
+        "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1}},"indices":2,"material":0}}]}}],
+        "buffers":[{{"uri":"quad.bin","byteLength":108}}],
+        "bufferViews":[{{"buffer":0,"byteLength":48}},{{"buffer":0,"byteOffset":48,"byteLength":48}},{{"buffer":0,"byteOffset":96,"byteLength":12}}],
+        "accessors":[{{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-0.9,-0.9,0],"max":[0.9,0.9,0]}},
+        {{"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"}},{{"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}}]}}"#
+    );
+    let (model, _) = orr_model::import::common::import_with_resolver("quad.gltf", document.as_bytes(), |_| Ok(bin.clone())).unwrap();
+    orr_model::StaticModel::from_bytes(&model.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn imported_factors_reach_the_pixels_without_a_material_table() {
+    use orr_render::{Camera3D, Lighting, ModelRenderer};
+    let (_guard, g) = gpu();
+    let cam = Camera3D::orthographic([0.0, 0.0, 5.0], [0.0; 3], 1.0);
+    let light = Lighting { direction: [0.0, 0.0, -1.0], intensity: 0.7, ambient: 0.0, shadows: false, ..Default::default() };
+    let texture = target(&g, 32, TextureFormat::Rgba16Float);
+    let view = g.create_texture_view(&texture, None);
+    let center = |metallic: f32, roughness: f32| {
+        let mut renderer =
+            ModelRenderer::new(g.clone(), TextureFormat::Rgba16Float, imported_quad(metallic, roughness)).unwrap();
+        renderer.draw(&view, (32, 32), &cam, &light).unwrap();
+        let offset = (16 * 32 + 16) * 8;
+        let pixels = g.read_texture(&texture);
+        decode_rgba16f_texel(pixels[offset..offset + 8].try_into().unwrap())
+    };
+    let diffuse = center(0.0, 1.0);
+    let smooth = center(0.0, 0.3);
+    let rough_metal = center(1.0, 0.8);
+    let metal = center(1.0, 0.3);
+    eprintln!("diffuse {diffuse:?} smooth {smooth:?} metal {metal:?} rough metal {rough_metal:?}");
+    let differs = |a: [f32; 4], b: [f32; 4]| (0..3).any(|i| (a[i] - b[i]).abs() > 0.02);
+    assert!(differs(diffuse, smooth), "roughness");
+    assert!(differs(smooth, metal), "metallic");
+    assert!(differs(metal, rough_metal), "metal roughness");
 }
 
 #[cfg(feature = "animation")]
