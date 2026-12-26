@@ -67,10 +67,30 @@ fn a_common_export_is_published_as_a_cooked_model_with_notes() {
     assert_eq!(published, model.to_bytes().unwrap());
     assert_eq!(report.asset, "model.orrmodel");
     assert_eq!(report.source_sha256, digest(&published));
-    assert_eq!(report.notes, notes);
-    assert!(!notes.is_empty());
+    let mut listed = notes.clone();
+    super::listed_notes(&mut listed, orr_render::SCALAR_SHADING);
+    assert_eq!(report.notes, listed);
+    assert!(!report.notes.is_empty());
     assert!(!report.root.join("model.glb").exists());
     assert_eq!(fs::read(root.join("source.glb")).unwrap(), source);
+}
+
+#[test]
+fn kept_factors_are_listed_only_when_they_cannot_be_drawn() {
+    let source = common_glb(|document| {
+        let pbr = &mut document["materials"][0]["pbrMetallicRoughness"];
+        pbr["metallicFactor"] = 0.8.into();
+        pbr["roughnessFactor"] = 0.3.into();
+    });
+    let refuse = |_: &str| panic!("embedded resources only");
+    let (_, notes) = orr_model::import::common::import_with_resolver("model.glb", &source, refuse).unwrap();
+    let texts = |drawn: bool| {
+        let mut listed = notes.clone();
+        super::listed_notes(&mut listed, drawn);
+        listed.iter().map(ToString::to_string).filter(|text| text.contains("roughness 0.3")).collect::<Vec<_>>()
+    };
+    assert!(texts(true).is_empty());
+    assert_eq!(texts(false), ["material 0 \"Material\": metallic 0.8 and roughness 0.3 kept, only scalar shading draws them"]);
 }
 
 #[test]

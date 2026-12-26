@@ -40,7 +40,7 @@ fn leg() -> AnimatedModel {
         version: 1,
         asset_id: "leg.gltf".into(),
         dependencies: vec![Dependency { uri: "$source".into(), sha256: "a".repeat(64) }],
-        materials: vec![Material { base_color: [1.0; 4], image: 0, linear_filter: false, wrap_s: Wrap::Clamp, wrap_t: Wrap::Clamp }],
+        materials: vec![Material { scalar: None, base_color: [1.0; 4], image: 0, linear_filter: false, wrap_s: Wrap::Clamp, wrap_t: Wrap::Clamp }],
         images: vec![Image { width: 1, height: 1, rgba8: vec![255; 4] }],
         nodes: vec![node("hip", vec![1], 0.0), node("knee", vec![2], -1.0), node("foot", vec![], -1.0)],
         skins: vec![Skin { name: "leg".into(), joints: vec![0, 1, 2], inverse_bind_matrices: vec![IDENTITY, down(1.0), down(2.0)] }],

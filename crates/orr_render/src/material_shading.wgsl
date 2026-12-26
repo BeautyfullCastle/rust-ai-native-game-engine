@@ -1,7 +1,7 @@
 // Scalar single-scattering GGX, correlated Smith visibility and Schlick Fresnel.
 // Linear RGB throughout; the caller supplies unit normal/view/light directions.
 // Roughness is perceptual. This finite rasterization floor is not a data rewrite.
-// No normal map, transmission, clearcoat, specular IBL or energy compensation.
+// No normal map, transmission, clearcoat, prefiltered IBL or energy compensation.
 // Reference: Khronos glTF 2.0 Appendix B; Filament standard model visibility.
 fn mr_normalize(value: vec3<f32>) -> vec3<f32> {
     return value * inverseSqrt(max(dot(value, value), 1e-20));
@@ -30,6 +30,14 @@ fn mr_brdf(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: 
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * fifth;
     let diffuse = (vec3<f32>(1.0) - fresnel) * base * (1.0 - metallic) / 3.141592653589793;
     return diffuse + fresnel * distribution * visibility;
+}
+
+// Analytic split-sum environment BRDF (Karis, "Physically Based Shading on Mobile").
+fn mr_environment(f0: vec3<f32>, roughness: f32, nv: f32) -> vec3<f32> {
+    let r = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    let scale_bias = vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+    return clamp(f0 * scale_bias.x + scale_bias.y, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 // Equivalent ACES fit without squaring large exposed radiance. The original

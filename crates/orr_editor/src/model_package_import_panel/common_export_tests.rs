@@ -58,7 +58,10 @@ fn import_through_widgets(root: &Path) -> PathBuf {
     }
     h.run_steps(3);
     assert!(h.query_by_label_contains("Ignored or approximated in").is_some(), "{}", h.state().0.status());
-    assert!(h.query_by_label_contains("roughness 0.5 read as 1").is_some());
+    assert!(h.query_by_label_contains("read as").is_none());
+    // The kept factors are a note only when this build cannot draw them.
+    let kept = h.query_by_label_contains("roughness 0.5 kept, only scalar shading draws them");
+    assert_eq!(kept.is_none(), orr_render::SCALAR_SHADING);
     destination
 }
 

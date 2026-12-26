@@ -40,6 +40,7 @@ fn fixture() -> StaticModel {
         })
         .collect();
     let material = Material {
+        scalar: None,
         base_color: [-0.0, 0.5, 0.75, 0.25],
         image: 0,
         linear_filter: true,

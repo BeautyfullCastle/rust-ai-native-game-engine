@@ -259,8 +259,10 @@ impl<B: Rhi> SkinnedModelRenderer<B> {
         #[cfg(feature = "metallic-roughness")] materials: Option<&[crate::MaterialShading]>,
     ) -> Result<Self, SkinnedRenderError> {
         #[cfg(feature = "metallic-roughness")]
+        let authored: Vec<_> = model.source().materials.iter().map(crate::MaterialShading::of).collect();
+        #[cfg(feature = "metallic-roughness")]
         let materials =
-            crate::material_shading::prepare_materials(model.source().materials.len(), materials)
+            crate::material_shading::prepare_materials(authored.len(), Some(materials.unwrap_or(&authored)))
                 .map_err(SkinnedRenderError::InvalidMaterial)?;
         if format.is_depth() {
             return Err(SkinnedRenderError::InvalidTarget);

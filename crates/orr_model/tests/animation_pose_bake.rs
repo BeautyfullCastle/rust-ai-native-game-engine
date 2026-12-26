@@ -90,6 +90,7 @@ fn fixture() -> AnimatedModel {
         ],
         materials: vec![
             Material {
+                scalar: None,
                 base_color: [-0., 0.5, 0.75, 0.25],
                 image: 0,
                 linear_filter: true,
@@ -97,6 +98,7 @@ fn fixture() -> AnimatedModel {
                 wrap_t: Wrap::Repeat,
             },
             Material {
+                scalar: None,
                 base_color: [1., 0.25, 0., 1.],
                 image: 1,
                 linear_filter: false,

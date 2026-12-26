@@ -32,6 +32,7 @@ fn fixture_model() -> Arc<StaticModel> {
             primitives: vec![primitive(0, "0"), primitive(1, "1")],
             materials: vec![
                 Material {
+                    scalar: None,
                     base_color: [1.0; 4],
                     image: 0,
                     linear_filter: false,
@@ -39,6 +40,7 @@ fn fixture_model() -> Arc<StaticModel> {
                     wrap_t: Wrap::Repeat,
                 },
                 Material {
+                    scalar: None,
                     base_color: [0.5, 0.75, 1.0, 1.0],
                     image: 0,
                     linear_filter: true,

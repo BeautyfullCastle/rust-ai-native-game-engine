@@ -50,6 +50,7 @@ fn solid(source: &mut orr_model::ModelSource, rgba: [u8; 4]) -> u32 {
     });
     let material = source.materials.len() as u32;
     source.materials.push(Material {
+        scalar: None,
         base_color: [1.0; 4],
         image,
         linear_filter: false,

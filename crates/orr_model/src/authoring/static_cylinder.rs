@@ -270,6 +270,7 @@ pub fn author_cylinder(recipe_bytes: &[u8], recipe_asset_id: &str) -> Result<Sta
         primitives,
         materials: vec![
             Material {
+                scalar: None,
                 base_color: [1.0; 4],
                 image: 0,
                 linear_filter: false,

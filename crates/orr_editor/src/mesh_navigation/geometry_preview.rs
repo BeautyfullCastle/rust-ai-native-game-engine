@@ -148,6 +148,7 @@ fn preview_primitive(material: u32) -> Primitive {
 
 fn preview_material(base_color: [f32; 4]) -> Material {
     Material {
+        scalar: None,
         base_color,
         image: 0,
         linear_filter: false,

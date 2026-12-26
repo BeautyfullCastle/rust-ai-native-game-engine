@@ -39,6 +39,7 @@ fn model(primitives: Vec<Primitive>) -> StaticModel {
             })
             .collect(),
         materials: vec![Material {
+            scalar: None,
             base_color: [1.0; 4],
             image: 0,
             linear_filter: false,

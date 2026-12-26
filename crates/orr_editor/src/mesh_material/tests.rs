@@ -40,6 +40,7 @@ fn model() -> StaticModel {
         }],
         materials: vec![
             Material {
+                scalar: None,
                 base_color: [0.8, 0.4, 0.2, 0.6],
                 image: 0,
                 linear_filter: true,
@@ -47,6 +48,7 @@ fn model() -> StaticModel {
                 wrap_t: Wrap::Clamp,
             },
             Material {
+                scalar: None,
                 base_color: [0.2, 0.8, 0.4, 1.0],
                 image: 0,
                 linear_filter: false,

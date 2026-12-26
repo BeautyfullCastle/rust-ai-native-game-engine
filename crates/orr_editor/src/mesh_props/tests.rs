@@ -116,6 +116,7 @@ fn snapshot_with_primitive_count(root: &Path, count: usize) -> Snapshot {
             })
             .collect(),
         materials: vec![orr_model::Material {
+            scalar: None,
             base_color: [1.0; 4],
             image: 0,
             linear_filter: false,
