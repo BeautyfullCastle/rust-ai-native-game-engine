@@ -396,7 +396,7 @@ pub struct PhysicsConfig {
     /// Closing speed below which restitution is ignored.
     #[reflect(range = "0..=100")]
     pub restitution_threshold: FP,
-    /// Cap on the velocity added by position correction.
+    /// Cap on the position correction speed. It never stays in the body velocity.
     #[reflect(range = "0..=1000")]
     pub max_correction_speed: FP,
     /// Per-axis speed clamp for dynamic bodies.

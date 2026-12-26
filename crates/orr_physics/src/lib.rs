@@ -32,9 +32,10 @@
 //! 4. Sensor pairs: exact overlap test, enter/exit events. Sensors always
 //!    see sleeping bodies.
 //! 5. Semi-implicit Euler for velocities, warm start, fixed count of
-//!    sequential impulse iterations (friction then normal), Baumgarte
-//!    position correction with slop, restitution above a closing speed (also
-//!    for a speculative point that reaches the surface within the tick).
+//!    sequential impulse iterations (friction then normal), restitution
+//!    above a closing speed (also for a speculative point that reaches the
+//!    surface within the tick). Baumgarte position correction with slop runs
+//!    in separate sweeps on the velocities the positions move with.
 //! 6. Sleep timers and islands, then integrate positions of the moving
 //!    bodies, write back, store the contact cache.
 //!
@@ -90,7 +91,8 @@
 //!
 //! A dynamic body is *still* when its speed is below
 //! `PhysicsConfig::sleep_linear_speed` and its angular speed below
-//! `sleep_angular_speed`. Its timer counts consecutive still ticks. The
+//! `sleep_angular_speed`, both for its velocity and for the velocity the
+//! position correction moves it with. Its timer counts consecutive still ticks. The
 //! bodies linked by contacts between dynamic bodies form an island (static
 //! and kinematic bodies do not link islands). When every body of an island
 //! has a timer of `sleep_ticks`, the whole island falls asleep in the same

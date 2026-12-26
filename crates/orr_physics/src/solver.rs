@@ -43,6 +43,9 @@ pub(crate) struct ContactPt {
     normal_mass: FP,
     tangent_mass: FP,
     target: FP,
+    /// Separating speed the position correction asks for, and its impulse.
+    push: FP,
+    jp: FP,
 }
 
 /// A manifold between bodies `a` and `b` (indices into the gathered
@@ -90,9 +93,10 @@ fn neg(x: FP) -> FP {
     FP::from_raw(-x.raw())
 }
 
-/// Fills the derived fields, warm starts and returns nothing; velocities
-/// in `vw` are updated by the warm start impulses.
-pub(crate) fn prepare(cons: &mut [Constraint], xfs: &[Xf], vw: &mut [Vw], cfg: &PhysicsConfig) {
+/// Fills the derived fields and warm starts `vw`. Returns true if some point
+/// is deep enough that [`push`] has work.
+pub(crate) fn prepare(cons: &mut [Constraint], xfs: &[Xf], vw: &mut [Vw], cfg: &PhysicsConfig) -> bool {
+    let mut correcting = false;
     let inv_dt = fastmath::div(FP::ONE, cfg.dt);
     for c in cons.iter_mut() {
         let (a, b) = (c.a as usize, c.b as usize);
@@ -128,13 +132,14 @@ pub(crate) fn prepare(cons: &mut [Constraint], xfs: &[Xf], vw: &mut [Vw], cfg: &
             } else {
                 nmul(nmul(cfg.baumgarte, (p.sep + cfg.linear_slop).min(FP::ZERO)), inv_dt).max(-cfg.max_correction_speed)
             };
-            let mut target = -bias;
             // a bouncy point that reaches the surface this tick: the speculative target would eat the speed first
             let hits = p.sep <= FP::ZERO || (c.restitution > FP::ZERO && nmul(vn0, cfg.dt) < -p.sep);
-            if hits && vn0 < -cfg.restitution_threshold {
-                target = target.max(-nmul(c.restitution, vn0));
-            }
-            p.target = target;
+            let rest = if hits && vn0 < -cfg.restitution_threshold { -nmul(c.restitution, vn0) } else { FP::ZERO };
+            // penetration is corrected by `push` only, so it never stays in the velocity
+            p.target = if p.sep <= FP::ZERO || rest > FP::ZERO { rest } else { -bias };
+            p.push = -bias;
+            p.jp = FP::ZERO;
+            correcting |= p.push > p.target;
 
             // Warm start: friction then normal impulse from last tick.
             let (jt, jn) = (p.jt, p.jn);
@@ -144,6 +149,33 @@ pub(crate) fn prepare(cons: &mut [Constraint], xfs: &[Xf], vw: &mut [Vw], cfg: &
             vb.v.x += nmul(jt, c.nby) + nmul(jn, c.nbx);
             vb.v.y += nmul(jn, c.nby) - nmul(jt, c.nbx);
             vb.w += nmul(jt, p.wtb) + nmul(jn, p.wnb);
+        }
+        vw[a] = va;
+        vw[b] = vb;
+    }
+    correcting
+}
+
+/// Sweeps of [`push`].
+pub(crate) const PUSH_SWEEPS: u32 = 2;
+
+/// One sweep of the position correction over `vw`, the velocities the bodies move with.
+pub(crate) fn push(cons: &mut [Constraint], vw: &mut [Vw]) {
+    for c in cons.iter_mut() {
+        let (a, b) = (c.a as usize, c.b as usize);
+        let (mut va, mut vb) = (vw[a], vw[b]);
+        let (nx, ny) = (c.normal.x, c.normal.y);
+        for p in c.pts[..c.count as usize].iter_mut() {
+            let vn = dot4([vb.v.x - va.v.x, vb.v.y - va.v.y, vb.w, neg(va.w)], [nx, ny, p.rnb, p.rna]);
+            let new_jp = (p.jp + nmul(p.normal_mass, p.push - vn)).max(FP::ZERO);
+            let lam = new_jp - p.jp;
+            p.jp = new_jp;
+            va.v.x -= nmul(lam, c.nax);
+            va.v.y -= nmul(lam, c.nay);
+            va.w -= nmul(lam, p.wna);
+            vb.v.x += nmul(lam, c.nbx);
+            vb.v.y += nmul(lam, c.nby);
+            vb.w += nmul(lam, p.wnb);
         }
         vw[a] = va;
         vw[b] = vb;
