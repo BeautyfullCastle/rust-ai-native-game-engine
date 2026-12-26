@@ -2,9 +2,9 @@
 # ARM64 determinism check on an x86-64 Linux machine (docs/mobile.md).
 #   1. Library builds of the sim crates and orr_games for aarch64-linux-android and aarch64-apple-ios
 #      (no NDK, no Xcode, no linker: rlib builds only).
-#   2. The tests of the sim crates (they hold their own golden checksums), the orr_physics/orr_physics3d
-#      goldens and the orr_wasm_bench pinned checksums, built for aarch64-unknown-linux-musl with
-#      rust-lld and run under qemu-aarch64 (user mode). No NDK needed.
+#   2. The tests of the sim crates (they hold their own golden checksums), the physics crates'
+#      goldens (2D, 3D, terrain) and the orr_wasm_bench pinned checksums, built for
+#      aarch64-unknown-linux-musl with rust-lld and run under qemu-aarch64 (user mode). No NDK needed.
 #   3. Only when ANDROID_NDK_BIN is set (the NDK's toolchains/llvm/prebuilt/linux-x86_64/bin): the same
 #      golden list as docs/mobile.md, built for aarch64-linux-android (static bionic) and run under qemu.
 #
@@ -35,7 +35,7 @@ if [ "${ONLY_BUILD:-0}" != "1" ]; then
 fi
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/aarch64-check}"
-LIBS="-p orr_fp -p orr_ecs -p orr_sim -p orr_proto -p orr_session -p orr_testgame -p orr_physics -p orr_physics3d -p orr_games"
+LIBS="-p orr_fp -p orr_ecs -p orr_sim -p orr_proto -p orr_session -p orr_testgame -p orr_physics -p orr_physics3d -p orr_terrain_physics3d -p orr_games"
 
 for t in aarch64-linux-android aarch64-apple-ios; do
   echo "== library build ($t)"
@@ -51,7 +51,8 @@ echo "== sim crate tests and goldens (aarch64-unknown-linux-musl under qemu)"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="$QEMU"
 cargo test --release --target aarch64-unknown-linux-musl --no-fail-fast \
-  -p orr_fp -p orr_ecs -p orr_sim -p orr_session -p orr_physics -p orr_physics3d -p orr_games -p orr_wasm_bench \
+  -p orr_fp -p orr_ecs -p orr_sim -p orr_session -p orr_physics -p orr_physics3d \
+  -p orr_terrain_physics3d -p orr_games -p orr_wasm_bench \
   || exit 1
 
 if [ -n "${ANDROID_NDK_BIN:-}" ]; then
