@@ -72,7 +72,10 @@
 //!    alternates) and moves the bodies by the substep. Penetration is
 //!    corrected with Baumgarte and slop, approach of separated points is
 //!    limited to the gap (speculative contacts), restitution applies above
-//!    a closing speed. A substep with such a correction then relaxes those
+//!    a closing speed. A point still apart at the tick start bounces in the
+//!    substep that reaches it, if the pair touches at one spot (flat faces
+//!    do not: they already rebound too high). A substep with such a
+//!    correction then relaxes those
 //!    contacts after the move (the correction target is dropped, restitution
 //!    stays), so the correction speed does not stay in the velocity.
 //!    Substeps instead of iterations is what keeps a stack up: 8 x 1 holds

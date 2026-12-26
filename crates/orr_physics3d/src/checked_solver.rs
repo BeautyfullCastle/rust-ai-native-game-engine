@@ -117,7 +117,9 @@ pub(crate) fn prepare(
         let (va, vb) = (vw[a], vw[b]);
         let a_ang = ima > FP::ZERO || va.w != FPVec3::ZERO;
         let b_ang = imb > FP::ZERO || vb.w != FPVec3::ZERO;
-        for p in &mut pool[c.first as usize..(c.first + c.count) as usize] {
+        let points = &mut pool[c.first as usize..(c.first + c.count) as usize];
+        let single = points.windows(2).all(|w| w[0].point == w[1].point);
+        for p in points {
             let ra = vector_sub(p.point, ba.pos)?;
             let rb = vector_sub(p.point, bb.pos)?;
             for (row, d) in p.rows.iter_mut().zip([c.normal, t1, t2]) {
@@ -144,11 +146,13 @@ pub(crate) fn prepare(
                 };
             }
             let vn0 = rel_vel(&va, &vb, c.normal, &p.rows[0])?;
-            p.rest = if p.sep <= FP::ZERO && vn0 < neg(cfg.restitution_threshold)? {
+            let rest = if vn0 < neg(cfg.restitution_threshold)? {
                 neg(mul(c.restitution, vn0)?)?
             } else {
                 FP::ZERO
             };
+            // flat faces already rebound too high, so only one spot (a sphere repeats it) bounces from a gap
+            (p.rest, p.bounce) = if p.sep <= FP::ZERO { (rest, FP::ZERO) } else { (FP::ZERO, if single { rest } else { FP::ZERO }) };
             p.j1 = shift(dot(p.jt, t1)?)?;
             p.j2 = shift(dot(p.jt, t2)?)?;
         }
@@ -160,6 +164,7 @@ pub(crate) fn update_targets(
     cons: &[Constraint],
     pool: &mut [ContactPt],
     pw: &[Vw],
+    vw: &[Vw],
     cfg: &PhysicsConfig,
     h: FP,
 ) -> Result<bool> {
@@ -189,9 +194,14 @@ pub(crate) fn update_targets(
                 )?
                 .max(neg(cfg.max_correction_speed)?)
             };
+            if p.bounce > FP::ZERO && (sep <= FP::ZERO || rel_vel(&vw[c.a as usize], &vw[c.b as usize], c.normal, &p.rows[0])? < neg(bias)?) {
+                (p.rest, p.bounce) = (p.bounce, neg(FP::ONE)?);
+            } else if p.bounce < FP::ZERO && sep > FP::ZERO && rel_vel(&vw[c.a as usize], &vw[c.b as usize], c.normal, &p.rows[0])? >= neg(bias)? {
+                (p.rest, p.jn) = (FP::ZERO, FP::ZERO);
+            }
             // A separated refreshed contact permits approach by the gap/h.
             // Restitution zero must not turn the query envelope into a floor.
-            p.target = if c.refreshed && sep > FP::ZERO {
+            p.target = if sep > FP::ZERO && (p.bounce > FP::ZERO || c.refreshed && p.rest == FP::ZERO) {
                 neg(bias)?
             } else {
                 neg(bias)?.max(p.rest)
@@ -441,8 +451,8 @@ mod tests {
         ];
         for _ in 0..8 {
             let h = FP::from_raw(cfg.dt.raw() / 8);
-            let correcting = solver::update_targets(&cons, &mut pool, &movement, &cfg, h);
-            assert_eq!(update_targets(&checked_cons, &mut checked_pool, &movement, &cfg, h), Ok(correcting));
+            let correcting = solver::update_targets(&cons, &mut pool, &movement, &velocities, &cfg, h);
+            assert_eq!(update_targets(&checked_cons, &mut checked_pool, &movement, &checked_velocities, &cfg, h), Ok(correcting));
             assert_eq!(pool, checked_pool);
             solver::warm_start(&cons, &pool, &mut velocities);
             warm_start(&checked_cons, &checked_pool, &mut checked_velocities).unwrap();
@@ -498,7 +508,7 @@ mod tests {
             sep: fp!(0.1),
             ..ContactPt::default()
         }];
-        update_targets(&cons, &mut pool, &[Vw::default(); 2], &cfg, fp!(0.01)).unwrap();
+        update_targets(&cons, &mut pool, &[Vw::default(); 2], &[Vw::default(); 2], &cfg, fp!(0.01)).unwrap();
         assert!(pool[0].target < fp!(-9));
     }
 }

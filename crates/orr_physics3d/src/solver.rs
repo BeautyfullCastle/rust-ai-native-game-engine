@@ -53,6 +53,8 @@ pub(crate) struct ContactPt {
     pub(crate) rows: [Row; 3],
     /// Separating speed the restitution asks for (0 for none).
     pub(crate) rest: FP,
+    /// [`Self::rest`] of a point that is still apart, waiting for the substep that reaches it.
+    pub(crate) bounce: FP,
     pub(crate) target: FP,
 }
 
@@ -173,6 +175,7 @@ pub(crate) fn prepare(cons: &mut [Constraint], pool: &mut [ContactPt], bodies: &
         let a_ang = ima > FP::ZERO || va.w != FPVec3::ZERO;
         let b_ang = imb > FP::ZERO || vb.w != FPVec3::ZERO;
         let first = c.first as usize;
+        let single = pool[first..first + c.count as usize].windows(2).all(|w| w[0].point == w[1].point);
         for p in pool[first..first + c.count as usize].iter_mut() {
             let ra = p.point - ba.pos;
             let rb = p.point - bb.pos;
@@ -187,7 +190,9 @@ pub(crate) fn prepare(cons: &mut [Constraint], pool: &mut [ContactPt], bodies: &
                 row.mass = if kk > FP::ZERO { fastmath::div(FP::ONE, kk) } else { FP::ZERO };
             }
             let vn0 = rel_vel(&va, &vb, n, &p.rows[0]);
-            p.rest = if p.sep <= FP::ZERO && vn0 < -cfg.restitution_threshold { -nmul(c.restitution, vn0) } else { FP::ZERO };
+            let rest = if vn0 < -cfg.restitution_threshold { -nmul(c.restitution, vn0) } else { FP::ZERO };
+            // flat faces already rebound too high, so only one spot (a sphere repeats it) bounces from a gap
+            (p.rest, p.bounce) = if p.sep <= FP::ZERO { (rest, FP::ZERO) } else { (FP::ZERO, if single { rest } else { FP::ZERO }) };
             // Friction vector from last tick, projected on the new basis.
             p.j1 = rshift(dot3(p.jt, t1));
             p.j2 = rshift(dot3(p.jt, t2));
@@ -224,7 +229,7 @@ pub(crate) fn warm_start(cons: &[Constraint], pool: &[ContactPt], vw: &mut [Vw])
 /// displacement of the two anchors since then (`pw`: accumulated position
 /// and rotation vector per body). `h` is the substep length. Returns true
 /// if some target asks for more than restitution, so [`relax`] has work.
-pub(crate) fn update_targets(cons: &[Constraint], pool: &mut [ContactPt], pw: &[Vw], cfg: &PhysicsConfig, h: FP) -> bool {
+pub(crate) fn update_targets(cons: &[Constraint], pool: &mut [ContactPt], pw: &[Vw], vw: &[Vw], cfg: &PhysicsConfig, h: FP) -> bool {
     let mut correcting = false;
     let inv_h = fastmath::div(FP::ONE, h);
     for c in cons {
@@ -238,7 +243,14 @@ pub(crate) fn update_targets(cons: &[Constraint], pool: &mut [ContactPt], pw: &[
             } else {
                 nmul(nmul(cfg.baumgarte, (sep + cfg.linear_slop).min(FP::ZERO)), inv_h).max(-cfg.max_correction_speed)
             };
-            p.target = (-bias).max(p.rest);
+            // the substep that reaches the surface bounces; until then a bouncy point lets the body approach
+            if p.bounce > FP::ZERO && (sep <= FP::ZERO || rel_vel(&vw[c.a as usize], &vw[c.b as usize], c.normal, &p.rows[0]) < -bias) {
+                (p.rest, p.bounce) = (p.bounce, -FP::ONE);
+            } else if p.bounce < FP::ZERO && sep > FP::ZERO && rel_vel(&vw[c.a as usize], &vw[c.b as usize], c.normal, &p.rows[0]) >= -bias {
+                // bounced from a gap: holding the speed for the other substeps would cancel gravity and add energy
+                (p.rest, p.jn) = (FP::ZERO, FP::ZERO);
+            }
+            p.target = if p.bounce > FP::ZERO && sep > FP::ZERO { -bias } else { (-bias).max(p.rest) };
             correcting |= p.target > p.rest;
         }
     }

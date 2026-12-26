@@ -632,7 +632,7 @@ impl Scratch {
             }
             let mut correcting = false;
             if !self.cons.is_empty() {
-                correcting = solver::update_targets(&self.cons, &mut self.pool, &self.pw, cfg, h);
+                correcting = solver::update_targets(&self.cons, &mut self.pool, &self.pw, &self.vw, cfg, h);
                 solver::warm_start(&self.cons, &self.pool, &mut self.vw);
             }
             if self.joints.is_empty() {
@@ -758,7 +758,7 @@ impl Scratch {
             }
             let mut correcting = false;
             if !self.cons.is_empty() {
-                correcting = crate::checked_solver::update_targets(&self.cons, &mut self.pool, &self.pw, cfg, h).map_err(|_| StaticContactError::NumericOverflow)?;
+                correcting = crate::checked_solver::update_targets(&self.cons, &mut self.pool, &self.pw, &self.vw, cfg, h).map_err(|_| StaticContactError::NumericOverflow)?;
                 crate::checked_solver::warm_start(&self.cons, &self.pool, &mut self.vw).map_err(|_| StaticContactError::NumericOverflow)?;
                 crate::checked_solver::solve(&mut self.cons, &mut self.pool, &mut self.vw, cfg.velocity_iterations).map_err(|_| StaticContactError::NumericOverflow)?;
             }
