@@ -168,4 +168,6 @@ CI 색 출력 (2026-12-26): `orr pack` 시험이 들어온 뒤 main의 `workspac
 
 CI 복구 (2026-12-26, 두 번째): main의 `workspace`가 실패하던 원인 둘을 고쳤다. (1) `4ac6c16e`부터 매번: 시험 하네스를 끈 `orr_editor` 실행 파일에 `mod console`이 들어가 `orr_tui` `deps`의 검사에 걸렸다. 윈도우 전용 `console.rs`를 라이브러리로 옮겼고 동작은 같다. 윈도우에서 다시 실행해 보지는 않았다. (2) 간헐(`e17b9189`에서 한 번): 편집 알림 직후 개체 목록을 새로 받는 동안 `+ 3D Box`나 `+ Shape`를 누르면 에디터가 클릭을 버렸다. 이제 3D 화면 클릭처럼 최대 2초 기다렸다가 넣는다. 회귀 시험은 `yard3d_spawn_place`의 `a_press_during_a_scene_refresh_still_adds_the_body`다.
 
+`full` 기능의 에디터 lib 시험 (2026-12-26, #641): `EditorGame` import와 `Material::scalar`가 빠져 컴파일되지 않던 시험 코드 네 곳을 고쳤다. 가려져 있던 실패 하나(`every_sample_scene_is_classified_…`)는 시험이 `..`가 든 장면 경로를 써서 리눅스에서만 지형 장면이 거절된 것으로, 시험 경로를 고쳤다. 제품 코드는 그대로다. CI는 `full`을 빌드하지 않으므로 공용 구조체에 필드를 더할 때는 `cargo check --locked -p orr_editor --features full --tests`를 돌린다.
+
 `main`만 오래 유지한다. 작업마다 짧은 브랜치 하나를 만들고, 빌드와 테스트가 통과하면 바로 `main`에 합친 뒤 브랜치를 지운다. 자세한 규칙은 [AGENTS.md](../AGENTS.md)의 Delivery rules에 있다.
