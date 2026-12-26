@@ -78,6 +78,7 @@ fn native_cannot_accept_wasm_and_web_cannot_omit_it() {
     assert!(scene::options_for(&web, true).is_err());
     assert!(scene::options_for(&web, false).is_ok());
 }
+#[cfg(unix)]
 #[test]
 fn native_publication_is_no_replace_and_refuses_symlink_ancestry() {
     let temp = tempfile::tempdir().unwrap();

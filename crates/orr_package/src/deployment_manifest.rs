@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 mod io;
 mod schema;
 use schema::BinaryRecord;
-const USAGE:&str="orr_pkg deployment create --game arena|physics --game-code-identity TEXT --game-code-id NONZERO_U64 [--source-revision TEXT] [--binary LABEL=PATH]... [--previous FILE] --output NEW_FILE\norr_pkg deployment validate|export|id FILE [--expect-game arena|physics] [--expect-game-code-identity TEXT]\nOptional Linux deployment-authoring. Pure configuration/provenance records, no launches/network/signatures. No overwrite; bounded no-follow files. Legacy Python retained.";
+const USAGE:&str="orr_pkg deployment create --game arena|physics --game-code-identity TEXT --game-code-id NONZERO_U64 [--source-revision TEXT] [--binary LABEL=PATH]... [--previous FILE] --output NEW_FILE\norr_pkg deployment validate|export|id FILE [--expect-game arena|physics] [--expect-game-code-identity TEXT]\nOptional Linux or Windows deployment-authoring. Pure configuration/provenance records, no launches/network/signatures. No overwrite; bounded no-follow files. Legacy Python retained.";
 fn text(value: OsString) -> Result<String, String> {
     let v = value
         .into_string()
@@ -28,6 +28,7 @@ fn bounded(arguments: impl IntoIterator<Item = OsString>) -> Result<Vec<OsString
     Ok(args)
 }
 fn run(args: Vec<OsString>) -> Result<(), String> {
+    #[cfg(unix)]
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     let command = args
         .first()
@@ -44,21 +45,37 @@ fn run(args: Vec<OsString>) -> Result<(), String> {
                     if binaries.len() >= 32 {
                         return Err("at most32 binary provenance records".into());
                     }
-                    let raw = pair[1].as_bytes();
-                    let n = raw
-                        .iter()
-                        .position(|b| *b == b'=')
-                        .ok_or("binary requires LABEL=PATH")?;
-                    let label = text(OsString::from_vec(raw[..n].to_vec()))?;
-                    let label = label
-                        .trim_matches(|c: char| {
-                            c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
-                        })
-                        .to_owned();
+                    #[cfg(unix)]
+                    let (label, path) = {
+                        let raw = pair[1].as_bytes();
+                        let n = raw
+                            .iter()
+                            .position(|b| *b == b'=')
+                            .ok_or("binary requires LABEL=PATH")?;
+                        let label = text(OsString::from_vec(raw[..n].to_vec()))?;
+                        let label = label
+                            .trim_matches(|c: char| {
+                                c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
+                            })
+                            .to_owned();
+                        if label.is_empty() {
+                            return Err("empty binary label".into());
+                        }
+                        let path = PathBuf::from(OsString::from_vec(raw[n + 1..].to_vec()));
+                        (label, path)
+                    };
+                    #[cfg(windows)]
+                    let (label, path) = {
+                        let (label, path) = pair[1]
+                            .to_str()
+                            .and_then(|v| v.split_once('='))
+                            .ok_or("binary requires LABEL=PATH in Unicode")?;
+                        (text(label.into())?.trim().to_owned(), PathBuf::from(path))
+                    };
+                    #[cfg(windows)]
                     if label.is_empty() {
                         return Err("empty binary label".into());
                     }
-                    let path = PathBuf::from(OsString::from_vec(raw[n + 1..].to_vec()));
                     binaries.push((label, path));
                 }
                 "--game"

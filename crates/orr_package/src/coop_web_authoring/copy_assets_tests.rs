@@ -1,5 +1,7 @@
 use super::*;
-use std::{fs, os::unix::fs::symlink};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::fs;
 struct Fixture {
     temp: tempfile::TempDir,
     source: PathBuf,
@@ -69,6 +71,7 @@ fn repeat_copy_overwrites_only_intended_bytes_and_retains_empty_directories() {
         b"license"
     );
 }
+#[cfg(unix)]
 #[test]
 fn all_source_inputs_are_admitted_before_output_creation_or_replacement() {
     let f = Fixture::new();
@@ -97,6 +100,7 @@ fn late_invalid_destination_is_rejected_before_any_write() {
     assert!(f.run().is_err());
     assert_eq!(fs::read(f.output.join("assets")).unwrap(), b"not a dir");
 }
+#[cfg(unix)]
 #[test]
 fn overlaps_symlink_ancestors_and_wasm_output_sources_are_refused() {
     let f = Fixture::new();
@@ -124,6 +128,7 @@ fn overlaps_symlink_ancestors_and_wasm_output_sources_are_refused() {
     options.wasm = Some(wasm);
     assert!(copy(options, |_, _| Ok(())).is_err());
 }
+#[cfg(unix)]
 #[test]
 fn explicit_wasm_copies_exact_bytes_and_rejects_source_or_destination_symlinks() {
     let f = Fixture::new();
@@ -267,4 +272,40 @@ fn failure_after_replace_reports_visible_uncertain_batch_without_rollback() {
         b"unrelated sentinel"
     );
     assert!(!f.output.join("assets/enemies.png").exists());
+}
+
+#[cfg(windows)]
+fn junction(link: &std::path::Path, target: &std::path::Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([link, target])
+        .output()
+        .unwrap();
+    assert!(status.status.success(), "{status:?}");
+}
+#[cfg(windows)]
+#[test]
+fn junctions_and_missing_inputs_are_refused_before_any_write() {
+    let f = Fixture::new();
+    fs::create_dir(&f.output).unwrap();
+    fs::write(f.output.join("game.js"), b"old").unwrap();
+    let foreign = f.temp.path().join("foreign");
+    fs::create_dir(&foreign).unwrap();
+    let inside = f.source.join("assets").join("nested").join("z-link");
+    junction(&inside, &foreign);
+    assert!(f.run().is_err());
+    fs::remove_dir(&inside).unwrap();
+    let alias = f.temp.path().join("alias");
+    junction(&alias, &f.source);
+    let mut options = f.options();
+    options.source = alias;
+    assert!(copy(options, |_, _| Ok(())).is_err());
+    assert_eq!(fs::read(f.output.join("game.js")).unwrap(), b"old");
+    assert_eq!(fs::read_dir(&f.output).unwrap().count(), 1);
+    let linked = f.temp.path().join("linked-output");
+    junction(&linked, &foreign);
+    let mut options = f.options();
+    options.output = linked;
+    assert!(copy(options, |_, _| Ok(())).is_err());
+    assert_eq!(fs::read_dir(&foreign).unwrap().count(), 0);
 }

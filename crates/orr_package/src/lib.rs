@@ -2286,18 +2286,18 @@ pub mod animated_sequence_package;
 #[cfg(feature = "sprite-authoring")]
 pub mod sprite_package;
 
-#[cfg(any(all(any(feature = "coop-audio-load", feature = "model-authoring", feature = "audio-authoring", feature = "deployment-authoring", feature = "bootstrap-authoring", feature = "coop-web-authoring"), target_os = "linux"), all(feature = "model-authoring", windows)))]
+#[cfg(any(all(any(feature = "coop-audio-load", feature = "model-authoring", feature = "audio-authoring", feature = "deployment-authoring", feature = "bootstrap-authoring", feature = "coop-web-authoring"), target_os = "linux"), all(any(feature = "model-authoring", feature = "coop-web-authoring", feature = "audio-authoring", feature = "deployment-authoring"), windows)))]
 mod authoring_io;
-#[cfg(all(feature = "audio-authoring", target_os = "linux"))]
+#[cfg(all(feature = "audio-authoring", any(target_os = "linux", windows)))]
 pub mod coop_audio_bank;
 
-#[cfg(all(feature = "deployment-authoring", target_os = "linux"))]
+#[cfg(all(feature = "deployment-authoring", any(target_os = "linux", windows)))]
 pub mod deployment_manifest;
 
 #[cfg(all(feature = "bootstrap-authoring", target_os = "linux"))]
 pub mod user_game_bootstrap;
 
-#[cfg(all(feature = "coop-web-authoring", target_os = "linux"))]
+#[cfg(all(feature = "coop-web-authoring", any(target_os = "linux", windows)))]
 pub mod coop_web_authoring;
 
 #[cfg(feature = "coop-audio-admission")]

@@ -28,6 +28,7 @@ fn fixed_cues_and_closed_bounded_options() {
     assert!(Options::parse(a).is_err());
     assert!(Options::parse(std::iter::repeat(OsString::from("--cue"))).is_err());
 }
+#[cfg(unix)]
 #[test]
 fn cue_path_keeps_first_equals_and_os_bytes() {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -39,6 +40,14 @@ fn cue_path_keeps_first_equals_and_os_bytes() {
     assert!(absolute(&o.cues[0].1).is_ok());
     assert!(absolute(Path::new("../escape")).is_err());
     assert!(absolute(Path::new(&"x".repeat(4097))).is_err());
+}
+#[cfg(windows)]
+#[test]
+fn cue_path_keeps_first_equals_on_windows() {
+    let mut a = args();
+    a[1] = r"attack-light=C:\sounds\a=b.pcm".into();
+    let o = Options::parse(a).unwrap();
+    assert_eq!(o.cues[0].1, Path::new(r"C:\sounds\a=b.pcm"));
 }
 #[test]
 fn invalid_input_never_creates_output() {
