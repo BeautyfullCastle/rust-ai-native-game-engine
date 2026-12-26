@@ -167,7 +167,7 @@ fn pixels(
     // Restore identical public egui remembered panel widths in both app runs;
     // otherwise history text can widen the inspector before save only.
     // With the docked layout (Timeline below, 230/600 side panels) the fixed
-    // 900x850 viewport needs this complete window; the loop below re-checks it.
+    // 900x850 viewport needs about this window; the loop below fits the height.
     h.set_size(egui::vec2(1736.0, 1177.0));
     settle(h);
     dock_panels::set_panel_widths(h, 600.0, 230.0);
@@ -190,11 +190,8 @@ fn pixels(
     }
     settle(h);
     assert_eq!(h.ctx.pixels_per_point(), 1.0);
-    assert_eq!(
-        h.ctx.viewport_rect().size(),
-        egui::vec2(1736.0, 1177.0),
-        "identical complete framebuffer geometry is required for exact native composition"
-    );
+    // Features add toolbar rows above the viewport, so the fitted height is not a constant.
+    assert_eq!(h.ctx.viewport_rect().width(), 1736.0);
     assert_eq!(
         h.state().viewport3d_gpu().unwrap().gpu().target().size(),
         target
@@ -234,6 +231,11 @@ fn pixels(
         assert_eq!(
             first["viewport_rect"], logical_rect,
             "all captures must have the exact same logical viewport rectangle"
+        );
+        assert_eq!(
+            (&first["framebuffer_width"], &first["framebuffer_height"]),
+            (&image.width().into(), &image.height().into()),
+            "identical complete framebuffer geometry is required for exact native composition"
         );
     }
     regions.push(serde_json::json!({
