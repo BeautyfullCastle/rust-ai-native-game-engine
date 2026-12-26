@@ -171,13 +171,18 @@ fn show_field(ui: &mut Ui, base: Id, label: &str, ty: &TypeDesc, value: &Value, 
             ui.horizontal_wrapped(|ui| {
                 ui.label(label).on_hover_text(&hover);
                 scalar(ui, id, ty, value, path, label, &hover, out);
-                if marked(&override_marks(ui.ctx()), path) {
-                    ui.label(egui::RichText::new("\u{25CF}").color(crate::theme::ACCENT)).on_hover_text("Overridden: differs from the prefab");
-                    if ui.small_button("Revert").on_hover_text("Restore the prefab value (one undo step)").clicked() {
-                        out.push(InspEvent::Revert(path.to_string()));
-                    }
-                }
+                override_mark(ui, path, out);
             });
+        }
+    }
+}
+
+/// The mark and Revert button of a field that differs from its prefab.
+fn override_mark(ui: &mut Ui, path: &str, out: &mut Vec<InspEvent>) {
+    if marked(&override_marks(ui.ctx()), path) {
+        ui.label(egui::RichText::new("\u{25CF}").color(crate::theme::ACCENT)).on_hover_text("Overridden: differs from the prefab");
+        if ui.small_button("Revert").on_hover_text("Restore the prefab value (one undo step)").clicked() {
+            out.push(InspEvent::Revert(path.to_string()));
         }
     }
 }

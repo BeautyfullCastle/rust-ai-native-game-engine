@@ -7,7 +7,7 @@ use egui::{Id, Ui};
 use orr_fp::{FPQuat, FP};
 use orr_reflect::{Kind, Range, TaggedDesc, Value};
 
-use super::{axis_fields, marked, override_marks, InspEvent};
+use super::{axis_fields, override_mark, InspEvent};
 use crate::editor::{fp_of_f64, fp_to_f64};
 
 /// Hover text of the angle row.
@@ -105,16 +105,64 @@ struct Drag {
     remembered: bool,
 }
 
+/// What the row remembers between frames.
+#[derive(Clone)]
+struct Memory {
+    typed: Typed,
+    drag: Option<Drag>,
+}
+
+impl Memory {
+    fn load(ui: &Ui, id: Id) -> Self {
+        let released = !ui.input(|i| i.pointer.any_down());
+        ui.data(|d| Self { typed: d.get_temp(id).unwrap_or_default(), drag: d.get_temp(id).filter(|_| !released) })
+    }
+
+    fn store(self, ui: &Ui, id: Id) {
+        ui.data_mut(|d| {
+            d.insert_temp(id, self.typed);
+            match self.drag {
+                Some(drag) => {
+                    d.insert_temp(id, drag);
+                }
+                None => d.remove::<Drag>(id),
+            }
+        });
+    }
+
+    fn angles(&self, q: FPQuat) -> Angles {
+        let typed = || self.typed.0.iter().rev().find(|(of, _)| *of == q).map(|(_, a)| *a);
+        self.drag.map(|d| d.angles).or_else(typed).unwrap_or_else(|| Angles::of(q))
+    }
+
+    /// Replaces one angle and returns the quaternion to store.
+    fn set(&mut self, angles: &mut Angles, axis: usize, raw: i64) -> FPQuat {
+        // A drag keeps one entry, so that it cannot push older ones out.
+        if self.drag.is_some_and(|d| d.remembered) {
+            self.typed.0.pop();
+        }
+        (angles.exact[axis], angles.shown[axis]) = (raw, raw);
+        let next = from_degrees(angles.exact);
+        self.typed.0.retain(|(of, _)| *of != next);
+        self.typed.0.push((next, *angles));
+        if self.typed.0.len() > KEPT {
+            self.typed.0.remove(0);
+        }
+        self.drag = self.drag.map(|_| Drag { angles: *angles, remembered: true });
+        next
+    }
+}
+
+fn value_of(q: FPQuat) -> Value {
+    let parts = [("x", q.x), ("y", q.y), ("z", q.z), ("w", q.w)];
+    Value::Variant("unit".into(), parts.into_iter().map(|(n, v)| (n.into(), Value::Fixed(v))).collect())
+}
+
 /// Draws `label x y z`, then the override mark. Edits become one `Set` of the whole quaternion at `path`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row(ui: &mut Ui, id: Id, label: &str, path: &str, q: FPQuat, doc: &str, out: &mut Vec<InspEvent>) {
-    let (typed_id, drag_id) = (id.with("typed"), id.with("drag"));
-    if !ui.input(|i| i.pointer.any_down()) {
-        ui.data_mut(|d| d.remove_temp::<Drag>(drag_id));
-    }
-    let mut typed: Typed = ui.data(|d| d.get_temp(typed_id)).unwrap_or_default();
-    let mut drag: Option<Drag> = ui.data(|d| d.get_temp(drag_id));
-    let mut angles = drag.map(|d| d.angles).or_else(|| typed.0.iter().rev().find(|(of, _)| *of == q).map(|(_, a)| *a)).unwrap_or_else(|| Angles::of(q));
+    let mut memory = Memory::load(ui, id);
+    let mut angles = memory.angles(q);
     let hover = if doc.is_empty() { ORDER.to_string() } else { format!("{doc}\n{ORDER}") };
 
     let mut events = Vec::new();
@@ -122,12 +170,7 @@ pub(super) fn row(ui: &mut Ui, id: Id, label: &str, path: &str, q: FPQuat, doc: 
         ui.label(label).on_hover_text(&hover);
         let axes = [("x", angles.shown[0]), ("y", angles.shown[1]), ("z", angles.shown[2])];
         axis_fields(ui, id.with("euler"), path, label, &axes, &Range::default(), &hover, &mut events);
-        if marked(&override_marks(ui.ctx()), path) {
-            ui.label(egui::RichText::new("\u{25CF}").color(crate::theme::ACCENT)).on_hover_text("Overridden: differs from the prefab");
-            if ui.small_button("Revert").on_hover_text("Restore the prefab value (one undo step)").clicked() {
-                out.push(InspEvent::Revert(path.to_string()));
-            }
-        }
+        override_mark(ui, path, out);
     });
 
     for event in events {
@@ -138,42 +181,21 @@ pub(super) fn row(ui: &mut Ui, id: Id, label: &str, path: &str, q: FPQuat, doc: 
                     out.push(InspEvent::Error(format!("{label}.{}: angles must be within -360000..=360000 degrees", AXES[axis])));
                     continue;
                 }
-                // A drag keeps one entry, so that it cannot push older ones out.
-                if drag.is_some_and(|d| d.remembered) {
-                    typed.0.pop();
-                }
-                (angles.exact[axis], angles.shown[axis]) = (v.raw(), v.raw());
-                let next = from_degrees(angles.exact);
-                typed.0.retain(|(of, _)| *of != next);
-                typed.0.push((next, angles));
-                if typed.0.len() > KEPT {
-                    typed.0.remove(0);
-                }
-                drag = drag.map(|_| Drag { angles, remembered: true });
-                let parts = [("x", next.x), ("y", next.y), ("z", next.z), ("w", next.w)];
-                let value = Value::Variant("unit".into(), parts.into_iter().map(|(n, v)| (n.into(), Value::Fixed(v))).collect());
+                let value = value_of(memory.set(&mut angles, axis, v.raw()));
                 out.push(InspEvent::Set { path: path.to_string(), value });
             }
             InspEvent::Begin(name) => {
-                drag = Some(Drag { angles, remembered: false });
+                memory.drag = Some(Drag { angles, remembered: false });
                 out.push(InspEvent::Begin(name));
             }
             InspEvent::End => {
-                drag = None;
+                memory.drag = None;
                 out.push(InspEvent::End);
             }
             other => out.push(other),
         }
     }
-    ui.data_mut(|d| {
-        d.insert_temp(typed_id, typed);
-        match drag {
-            Some(drag) => {
-                d.insert_temp(drag_id, drag);
-            }
-            None => d.remove::<Drag>(drag_id),
-        }
-    });
+    memory.store(ui, id);
 }
 
 #[cfg(test)]
