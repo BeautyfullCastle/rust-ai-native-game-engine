@@ -199,6 +199,8 @@ target\release\orr_editor.exe --game arena
 target\release\orr_editor.exe --game yard3d
 ```
 
+3D 씬(Yard3D)의 Hierarchy에서 `+ 3D Box`는 상자를 바로 넣고, `+ Shape` 메뉴는 Box, Sphere, Capsule, Floor (static), Wall (static)을 넣습니다. 움직이는 물체를 고르면 Inspector에 `mass` 칸이 있고, 모양이나 크기를 바꾸면 관성(`inv_inertia`)도 따라 바뀝니다. 직접 고친 관성은 그대로 두고 모양과 맞지 않는다는 안내와 `Fix inertia` 단추를 보여 줍니다. 자세한 내용은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#add-a-body)에 있습니다.
+
 ## 5. 내 프로젝트 만들고 실행하기
 
 Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다.

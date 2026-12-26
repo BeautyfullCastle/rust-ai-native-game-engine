@@ -62,6 +62,10 @@ pub mod net_client;
 pub mod hull_yard_view;
 pub mod wire;
 pub use orr_games::hull_yard_game;
+/// Shapes and mass of 3D bodies, for tools that add and edit them.
+pub mod body3d {
+    pub use orr_physics3d::{Body, MassData, Shape};
+}
 pub mod physics_app;
 pub use orr_games::physics_game;
 pub mod physics_host;

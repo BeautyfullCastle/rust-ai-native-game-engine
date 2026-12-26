@@ -140,6 +140,10 @@ pub struct Inspect {
 pub mod input;
 #[cfg(feature = "static-gameplay")]
 mod erp_gameplay;
+mod add_body;
+mod body;
+pub use add_body::NewBody;
+pub use body::{BodyMass, MassState};
 mod held_rows;
 mod profile;
 pub(crate) use profile::{POLL_EVERY, WINDOW};
@@ -334,6 +338,7 @@ pub struct Editor {
     last_inspect: Option<Instant>,
     last_clients: Option<Instant>,
     gesture: gestures::Gestures,
+    drag_base: Option<body::DragBase>,
     refit: bool,
     initial_camera_fit: bool,
     refit_checksum: Option<u64>,
@@ -499,6 +504,7 @@ impl Editor {
             last_inspect: None,
             last_clients: None,
             gesture: gestures::Gestures::default(),
+            drag_base: None,
             refit: false,
             initial_camera_fit: true,
             refit_checksum: None,
@@ -1525,6 +1531,7 @@ impl Editor {
         };
         self.error(down.reason.clone());
         self.gesture = gestures::Gestures::default();
+        self.drag_base = None;
         self.input = input::Input::default();
         self.pending.clear();
         self.profile = profile::ProfileState::default();
@@ -2346,6 +2353,16 @@ impl Editor {
         }
         let (path, value) = self.variant_switch(owner, path, value);
         let (path, value) = (path.as_str(), value);
+        let inertia = match (owner, entity) {
+            (Owner::Component(c), Some(t)) if c == crate::viewport3d::gizmo::COLLIDER && (path == "shape" || path.starts_with("shape.")) => {
+                self.inertia_after_shape_edit(t, path, &value)
+            }
+            _ => None,
+        };
+        if let (Some(inertia), Some(t)) = (inertia, entity) {
+            let writes = vec![(crate::viewport3d::gizmo::COLLIDER, path.to_owned(), value), (crate::viewport3d::gizmo::BODY, "inv_inertia".to_owned(), inertia)];
+            return self.write_fields("set orr_physics3d::Collider.shape", t, writes);
+        }
         let (what, method, params) = match owner {
             Owner::Component(c) => {
                 let Some(t) = entity else {
@@ -2740,13 +2757,19 @@ impl Editor {
 
     /// Creates a persisted Yard3D box, or a sphere in the admitted terrain game.
     pub fn spawn_yard_body(&mut self, pos: orr_fp::FPVec3) -> bool {
+        let inertia = if self.game().is_terrain() {[10,10,10]}else{[6,6,6]};
+        let shape = if self.game().is_terrain() { json!({"kind":"sphere","radius":0.5}) } else { json!({"kind":"box","half_extents":[0.5,0.5,0.5]}) };
+        self.spawn_physics(json!({"pos":value_to_json(&Value::Vec3(pos)),"kind":"dynamic","inv_mass":1,"inv_inertia":inertia}), shape)
+    }
+
+    fn spawn_physics(&mut self, body: J, shape: J) -> bool {
         if self.game().is_navigation() || self.game().has_mesh_view() { self.error("Point navigation scenes do not support physics bodies or colliders"); return false; }
         if !self.game().is_3d() || self.mode()!=Mode::Edit || !self.can_mutate() || self.previewing().is_some() {
             self.error("Yard bodies require editable Yard3D scene mode"); return false;
         }
         let params=json!({"name":self.fresh_name(),"components":{
-            "orr_physics3d::Body":{"pos":value_to_json(&Value::Vec3(pos)),"kind":"dynamic","inv_mass":1,"inv_inertia":if self.game().is_terrain() {[10,10,10]}else{[6,6,6]}},
-            "orr_physics3d::Collider":{"shape":if self.game().is_terrain() { json!({"kind":"sphere","radius":0.5}) } else { json!({"kind":"box","half_extents":[0.5,0.5,0.5]}) }}
+            "orr_physics3d::Body":body,
+            "orr_physics3d::Collider":{"shape":shape}
         }});
         match self.call("world.spawn",params) {
             Ok(r)=>{ let t=r.get("guid").and_then(J::as_str).and_then(Target::parse); self.mark_acknowledged_edit(&r);self.select(t);self.inspect=None;self.dirty.inspect=true;true }

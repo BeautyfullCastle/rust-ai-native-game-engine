@@ -4,6 +4,8 @@
 
 ## 지금 되는 것
 
+- **3D 에디터의 물체 추가와 질량 (2026-12-27)**: Yard3D, ViewYard3D, HullYard, TerrainYard3D의 Hierarchy에 `+ Shape` 메뉴(Box, Sphere, Capsule, Floor, Wall)를 더했다. 움직이는 물체는 엔진의 질량 함수로 밀도 1의 질량과 관성을 받는다. Inspector에 `mass` 칸이 있고, 모양·크기·질량을 바꾸면 전에 모양과 맞던 관성만 같은 Undo 단계에서 따라 바뀐다. 맞지 않으면 안내와 `Fix inertia` 단추를 보여 준다. `orr`의 원격 편집 동작은 바뀌지 않았다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 설명은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#add-a-body)다.
+
 아래는 2026-11-11~12에 윈도우 11(NVIDIA RTX 4060)에서 직접 실행해 확인한 항목이다. 실행 방법은 [README](../README.md)에 있다.
 
 - **빌드**: `cargo build-all` 한 줄로 에디터와 게임 실행 파일이 모두 만들어진다.
