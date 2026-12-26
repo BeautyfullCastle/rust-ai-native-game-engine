@@ -319,3 +319,25 @@ fn new_and_open_mesh_scene_ask_too_and_act_on_the_answer() {
         }
     }
 }
+
+#[test]
+fn open_proposals_are_named_before_a_scene_is_opened() {
+    let scenes = Scenes::new();
+    let other = std::fs::read_to_string(&scenes.other).unwrap().replace("body_05", "body_five");
+    std::fs::write(&scenes.other, other).unwrap();
+    let mut h = scenes.harness(false);
+    let begin = serde_json::json!({"label": "wait"});
+    h.state_mut().editor.agent_client("claude").unwrap().call("proposal.begin", begin).unwrap();
+
+    accept(&mut h, DialogKind::Open, &scenes.other);
+    assert!(asking(&h));
+    assert!(h.query_by_label_contains("1 open proposal(s)").is_some());
+    answer(&mut h, "Cancel");
+    assert!(shows_scene(&h, &scenes.current));
+
+    accept(&mut h, DialogKind::Open, &scenes.other);
+    answer(&mut h, SAVE);
+    assert!(shows_scene(&h, &scenes.other), "{:?}", h.state().editor.log());
+    let open = h.state_mut().editor.host_call("proposal.list", serde_json::Value::Null).unwrap();
+    assert!(open["proposals"].as_array().unwrap().is_empty());
+}

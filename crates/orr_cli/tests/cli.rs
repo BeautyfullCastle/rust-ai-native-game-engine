@@ -777,4 +777,5 @@ fn load_refuses_to_drop_unsaved_edits_without_the_flag() {
     assert!(loaded.out.contains("Discarded 1 unsaved edit(s)"), "{}", loaded.out);
     assert_ne!(host.yaml(), edited);
     assert_eq!(host.orr(&["load"]).code, 2);
+    assert_eq!(host.orr(&["save", "--overwrite"]).code, 2);
 }

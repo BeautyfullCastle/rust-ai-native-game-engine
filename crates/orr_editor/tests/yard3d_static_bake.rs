@@ -724,7 +724,7 @@ fn cancellation_document_aba_mode_and_scene_guards_never_publish_or_write() {
         include_str!("../../../scenes/yard3d_authoring.scene.yaml"),
     )
     .unwrap();
-    assert!(app.editor.open_path(&other));
+    assert!(app.editor.open_path_discarding(&other));
     sync_clock(&mut app.editor);
     drain(&mut app);
     assert!(app.irradiance.bake_status().unwrap().contains("discarded"));

@@ -4073,7 +4073,7 @@ impl EditorApp {
                 self.ui.dialog = Some(dialog);
                 return;
             }
-            if dialog.kind != DialogKind::SaveAs && !discard && self.hold_for_review() {
+            if dialog.kind != DialogKind::SaveAs && !discard && self.hold_for_review(dialog.kind) {
                 self.ui.dialog = Some(dialog);
                 ctx.request_repaint();
                 return;

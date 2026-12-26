@@ -232,7 +232,8 @@ If your token lacks `approve`, `orr apply` stops after a passing verification an
 - Despawning an entity that another entity still points at is refused: change the reference first (same `apply`).
 - While a play session runs (`orr sim`), the scene document cannot be accepted into or undone; `orr sim stop` first.
 - `orr save --write` overwrites the host's scene file: do it only when asked to keep the change.
-- `orr load` (ERP `scene.load`) is refused while the scene has unsaved edits, a person's included. Ask before repeating it with `--discard-unsaved` (`discard_unsaved: true`): there is no undo.
+- `orr load` (ERP `scene.load`) is refused while the scene has unsaved edits or open proposals, a person's or another agent's included. Ask before repeating it with `--discard-unsaved` (`discard_unsaved: true`): there is no undo.
+- After a load of a scene the host's scene file does not hold, `orr save --write` is refused. Ask before adding `--overwrite` (`overwrite: true`): it replaces that file.
 
 ## MCP alternative
 

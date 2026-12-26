@@ -960,10 +960,17 @@ fn activity(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
 // ---- save, agents-md ----
 
 fn save(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
-    let p = parse(args, &[("--write", false)], false)?;
+    let p = parse(args, &[("--write", false), ("--overwrite", false)], false)?;
     no_operands(&p)?;
+    if p.has("--overwrite") && !p.has("--write") {
+        return Err(CliErr::Usage("usage: orr save [--write [--overwrite]]".into()));
+    }
     if p.has("--write") {
-        let r = ctx.call("scene.save", json!({"write": true}))?;
+        let mut params = json!({"write": true});
+        if p.has("--overwrite") {
+            params["overwrite"] = json!(true);
+        }
+        let r = ctx.call("scene.save", params)?;
         let text = match r["written"].as_str() {
             Some(path) => format!("Wrote {path}. Scene checksum {}.\n", s(&r["checksum"])),
             None if r["written"] == true => format!("Wrote the host's scene file. Scene checksum {}.\n", s(&r["checksum"])),
@@ -1002,6 +1009,12 @@ fn load(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
     let mut text = format!("Loaded {file}: {} entities, scene checksum {}.\n", r["entities"], s(&r["checksum"]));
     if let Some(lost) = r["discarded_unsaved_edits"].as_u64() {
         text.push_str(&format!("Discarded {lost} unsaved edit(s).\n"));
+    }
+    if let Some(lost) = r["discarded_proposals"].as_u64() {
+        text.push_str(&format!("Discarded {lost} open proposal(s).\n"));
+    }
+    if r["not_from_scene_file"] == true {
+        text.push_str("The host's scene file does not hold this scene: `orr save --write` needs --overwrite.\n");
     }
     ctx.emit(&text, &r);
     Ok(())

@@ -2135,10 +2135,14 @@ impl Editor {
                 if self.spec().is_local() && !self.game().has_pinned_scene() {
                     self.sim.scene_path = Some(path.display().to_string());
                 }
-                self.sim.dirty = false;
-                self.history.dirty = false;
+                let detached = r.get("not_from_scene_file").and_then(J::as_bool) == Some(true);
+                self.sim.dirty = detached;
+                self.history.dirty = detached;
                 self.mark_edited();
                 self.info(format!("opened {}", path.display()));
+                if detached {
+                    self.info("the host keeps its own scene file, which does not hold this scene: a plain Save is refused");
+                }
                 true
             }
             Err(e) => {
