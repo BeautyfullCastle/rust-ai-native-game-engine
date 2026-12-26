@@ -78,6 +78,7 @@ impl FaceEdges {
 }
 
 /// The best edge pair axis, or `Err` if one separates by more than `margin`.
+#[inline(always)]
 pub(super) fn edge_axis(a: &Polytope, b: &Polytope, margin: FP) -> Result<Option<EdgeAxis>, ()> {
     let mut best: Option<EdgeAxis> = None;
     let sets = FaceEdges::new(b);
