@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::asset_files::{
-    load_preview, scan_project, Asset, Job, Kind, Listing, Preview, ScanContext,
+    load_preview, scan_project, Asset, Job, Kind, Listing, Preview, ScanContext, SceneUse,
 };
 
 /// One line of the list.
@@ -28,6 +28,8 @@ pub(in crate::app) struct State {
     pub(super) error: Option<String>,
     pub(super) filter: String,
     pub(super) kind: Option<Kind>,
+    /// Whether scenes this window cannot open are listed too.
+    pub(super) show_other: bool,
     /// The filtered list, rebuilt only when the listing or a filter changes.
     pub(super) rows: Vec<Row>,
     pub(super) selected: Option<PathBuf>,
@@ -44,6 +46,7 @@ impl Default for State {
             error: None,
             filter: String::new(),
             kind: None,
+            show_other: false,
             rows: Vec::new(),
             selected: None,
             picture: Picture::None,
@@ -114,6 +117,7 @@ impl State {
         for (index, asset) in self.listing.assets.iter().enumerate() {
             if self.kind.is_some_and(|kind| kind != asset.kind)
                 || !asset.name.to_lowercase().contains(&wanted)
+                || (is_other(asset) && !self.show_other)
             {
                 continue;
             }
@@ -124,6 +128,10 @@ impl State {
             }
             self.rows.push(Row::Asset(index));
         }
+    }
+
+    pub(super) fn other_scenes(&self) -> usize {
+        self.listing.assets.iter().filter(|asset| is_other(asset)).count()
     }
 
     pub(super) fn has_installed_model(&self) -> bool {
@@ -156,6 +164,10 @@ impl State {
             Err(error) => Picture::Failed(format!("No preview: {error}.")),
         };
     }
+}
+
+fn is_other(asset: &Asset) -> bool {
+    !matches!(asset.scene_use, None | Some(SceneUse::Here))
 }
 
 fn texture(ctx: &egui::Context, preview: Preview) -> Picture {

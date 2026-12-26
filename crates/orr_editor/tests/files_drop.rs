@@ -223,3 +223,22 @@ mod models;
 #[cfg(feature = "package-manager")]
 #[path = "files_drop/import.rs"]
 mod import;
+
+#[test]
+fn a_dropped_scene_of_another_game_asks_about_a_new_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, scene) = project(dir.path());
+    let arena = include_str!("../../../scenes/arena_blank.scene.yaml");
+    std::fs::write(root.join("arena.scene.yaml"), arena).unwrap();
+    let mut h = open(&scene, false);
+    wait_for_row(&mut h, OTHER_SCENE);
+    h.get_by_label_contains("Other games' scenes").click();
+    h.run_steps(3);
+    let at = screen(&h, FLOOR);
+    drag(&mut h, "arena.scene.yaml, Arena", at);
+    assert!(says(&h, "Release to open this scene in a new window"));
+    release(&mut h, at);
+    assert!(says(&h, "Open it in a new editor window?"));
+    assert!(untouched(&h) && h.state().ui.dialog.is_none());
+    assert_eq!(h.state().editor.path(), Some(scene));
+}

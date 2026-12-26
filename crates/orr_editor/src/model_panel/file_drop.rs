@@ -13,6 +13,11 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) use crate::asset_files::PackageAsset as FileModel;
 
 impl ModelPanel {
+    /// The cheap part of [`ModelPanel::drop_root`], for every frame of a drag.
+    pub(crate) fn can_bind(&self, editor: &Editor) -> Result<(), String> {
+        Self::local_scene(editor).map(drop)
+    }
+
     /// The project whose packages a drop on this scene can bind.
     pub(crate) fn drop_root(&self, editor: &Editor) -> Result<PathBuf, String> {
         let scene = Self::local_scene(editor)?;

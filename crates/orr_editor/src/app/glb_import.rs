@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use egui::{Context, TextEdit, Ui};
 
-use super::file_drop::Place;
+use super::file_drop::{Place, Undo};
 use super::EditorApp;
 use crate::asset_files::Job;
 use crate::glb_import::{find_license, name_problem, package_name, remove, run, Imported, Request};
@@ -148,32 +148,27 @@ impl EditorApp {
                 return;
             }
         };
-        form.stage = Stage::Notes(imported.notes);
         let (root, package) = (form.root.clone(), imported.model.package.clone());
-        let undo_install: Option<Box<dyn FnOnce() -> Result<(), String>>> = imported
+        let undo: Undo = imported
             .added
             .then(|| Box::new(move || remove(&root, &package)) as _);
         let stale = form.epoch != self.editor.scene_load_epoch();
-        let refused = blocker.or(stale.then_some("Another scene was opened"));
-        if let Some(reason) = refused {
-            form.error = Some(format!("Not imported: {reason}."));
-            form.stage = Stage::Asking;
-            if let Some(Err(error)) = undo_install.map(|undo| undo()) {
-                self.editor.error(format!("The package stays installed: {error}"));
-            }
-            return;
+        if let Some(reason) = blocker.or(stale.then_some("Another scene was opened")) {
+            (form.stage, form.error) = (Stage::Asking, Some(format!("Not imported: {reason}.")));
+            return self.undo_install(undo);
         }
         let name = if imported.added {
             form.file.clone()
         } else {
             format!("{} (already installed as {})", form.file, imported.model.package)
         };
-        let done = matches!(&form.stage, Stage::Notes(notes) if notes.is_empty());
         let place = form.place.clone();
-        if done {
+        if imported.notes.is_empty() {
             self.ui.glb_import.form = None;
+        } else {
+            form.stage = Stage::Notes(imported.notes);
         }
-        self.place_model(&name, place, imported.model, undo_install);
+        self.place_model(&name, place, imported.model, undo);
         self.ui.files.scan(ctx);
     }
 }

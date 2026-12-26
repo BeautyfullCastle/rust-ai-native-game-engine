@@ -1,6 +1,7 @@
 //! The asset files of the project folder that holds a scene: what they are,
 //! how the folder is scanned, and image previews. Nothing here draws.
 
+mod games;
 #[cfg(feature = "models")]
 mod installed;
 mod job;
@@ -8,6 +9,7 @@ mod preview;
 mod reveal;
 mod scan;
 
+pub(crate) use games::{window_args, SceneUse};
 pub(crate) use job::Job;
 pub(crate) use preview::{load_preview, Preview};
 pub(crate) use reveal::{reveal_in_explorer, CAN_REVEAL};
@@ -97,6 +99,8 @@ pub(crate) struct Asset {
     pub(crate) bytes: u64,
     /// Set for a model inside an installed package, which is listed from the lock.
     pub(crate) installed: Option<PackageAsset>,
+    /// Set for a scene that was checked against the games of this build.
+    pub(crate) scene_use: Option<SceneUse>,
 }
 
 /// An asset of an installed package, as a model binding names it.

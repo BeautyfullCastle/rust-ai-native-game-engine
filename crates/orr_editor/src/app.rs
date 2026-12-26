@@ -44,6 +44,8 @@ mod files;
 mod open_review;
 #[path = "app/file_drop.rs"]
 mod file_drop;
+#[path = "app/other_game.rs"]
+mod other_game;
 #[cfg(feature = "package-manager")]
 #[path = "app/glb_import.rs"]
 mod glb_import;
@@ -277,6 +279,7 @@ pub struct UiState {
     accept_dialog: bool,
     files: files::State,
     file_drop: file_drop::State,
+    other_game: Option<other_game::Question>,
     #[cfg(feature = "package-manager")]
     glb_import: glb_import::State,
     open_review: open_review::State,
@@ -1532,6 +1535,7 @@ impl EditorApp {
         self.dialogs(&ctx);
         #[cfg(feature = "package-manager")]
         self.glb_import_dialog(&ctx);
+        self.other_game_dialog(&ctx);
         self.file_drag_label(&ctx);
         self.ui.dock.prompts(&ctx);
         #[cfg(feature="mesh-mission")]

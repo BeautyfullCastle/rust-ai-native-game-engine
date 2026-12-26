@@ -6,7 +6,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::games::Checker;
 use super::{find_project_root, Asset, Kind};
+use crate::game::EditorGame;
 
 /// Bytes read from a YAML file to see if it is a scene.
 const SNIFF_BYTES: u64 = 4096;
@@ -72,6 +74,8 @@ impl Listing {
 /// What the scan needs to know about the editor.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ScanContext {
+    /// The game of this window. Scenes are not checked without it.
+    pub(crate) game: Option<EditorGame>,
     /// Folder and project entry of the open model bindings.
     #[cfg(feature = "models")]
     pub(crate) bindings: Option<(PathBuf, String)>,
@@ -91,12 +95,19 @@ pub(crate) fn scan_project(
     let root = find_project_root(&scene)
         .or_else(|| scene.parent().map(Path::to_path_buf))
         .ok_or("the scene path has no folder")?;
-    #[cfg_attr(not(feature = "models"), allow(unused_mut))]
     let mut listing = scan_folder(root, LIMITS, cancel)?;
+    if let Some(game) = context.game {
+        let checker = Checker::new(game, &scene);
+        let scenes = listing.assets.iter_mut().filter(|asset| asset.kind == Kind::Scene);
+        for asset in scenes {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            asset.scene_use = Some(checker.check(&asset.path, asset.bytes));
+        }
+    }
     #[cfg(feature = "models")]
     super::installed::add_models(&mut listing, &scene, context);
-    #[cfg(not(feature = "models"))]
-    let _ = context;
     Ok(listing)
 }
 
@@ -209,6 +220,7 @@ impl Walk {
             kind,
             bytes: metadata.len(),
             installed: None,
+            scene_use: None,
         });
     }
 }

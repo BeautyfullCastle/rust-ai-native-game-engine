@@ -143,6 +143,33 @@ impl EditorGame {
         }
     }
 
+    /// The `--game` value of [`EditorGame::from_local_name`], for games it can name.
+    pub fn local_name(self) -> Option<&'static str> {
+        match self {
+            #[cfg(feature = "static-gameplay")]
+            Self::Gameplay(_) => None,
+            #[cfg(feature = "static-games")]
+            Self::Registered(_) => None,
+            Self::PhysGame => Some("physics"),
+            Self::Arena => Some("arena"),
+            #[cfg(feature = "collect-dodge")]
+            Self::CollectDodge => Some("collect-dodge-v1"),
+            #[cfg(feature = "room-project")]
+            Self::RoomEscape => Some("room-escape-v1"),
+            Self::Yard3D => Some("yard3d"),
+            Self::ViewYard3D => Some("view-yard3d"),
+            Self::HullYard => Some("hull-yard"),
+            #[cfg(feature = "terrain-physics")]
+            Self::TerrainYard3D => Some("terrain-yard3d"),
+            #[cfg(feature = "navigation")]
+            Self::NavigationYard3D => Some("navigation-yard3d"),
+            #[cfg(feature = "mesh-navigation")]
+            Self::MeshNavigation => Some("mesh-navigation"),
+            #[cfg(feature = "mesh-hazards")]
+            Self::MeshHazardsV1 => Some("mesh-hazards-v1"),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self { #[cfg(feature = "static-gameplay")] Self::Gameplay(game) => game.name(), #[cfg(feature = "static-games")] Self::Registered(game) => game.name(), Self::PhysGame => "PhysGame", Self::Arena => "Arena", #[cfg(feature = "collect-dodge")] Self::CollectDodge => "CollectDodgeV1", #[cfg(feature = "room-project")] Self::RoomEscape => "RoomEscapeV1", Self::Yard3D => "Yard3D", Self::ViewYard3D => "ViewYard3D", Self::HullYard => "HullYard", #[cfg(feature = "terrain-physics")] Self::TerrainYard3D => "TerrainYard3D", #[cfg(feature = "navigation")] Self::NavigationYard3D => "NavigationYard3D", #[cfg(feature = "mesh-navigation")] Self::MeshNavigation => "MeshNavigation", #[cfg(feature = "mesh-hazards")] Self::MeshHazardsV1 => "MeshHazardsV1" }
     }

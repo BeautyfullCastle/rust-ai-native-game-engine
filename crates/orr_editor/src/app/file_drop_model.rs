@@ -73,7 +73,7 @@ impl EditorApp {
     ) -> Result<Action, String> {
         let model = match &drag.installed {
             Some(installed) => {
-                self.models.drop_root(&self.editor)?;
+                self.models.can_bind(&self.editor)?;
                 installed.clone()
             }
             None => self.found_model(drag)?,
@@ -105,15 +105,16 @@ impl EditorApp {
             .cast(view.camera, pixel(view, at), size, self.editor.rows())
     }
 
-    pub(super) fn place_hint(&self, ui: &Ui, view: &View<'_>, place: &Place, verb: &str) -> String {
+    pub(super) fn place_hint(&self, ui: &Ui, view: &View<'_>, place: &Place, import: bool) -> String {
         match place {
             Place::Object(target) => {
                 self.outline_target(ui, view, target);
+                let verb = if import { "import" } else { "connect" };
                 format!("Release to {verb} to {}", self.target_label(target))
             }
             Place::Floor(point) => {
                 mark_point(ui, view, *point);
-                if verb == "import" {
+                if import {
                     "Release to import this model into a new box here".to_owned()
                 } else {
                     "Release to add a box with this model here".to_owned()
@@ -136,7 +137,7 @@ impl EditorApp {
     }
 
     /// The model did not reach the scene, so an install made for it goes too.
-    fn undo_install(&mut self, undo: Undo) {
+    pub(in crate::app) fn undo_install(&mut self, undo: Undo) {
         if let Some(Err(error)) = undo.map(|undo| undo()) {
             self.editor.error(format!("The new package stays installed: {error}"));
         }

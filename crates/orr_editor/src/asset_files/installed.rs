@@ -70,6 +70,7 @@ fn models(listing: &mut Listing, root: &Path, lock: &Lock) -> Result<Vec<Asset>,
                 path,
                 kind: Kind::Model,
                 bytes: metadata.len(),
+                scene_use: None,
                 installed: Some(PackageAsset {
                     package: package.clone(),
                     asset: asset.clone(),

@@ -5,7 +5,7 @@ use orr_render::Camera3D;
 
 use super::files::FileDrag;
 use super::EditorApp;
-use crate::asset_files::Kind;
+use crate::asset_files::{Kind, SceneUse};
 use crate::editor::Mode;
 use crate::game::EditorGame;
 #[cfg(feature = "models")]
@@ -16,7 +16,7 @@ use crate::viewport3d::gizmo::View;
 #[path = "file_drop_model.rs"]
 mod model;
 #[cfg(feature = "models")]
-pub(super) use model::Place;
+pub(super) use model::{Place, Undo};
 
 const LABEL_OFFSET: egui::Vec2 = egui::vec2(16.0, 12.0);
 const NOT_HERE: &str = "Drop it on the 3D viewport of a Yard3D or HullYard scene";
@@ -33,6 +33,8 @@ pub(super) struct State {
 
 enum Action {
     OpenScene,
+    /// A scene of another game, which asks about a new window.
+    OtherScene,
     #[cfg(feature = "models")]
     Model(Place, crate::model_panel::FileModel),
     #[cfg(feature = "package-manager")]
@@ -51,7 +53,8 @@ impl EditorApp {
         if self.ui.file_drop.model.is_pending() {
             return Some("The last drop is not finished yet");
         }
-        let dialog = self.ui.dialog.is_some().then_some("Close the dialog first");
+        let asking = self.ui.dialog.is_some() || self.ui.other_game.is_some();
+        let dialog = asking.then_some("Close the dialog first");
         self.edit_blocker().or(dialog)
     }
 
@@ -98,10 +101,7 @@ impl EditorApp {
             .and_then(|extension| extension.to_str());
         let extension = extension.unwrap_or_default().to_ascii_lowercase();
         match (drag.kind, extension.as_str()) {
-            (Kind::Scene, _) => match self.files_open_blocker() {
-                Some(reason) => Err(reason.into()),
-                None => Ok(Action::OpenScene),
-            },
+            (Kind::Scene, _) => self.scene_action(drag),
             (Kind::Model, "orrmodel") => self.model_action(drag, view, at),
             (Kind::Model, "glb") => self.import_action(view, at),
             (Kind::Model, "gltf") => Err(GLTF_REFUSED.into()),
@@ -109,9 +109,20 @@ impl EditorApp {
         }
     }
 
+    fn scene_action(&self, drag: &FileDrag) -> Result<Action, String> {
+        match self.scene_use(&drag.path) {
+            Some(SceneUse::Elsewhere(_)) => Ok(Action::OtherScene),
+            Some(SceneUse::Unreadable(error)) => Err(format!("Cannot be read: {error}")),
+            None | Some(SceneUse::Here) => match self.files_open_blocker() {
+                Some(reason) => Err(reason.into()),
+                None => Ok(Action::OpenScene),
+            },
+        }
+    }
+
     #[cfg(feature = "package-manager")]
     fn import_action(&mut self, view: &View<'_>, at: Pos2) -> Result<Action, String> {
-        self.models.drop_root(&self.editor)?;
+        self.models.can_bind(&self.editor)?;
         Ok(Action::Import(self.model_place(view, at)?))
     }
 
@@ -196,10 +207,11 @@ impl EditorApp {
         }
         let hint = match &action {
             Ok(Action::OpenScene) => "Release to open this scene".to_owned(),
+            Ok(Action::OtherScene) => "Release to open this scene in a new window".to_owned(),
             #[cfg(feature = "models")]
-            Ok(Action::Model(place, _)) => self.place_hint(ui, &view, place, "connect"),
+            Ok(Action::Model(place, _)) => self.place_hint(ui, &view, place, false),
             #[cfg(feature = "package-manager")]
-            Ok(Action::Import(place)) => self.place_hint(ui, &view, place, "import"),
+            Ok(Action::Import(place)) => self.place_hint(ui, &view, place, true),
             Err(reason) => reason.clone(),
         };
         self.ui.file_drop.hint = Some(hint);
@@ -220,7 +232,9 @@ impl EditorApp {
         }
         match action {
             Err(reason) => self.editor.error(format!("{}: {reason}", drag.name)),
-            Ok(Action::OpenScene) => self.open_scene_file(drag.path.clone(), ctx),
+            Ok(Action::OpenScene | Action::OtherScene) => {
+                self.open_scene_file(drag.path.clone(), ctx)
+            }
             #[cfg(feature = "models")]
             Ok(Action::Model(place, model)) => self.place_model(&drag.name, place, model, None),
             #[cfg(feature = "package-manager")]
