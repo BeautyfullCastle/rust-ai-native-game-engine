@@ -3,8 +3,11 @@
 #![allow(clippy::disallowed_types)]
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 const ORR: &str = env!("CARGO_BIN_EXE_orr");
 
@@ -15,6 +18,19 @@ fn repo() -> PathBuf {
 /// `orr` with a host address that nothing listens on, so any connection attempt fails with exit 3.
 fn orr(cwd: &Path, args: &[&str]) -> Output {
     Command::new(ORR).current_dir(cwd).env("ORR_ERP", "ws://127.0.0.1:1").args(args).output().expect("spawn orr")
+}
+
+/// Runs a program that this process has just copied. While the copy is being written, a test on
+/// another thread may fork a child that holds the write handle until its exec; Linux then refuses
+/// to run the copy with "Text file busy". That ends by itself, so only that error is retried.
+fn run_copied(command: &mut Command) -> Output {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match command.output() {
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline => sleep(Duration::from_millis(5)),
+            result => return result.expect("run the copied program"),
+        }
+    }
 }
 
 fn code(o: &Output) -> i32 {
@@ -145,13 +161,13 @@ fn a_missing_engine_says_to_pass_it() {
     // A copy of the program outside the repository, run outside it, finds no engine.
     let exe = tmp.path().join(Path::new(ORR).file_name().unwrap());
     fs::copy(ORR, &exe).unwrap();
-    let out = Command::new(&exe).current_dir(tmp.path()).args(["new", "game"]).output().unwrap();
+    let out = run_copied(Command::new(&exe).current_dir(tmp.path()).args(["new", "game"]));
     assert_eq!(code(&out), 1, "{}", err(&out));
     assert!(err(&out).contains("Pass --engine"), "{}", err(&out));
     assert!(!tmp.path().join("game").exists());
 
     // The same copy run inside the repository finds it from the current folder.
-    let out = Command::new(&exe).current_dir(repo().join("crates")).arg("new").arg(tmp.path().join("found")).output().unwrap();
+    let out = run_copied(Command::new(&exe).current_dir(repo().join("crates")).arg("new").arg(tmp.path().join("found")));
     assert_eq!(code(&out), 0, "{}", err(&out));
 }
 
