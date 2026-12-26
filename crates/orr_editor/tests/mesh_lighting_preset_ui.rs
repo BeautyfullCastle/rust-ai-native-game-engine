@@ -152,7 +152,8 @@ fn sha256(bytes: &[u8]) -> String {
 
 fn pixels(h: &mut Harness<'_, EditorApp>, root: &Path, name: &str) -> Vec<u8> {
     let target = (700, 520);
-    for _ in 0..6 {
+    // The docked viewport gets only a share of each window change, so this converges slowly.
+    for _ in 0..24 {
         settle(h);
         let actual = h.state().viewport3d_gpu().unwrap().gpu().target().size();
         if actual == target {

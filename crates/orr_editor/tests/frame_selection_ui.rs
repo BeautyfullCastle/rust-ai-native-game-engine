@@ -431,7 +431,8 @@ fn collider_framing_button_and_viewport_f_preserve_authoring() {
     settle(&mut h);
     assert_margin(&h);
     assert_eq!(h.state().editor.camera3d.target, framed_target);
-    assert_eq!(h.state().editor.camera3d.distance, framed_distance);
+    // Framed from another start, so the view-only f32 can differ in its last bit.
+    assert!((h.state().editor.camera3d.distance - framed_distance).abs() < 1.0e-5);
     shot(&mut h, &evidence, "03-keyboard-framed.png");
     h.state_mut().editor.camera3d.target = [-30.0, 0.0, -30.0];
     settle(&mut h);

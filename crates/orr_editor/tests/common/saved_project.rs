@@ -3,8 +3,10 @@
 
 #[path = "arena_sprites.rs"]
 mod editor_ui;
+#[allow(unused_imports)] // Not every test file uses all of them.
 pub use editor_ui::{
-    body_position, click, document, key, moving, no_error, region, settle, wait_for, HERO, TARGET,
+    body_position, click, click_role, document, key, moving, no_error, region, settle, wait_for,
+    HERO, TARGET,
 };
 
 use egui_kittest::{kittest::Queryable, Harness};

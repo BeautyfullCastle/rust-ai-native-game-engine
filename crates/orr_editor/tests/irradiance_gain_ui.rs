@@ -117,8 +117,8 @@ fn harness(scene: &Path) -> Harness<'static, EditorApp> {
 }
 fn capture(h: &mut Harness<'_, EditorApp>, root: &Path, name: &str) -> Vec<u8> {
     let target = (800, 600);
-    // The dock hands the viewport only its share of a window change, so this takes several steps.
-    for _ in 0..20 {
+    // The docked viewport gets only a share of each window change, so this converges slowly.
+    for _ in 0..24 {
         settle(h);
         let actual = h
             .state()

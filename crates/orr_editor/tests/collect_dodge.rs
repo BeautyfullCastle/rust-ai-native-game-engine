@@ -181,8 +181,12 @@ fn collect_actual_editor_gpu_edit_save_play_reopen() {
     });
     h.get_by_label("File").click();
     h.run_steps(2);
-    h.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|s| s == "Save"))
-        .click();
+    h.get_by(|n| {
+        n.role() == Role::Button
+            && n.label()
+                .is_some_and(|s| s == "Save" || s.starts_with("Save Ctrl"))
+    })
+    .click();
     wait(&mut h, "saved", |e| !e.is_dirty());
     let edited = h.state().editor.checksum();
     assert_eq!(
@@ -256,11 +260,11 @@ fn export_actual_editor_project(project: &Project) {
         .canonicalize()
         .unwrap();
     let runtime =
-        PathBuf::from(std::env::var_os("ORR_COLLECT_RUNTIME").expect("set ORR_COLLECT_RUNTIME; this export step needs Linux (sha256sum, bwrap)"))
+        PathBuf::from(std::env::var_os("ORR_COLLECT_RUNTIME").expect("mandatory built runtime"))
             .canonicalize()
             .unwrap();
     let exporter =
-        PathBuf::from(std::env::var_os("ORR_COLLECT_EXPORTER").expect("set ORR_COLLECT_EXPORTER; this export step needs Linux (sha256sum, bwrap)"))
+        PathBuf::from(std::env::var_os("ORR_COLLECT_EXPORTER").expect("mandatory built exporter"))
             .canonicalize()
             .unwrap();
     assert!(runtime.starts_with(&workspace));
