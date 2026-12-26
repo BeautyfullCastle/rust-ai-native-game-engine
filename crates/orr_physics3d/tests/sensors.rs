@@ -7,7 +7,8 @@ use orr_ecs::{ComponentRegistryBuilder, Entity, Frame};
 use orr_fp::{fp, FPQuat, FPVec3, FP};
 use orr_physics3d::{
     init, is_asleep, overlaps, raycast, register, register_sensors, spawn_body, sphere_cast, step, step_with_static_contacts, Body,
-    Collider, OverlapPair, PhysicsConfig, QueryFilter, Scratch, Shape, StaticContactError, StaticContactObject, TRIGGER_ENTER, TRIGGER_EXIT,
+    Collider, OverlapPair, PhysicsConfig, QueryFilter, Scratch, Shape, StaticContactError, StaticContactObject, COLLIDER_SENSOR,
+    SLEEP_FLAG, TRIGGER_ENTER, TRIGGER_EXIT,
 };
 
 fn sensor_frame_with(config: PhysicsConfig) -> Frame {
@@ -257,4 +258,62 @@ fn golden_sensor_shower_replays_the_same_events_after_a_rollback() {
     assert!(count(TRIGGER_EXIT) > 15, "the bodies must fall through the zones");
     assert_eq!(count(TRIGGER_ENTER) - count(TRIGGER_EXIT), overlaps(&f).len());
     assert_eq!(f.checksum(), SENSOR_GOLDEN, "{:#018x}: only update for an intended behavior change", f.checksum());
+}
+
+#[test]
+fn a_sleeping_sensor_needs_no_support_from_external_geometry() {
+    for sensor in [true, false] {
+        let mut f = sensor_frame();
+        let terrain = StaticContactObject { entity: f.spawn(), friction: FP::ZERO, restitution: FP::ZERO, layer: 1, mask: !0 };
+        let sleeper = spawn_sphere(&mut f, v3!(0, 5, 0), FP::HALF);
+        f.get_mut::<Body>(sleeper).unwrap().sleep = SLEEP_FLAG;
+        if sensor {
+            f.get_mut::<Collider>(sleeper).unwrap().flags = COLLIDER_SENSOR;
+        }
+        let result = step_with_static_contacts(&mut f, &mut Scratch::new(), &[terrain], &mut |_, _, _| Ok::<_, ()>(()));
+        let expected = if sensor { Ok(()) } else { Err(StaticContactError::UnsupportedSleepingSupport(sleeper)) };
+        assert_eq!(result, expected);
+    }
+}
+
+#[test]
+fn touching_counts_and_boxes_overlap_only_where_the_solids_do() {
+    let sensed = |a: Shape, b: Shape, pos: FPVec3, turn: FPQuat| {
+        let mut f = sensor_frame();
+        spawn_body(&mut f, Body::new_static(FPVec3::ZERO), Collider::new(a).sensor());
+        spawn_body(&mut f, Body::new_static(pos).with_rotation(turn), Collider::new(b));
+        step(&mut f, &mut Scratch::new());
+        overlaps(&f).len() == 1
+    };
+    let (ball, block) = (Shape::sphere(FP::HALF), cube(FP::HALF));
+    for shape in [ball, block] {
+        assert!(sensed(shape, shape, v3!(1, 0, 0), FPQuat::IDENTITY));
+        assert!(!sensed(shape, shape, v3!(1.001, 0, 0), FPQuat::IDENTITY));
+    }
+    // The bounding boxes overlap here and the solids do not.
+    assert!(!sensed(ball, ball, v3!(0.6, 0.6, 0.6), FPQuat::IDENTITY));
+    let eighth = FPQuat::from_axis_angle(FPVec3::Y, FP::HALF_PI / 2);
+    assert!(!sensed(block, block, v3!(1.1, 0, 1.1), eighth));
+    assert!(sensed(block, block, v3!(0.8, 0, 0.8), eighth));
+}
+
+#[test]
+fn events_follow_the_entity_order_whatever_the_component_order() {
+    let sensed = |order: [usize; 6]| {
+        let mut f = sensor_frame();
+        let entities: Vec<Entity> = order.iter().map(|_| f.spawn()).collect();
+        for i in order {
+            let collider = Collider::new(Shape::sphere(FP::ONE));
+            f.add(entities[i], Body::new_static(FPVec3::new(FP::from_ratio(i as i64, 10), FP::ZERO, FP::ZERO)));
+            f.add(entities[i], if i % 2 == 0 { collider.sensor() } else { collider });
+        }
+        let mut sc = Scratch::new();
+        step(&mut f, &mut sc);
+        events(&sc)
+    };
+    let log = sensed([0, 1, 2, 3, 4, 5]);
+    assert_eq!(log, sensed([5, 4, 3, 2, 1, 0]));
+    assert!(log.windows(2).all(|pair| (pair[0].0.index, pair[0].1.index) < (pair[1].0.index, pair[1].1.index)));
+    // All 15 pairs but the 3 between two solids.
+    assert_eq!(log.len(), 12);
 }

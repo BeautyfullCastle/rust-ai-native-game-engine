@@ -121,7 +121,8 @@ starts from nothing, so that a rollback gives the same result as a straight run.
 - `Game::systems` takes no configuration, so the set has to come from a static
   or another global the game fills before it builds a simulation.
 - `raycast`, `sphere_cast` and `validate_static_sleeping_support` take no set
-  and ignore hulls. The crate has no overlap query.
+  and ignore hulls. The crate has no overlap query. Sensors report overlaps
+  with hulls, see the Sensors section of the crate documentation.
 - The terrain profile rejects hull bodies.
 - The editor chooses among a game's hulls. It does not make or import them.
 

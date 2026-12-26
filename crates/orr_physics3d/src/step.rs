@@ -1183,7 +1183,9 @@ pub(crate) fn validate_static_sleeping_support<E>(
     validation.gather(&be, &bd, &ce, &cfg);
     validation.wake_orphans(old_cache, &bd);
     let sleepers: Vec<Entity> = validation.ents.iter().zip(&validation.flags)
-        .filter_map(|(&e, &f)| (f & F_ASLEEP != 0).then_some(e)).collect();
+        .zip(&validation.cslot)
+        // A sensor needs no support.
+        .filter_map(|((&e, &f), &c)| (f & F_ASLEEP != 0 && !cd[c as usize].is_sensor()).then_some(e)).collect();
     if sleepers.is_empty() { return Ok(()); }
     // Enable only scratch discovery, never the authoritative bodies. Contacts
     // between two sleepers must be rebuilt to verify transitive support.
