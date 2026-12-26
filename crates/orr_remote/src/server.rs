@@ -654,7 +654,11 @@ pub struct ErpServer {
     pending_gameplay: Vec<PendingGameplay>,
     editor_gameplay: Option<crate::editor_gameplay::EditorGameplayService>,
     editor_work_status: Option<crate::work_status::WorkStatusService>,
+    /// `PlaySetup<G>` of [`ErpServer::set_play_setup`].
+    play_setup: Option<Box<dyn std::any::Any + Send>>,
 }
+
+type PlaySetup<G> = Box<dyn Fn(&mut orr_session::PlaySession<G>) + Send>;
 
 impl ErpServer {
     /// Binds the socket and starts the network threads.
@@ -746,6 +750,7 @@ impl ErpServer {
             pending_gameplay: Vec::new(),
             editor_gameplay: None,
             editor_work_status: None,
+            play_setup: None,
         })
     }
 
@@ -776,6 +781,12 @@ impl ErpServer {
             max_players,
             commands,
         )));
+    }
+
+    /// Runs `setup` on every play session that `sim.start` creates, before its first tick.
+    pub fn set_play_setup<G: Game>(&mut self, setup: impl Fn(&mut orr_session::PlaySession<G>) + Send + 'static) {
+        let setup: PlaySetup<G> = Box::new(setup);
+        self.play_setup = Some(Box::new(setup));
     }
 
     /// Enables connection-bound, two-second renewable held-input grants.
@@ -1478,6 +1489,12 @@ impl ErpServer {
                     "sim.start" | "sim.stop" | "sim.pause" | "sim.seek" | "sim.branch"
                 ) {
                     self.managed_input.invalidate(target);
+                }
+                if method == "sim.start" {
+                    let setup = self.play_setup.as_ref().and_then(|s| s.downcast_ref::<PlaySetup<G>>());
+                    if let (Some(setup), Some(play)) = (setup, target.play.as_mut()) {
+                        setup(play.session_mut());
+                    }
                 }
                 if method == "rpc.discover" && caps.has(Cap::Read) {
                     if let Some(service)=&self.editor_gameplay{result["engine"]["editor_gameplay"]=service.discovery();}
