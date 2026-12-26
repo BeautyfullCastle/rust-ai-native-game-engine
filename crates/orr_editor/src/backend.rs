@@ -20,6 +20,7 @@ use std::time::Duration;
 use orr_remote::sample::{spawn_arena_host_with_editor_work_status, spawn_phys_host_with_editor_work_status};
 use orr_remote::{Auth, Caps, ErpClient, LocalHost, RemoteConfig, RemoteIdentity, ScreenshotOwner, ScreenshotService, ServerConfig, ViewDeliveryMode, USER_CLIENT};
 use crate::game::{EditorGame, EditorStream};
+use crate::hosted::Hosted;
 use serde_json::{json, Value as J};
 
 /// Where the simulation runs.
@@ -161,6 +162,9 @@ impl HostSpec {
     }
 }
 
+/// What to do when nothing answers.
+const NOT_RUNNING: &str = "\nIf nothing is running there yet, a game of your own starts a host from its project folder:\n  cargo run --features orr_app/erp -- --erp --erp-dev";
+
 /// How long a blocking call may take before the editor gives up.
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -183,6 +187,8 @@ pub struct Backend {
     pub game: EditorGame,
     /// Checked descriptor identity shared by control and frame connections.
     identity: RemoteIdentity,
+    /// The types of a game the editor was not compiled with.
+    pub(crate) hosted: Option<Hosted>,
     pub(crate) managed_input: bool,
     /// The app-framebuffer capture endpoint, present only for an editor-owned local host.
     pub(crate) screenshot_owner: Option<ScreenshotOwner>,
@@ -253,16 +259,19 @@ impl Backend {
                     Some(t) => ErpClient::connect_pumped(url, Some(t)),
                     None => ErpClient::connect_pumped(&full, None),
                 }
-                .map_err(|e| format!("cannot connect to {url}: {e}"))?;
+                .map_err(|e| format!("cannot connect to {url}: {e}{NOT_RUNNING}"))?;
                 erp.call_timeout = CALL_TIMEOUT;
-                let (game, identity, own_client, managed_input) = discover(&mut erp)?;
+                let ((game, identity, own_client, managed_input), hosted) = match discover_hosted(&mut erp)? {
+                    Some((found, hosted)) => (found, Some(hosted)),
+                    None => (discover(&mut erp)?, None),
+                };
                 let mut rc = RemoteConfig::new(if token.is_some() { url } else { &full });
                 rc.token.clone_from(token);
                 rc.source = "view".to_string();
                 rc.view_delivery = delivery(game, false);
                 rc.expected_identity = Some(identity.clone());
                 let bridge = EditorStream::connect(game, rc).map_err(|e| format!("frame stream of {url}: {e}"))?;
-                Ok(Backend { spec: spec.clone(), erp, bridge, host: None, own_client, url: Some(url.clone()), game, identity, managed_input, screenshot_owner: None, work_status_owner: None,
+                Ok(Backend { spec: spec.clone(), erp, bridge, host: None, own_client, url: Some(url.clone()), game, identity, hosted, managed_input, screenshot_owner: None, work_status_owner: None,
                     #[cfg(feature = "static-gameplay")] editor_gameplay_owner: None })
             }
         }
@@ -348,6 +357,7 @@ impl Backend {
             EditorGame::MeshNavigation => orr_remote::mesh_navigation::spawn_mesh_navigation_scene_host(scene.to_path_buf(), cfg)?,
             #[cfg(feature = "mesh-hazards")]
             EditorGame::MeshHazardsV1 => orr_remote::mesh_navigation::hazards::spawn_mesh_hazards_scene_host(scene.to_path_buf(), cfg)?,
+            EditorGame::Hosted { .. } => return Err("a game of your own runs its host itself; attach with --connect".into()),
         };
         #[cfg(feature = "static-gameplay")]
         if let Some(service) = editor_gameplay_service { host.install_editor_gameplay(service)?; }
@@ -365,7 +375,7 @@ impl Backend {
         rc.expected_identity = Some(identity.clone());
         let bridge = EditorStream::connect_transport(game, Box::new(link("frames")?), rc)?;
         let url = host.url().map(str::to_string);
-        Ok(Backend { spec: spec.clone(), erp, bridge, host: Some(host), own_client, url, game, identity, managed_input, screenshot_owner: Some(screenshot_owner), work_status_owner,
+        Ok(Backend { spec: spec.clone(), erp, bridge, host: Some(host), own_client, url, game, identity, hosted: None, managed_input, screenshot_owner: Some(screenshot_owner), work_status_owner,
             #[cfg(feature = "static-gameplay")] editor_gameplay_owner })
     }
 
@@ -517,6 +527,28 @@ fn discover_selected(erp: &mut ErpClient, selected: EditorGame) -> Result<(Edito
     let result = discover(erp)?;
     if result.0 != selected { return Err("selected local game does not match the host".into()); }
     Ok(result)
+}
+
+type Discovered = (EditorGame, RemoteIdentity, String, bool);
+
+/// A host that says it runs a game of its user's own: there is no decoder to choose and no
+/// compiled schema to compare with, so the types are built from what the host says.
+fn discover_hosted(erp: &mut ErpClient) -> Result<Option<(Discovered, Hosted)>, String> {
+    let d = erp.call("rpc.discover", J::Null).map_err(|e| format!("rpc.discover: {e}"))?;
+    if d.pointer("/engine/user_game") != Some(&J::Bool(true)) {
+        return Ok(None);
+    }
+    if d["erp_version"].as_u64() != Some(1) {
+        return Err("editor requires ERP version 1".into());
+    }
+    let name = d.pointer("/engine/game").and_then(J::as_str).ok_or("host discovery is missing explicit engine.game")?;
+    let build_id = d.pointer("/engine/build_id").and_then(J::as_str).unwrap_or_default().to_string();
+    let listed = erp.call("registry.types", J::Null).map_err(|e| format!("registry.types: {e}"))?;
+    let schema = erp.call("registry.schema", J::Null).map_err(|e| format!("registry.schema: {e}"))?;
+    let hosted = crate::hosted::types(&listed, &schema)?;
+    let own_client = d.pointer("/you/client").and_then(J::as_str).unwrap_or(USER_CLIENT).to_string();
+    let identity = RemoteIdentity { game: name.to_string(), build_id, schema: schema["schema"].clone() };
+    Ok(Some(((EditorGame::Hosted { bodies: hosted.bodies }, identity, own_client, false), hosted)))
 }
 
 // Discover before choosing a native frame decoder. Schema comparison includes

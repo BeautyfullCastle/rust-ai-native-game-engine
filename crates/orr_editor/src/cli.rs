@@ -25,7 +25,8 @@ editor's ERP) that is already running.
   --connect <url>       attach to a running host instead of starting one: the
                         editor then shows and edits THAT host's scene and play
                         session (with --token when it needs one; a dev-mode
-                        host needs none)
+                        host needs none). A game of your own serves this when
+                        started with `--features orr_app/erp -- --erp --erp-dev`
   --token <t>           the token for --connect
   --select <name>       select the entity with this name (or GUID) at start
   --play-ticks <n>      start play and run n ticks (paused) at start

@@ -1961,7 +1961,8 @@ impl EditorApp {
                     self.ui.dialog = Some(Dialog { kind: DialogKind::OpenMesh, text: String::new() });
                     ui.close();
                 }
-                if ui.add_enabled(!self.package_work_pending() && !self.hazard_export_busy(), IconButton::new(Icon::Folder, "Open scene\u{2026}").menu()).clicked() {
+                let own_file = !self.editor.game().is_hosted();
+                if ui.add_enabled(own_file && !self.package_work_pending() && !self.hazard_export_busy(), IconButton::new(Icon::Folder, "Open scene\u{2026}").menu()).on_disabled_hover_text(crate::editor::ONE_LEVEL).clicked() {
                     let text = self.editor.path().map(|p| p.display().to_string()).unwrap_or_default();
                     self.ui.dialog = Some(Dialog { kind: DialogKind::Open, text });
                     ui.close();
@@ -1984,7 +1985,7 @@ impl EditorApp {
                 if self.editor.game().is_mesh_hazards() {
                     ui.weak("MeshHazardsV1 uses scene Save; legacy workspace copy/save and legacy export are not supported.");
                 }
-                if ui.add_enabled(!self.package_work_pending() && !self.hazard_export_busy(), IconButton::plain("Save As\u{2026}")).clicked() {
+                if ui.add_enabled(own_file && !self.package_work_pending() && !self.hazard_export_busy(), IconButton::plain("Save As\u{2026}")).on_disabled_hover_text(crate::editor::ONE_LEVEL).clicked() {
                     let text = self.editor.path().map(|p| p.display().to_string()).unwrap_or_default();
                     self.ui.dialog = Some(Dialog { kind: DialogKind::SaveAs, text });
                     ui.close();
@@ -2050,7 +2051,7 @@ impl EditorApp {
                 #[cfg(feature="scenery")]
                 {
                     ui.separator();
-                    if ui.add(IconButton::plain("Forest Valley scene\u{2026}")).clicked() {
+                    if ui.add_enabled(!self.editor.game().is_hosted(), IconButton::plain("Forest Valley scene\u{2026}")).on_disabled_hover_text(crate::editor::ONE_LEVEL).clicked() {
                         self.scenery.open = true;
                         ui.close();
                     }
@@ -2214,7 +2215,9 @@ impl EditorApp {
             if ui.button(label).clicked() {
                 self.restart_from_ui();
             }
-            ui.weak(if down.local {
+            ui.weak(if self.editor.game().is_hosted() {
+                "Did the game close? Start it again with the same --erp port, then Reconnect. Edits that were not saved went with it."
+            } else if down.local {
                 "Restart opens the scene file again in a new simulation host: edits that were not saved are lost."
             } else {
                 "Reconnect attaches to the host again and shows its scene (edits the host kept are still there)."
@@ -2260,7 +2263,8 @@ impl EditorApp {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let gpu = self.gpu3d.as_ref().map(|g|g.gpu().adapter_name()).or_else(||self.gpu.as_ref().map(|g|g.gpu().adapter_name())).unwrap_or_else(||"no GPU".to_string());
-                ui.weak(gpu);
+                // The editor draws nothing of a hosted game without bodies, so it has no GPU to name.
+                if self.editor.game() != (crate::game::EditorGame::Hosted { bodies: false }) { ui.weak(gpu); }
                 ui.weak(format!("checksum {:#018x}", self.editor.checksum()));
                 if let Some((url, clients)) = self.editor.erp_status() {
                     ui.weak(format!("ERP {url} ({clients} connected)"));
@@ -2323,6 +2327,9 @@ impl EditorApp {
             if self.editor.game() == crate::game::EditorGame::PhysGame && ui.button("+ Body").on_hover_text("Spawn a dynamic circle at the view center").clicked() {
                 let c = self.editor.camera.center;
                 self.editor.spawn_body(c);
+            }
+            if self.editor.game().is_hosted() && ui.add_enabled(self.editor.mode()==Mode::Edit, egui::Button::new("+ Entity")).on_hover_text("Add an empty entity; give it components in the Inspector").clicked() {
+                self.editor.spawn_entity();
             }
             self.add_body_buttons(ui);
             if self.editor.supports_scene_lights() && ui.add_enabled(self.editor.mode()==Mode::Edit, egui::Button::new("+ Light")).on_hover_text("Add an entity with a point light (orr_gfx::Light) above the scene center. Change its kind, color, range, shadows and layers in the inspector.").clicked() {
@@ -2550,7 +2557,7 @@ impl EditorApp {
 
     fn selection_actions(&mut self, ui: &mut Ui, count: usize) {
         if count>0&&self.editor.game().is_3d() {ui.label("Single 3D selection · Esc to clear");}
-        if count > 0 && !self.editor.game().is_3d() {
+        if count > 0 && !self.editor.game().is_3d() && !self.editor.game().is_hosted() {
             ui.label(format!("{count} selected · Ctrl-click to toggle · Esc to clear"));
             let enabled = self.editor.can_nudge_selection();
             ui.horizontal_wrapped(|ui| {
@@ -3620,6 +3627,10 @@ impl EditorApp {
 
     fn legacy_viewport(&mut self, ui: &mut Ui) {
         if self.editor.game().is_3d() { self.yard_viewport(ui);return; }
+        if self.editor.game().is_hosted() {
+            ui.centered_and_justified(|ui| ui.weak("The editor cannot draw this game: it has no orr_physics3d bodies.\nThe game's own window shows the picture. Edit here with the Hierarchy and the Inspector."));
+            return;
+        }
         let (rect, resp) = if self.editor.game().has_keyboard() {
             let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
             (rect, ui.interact(rect, egui::Id::new("arena_keyboard_viewport"), Sense::click_and_drag()))
@@ -3957,7 +3968,10 @@ impl EditorApp {
         });
         ui.horizontal(|ui| {
             ui.monospace(format!("checksum {:#018x}", tl.checksum));
-            ui.weak(format!("keyframes {}", tl.keyframes.len()));
+            // The state of a hosted game does not list its keyframes.
+            if !self.editor.game().is_hosted() {
+                ui.weak(format!("keyframes {}", tl.keyframes.len()));
+            }
             ui.weak(format!("branches {}", tl.branches));
             if tl.pending_edits > 0 {
                 ui.weak(format!("{} edit(s) pending", tl.pending_edits));

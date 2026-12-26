@@ -53,7 +53,7 @@ fn config(setup: &Setup, game: &str, scene: PathBuf) -> Result<ServerConfig, Str
     cfg.limits.tick_rate = setup.tick_rate;
     // The only file `orr save --write` can write; clients cannot name another one.
     cfg.limits.scene_path = Some(scene);
-    cfg.limits.game = GameHooks::new(game);
+    cfg.limits.game = GameHooks { user_game: true, ..GameHooks::new(game) };
     Ok(cfg)
 }
 

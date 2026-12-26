@@ -193,6 +193,33 @@ impl TypeRegistry {
         self
     }
 
+    /// Registers a type known only by its descriptor, for a tool that shows the values of a game
+    /// it was not compiled with. No `Frame` holds it, so every frame access answers `NotInFrame`.
+    pub fn register_described(&mut self, name: &'static str, kind: TypeKind, desc: TypeDesc) -> &mut Self {
+        let ops = Ops {
+            in_frame: |_| false,
+            ecs_name: |_| None,
+            has: |_, _| false,
+            bytes: |_, _| None,
+            bytes_mut: |_, _| None,
+            insert: |_, _, _| {},
+            remove: |_, _| false,
+            entities: |_| Vec::new(),
+            singleton_bytes: |_| &[],
+            singleton_bytes_mut: |_| &mut [],
+            default_bytes: Vec::new,
+        };
+        let size = desc.size();
+        self.types.insert(name, TypeInfo { name, kind, desc, size, init: None, follow_up: None, ops });
+        self
+    }
+
+    /// Takes over a type of another registry, with its hooks.
+    pub fn register_info(&mut self, info: &TypeInfo) -> &mut Self {
+        self.types.insert(info.name, info.clone());
+        self
+    }
+
     /// Replaces the descriptor of a registered type and sets its [`FollowUp`], for a game
     /// whose view of a shared type carries more than the type's own. Panics if `name` is not
     /// registered or `desc` does not fit it.
