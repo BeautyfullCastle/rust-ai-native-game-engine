@@ -367,7 +367,7 @@ cross-target checksum testing, or interactive native-window verification.
 
 Still outside this slice, and therefore **#102 remains open**:
 
-- Terrain contacts for boxes, capsules, general convex hulls, or arbitrary meshes
+- Terrain contacts for arbitrary meshes
 - Swept CCD, unrestricted high-speed contact, and deep-overlap recovery
 - Multiple terrain assets, streaming/chunking, rotated/scaled/moving terrain
 - Live terrain deformation or replacement with explicit cache invalidation
