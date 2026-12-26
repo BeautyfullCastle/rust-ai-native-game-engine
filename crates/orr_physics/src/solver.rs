@@ -129,7 +129,9 @@ pub(crate) fn prepare(cons: &mut [Constraint], xfs: &[Xf], vw: &mut [Vw], cfg: &
                 nmul(nmul(cfg.baumgarte, (p.sep + cfg.linear_slop).min(FP::ZERO)), inv_dt).max(-cfg.max_correction_speed)
             };
             let mut target = -bias;
-            if p.sep <= FP::ZERO && vn0 < -cfg.restitution_threshold {
+            // a bouncy point that reaches the surface this tick: the speculative target would eat the speed first
+            let hits = p.sep <= FP::ZERO || (c.restitution > FP::ZERO && nmul(vn0, cfg.dt) < -p.sep);
+            if hits && vn0 < -cfg.restitution_threshold {
                 target = target.max(-nmul(c.restitution, vn0));
             }
             p.target = target;

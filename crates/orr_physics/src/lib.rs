@@ -33,7 +33,8 @@
 //!    see sleeping bodies.
 //! 5. Semi-implicit Euler for velocities, warm start, fixed count of
 //!    sequential impulse iterations (friction then normal), Baumgarte
-//!    position correction with slop, restitution above a closing speed.
+//!    position correction with slop, restitution above a closing speed (also
+//!    for a speculative point that reaches the surface within the tick).
 //! 6. Sleep timers and islands, then integrate positions of the moving
 //!    bodies, write back, store the contact cache.
 //!
