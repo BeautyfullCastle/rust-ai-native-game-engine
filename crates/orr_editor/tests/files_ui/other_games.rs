@@ -23,7 +23,6 @@ fn says(h: &Harness<'_, EditorApp>, text: &str) -> bool {
     h.query_all_by_label_contains(text).next().is_some()
 }
 
-#[cfg(all(feature = "terrain-physics", feature = "navigation", feature = "collect-dodge"))]
 #[test]
 fn only_scenes_of_this_game_are_listed_until_asked() {
     let shot = std::env::var_os("ORR_OTHER_SHOTS").map(PathBuf::from);

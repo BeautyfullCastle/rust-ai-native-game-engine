@@ -9,6 +9,7 @@ fn scenes() -> PathBuf {
 }
 
 /// The first game listed for a scene, seen from a window of `here`.
+#[cfg(all(feature = "terrain-physics", feature = "navigation", feature = "collect-dodge"))]
 fn game_of(here: EditorGame, scene: &str) -> EditorGame {
     let scene = scenes().join(scene);
     match Readers::new(here, Path::new("")).classify(&scene, 0) {
