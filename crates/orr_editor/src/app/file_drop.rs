@@ -105,7 +105,7 @@ impl EditorApp {
             (Kind::Model, "orrmodel") => self.model_action(drag, view, at),
             (Kind::Model, "glb") => self.import_action(view, at),
             (Kind::Model, "gltf") => Err(GLTF_REFUSED.into()),
-            _ => Err("Only scenes and cooked .orrmodel models can be dropped here".into()),
+            _ => Err("Only scenes, .glb and .orrmodel models can be dropped here".into()),
         }
     }
 
