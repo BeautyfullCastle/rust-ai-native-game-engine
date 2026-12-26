@@ -1,6 +1,6 @@
 # Rust offline web delivery
 
-Build `orr_pkg` with optional `coop-web-authoring` on Linux, then:
+Build `orr_pkg` with optional `coop-web-authoring` on Linux or Windows, then:
 
 ```sh
 orr_pkg pack-coop-offline --build-dir trusted/dist --output new-game.html \

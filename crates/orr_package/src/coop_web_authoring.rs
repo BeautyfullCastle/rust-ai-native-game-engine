@@ -11,7 +11,7 @@ mod sampler;
 mod scene;
 #[cfg(feature = "coop-native-authoring")]
 mod native_scene;
-#[cfg(feature = "coop-native-authoring")]
+#[cfg(all(feature = "coop-native-authoring", target_os = "linux"))]
 mod native_bundle;
 use std::{
     collections::BTreeSet,
@@ -276,7 +276,7 @@ pub fn run_native_scene_cli(args: impl IntoIterator<Item = OsString>) -> u8 {
 }
 
 /// Package one explicitly trusted native player and admitted scene, without source/toolchain at runtime.
-#[cfg(feature = "coop-native-authoring")]
+#[cfg(all(feature = "coop-native-authoring", target_os = "linux"))]
 pub fn run_native_bundle_cli(args: impl IntoIterator<Item = OsString>) -> u8 {
     native_bundle::run_cli(args)
 }

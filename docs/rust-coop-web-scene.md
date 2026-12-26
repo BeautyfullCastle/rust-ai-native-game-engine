@@ -1,6 +1,6 @@
 # Rust Scene authoring for the web game
 
-Build the optional Linux tool with `cargo build --release -p orr_package --features coop-web-authoring --bin orr_pkg`.
+Build the optional Linux or Windows tool with `cargo build --release -p orr_package --features coop-web-authoring --bin orr_pkg`.
 
 ```sh
 orr_pkg create-coop-scene --wasm path/to/trusted/game.wasm --output new.scene.yaml \

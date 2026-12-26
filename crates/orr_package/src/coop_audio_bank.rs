@@ -77,14 +77,26 @@ fn snapshot(path: &Path, max: usize) -> Result<Vec<u8>, String> {
     recheck_directory(parent_path, &parent)?;
     Ok(bytes)
 }
+#[cfg(unix)]
+fn cue_argument(value: &OsString) -> Result<(String, PathBuf), String> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let raw=value.as_bytes();let split=raw.iter().position(|c|*c==b'=').ok_or("cue requires NAME=PATH")?;let name=std::str::from_utf8(&raw[..split]).map_err(|_|"cue name must be UTF-8")?.to_owned();let path=PathBuf::from(OsString::from_vec(raw[split+1..].to_vec()));Ok((name, path))
+}
+#[cfg(windows)]
+fn cue_argument(value: &OsString) -> Result<(String, PathBuf), String> {
+    let (name, path) = value
+        .to_str()
+        .and_then(|v| v.split_once('='))
+        .ok_or("cue requires NAME=PATH in Unicode")?;
+    Ok((name.to_owned(), PathBuf::from(path)))
+}
 impl Options {
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
-        use std::os::unix::ffi::{OsStrExt, OsStringExt};
         let mut args = Vec::new();
         let mut bytes = 0usize;
         for arg in arguments {
             bytes = bytes
-                .checked_add(arg.as_bytes().len() + 1)
+                .checked_add(arg.as_encoded_bytes().len() + 1)
                 .ok_or("argument overflow")?;
             if bytes > 64 * 1024 || args.len() >= 24 {
                 return Err("arguments exceed fixed bank bounds".into());
@@ -97,7 +109,7 @@ impl Options {
         let (mut cues, mut license, mut output) = (Vec::new(), None, None);
         for p in args.chunks_exact(2) {
             match p[0].to_str(){
-            Some("--cue")=>{let raw=p[1].as_bytes();let split=raw.iter().position(|c|*c==b'=').ok_or("cue requires NAME=PATH")?;let name=std::str::from_utf8(&raw[..split]).map_err(|_|"cue name must be UTF-8")?.to_owned();let path=PathBuf::from(OsString::from_vec(raw[split+1..].to_vec()));cues.push((name,path));},
+            Some("--cue")=>{let (name,path)=cue_argument(&p[1])?;cues.push((name,path));},
             Some("--license") if license.is_none()=>license=Some(PathBuf::from(&p[1])),
             Some("--output") if output.is_none()=>output=Some(PathBuf::from(&p[1])),
             _=>return Err("unknown, duplicate or obsolete option; external --importer/commands are not supported".into()),

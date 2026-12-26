@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::json;
-use std::{fs, os::unix::fs::symlink};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+use std::fs;
 fn fixture() -> tempfile::TempDir {
     let t = tempfile::tempdir().unwrap();
     fs::create_dir(t.path().join("build")).unwrap();
@@ -104,6 +106,7 @@ fn canonical_relative_paths_and_kind_must_match() {
     assert!(load(root).is_err());
     assert!(!root.join("out.html").exists());
 }
+#[cfg(unix)]
 #[test]
 fn symlink_recipe_directory_leaf_and_output_parent_refused() {
     let t = fixture();

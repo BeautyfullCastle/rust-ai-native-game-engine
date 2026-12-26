@@ -1,11 +1,11 @@
 //! Portable recipe admission only: no build execution, fetching, or script overrides.
 use super::{absolute, manifest, prepared::snapshot};
 use crate::authoring_io::{directory, recheck_directory};
+#[cfg(target_os = "linux")]
 use rustix::fs::{openat, Mode, OFlags};
 use serde_json::Value;
 use std::{
     ffi::OsString,
-    fs::File,
     path::{Path, PathBuf},
 };
 const MAX_RECIPE: usize = 8192;
@@ -42,6 +42,28 @@ impl Recipe {
         Ok(())
     }
 }
+#[cfg(target_os = "linux")]
+fn require_regular_leaf(fd: &std::fs::File, path: &Path) -> Result<(), String> {
+    let leaf = std::fs::File::from(
+        openat(
+            fd,
+            path.file_name().ok_or("missing recipe input name")?,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| e.to_string())?,
+    );
+    if !leaf.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("recipe input must be a regular non-symlink file".into());
+    }
+    Ok(())
+}
+#[cfg(windows)]
+fn require_regular_leaf(_: &crate::authoring_io::Directory, path: &Path) -> Result<(), String> {
+    orr_fsid::open_file(path)
+        .map(drop)
+        .map_err(|e| format!("recipe input must be a regular non-link file: {e}"))
+}
 fn input_path(root: &Path, value: &Value, is_directory: bool) -> Result<PathBuf, String> {
     let text = value
         .as_str()
@@ -62,18 +84,7 @@ fn input_path(root: &Path, value: &Value, is_directory: bool) -> Result<PathBuf,
     } else {
         let parent = path.parent().ok_or("missing recipe input parent")?;
         let fd = directory(parent)?;
-        let leaf = File::from(
-            openat(
-                &fd,
-                path.file_name().ok_or("missing recipe input name")?,
-                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|e| e.to_string())?,
-        );
-        if !leaf.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("recipe input must be a regular non-symlink file".into());
-        }
+        require_regular_leaf(&fd, &path)?;
         recheck_directory(parent, &fd)?;
     }
     Ok(path)

@@ -14,7 +14,7 @@ fn native_scene_command_feature_contract() {
         .arg(&out)
         .output()
         .unwrap();
-    if cfg!(all(feature = "coop-native-authoring", target_os = "linux")) {
+    if cfg!(all(feature = "coop-native-authoring", any(target_os = "linux", windows))) {
         assert!(
             result.status.success(),
             "{}",
@@ -29,7 +29,7 @@ fn native_scene_command_feature_contract() {
         assert!(!out.exists());
     }
 }
-#[cfg(all(feature = "coop-native-authoring", target_os = "linux"))]
+#[cfg(all(feature = "coop-native-authoring", any(target_os = "linux", windows)))]
 #[test]
 fn native_cli_rejects_invalid_duplicate_and_web_flags_without_publication() {
     let dir = tempfile::tempdir().unwrap();
@@ -69,7 +69,7 @@ fn native_cli_rejects_invalid_duplicate_and_web_flags_without_publication() {
     assert!(!out.exists());
 }
 
-#[cfg(all(feature = "coop-native-authoring", target_os = "linux"))]
+#[cfg(all(feature = "coop-native-authoring", any(target_os = "linux", windows)))]
 #[test]
 #[ignore = "requires ORR_NATIVE_SCENE_WASM: trusted exact-source WASM and Node on PATH"]
 fn existing_web_command_executes_real_wasm_and_matches_native_yaml() {

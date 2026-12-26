@@ -133,7 +133,7 @@ this starter's policy, without changing the engine's raw replay format. Full
 scene/input descriptors are bound by the admitted compiled game and bundle, not
 embedded or authenticated by raw ORRP alone.
 
-The Linux x86-64 `bundle` feature packages one already-trusted concrete runtime,
+The `bundle` feature (Linux or Windows, x86-64) packages one already-trusted concrete runtime,
 one admitted scene, a fixed launcher and a deterministic receipt. The selected
 runtime must be compiled with `ORR_STATIC_STANDALONE_BUILD_SHA` set to the exact
 reviewed 40-hex source revision. `--provenance` fails when that stamp is absent or
@@ -163,3 +163,30 @@ runtime prerequisites. A relocated source-hidden launch and actual X11 input /
 framebuffer evidence are separate required native gates. CPU controller tests,
 compilation or identity queries alone do not establish successful presentation,
 source-hidden delivery, physical keyboard hardware or physical GPU acceptance.
+
+### Windows
+
+Build the player with a static C runtime, stage a fresh copy (Cargo output is hard
+linked and is refused), then pack it. In PowerShell from the repository root:
+
+```powershell
+$env:ORR_STATIC_STANDALONE_BUILD_SHA = git rev-parse HEAD
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
+cargo build --release -p orr_static_starter --no-default-features --features standalone --bin delivery-player
+Remove-Item Env:RUSTFLAGS
+New-Item -ItemType Directory C:\Games\stage
+Copy-Item target\release\delivery-player.exe C:\Games\stage\
+$hash = (Get-FileHash C:\Games\stage\delivery-player.exe -Algorithm SHA256).Hash.ToLower()
+cargo run --release -p orr_static_starter --no-default-features --features bundle --bin bundle -- delivery --runtime C:\Games\stage\delivery-player.exe --runtime-sha256 $hash --scene examples\static-game-starter\scenes\delivery.scene.yaml --output C:\Games\MyGame --source-sha $env:ORR_STATIC_STANDALONE_BUILD_SHA --trusted-runtime
+```
+
+Give the whole `MyGame` folder to the player, who double-clicks `run-game.cmd`.
+It needs a Direct3D 12 or Vulkan graphics driver. Without `crt-static` the player
+also needs `VCRUNTIME140.dll`, and the packer warns about that.
+
+Differences from the Linux bundle:
+
+- `run-game.cmd` accepts no arguments. For `--record` or `--observe` run `bin\standalone.exe --scene scene\game.scene.yaml` directly.
+- The target is `x86_64-pc-windows-msvc`, the runtime is admitted by its PE header, and file modes in `bundle.json` are 0.
+- Links, junctions, hard-linked inputs and names that Win32 rewrites (trailing dot or space) are refused. The output must be on a drive letter, not a UNC path.
+- There is no directory sync, so a power loss right after publication is not covered.

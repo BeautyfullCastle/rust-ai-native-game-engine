@@ -1,4 +1,4 @@
-//! Export the one concrete Linux user-game runtime through the starter bundler.
+//! Export the one concrete Linux or Windows user-game runtime through the starter bundler.
 use std::{collections::BTreeMap, path::PathBuf};
 
 use orr_collect_delivery_game::game::CollectDeliveryGame;

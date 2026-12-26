@@ -26,5 +26,5 @@ impl orr_sim::SimCommand for NoCommand {
     }
 }
 
-#[cfg(all(feature = "bundle", target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(feature = "bundle", any(target_os = "linux", windows), target_arch = "x86_64"))]
 pub mod bundle;

@@ -3,7 +3,7 @@ use std::{env, path::PathBuf};
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" {
-        println!("orr_pkg <install PROJECT [--dry-run] --path SOURCE [--dependency-path SOURCE]... | keep PROJECT NAME [--dry-run] | remove PROJECT NAME [--dry-run] | restore PROJECT NAME DIGEST [--dry-run] | list PROJECT | explain PROJECT NAME | verify PROJECT [--package NAME] | export-source PROJECT NAME --output NEW_DIR | inspect SOURCE>\nOptional authoring (Linux; create-sprite, create-assembled, create-uv-model, create-retextured-model and create-animated-sequence also run on Windows): pack-coop-native --help (requires coop-native-authoring, trusted native runtime); create-coop-native-scene --help (requires coop-native-authoring feature, no Node/WASM); orr_pkg create-assembled/create-uv-model/create-retextured-model --help (requires model-authoring feature); create-animated-sequence --help (requires animation-authoring feature); create-sprite --help (requires sprite-authoring feature); create-coop-audio-bank[-from-wav] --help (requires audio-authoring feature); deployment --help (requires deployment-authoring feature); bootstrap-user-game --help (requires bootstrap-authoring feature); build-coop-recipe/copy-coop-web-assets/pack-coop-offline/create-coop-scene/create-coop-animation/compose-coop-animations --help (requires coop-web-authoring feature).\nOffline content only. Runtime capabilities must be validated by the consuming host.");
+        println!("orr_pkg <install PROJECT [--dry-run] --path SOURCE [--dependency-path SOURCE]... | keep PROJECT NAME [--dry-run] | remove PROJECT NAME [--dry-run] | restore PROJECT NAME DIGEST [--dry-run] | list PROJECT | explain PROJECT NAME | verify PROJECT [--package NAME] | export-source PROJECT NAME --output NEW_DIR | inspect SOURCE>\nOptional authoring (Linux; create-sprite, create-assembled, create-uv-model, create-retextured-model, create-animated-sequence, create-coop-native-scene, create-coop-audio-bank[-from-wav], deployment and the coop web commands also run on Windows): pack-coop-native --help (requires coop-native-authoring, trusted native runtime); create-coop-native-scene --help (requires coop-native-authoring feature, no Node/WASM); orr_pkg create-assembled/create-uv-model/create-retextured-model --help (requires model-authoring feature); create-animated-sequence --help (requires animation-authoring feature); create-sprite --help (requires sprite-authoring feature); create-coop-audio-bank[-from-wav] --help (requires audio-authoring feature); deployment --help (requires deployment-authoring feature); bootstrap-user-game --help (requires bootstrap-authoring feature); build-coop-recipe/copy-coop-web-assets/pack-coop-offline/create-coop-scene/create-coop-animation/compose-coop-animations --help (requires coop-web-authoring feature).\nOffline content only. Runtime capabilities must be validated by the consuming host.");
         return Ok(());
     }
     let engine = Runtime::content_only().engine_version;
@@ -112,45 +112,45 @@ fn main() {
     }
 
     if env::args_os().nth(1).is_some_and(|arg| arg == "create-coop-native-scene") {
-        #[cfg(all(feature = "coop-native-authoring", target_os = "linux"))]
+        #[cfg(all(feature = "coop-native-authoring", any(target_os = "linux", windows)))]
         std::process::exit(i32::from(orr_package::coop_web_authoring::run_native_scene_cli(env::args_os().skip(2))));
-        #[cfg(not(all(feature = "coop-native-authoring", target_os = "linux")))]
-        { eprintln!("Native Scene authoring requires Linux with --features coop-native-authoring; no input/output opened"); std::process::exit(2); }
+        #[cfg(not(all(feature = "coop-native-authoring", any(target_os = "linux", windows))))]
+        { eprintln!("Native Scene authoring requires Linux or Windows with --features coop-native-authoring; no input/output opened"); std::process::exit(2); }
     }
 
     if env::args_os().nth(1).is_some_and(|arg| arg == "build-coop-recipe" || arg == "copy-coop-web-assets") {
-        #[cfg(all(feature="coop-web-authoring",target_os="linux"))]
+        #[cfg(all(feature="coop-web-authoring",any(target_os="linux",windows)))]
         {
             let recipe=env::args_os().nth(1).is_some_and(|arg|arg=="build-coop-recipe");
             let code=if recipe { orr_package::coop_web_authoring::run_recipe_cli(env::args_os().skip(2)) } else { orr_package::coop_web_authoring::run_copy_cli(env::args_os().skip(2)) };
             std::process::exit(i32::from(code));
         }
-        #[cfg(not(all(feature="coop-web-authoring",target_os="linux")))]
-        { eprintln!("Web recipe/copy requires Linux with coop-web-authoring; no input/output opened"); std::process::exit(2); }
+        #[cfg(not(all(feature="coop-web-authoring",any(target_os="linux",windows))))]
+        { eprintln!("Web recipe/copy requires Linux or Windows with coop-web-authoring; no input/output opened"); std::process::exit(2); }
     }
 
     if env::args_os().nth(1).is_some_and(|arg| arg == "pack-coop-offline") {
-        #[cfg(all(feature="coop-web-authoring",target_os="linux"))]
+        #[cfg(all(feature="coop-web-authoring",any(target_os="linux",windows)))]
         std::process::exit(i32::from(orr_package::coop_web_authoring::run_offline_cli(env::args_os().skip(2))));
-        #[cfg(not(all(feature="coop-web-authoring",target_os="linux")))]
-        { eprintln!("Offline web packing requires Linux with coop-web-authoring; no input/output opened"); std::process::exit(2); }
+        #[cfg(not(all(feature="coop-web-authoring",any(target_os="linux",windows))))]
+        { eprintln!("Offline web packing requires Linux or Windows with coop-web-authoring; no input/output opened"); std::process::exit(2); }
     }
 
     if env::args_os().nth(1).is_some_and(|arg| arg == "create-coop-scene") {
-        #[cfg(all(feature = "coop-web-authoring", target_os = "linux"))]
+        #[cfg(all(feature = "coop-web-authoring", any(target_os = "linux", windows)))]
         std::process::exit(i32::from(orr_package::coop_web_authoring::run_scene_cli(env::args_os().skip(2))));
-        #[cfg(not(all(feature = "coop-web-authoring", target_os = "linux")))]
-        { eprintln!("Web Scene authoring requires Linux with --features coop-web-authoring; no input/output opened"); std::process::exit(2); }
+        #[cfg(not(all(feature = "coop-web-authoring", any(target_os = "linux", windows))))]
+        { eprintln!("Web Scene authoring requires Linux or Windows with --features coop-web-authoring; no input/output opened"); std::process::exit(2); }
     }
 
     if env::args_os().nth(1).is_some_and(|arg| arg == "create-coop-animation" || arg == "compose-coop-animations") {
-        #[cfg(all(feature = "coop-web-authoring", target_os = "linux"))]
+        #[cfg(all(feature = "coop-web-authoring", any(target_os = "linux", windows)))]
         {
             let compose=env::args_os().nth(1).is_some_and(|arg|arg=="compose-coop-animations");
             std::process::exit(i32::from(orr_package::coop_web_authoring::run_cli(env::args_os().skip(2),compose)));
         }
-        #[cfg(not(all(feature = "coop-web-authoring", target_os = "linux")))]
-        { eprintln!("Web animation authoring requires Linux with --features coop-web-authoring; no input/output opened"); std::process::exit(2); }
+        #[cfg(not(all(feature = "coop-web-authoring", any(target_os = "linux", windows))))]
+        { eprintln!("Web animation authoring requires Linux or Windows with --features coop-web-authoring; no input/output opened"); std::process::exit(2); }
     }
 
     if env::args_os().nth(1).is_some_and(|arg| arg == "bootstrap-user-game") {
@@ -164,24 +164,24 @@ fn main() {
     }
 
     if env::args_os().nth(1).is_some_and(|arg| arg == "deployment") {
-        #[cfg(all(feature = "deployment-authoring", target_os = "linux"))]
+        #[cfg(all(feature = "deployment-authoring", any(target_os = "linux", windows)))]
         std::process::exit(i32::from(orr_package::deployment_manifest::run_cli(env::args_os().skip(2))));
-        #[cfg(not(all(feature = "deployment-authoring", target_os = "linux")))]
+        #[cfg(not(all(feature = "deployment-authoring", any(target_os = "linux", windows))))]
         {
-            eprintln!("Deployment authoring requires a Linux build with --features deployment-authoring; no input or output opened");
+            eprintln!("Deployment authoring requires a Linux or Windows build with --features deployment-authoring; no input or output opened");
             std::process::exit(2);
         }
     }
 
     if env::args_os().nth(1).is_some_and(|arg| arg == "create-coop-audio-bank" || arg == "create-coop-audio-bank-from-wav") {
-        #[cfg(all(feature = "audio-authoring", target_os = "linux"))]
+        #[cfg(all(feature = "audio-authoring", any(target_os = "linux", windows)))]
         {
             let kind = if env::args_os().nth(1).is_some_and(|arg| arg == "create-coop-audio-bank-from-wav") { orr_package::coop_audio_bank::InputKind::Wav } else { orr_package::coop_audio_bank::InputKind::Pcm };
             std::process::exit(i32::from(orr_package::coop_audio_bank::run_cli(env::args_os().skip(2), kind)));
         }
-        #[cfg(not(all(feature = "audio-authoring", target_os = "linux")))]
+        #[cfg(not(all(feature = "audio-authoring", any(target_os = "linux", windows))))]
         {
-            eprintln!("Audio bank authoring requires a Linux build with --features audio-authoring; no input or output opened");
+            eprintln!("Audio bank authoring requires a Linux or Windows build with --features audio-authoring; no input or output opened");
             std::process::exit(2);
         }
     }
