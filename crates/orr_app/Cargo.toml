@@ -16,6 +16,8 @@ default = ["audio-native", "gamepad"]
 audio-native = ["orr_audio/native"]
 # Game controllers through `gilrs` (MIT OR Apache-2.0): the `InputContext` pad helpers read them. Without it the pads stay unconnected.
 gamepad = ["dep:gilrs"]
+# `--erp`: the running game serves ERP to local tools (`orr`). Off by default, so a packed game has no listener.
+erp = ["dep:orr_edit", "dep:orr_remote", "dep:serde_json"]
 
 [dependencies]
 bytemuck = "1"
@@ -39,6 +41,10 @@ orr_reflect = { path = "../orr_reflect" }
 # `--host` and `--connect`: the relay server (without its binary's dependencies) and a socket link to it.
 orr_server = { path = "../orr_server", default-features = false }
 orr_relay_net = { path = "../orr_relay_net" }
+# `--erp` (feature `erp`): the host of the editor and `orr`, without its sample games.
+orr_edit = { path = "../orr_edit", optional = true }
+orr_remote = { path = "../orr_remote", default-features = false, optional = true }
+serde_json = { version = "1", optional = true }
 # Ogg Vorbis sounds: the decoder (MIT OR Apache-2.0) and its container reader (BSD-3-Clause), in Rust only.
 lewton = "0.10.2"
 ogg = "0.8"
@@ -58,6 +64,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 [dev-dependencies]
 bytemuck = { version = "1", features = ["derive"] }
 tempfile = "3"
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 orr_fp = { path = "../orr_fp" }
 orr_games = { path = "../orr_games" }
 orr_sample = { path = "../orr_sample" }

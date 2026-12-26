@@ -21,6 +21,10 @@ mod clicks;
 #[cfg(windows)]
 mod console;
 mod dial;
+#[cfg(feature = "erp")]
+mod erp;
+#[cfg(all(test, feature = "erp"))]
+mod erp_tests;
 mod font;
 mod gamepad;
 mod glyphs;
