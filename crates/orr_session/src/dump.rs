@@ -16,7 +16,7 @@
 //! desync_tick u64  local_checksum u64 (0 = none)
 //! report_count u32, per report: slot u8, checksum u64
 //! anchor_tick u64  anchor_checksum u64  frame_len u32  lz4(size-prefixed) frame
-//!   (anchor_tick 0 with an empty frame = start from Game::setup)
+//!   (anchor_tick 0 with an empty frame = start from Game::setup; with a frame = start from it)
 //! tick_count u32, per tick: tick u64, per slot: flags u8, input bytes,
 //!   command_count u32, per command: len u32, bytes
 //! checksum u64 (xxh3 of everything before)
@@ -76,7 +76,7 @@ pub struct DesyncDump {
     pub reports: Vec<(u8, u64)>,
     pub anchor_tick: u64,
     pub anchor_checksum: u64,
-    /// `Frame::to_bytes` of the anchor (empty when `anchor_tick` is 0).
+    /// `Frame::to_bytes` of the anchor; empty at tick 0 unless the run started from a scene.
     pub anchor_frame: Vec<u8>,
     /// Confirmed bundles after the anchor, in tick order, no gaps.
     pub ticks: Vec<Bundle>,
@@ -252,7 +252,7 @@ impl DesyncDump {
         if std::mem::size_of::<G::Input>() as u32 != self.input_size {
             return Err(DumpError::Mismatch("input size"));
         }
-        if self.anchor_tick > 0 {
+        if !self.anchor_frame.is_empty() {
             let frame = Frame::from_bytes(sim.registry().clone(), &self.anchor_frame).map_err(DumpError::BadSnapshot)?;
             if frame.tick() != self.anchor_tick || frame.checksum() != self.anchor_checksum {
                 return Err(DumpError::Mismatch("anchor frame"));

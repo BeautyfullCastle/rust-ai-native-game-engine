@@ -166,6 +166,9 @@ source-hidden delivery, physical keyboard hardware or physical GPU acceptance.
 
 ### Windows
 
+A game project made with `orr new` needs none of this: run `orr pack` (`orr help pack`). The steps
+below are for this starter, whose bundle also records a source commit and runtime hash.
+
 Build the player with a static C runtime, stage a fresh copy (Cargo output is hard
 linked and is refused), then pack it. In PowerShell from the repository root:
 

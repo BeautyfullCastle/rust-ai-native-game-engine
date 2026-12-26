@@ -29,6 +29,7 @@
 - **재질 텍스처와 스키닝 모델**: 표면 셰이더가 `// @texture` 줄로 PNG 이미지를 최대 4장 선언하고 읽는다. 이미지는 밉 단계와 반복 샘플러로 걸러진다. `orr_gfx::Material`의 `texture_0`~`texture_3`이 경로를 가지고, 인스펙터 재질 칸에서 고른다. 같은 셰이더가 스키닝 모델에도 적용된다. Forest Valley 지형이 풀·바위 디테일 이미지를 쓴다. [rendering-architecture.md](rendering-architecture.md) 1.16절.
 - **캐스케이드 그림자**: 해 그림자가 최대 4단계로 시점을 따라간다. 가까운 그림자는 선명하고 먼 그림자도 보인다. `orr_gfx::Light::shadow_cascades`로 정한다. [rendering-architecture.md](rendering-architecture.md) 1.17절.
 - **`orr new` (2026-12-25, #628, 윈도우)**: `orr new <폴더>`가 저장소 밖에 `orr_app` 2D 게임 프로젝트를 만든다. 호스트가 필요 없고 `--name`, `--engine`을 받는다. 한글과 공백이 든 폴더에 만든 프로젝트를 빌드하고 240틱까지 실행한 캡처를 확인했다. 창에서 키보드로 해 보는 확인은 하지 않았다. [getting-started.md](getting-started.md).
+- **`orr pack` (2026-12-26, 윈도우)**: `orr new` 프로젝트를 명령 하나로 실행 파일과 `scenes`·`assets`만 담은 새 폴더로 묶는다. `orr new`의 시작 배치는 `scenes/level.scene.yaml`로 옮겼고, 씬 파일이 있어도 `--host`/`--connect`가 된다. 묶은 게임은 콘솔 없이 뜨고 실패 이유를 메시지 상자로 보이며, 빌드한 PC의 경로를 담지 않는다. 리눅스와 깨끗한 PC에서는 확인하지 않았다.
 - **3D 뷰포트 손잡이 (2026-12-25, #627, 윈도우)**: 이동·회전·크기 손잡이(Q/W/E/R, Ctrl 스냅, 드래그 한 번에 Undo 한 번). kittest와 캡처로 확인했고, 사람이 창에서 마우스로 하는 확인은 하지 않았다. 2D와 여러 개 선택은 지원하지 않는다. [editor-transform-gizmo.md](editor-transform-gizmo.md).
 - **프로파일러 (2026-12-26, #629)**: `orr profile`, ERP `sim.profile`, 에디터 Profiler 탭에서 시뮬레이션 시스템별 시간을 본다. 기본은 꺼져 있다. GPU 시간과 `orr_app` 창은 재지 않는다. [profiler.md](profiler.md).
 - **Files 탭 (2026-12-26, #630)**: 에디터 아래쪽에서 프로젝트의 장면·모델·이미지·셰이더·소리 파일을 폴더별로 보고, 이름과 종류로 거르고, PNG를 미리 보고, 장면을 두 번 눌러 연다. 읽기 전용이다. 탐색기 열기는 명령 인수만 시험했고 실제로 눌러 보지 않았다. [editor-files.md](editor-files.md).

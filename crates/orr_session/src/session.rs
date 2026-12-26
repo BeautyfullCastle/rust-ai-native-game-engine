@@ -395,6 +395,13 @@ impl<G: Game, S: InputSource<G>> Session<G, S> {
         Self::from_sim(sim, cfg, source, next_send_tick)
     }
 
+    /// Like [`new`](Self::new), but `setup` fills the first frame in place of `Game::setup`.
+    pub fn from_setup(cfg: SessionConfig, source: S, setup: impl FnOnce(&mut Frame)) -> Self {
+        let sim = Simulation::<G>::with_setup(cfg.tick_rate, cfg.seed, cfg.build_id, setup);
+        let next_send_tick = 1 + cfg.input_delay as u64;
+        Self::from_sim(sim, cfg, source, next_send_tick)
+    }
+
     /// Wraps `sim`, whose current tick becomes the verified tick.
     fn from_sim(sim: Simulation<G>, cfg: SessionConfig, source: S, next_send_tick: u64) -> Self {
         let verified_tick = sim.tick();

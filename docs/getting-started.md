@@ -201,12 +201,18 @@ target\release\orr_editor.exe --game yard3d
 
 ## 5. 내 프로젝트 만들고 실행하기
 
-Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다.
+Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다.
 
 ```powershell
 target\release\orr.exe new C:\Games\my_game
 cd C:\Games\my_game
 cargo run --profile iterate
+```
+
+시작 배치는 `scenes/level.scene.yaml`에 있습니다. 게임을 남에게 주려면 `orr pack [<프로젝트 폴더>] [--out <폴더>]`를 씁니다. 윈도우에서는 C 런타임을 정적으로 넣어 릴리스로 빌드하고, 실행 파일과 `assets`·`scenes` 폴더만 담은 새 폴더(기본 `dist\<이름>`)를 만듭니다. 있는 폴더에는 쓰지 않습니다. 받는 사람은 실행 파일을 더블클릭합니다. 콘솔 창은 뜨지 않고, 시작에 실패하면 이유를 메시지 상자로 보여 줍니다(`cargo run`은 콘솔을 그대로 씁니다). 프로그램 안의 홈·cargo·프로젝트·엔진 폴더 경로는 바꿔 넣어서 사용자 이름이 남지 않습니다. 씬 파일이 있는 게임도 `--host`/`--connect`가 되며, 씬이 서로 다르면 접속이 거절됩니다. 게임이 실행 중에 읽는 파일은 `assets`나 `scenes`에 두고 `data_file`로 엽니다. 이전 `orr new`로 만든 프로젝트는 읽는 파일이 없어 그대로 묶입니다. 자세한 조건은 `orr help pack`에 있습니다.
+
+```powershell
+target\release\orr.exe pack C:\Games\my_game
 ```
 
 폴더는 없거나 비어 있어야 합니다. 이름을 크레이트 이름으로 쓸 수 없으면(한글, 공백, 숫자로 시작) `--name`을 주고, `orr.exe`를 다른 곳에 두었으면 `--engine <저장소 경로>`를 줍니다. 아래는 에디터에서 여는 프로젝트입니다.

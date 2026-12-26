@@ -5,8 +5,8 @@
 //! a few calls to a running host (the editor started with `--erp`, or the
 //! headless `orr_remote_host`), through the same call logic, texts and op
 //! format the MCP adapter `orr_mcp` uses. `orr help` documents the commands.
-//! `orr new` and `orr hull` are the exceptions: they write files (a game
-//! project, a hull collider) and need no host.
+//! `orr new`, `orr pack` and `orr hull` are the exceptions: they write files (a
+//! game project, a folder to share, a hull collider) and need no host.
 //!
 //! Exit codes: 0 ok, 1 the command failed (an ERP error), 2 usage error,
 //! 3 connection or authentication error, 4 checks failed (`verify`, `apply`).
@@ -18,6 +18,7 @@ mod gameplay;
 mod hull;
 mod new_project;
 mod ops;
+mod pack;
 mod profile;
 
 use std::io::Write;
@@ -188,6 +189,7 @@ fn main() -> ExitCode {
     let local = match cmd.as_str() {
         "new" => Some(new_project::run(&rest[1..], g.json)),
         "hull" => Some(hull::run(&rest[1..], g.json)),
+        "pack" => Some(pack::run(&rest[1..], g.json)),
         _ => None,
     };
     if let Some(result) = local {

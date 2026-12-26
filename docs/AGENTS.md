@@ -60,6 +60,7 @@ Do not accept or apply what you have not verified. Keep changes small and focuse
 | `orr load <file> [--discard-unsaved]` | replace the scene with a file and clear the history; refused over unsaved edits without the flag | `scene_edit` |
 | `orr agents-md` | this guide, generated from the host | `read` |
 | `orr hull <model.gltf\|.glb> --out <file> [--scale N] [--faces N]` | local: make a convex hull collider file from a model (`docs/physics3d-convex-hull.md`); never overwrites | no host |
+| `orr pack [<project folder>] [--out <folder>]` | local: build a game project in release into a new folder to give to players (program, `assets`, `scenes`); refuses an existing folder | no host |
 
 Ops (for `apply`, `propose`; `set` and friends are the same words as commands):
 
