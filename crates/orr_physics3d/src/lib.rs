@@ -78,6 +78,9 @@
 //!    faster than the threshold at the start of the tick leaves at
 //!    `restitution` times that speed. A static contact instead derives the
 //!    speed at the surface from the height left at the start of the tick.
+//!    The static contacts of one pair are solved together: friction at every
+//!    point, then normal sweeps until they agree (at most 8), so a box that
+//!    lands flat neither spins nor slides.
 //!    Substeps instead of iterations is what keeps a stack up: 8 x 1 holds
 //!    a 20 box stack, 1 x 8 does not hold 12.
 //! 5. Sleep timers and islands (union-find over contacts between dynamic
