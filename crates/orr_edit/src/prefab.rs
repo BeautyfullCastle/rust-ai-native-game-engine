@@ -129,8 +129,8 @@ fn same_names(a: &[(String, Value)], b: &[(String, Value)]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.0 == y.0)
 }
 
-/// Leaf differences `(path, base, live)`. Structs, tagged values of one variant
-/// and same-length arrays recurse; every other difference is one leaf.
+/// Leaf differences `(path, base, live)`. Structs, tagged values of one variant (except a
+/// quaternion) and same-length arrays recurse; every other difference is one leaf.
 fn leaf_diffs(base: &Value, live: &Value, path: &str, out: &mut Vec<(String, Value, Value)>) {
     if base == live {
         return;
@@ -141,7 +141,8 @@ fn leaf_diffs(base: &Value, live: &Value, path: &str, out: &mut Vec<(String, Val
                 leaf_diffs(x, y, &join(path, name), out);
             }
         }
-        (Value::Variant(n1, a), Value::Variant(n2, b)) if n1 == n2 && same_names(a, b) => {
+        // Writing one part of a quaternion alone is refused as not unit length.
+        (Value::Variant(n1, a), Value::Variant(n2, b)) if n1 == n2 && same_names(a, b) && !is_quaternion(n1, a) => {
             for ((name, x), (_, y)) in a.iter().zip(b) {
                 leaf_diffs(x, y, &join(path, name), out);
             }
@@ -153,6 +154,10 @@ fn leaf_diffs(base: &Value, live: &Value, path: &str, out: &mut Vec<(String, Val
         }
         _ => out.push((path.to_string(), base.clone(), live.clone())),
     }
+}
+
+fn is_quaternion(kind: &str, parts: &[(String, Value)]) -> bool {
+    kind == "unit" && parts.iter().map(|(n, _)| n.as_str()).eq(["x", "y", "z", "w"])
 }
 
 fn set_at(value: &mut Value, path: &[PathSeg], new: Value) -> bool {
