@@ -133,7 +133,7 @@ fn snapshot(options: &Options) -> Result<Snapshot, String> {
         total: 0,
         count: 0,
     };
-    for name in super::offline::asset_names()
+    for name in super::super::offline::asset_names()
         .iter()
         .copied()
         .filter(|n| *n != "game.wasm")

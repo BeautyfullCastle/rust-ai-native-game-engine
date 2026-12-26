@@ -2,7 +2,6 @@
 use super::*;
 #[path = "linux_process.rs"]
 mod process_group;
-use process_group::*;
 pub(super) use process_group::run_bounded;
 use std::{
     fs::OpenOptions,

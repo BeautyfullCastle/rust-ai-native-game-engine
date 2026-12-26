@@ -83,7 +83,7 @@ fn drain(stream: &mut impl Read, bytes: &mut Vec<u8>, remaining: usize) -> Resul
         Err(e) => Err(error(e)),
     }
 }
-pub(super) fn run_bounded(
+pub(in crate::bundle) fn run_bounded(
     command: &mut Command,
     timeout: Duration,
     max_output: usize,

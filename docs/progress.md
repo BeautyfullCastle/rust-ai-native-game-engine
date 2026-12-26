@@ -135,6 +135,7 @@
 - lock 없는 새 사용자 게임의 빌드 (#620 리허설에서 발견, 2026-12-21): 이 저장소의 `Cargo.lock` 없이 엔진 크레이트를 경로로 쓰는 프로젝트는 Cargo가 `h3-webtransport` 0.1.3(`h3` 0.0.9)을 골라 `h3-quinn` 0.0.10(`h3` 0.0.8)과 어긋나 `orr_net`이 컴파일되지 않았다. `orr_net`이 `h3` 네 크레이트를 `=`로 고정하고, 옛 엔진 커밋에 고정된 bootstrap(`tools/bootstrap_user_game.py`, `orr_pkg bootstrap-user-game`)은 생성 `Cargo.toml`에 해석 전용 고정(`cfg(any())`, 컴파일 안 됨)을 넣는다. 이미 만든 프로젝트는 `cargo update -p h3-webtransport --precise 0.1.2`로 고친다. `Cargo.lock`은 그대로다.
 - CI 간헐 실패 `Text file busy` (2026-12-26): `orr_cli` `new_project` 시험이 방금 복사한 실행 파일을 돌릴 때, 다른 시험 스레드가 fork한 자식이 쓰기 핸들을 잠깐 물고 있으면 리눅스가 실행을 거절했다(main `db44472d` CI 실패). 시험이 이 오류만 최대 10초 다시 시도한다. 병렬 반복 실행에서 수정 전 2,713회 중 489회, 수정 후 2,760회 중 0회 실패했다. 제품 코드는 바꾸지 않았다. CI가 돌리지 않는 기능별 시험에도 복사 후 실행하는 곳이 있다(예: `orr_sample` `project_cli`의 `project` 기능).
 - TAA와 `motion_blur`의 물체별 움직임 벡터는 절차 도형, 정적 모델 인스턴스, 스키닝 모델에만 있다. 표면 셰이더 인스턴스, 렌더 패스(지형, 식생, 수면), 입자는 카메라 움직임만 재투영한다. 자세한 한계는 [rendering-architecture.md](rendering-architecture.md) 1.14절에 있다.
+- 리눅스 제작 기능 컴파일 (#563 §3, 2026-12-26): 윈도우로 옮기며 리눅스 코드를 파일로 나눈 뒤 `orr_package`의 `coop-web-authoring`·`coop-native-authoring`과 `static-game-starter`의 `bundle`이 리눅스에서 컴파일되지 않았다. CI는 기본 기능만 빌드해 잡지 못했다. 경로와 공개 범위를 고치고, 뒤처진 `examples/collect-delivery-game/Cargo.lock`도 맞췄다. 이런 파일을 고친 뒤에는 리눅스에서 `tools/check_linux_authoring_features.sh`(약 2분)를 돌린다. 묶은 Delivery 예제를 옮긴 폴더에서 Xvfb·Lavapipe 창으로 실행해 확인했다.
 
 ## 다음 작업
 
