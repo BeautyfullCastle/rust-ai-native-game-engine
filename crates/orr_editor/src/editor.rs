@@ -140,8 +140,10 @@ pub struct Inspect {
 pub mod input;
 #[cfg(feature = "static-gameplay")]
 mod erp_gameplay;
+mod add_body;
 mod body;
-pub use body::{BodyMass, MassState, NewBody};
+pub use add_body::NewBody;
+pub use body::{BodyMass, MassState};
 mod held_rows;
 mod profile;
 pub(crate) use profile::{POLL_EVERY, WINDOW};
@@ -2352,13 +2354,13 @@ impl Editor {
         let (path, value) = self.variant_switch(owner, path, value);
         let (path, value) = (path.as_str(), value);
         let inertia = match (owner, entity) {
-            (Owner::Component(c), Some(t)) if c == "orr_physics3d::Collider" && (path == "shape" || path.starts_with("shape.")) => {
+            (Owner::Component(c), Some(t)) if c == crate::viewport3d::gizmo::COLLIDER && (path == "shape" || path.starts_with("shape.")) => {
                 self.inertia_after_shape_edit(t, path, &value)
             }
             _ => None,
         };
         if let (Some(inertia), Some(t)) = (inertia, entity) {
-            let writes = vec![("orr_physics3d::Collider", path.to_owned(), value), ("orr_physics3d::Body", "inv_inertia".to_owned(), inertia)];
+            let writes = vec![(crate::viewport3d::gizmo::COLLIDER, path.to_owned(), value), (crate::viewport3d::gizmo::BODY, "inv_inertia".to_owned(), inertia)];
             return self.write_fields("set orr_physics3d::Collider.shape", t, writes);
         }
         let (what, method, params) = match owner {

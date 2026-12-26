@@ -8,6 +8,7 @@ pub use drag::{ray_axis, ray_plane, ring_angle, snapped, Drag};
 use egui::{Pos2, Rect, Vec2};
 use orr_render::{math3, Camera3D, Projection};
 pub use pose::{Delta, Orientation, Pose, Size};
+pub(crate) use pose::{BODY, COLLIDER};
 
 /// On-screen length of an axis handle, in points.
 pub const LENGTH: f32 = 80.0;

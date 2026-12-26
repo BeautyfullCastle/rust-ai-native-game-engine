@@ -1,55 +1,14 @@
-//! 3D bodies: adding one of a given shape, and keeping inertia in step with shape and mass.
+//! Mass and inertia of 3D bodies, kept in step with shape and mass edits.
 
 use orr_fp::{fp, FPVec3, FP};
 use orr_reflect::{Kind, Value};
 use orr_remote::json::value_to_json;
-use orr_sample::body3d::{Body, MassData, Shape};
+use orr_sample::body3d::{MassData, Shape};
 use serde_json::{json, Value as J};
 
 use super::{Editor, Mode, Target};
+use crate::viewport3d::gizmo::{BODY, COLLIDER};
 
-const BODY: &str = "orr_physics3d::Body";
-const COLLIDER: &str = "orr_physics3d::Collider";
-
-/// What the add menu of a 3D scene can make.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NewBody {
-    Box,
-    Sphere,
-    Capsule,
-    Floor,
-    Wall,
-}
-
-impl NewBody {
-    pub const ALL: [Self; 5] = [Self::Box, Self::Sphere, Self::Capsule, Self::Floor, Self::Wall];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Box => "Box",
-            Self::Sphere => "Sphere",
-            Self::Capsule => "Capsule",
-            Self::Floor => "Floor (static)",
-            Self::Wall => "Wall (static)",
-        }
-    }
-
-    fn is_static(self) -> bool {
-        matches!(self, Self::Floor | Self::Wall)
-    }
-
-    fn shape(self) -> Value {
-        let half = FP::HALF;
-        let boxed = |x, y, z| variant("box", vec![("half_extents", Value::Vec3(FPVec3::new(x, y, z)))]);
-        match self {
-            Self::Box => boxed(half, half, half),
-            Self::Sphere => variant("sphere", vec![("radius", Value::Fixed(half))]),
-            Self::Capsule => variant("capsule", vec![("half_length", Value::Fixed(half)), ("radius", Value::Fixed(half))]),
-            Self::Floor => boxed(fp!(4), fp!(0.25), fp!(4)),
-            Self::Wall => boxed(fp!(2), fp!(1), fp!(0.25)),
-        }
-    }
-}
 
 /// How the mass values of a dynamic body relate to its shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +44,6 @@ pub(super) struct DragBase {
     collider: Value,
 }
 
-fn variant(kind: &str, fields: Vec<(&str, Value)>) -> Value {
-    Value::Variant(kind.into(), fields.into_iter().map(|(name, value)| (name.into(), value)).collect())
-}
-
 /// The body and collider of a dynamic body, `None` for anything else.
 fn rigid(body: &Value, collider: &Value) -> Option<Rigid> {
     let Some(Value::Enum(kind)) = body.field("kind") else { return None };
@@ -97,7 +52,7 @@ fn rigid(body: &Value, collider: &Value) -> Option<Rigid> {
 }
 
 /// The shape of a sphere, capsule or box value within the sizes a scene accepts.
-fn primitive(shape: &Value) -> Option<(Shape, FP)> {
+pub(super) fn primitive(shape: &Value) -> Option<(Shape, FP)> {
     let Value::Variant(kind, _) = shape else { return None };
     let size = |name| match shape_field(shape, name) {
         Some(Value::Fixed(v)) if (fp!(0.05)..=fp!(1000)).contains(v) => Some(*v),
@@ -129,24 +84,13 @@ fn close(a: FP, b: FP) -> bool {
     (a - b).abs() <= (b / 50).max(FP::from_raw(4))
 }
 
-impl Editor {
-    /// Adds a sphere, capsule, box, floor or wall and selects it. A dynamic one starts at `pos`
-    /// with mass and inertia at density 1; a floor or wall is static and stands on y = 0.
-    pub fn spawn_shape(&mut self, kind: NewBody, pos: FPVec3) -> bool {
-        let shape = kind.shape();
-        let Some((solid, _)) = primitive(&shape) else { return false };
-        let body = if kind.is_static() {
-            Body::new_static(FPVec3::new(pos.x, solid.half.y, pos.z))
-        } else {
-            Body::new_dynamic(pos, &solid, FP::ONE)
-        };
-        self.spawn_physics(
-            json!({"pos": value_to_json(&Value::Vec3(body.pos)), "kind": if kind.is_static() { "static" } else { "dynamic" },
-                "inv_mass": value_to_json(&Value::Fixed(body.inv_mass)), "inv_inertia": value_to_json(&Value::Vec3(body.inv_inertia))}),
-            value_to_json(&shape),
-        )
-    }
+/// `next` with 0 on the axes that are 0 in `was`.
+fn keep_locked(next: FPVec3, was: FPVec3) -> FPVec3 {
+    let axis = |next, was| if was == FP::ZERO { FP::ZERO } else { next };
+    FPVec3::new(axis(next.x, was.x), axis(next.y, was.y), axis(next.z, was.z))
+}
 
+impl Editor {
     /// Mass data of a primitive or hull, with the density it was taken at to keep precision.
     fn solid(&self, shape: &Value) -> Option<(MassData, FP)> {
         if let Some((solid, extent)) = primitive(shape) {
@@ -252,14 +196,7 @@ impl Editor {
             if old == new {
                 return Some(base.before.inv_inertia);
             }
-            let mut next = self.inertia_of(new, base.before.inv_mass)?;
-            let locked = base.before.inv_inertia;
-            for (value, was) in [(&mut next.x, locked.x), (&mut next.y, locked.y), (&mut next.z, locked.z)] {
-                if was == FP::ZERO {
-                    *value = FP::ZERO;
-                }
-            }
-            Some(next)
+            Some(keep_locked(self.inertia_of(new, base.before.inv_mass)?, base.before.inv_inertia))
         });
         self.drag_base = Some(base);
         inertia.flatten().map(Value::Vec3)
@@ -278,15 +215,8 @@ impl Editor {
         let follows = unset || self.mass_state(&base.before) == Some(MassState::Matches);
         let mut writes = vec![(BODY, "inv_mass".to_owned(), Value::Fixed(inv_mass))];
         if follows {
-            let locked = base.before.inv_inertia;
-            let Some(mut next) = base.collider.field("shape").and_then(|shape| self.inertia_of(shape, inv_mass)) else { return false };
-            if !unset {
-                for (value, was) in [(&mut next.x, locked.x), (&mut next.y, locked.y), (&mut next.z, locked.z)] {
-                    if was == FP::ZERO {
-                        *value = FP::ZERO;
-                    }
-                }
-            }
+            let Some(next) = base.collider.field("shape").and_then(|shape| self.inertia_of(shape, inv_mass)) else { return false };
+            let next = if unset { next } else { keep_locked(next, base.before.inv_inertia) };
             writes.push((BODY, "inv_inertia".to_owned(), Value::Vec3(next)));
         }
         self.drag_base = Some(base);
@@ -306,15 +236,9 @@ impl Editor {
             inv_mass = (density / solid.mass).clamp(fp!(0.0001), fp!(100));
             writes.push((BODY, "inv_mass".to_owned(), Value::Fixed(inv_mass)));
         }
-        let Some(mut next) = self.inertia_of(shape, inv_mass) else { return false };
-        let locked = rigid.inv_inertia;
-        if locked != FPVec3::ZERO {
-            for (value, was) in [(&mut next.x, locked.x), (&mut next.y, locked.y), (&mut next.z, locked.z)] {
-                if was == FP::ZERO {
-                    *value = FP::ZERO;
-                }
-            }
-        }
+        let Some(next) = self.inertia_of(shape, inv_mass) else { return false };
+        // All three at 0 is what the button unlocks.
+        let next = if rigid.inv_inertia == FPVec3::ZERO { next } else { keep_locked(next, rigid.inv_inertia) };
         writes.push((BODY, "inv_inertia".to_owned(), Value::Vec3(next)));
         self.write_fields("set inertia from shape", target, writes)
     }

@@ -2655,7 +2655,7 @@ impl EditorApp {
                             }
                             }
                             events.extend(evs.into_iter().map(|e| (Owner::Component(name.clone()), e)));
-                            if name == "orr_physics3d::Body" {
+                            if name == crate::viewport3d::gizmo::BODY {
                                 bodies::mass_section(ui, base, editor, &ins.components, &mut mass_actions);
                             }
                             // One row, right-aligned: the action is there when wanted and quiet otherwise.
