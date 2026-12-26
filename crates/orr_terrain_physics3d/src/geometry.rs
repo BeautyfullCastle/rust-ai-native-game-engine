@@ -50,13 +50,13 @@ pub struct TerrainContact {
     pub feature_id: u32,
 }
 
-type Wide = [i128; 3];
+pub(crate) type Wide = [i128; 3];
 const ONE: i128 = 1 << 16;
 const GEOMETRY_LIMIT: i64 = 1024 << 16;
-fn raw(v: FPVec3) -> Wide {
+pub(crate) fn raw(v: FPVec3) -> Wide {
     [v.x.raw() as i128, v.y.raw() as i128, v.z.raw() as i128]
 }
-fn sub(a: Wide, b: Wide) -> Result<Wide, GeometryError> {
+pub(crate) fn sub(a: Wide, b: Wide) -> Result<Wide, GeometryError> {
     Ok([
         checked(a[0].checked_sub(b[0]))?,
         checked(a[1].checked_sub(b[1]))?,
@@ -66,7 +66,7 @@ fn sub(a: Wide, b: Wide) -> Result<Wide, GeometryError> {
 fn checked(v: Option<i128>) -> Result<i128, GeometryError> {
     v.ok_or(GeometryError("wide geometry overflow"))
 }
-fn dot(a: Wide, b: Wide) -> Result<i128, GeometryError> {
+pub(crate) fn dot(a: Wide, b: Wide) -> Result<i128, GeometryError> {
     let mut s = 0;
     for i in 0..3 {
         s = checked(checked(a[i].checked_mul(b[i]))?.checked_add(s))?;
@@ -94,7 +94,7 @@ fn interpolate(a: Wide, ab: Wide, n: i128, d: i128) -> Result<FPVec3, GeometryEr
     }
     point(q)
 }
-fn coordinate_ok(v: FPVec3) -> bool {
+pub(crate) fn coordinate_ok(v: FPVec3) -> bool {
     [v.x, v.y, v.z]
         .iter()
         .all(|x| (-GEOMETRY_LIMIT..=GEOMETRY_LIMIT).contains(&x.raw()))
@@ -182,7 +182,7 @@ pub fn closest_point_on_triangle(
         feature: TriangleFeature::Face,
     })
 }
-fn cross(a: Wide, b: Wide) -> Result<Wide, GeometryError> {
+pub(crate) fn cross(a: Wide, b: Wide) -> Result<Wide, GeometryError> {
     Ok([
         determinant(a[1], b[2], a[2], b[1])?,
         determinant(a[2], b[0], a[0], b[2])?,
@@ -202,7 +202,7 @@ fn isqrt(n: u128) -> u128 {
         x = y;
     }
 }
-fn normal_distance(v: Wide, fallback: Wide) -> Result<(FPVec3, FP), GeometryError> {
+pub(crate) fn normal_distance(v: Wide, fallback: Wide) -> Result<(FPVec3, FP), GeometryError> {
     let d2 = dot(v, v)?;
     let distance = isqrt(d2 as u128) as i128;
     let (v, length) = if distance == 0 {
@@ -222,7 +222,7 @@ fn normal_distance(v: Wide, fallback: Wide) -> Result<(FPVec3, FP), GeometryErro
         FP::from_raw(i64::try_from(distance).map_err(|_| GeometryError("distance overflow"))?),
     ))
 }
-fn vertex(view: &TerrainView<'_>, index: u32) -> Result<FPVec3, GeometryError> {
+pub(crate) fn vertex(view: &TerrainView<'_>, index: u32) -> Result<FPVec3, GeometryError> {
     let a = view.asset;
     let x = a.origin[0].raw() as i128 + (index % a.width) as i128 * a.spacing.raw() as i128;
     let z = a.origin[1].raw() as i128 + (index / a.width) as i128 * a.spacing.raw() as i128;
@@ -234,7 +234,7 @@ fn vertex(view: &TerrainView<'_>, index: u32) -> Result<FPVec3, GeometryError> {
         .raw() as i128;
     point([x, y, z])
 }
-fn cell_triangles(view: &TerrainView<'_>, x: u32, z: u32) -> Option<[[u32; 3]; 2]> {
+pub(crate) fn cell_triangles(view: &TerrainView<'_>, x: u32, z: u32) -> Option<[[u32; 3]; 2]> {
     let a = view.asset;
     if x >= a.width - 1 || z >= a.depth - 1 || view.holes[(z * (a.width - 1) + x) as usize].0 != 0 {
         return None;
