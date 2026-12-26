@@ -41,8 +41,8 @@ const MAX_WAKE_ROUNDS: u32 = 3;
 
 const NONE: u32 = u32::MAX;
 
-/// With external geometry, a body in a contact island with one over this many times its mass
-/// gets a last pass over its external contacts, so the heavy one does not press it through.
+/// A body in a contact island with one of this many times its mass or more gets a last pass over
+/// its immovable contacts, so the heavy one does not press it through.
 const HEAVY_RATIO: i32 = 16;
 
 /// Bounding box in sweep order, raw `FP` units.
@@ -640,6 +640,13 @@ impl Scratch {
         self.pw.clear();
         self.pw.resize(self.ents.len(), Vw::default());
         self.squeeze.sort_supports(&self.cons, cfg.gravity, self.ents.len());
+        self.mark_weighed();
+        self.last_cons.clear();
+        let weighed = &self.weighed;
+        self.last_cons.extend(self.cons.iter().filter(|c| {
+            let (a, b) = (c.a as usize, c.b as usize);
+            (c.ima == FP::ZERO && weighed[b]) || (c.imb == FP::ZERO && weighed[a])
+        }));
         for sub in 0..subs {
             let h = FP::from_raw(base + i64::from((sub as i64) < rem));
             let g = cfg.gravity * h;
@@ -668,6 +675,7 @@ impl Scratch {
                     crate::joints::solve(&mut self.joints, &mut self.vw);
                 }
             }
+            solver::solve(&mut self.last_cons, &mut self.pool, &mut self.vw, 1);
             for &i in &self.movers {
                 let i = i as usize;
                 let (v, w) = (self.vw[i].v, self.vw[i].w);
@@ -876,7 +884,8 @@ impl Scratch {
         self.weighed.clear();
         for i in 0..n {
             let root = find(&mut self.parent, i as u32) as usize;
-            self.weighed.push(self.binv[i].inv_mass > self.island_inv_mass[root] * HEAVY_RATIO);
+            let inv = self.binv[i].inv_mass;
+            self.weighed.push(inv > FP::ZERO && inv >= self.island_inv_mass[root] * HEAVY_RATIO);
         }
     }
 

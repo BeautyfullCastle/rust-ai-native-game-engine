@@ -427,9 +427,30 @@ fn spawn_falling(f: &mut Frame, shape: Shape, y: FP, mass: i32, speed: i32) -> E
     spawn_body(f, b, Collider::new(shape).with_friction(fp!(0.6)))
 }
 
-/// Largest upward speed of any body after a body of `mass` hits `count` stacked unit boxes of
-/// mass 1 at `speed`, and whether the boxes stay stacked.
-fn drop_on_boxes(shape: Shape, count: i32, mass: i32, speed: i32, gap: FP) -> (FP, bool) {
+/// How deep a unit box or a ball of radius 0.5 at `top` is inside a unit box at `low`, both unrotated.
+fn overlap(shape: Shape, low: FPVec3, top: FPVec3) -> FP {
+    let d = top - low;
+    let d = FPVec3::new(d.x.abs(), d.y.abs(), d.z.abs());
+    if shape.kind == Shape::sphere(FP::HALF).kind {
+        let out = |x: FP| (x - FP::HALF).max(FP::ZERO);
+        (FP::HALF - FPVec3::new(out(d.x), out(d.y), out(d.z)).length()).max(FP::ZERO)
+    } else {
+        (FP::ONE - d.x).min(FP::ONE - d.y).min(FP::ONE - d.z).max(FP::ZERO)
+    }
+}
+
+/// What a hit on stacked boxes does: the largest upward speed of any body, the deepest overlap of
+/// the falling body with the top box and of the bottom box with the floor over the whole run and
+/// at its end, and whether the boxes stay stacked.
+struct Hit {
+    up: FP,
+    depth: FP,
+    end_depth: FP,
+    stacked: bool,
+}
+
+/// A body of `mass` hits `count` stacked unit boxes of mass 1 at `speed`.
+fn drop_on_boxes(shape: Shape, count: i32, mass: i32, speed: i32, gap: FP) -> Hit {
     let cube = Shape::cuboid(FP::HALF, FP::HALF, FP::HALF);
     let mut f = new_frame();
     ground(&mut f);
@@ -439,15 +460,18 @@ fn drop_on_boxes(shape: Shape, count: i32, mass: i32, speed: i32, gap: FP) -> (F
     run(&mut f, &mut sc, 60);
     let surface = body(&f, boxes[boxes.len() - 1]).pos.y + FP::HALF;
     let top = spawn_falling(&mut f, shape, surface + FP::HALF + gap, mass, speed);
-    let mut up = FP::ZERO;
+    let (mut up, mut depth, mut end_depth) = (FP::ZERO, FP::ZERO, FP::ZERO);
     for _ in 0..120 {
         step(&mut f, &mut sc);
         for &e in boxes.iter().chain([&top]) {
             up = up.max(body(&f, e).vel.y);
         }
+        let floor = FP::HALF - body(&f, boxes[0]).pos.y;
+        end_depth = overlap(shape, body(&f, boxes[boxes.len() - 1]).pos, body(&f, top).pos).max(floor);
+        depth = depth.max(end_depth);
     }
     let stacked = boxes.iter().enumerate().all(|(i, &e)| (body(&f, e).pos.y - FP::HALF - FP::from_int(i as i32)).abs() < fp!(0.05));
-    (up, stacked)
+    Hit { up, depth, end_depth, stacked }
 }
 
 #[test]
@@ -457,9 +481,27 @@ fn a_hit_on_a_resting_box_does_not_throw_it_up() {
         for mass in [1, 4, 16] {
             for speed in [4, 8, 16] {
                 for gap in [fp!(0.05), fp!(0.15)] {
-                    let (up, _) = drop_on_boxes(shape, 1, mass, speed, gap);
-                    assert!(up < limit, "kind {} mass {mass} speed {speed} gap {gap}: up {up}", shape.kind);
+                    let hit = drop_on_boxes(shape, 1, mass, speed, gap);
+                    let case = format!("kind {} mass {mass} speed {speed} gap {gap}", shape.kind);
+                    assert!(hit.up < limit, "{case}: up {}", hit.up);
+                    // the contact is first seen up to one tick of travel deep
+                    assert!(hit.depth < fp!(0.35), "{case}: depth {}", hit.depth);
+                    assert!(hit.end_depth < fp!(0.02), "{case}: still {} deep", hit.end_depth);
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hit_of_sixteen_times_the_mass_or_more_stays_on_the_box() {
+    let cube = Shape::cuboid(FP::HALF, FP::HALF, FP::HALF);
+    for mass in [16, 64] {
+        for speed in [4, 8, 16] {
+            for gap in [fp!(0.05), fp!(0.15)] {
+                let hit = drop_on_boxes(cube, 1, mass, speed, gap);
+                assert!(hit.up < fp!(1.5) && hit.stacked, "mass {mass} speed {speed} gap {gap}: up {}, stacked {}", hit.up, hit.stacked);
+                assert!(hit.depth < fp!(0.5), "mass {mass} speed {speed} gap {gap}: depth {}", hit.depth);
             }
         }
     }
@@ -468,6 +510,7 @@ fn a_hit_on_a_resting_box_does_not_throw_it_up() {
 #[test]
 fn a_heavy_hit_leaves_a_stack_of_three_standing() {
     let cube = Shape::cuboid(FP::HALF, FP::HALF, FP::HALF);
-    let (up, stacked) = drop_on_boxes(cube, 3, 4, 8, fp!(0.05));
-    assert!(up < FP::ONE && stacked, "up {up}, stacked {stacked}");
+    let hit = drop_on_boxes(cube, 3, 4, 8, fp!(0.05));
+    assert!(hit.up < FP::ONE && hit.stacked, "up {}, stacked {}", hit.up, hit.stacked);
+    assert!(hit.depth < fp!(0.2) && hit.end_depth < fp!(0.02), "depth {}, end {}", hit.depth, hit.end_depth);
 }
