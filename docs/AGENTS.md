@@ -57,6 +57,7 @@ Do not accept or apply what you have not verified. Keep changes small and focuse
 | `orr activity [--since seq] [--reads] [-f]` | the activity feed of the host | `read` |
 | `orr profile [--ticks N] [--off]` | time of each simulation system of the play session | `read` |
 | `orr save [--write]` | scene YAML to stdout, or write the host's scene file | `read` / `scene_edit` |
+| `orr load <file> [--discard-unsaved]` | replace the scene with a file and clear the history; refused over unsaved edits without the flag | `scene_edit` |
 | `orr agents-md` | this guide, generated from the host | `read` |
 | `orr hull <model.gltf\|.glb> --out <file> [--scale N] [--faces N]` | local: make a convex hull collider file from a model (`docs/physics3d-convex-hull.md`); never overwrites | no host |
 
@@ -231,6 +232,7 @@ If your token lacks `approve`, `orr apply` stops after a passing verification an
 - Despawning an entity that another entity still points at is refused: change the reference first (same `apply`).
 - While a play session runs (`orr sim`), the scene document cannot be accepted into or undone; `orr sim stop` first.
 - `orr save --write` overwrites the host's scene file: do it only when asked to keep the change.
+- `orr load` (ERP `scene.load`) is refused while the scene has unsaved edits, a person's included. Ask before repeating it with `--discard-unsaved` (`discard_unsaved: true`): there is no undo.
 
 ## MCP alternative
 

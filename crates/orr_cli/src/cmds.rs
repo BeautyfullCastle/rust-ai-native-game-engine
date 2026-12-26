@@ -34,6 +34,7 @@ pub fn dispatch(ctx: &mut Ctx, cmd: &str, args: &[String]) -> Result<(), CliErr>
         "activity" => activity(ctx, args),
         "profile" => crate::profile::run(ctx, args),
         "save" => save(ctx, args),
+        "load" => load(ctx, args),
         "agents-md" => agents_md(ctx, args),
         other => Err(CliErr::Usage(format!("unknown command '{other}'. Run `orr help`."))),
     }
@@ -981,6 +982,28 @@ fn save(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
     } else {
         out_raw(s(&r["text"]));
     }
+    Ok(())
+}
+
+fn load(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
+    let p = parse(args, &[("--discard-unsaved", false)], false)?;
+    let [file] = p.pos.as_slice() else {
+        return Err(CliErr::Usage("usage: orr load <file.scene.yaml> [--discard-unsaved]".into()));
+    };
+    let cannot = |e: std::io::Error| CliErr::Erp(format!("cannot read {file}: {e}"));
+    let text = std::fs::read_to_string(file).map_err(cannot)?;
+    // The host may run in another folder.
+    let path = std::path::absolute(file).map_err(cannot)?;
+    let mut params = json!({"text": text, "path": path.display().to_string()});
+    if p.has("--discard-unsaved") {
+        params["discard_unsaved"] = json!(true);
+    }
+    let r = ctx.call("scene.load", params)?;
+    let mut text = format!("Loaded {file}: {} entities, scene checksum {}.\n", r["entities"], s(&r["checksum"]));
+    if let Some(lost) = r["discarded_unsaved_edits"].as_u64() {
+        text.push_str(&format!("Discarded {lost} unsaved edit(s).\n"));
+    }
+    ctx.emit(&text, &r);
     Ok(())
 }
 

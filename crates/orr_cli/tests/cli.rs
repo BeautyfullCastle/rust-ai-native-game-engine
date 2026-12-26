@@ -755,3 +755,26 @@ fn profile_says_what_to_do_then_prints_the_systems() {
     assert_eq!(host.orr(&["profile", "--off"]).out.trim(), "Profiling is off.");
     assert_eq!(host.orr(&["profile", "--nope"]).code, 2);
 }
+
+#[test]
+fn load_refuses_to_drop_unsaved_edits_without_the_flag() {
+    let host = TestHost::start();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("other.scene.yaml");
+    std::fs::write(&file, host.yaml()).unwrap();
+    let file = file.to_str().unwrap();
+
+    assert_eq!(host.orr(&["load", file]).code, 0);
+    assert_eq!(host.orr(&["set", "body_05", "Body.pos=[6,18]"]).code, 0);
+    let edited = host.yaml();
+    let refused = host.orr(&["load", file]);
+    assert_eq!(refused.code, 1, "{}", refused.out);
+    assert!(refused.err.contains("1 unsaved edit(s)") && refused.err.contains("--discard-unsaved"), "{}", refused.err);
+    assert_eq!(host.yaml(), edited);
+
+    let loaded = host.orr(&["load", file, "--discard-unsaved"]);
+    assert_eq!(loaded.code, 0, "{}", loaded.err);
+    assert!(loaded.out.contains("Discarded 1 unsaved edit(s)"), "{}", loaded.out);
+    assert_ne!(host.yaml(), edited);
+    assert_eq!(host.orr(&["load"]).code, 2);
+}
