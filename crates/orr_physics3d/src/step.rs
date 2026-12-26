@@ -879,8 +879,9 @@ impl Scratch {
         // skin. Such impulse-bearing contacts genuinely support that solver's
         // stacks. The expanded external query envelope has no such meaning:
         // refreshed terrain contacts must reach the smaller linear slop.
-        let support_distance = if constraint.refreshed { cfg.linear_slop } else { cfg.contact_margin };
         for point in &self.pool[constraint.first as usize..(constraint.first + constraint.count) as usize] {
+            // a convex row holds where it began, and box edge pairs can begin just beyond the margin
+            let support_distance = if constraint.refreshed { cfg.linear_slop } else { cfg.contact_margin.max(point.sep) };
             if point.jn > FP::ZERO
                 && crate::checked_solver::endpoint_separation(constraint, point, &self.pw)
                     .map_err(|_| StaticContactError::NumericOverflow)? <= support_distance {

@@ -211,7 +211,8 @@ cached support, and is cleared only by reacquired endpoint support. Under nonzer
 gravity, the optional path sleeps only islands connected through positive-normal-
 impulse endpoint contacts to immovable support whose normal opposes gravity.
 Terrain contacts must be within `linear_slop`; ordinary convex contacts retain
-their existing `contact_margin` collision skin. A disconnected falling cluster,
+their existing `contact_margin` collision skin, or the separation at which the
+row began when that is larger (box edge pairs can start just beyond the margin). A disconnected falling cluster,
 far speculative terrain proximity, or sideways/ceiling contact cannot ground an
 island. Friction-only wall support conservatively stays awake. Zero-gravity free
 sleep and the original no-provider sleep behavior remain unchanged.
