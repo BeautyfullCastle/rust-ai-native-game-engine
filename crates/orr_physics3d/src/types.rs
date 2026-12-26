@@ -298,7 +298,7 @@ pub struct PhysicsConfig {
     pub contact_margin: FP,
     /// Closing speed below which restitution is ignored.
     pub restitution_threshold: FP,
-    /// Cap on the velocity added by position correction.
+    /// Cap on the speed position correction moves bodies apart; it does not stay in the body velocity.
     pub max_correction_speed: FP,
     /// Per-axis speed clamp for dynamic bodies.
     pub max_linear_speed: FP,

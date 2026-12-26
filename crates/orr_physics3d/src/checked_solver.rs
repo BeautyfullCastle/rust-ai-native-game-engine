@@ -162,7 +162,8 @@ pub(crate) fn update_targets(
     pw: &[Vw],
     cfg: &PhysicsConfig,
     h: FP,
-) -> Result<()> {
+) -> Result<bool> {
+    let mut correcting = false;
     if h <= FP::ZERO {
         return Err(NumericOverflow);
     }
@@ -195,6 +196,33 @@ pub(crate) fn update_targets(
             } else {
                 neg(bias)?.max(p.rest)
             };
+            correcting |= p.target > p.rest;
+        }
+    }
+    Ok(correcting)
+}
+
+/// Checked twin of `solver::relax`.
+pub(crate) fn relax(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [Vw]) -> Result<()> {
+    let n = cons.len();
+    for sweep in 0..crate::solver::RELAX_SWEEPS {
+        for k in 0..n {
+            let c = &cons[if sweep & 1 == 0 { k } else { n - 1 - k }];
+            let points = &mut pool[c.first as usize..(c.first + c.count) as usize];
+            if !points.iter().any(|p| p.target > p.rest) {
+                continue;
+            }
+            let (a, b) = (c.a as usize, c.b as usize);
+            let (mut va, mut vb) = (vw[a], vw[b]);
+            for p in points {
+                let vn = rel_vel(&va, &vb, c.normal, &p.rows[0])?;
+                let new_jn = add(p.jn, mul(p.rows[0].mass, sub(p.target.min(p.rest), vn)?)?)?.max(FP::ZERO);
+                let lambda = sub(new_jn, p.jn)?;
+                p.jn = new_jn;
+                apply(&mut va, &mut vb, c.normal, c.ima, c.imb, &p.rows[0], lambda)?;
+            }
+            vw[a] = va;
+            vw[b] = vb;
         }
     }
     Ok(())
@@ -413,8 +441,8 @@ mod tests {
         ];
         for _ in 0..8 {
             let h = FP::from_raw(cfg.dt.raw() / 8);
-            solver::update_targets(&cons, &mut pool, &movement, &cfg, h);
-            update_targets(&checked_cons, &mut checked_pool, &movement, &cfg, h).unwrap();
+            let correcting = solver::update_targets(&cons, &mut pool, &movement, &cfg, h);
+            assert_eq!(update_targets(&checked_cons, &mut checked_pool, &movement, &cfg, h), Ok(correcting));
             assert_eq!(pool, checked_pool);
             solver::warm_start(&cons, &pool, &mut velocities);
             warm_start(&checked_cons, &checked_pool, &mut checked_velocities).unwrap();
@@ -427,6 +455,12 @@ mod tests {
                 3,
             )
             .unwrap();
+            assert_eq!(velocities, checked_velocities);
+            assert_eq!(pool, checked_pool);
+            for sweep in 0..solver::RELAX_SWEEPS {
+                solver::relax(&cons, &mut pool, &mut velocities, sweep);
+            }
+            relax(&checked_cons, &mut checked_pool, &mut checked_velocities).unwrap();
             assert_eq!(velocities, checked_velocities);
             assert_eq!(pool, checked_pool);
             solver::store_friction(&cons, &mut pool);

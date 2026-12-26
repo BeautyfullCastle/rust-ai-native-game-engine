@@ -222,8 +222,10 @@ pub(crate) fn warm_start(cons: &[Constraint], pool: &[ContactPt], vw: &mut [Vw])
 /// Recomputes every point's target normal speed from the current
 /// separation: the separation at the start of the tick plus the relative
 /// displacement of the two anchors since then (`pw`: accumulated position
-/// and rotation vector per body). `h` is the substep length.
-pub(crate) fn update_targets(cons: &[Constraint], pool: &mut [ContactPt], pw: &[Vw], cfg: &PhysicsConfig, h: FP) {
+/// and rotation vector per body). `h` is the substep length. Returns true
+/// if some target asks for more than restitution, so [`relax`] has work.
+pub(crate) fn update_targets(cons: &[Constraint], pool: &mut [ContactPt], pw: &[Vw], cfg: &PhysicsConfig, h: FP) -> bool {
+    let mut correcting = false;
     let inv_h = fastmath::div(FP::ONE, h);
     for c in cons {
         let (pa, pb) = (&pw[c.a as usize], &pw[c.b as usize]);
@@ -237,7 +239,35 @@ pub(crate) fn update_targets(cons: &[Constraint], pool: &mut [ContactPt], pw: &[
                 nmul(nmul(cfg.baumgarte, (sep + cfg.linear_slop).min(FP::ZERO)), inv_h).max(-cfg.max_correction_speed)
             };
             p.target = (-bias).max(p.rest);
+            correcting |= p.target > p.rest;
         }
+    }
+    correcting
+}
+
+/// Sweeps of [`relax`]: one leaves a flat box landing hard with some upward speed.
+pub(crate) const RELAX_SWEEPS: u32 = 2;
+
+/// Sweep `sweep` of [`RELAX_SWEEPS`], run after the bodies have moved: takes the position
+/// correction speed out of the velocities and impulses of the contacts that had one.
+pub(crate) fn relax(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [Vw], sweep: u32) {
+    for k in 0..cons.len() {
+        let c = &cons[if sweep & 1 == 0 { k } else { cons.len() - 1 - k }];
+        let pts = &mut pool[c.first as usize..(c.first + c.count) as usize];
+        if !pts.iter().any(|p| p.target > p.rest) {
+            continue;
+        }
+        let (a, b) = (c.a as usize, c.b as usize);
+        let (mut va, mut vb) = (vw[a], vw[b]);
+        for p in pts {
+            let vn = rel_vel(&va, &vb, c.normal, &p.rows[0]);
+            let new_jn = (p.jn + nmul(p.rows[0].mass, p.target.min(p.rest) - vn)).max(FP::ZERO);
+            let lam = new_jn - p.jn;
+            p.jn = new_jn;
+            apply(&mut va, &mut vb, c.normal, c.ima, c.imb, &p.rows[0], lam);
+        }
+        vw[a] = va;
+        vw[b] = vb;
     }
 }
 

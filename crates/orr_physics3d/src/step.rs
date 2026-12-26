@@ -609,7 +609,8 @@ impl Scratch {
     }
 
     /// The substep loop: gravity, targets from the current separations,
-    /// warm start, sequential impulses, then move the (workspace) positions.
+    /// warm start, sequential impulses, move the (workspace) positions, then
+    /// relax the contacts that carried a position correction.
     fn run_substeps(&mut self, cfg: &PhysicsConfig) {
         let subs = cfg.substeps.max(1);
         // The substeps add up to exactly `dt`: the first `rem` are one raw
@@ -629,8 +630,9 @@ impl Scratch {
             if !self.joints.is_empty() {
                 crate::joints::begin_substep(&mut self.joints, &self.pw, h, integrate_rot);
             }
+            let mut correcting = false;
             if !self.cons.is_empty() {
-                solver::update_targets(&self.cons, &mut self.pool, &self.pw, cfg, h);
+                correcting = solver::update_targets(&self.cons, &mut self.pool, &self.pw, cfg, h);
                 solver::warm_start(&self.cons, &self.pool, &mut self.vw);
             }
             if self.joints.is_empty() {
@@ -650,6 +652,12 @@ impl Scratch {
                 let p = &mut self.pw[i];
                 p.v += FPVec3::new(mul_round(v.x, h), mul_round(v.y, h), mul_round(v.z, h));
                 p.w += FPVec3::new(mul_round(w.x, h), mul_round(w.y, h), mul_round(w.z, h));
+            }
+            if correcting {
+                for it in 0..solver::RELAX_SWEEPS {
+                    solver::relax(&self.cons, &mut self.pool, &mut self.vw, it);
+                    crate::joints::solve(&mut self.joints, &mut self.vw);
+                }
             }
         }
         solver::store_friction(&self.cons, &mut self.pool);
@@ -748,8 +756,9 @@ impl Scratch {
                     self.vw[i].v += g;
                 }
             }
+            let mut correcting = false;
             if !self.cons.is_empty() {
-                crate::checked_solver::update_targets(&self.cons, &mut self.pool, &self.pw, cfg, h).map_err(|_| StaticContactError::NumericOverflow)?;
+                correcting = crate::checked_solver::update_targets(&self.cons, &mut self.pool, &self.pw, cfg, h).map_err(|_| StaticContactError::NumericOverflow)?;
                 crate::checked_solver::warm_start(&self.cons, &self.pool, &mut self.vw).map_err(|_| StaticContactError::NumericOverflow)?;
                 crate::checked_solver::solve(&mut self.cons, &mut self.pool, &mut self.vw, cfg.velocity_iterations).map_err(|_| StaticContactError::NumericOverflow)?;
             }
@@ -761,6 +770,10 @@ impl Scratch {
                 let (v, w) = (self.vw[i].v, self.vw[i].w);
                 self.pw[i].v += FPVec3::new(mul_round(v.x, h), mul_round(v.y, h), mul_round(v.z, h));
                 self.pw[i].w += FPVec3::new(mul_round(w.x, h), mul_round(w.y, h), mul_round(w.z, h));
+            }
+            if correcting {
+                crate::checked_solver::relax(&self.cons, &mut self.pool, &mut self.vw).map_err(|_| StaticContactError::NumericOverflow)?;
+                self.clamp_velocities(cfg);
             }
             crate::checked_solver::store_friction(&self.cons, &mut self.pool).map_err(|_| StaticContactError::NumericOverflow)?;
             self.static_cache.clear();
