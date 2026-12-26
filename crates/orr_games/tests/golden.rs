@@ -45,17 +45,17 @@ fn yard(cfg: YardConfig, ticks: u64) -> u64 {
 fn golden_phys_rain120() {
     let mut c = PhysConfig::new(120, SceneMode::Rain);
     c.spawn_rate = 30;
-    assert_eq!(phys(c, 300), 0x56a6_212b_42d2_98bc);
+    assert_eq!(phys(c, 300), 0xda72_e130_f7cb_51d4);
 }
 
 #[test]
 fn golden_phys_pile200() {
-    assert_eq!(phys(PhysConfig::new(200, SceneMode::Pile), 200), 0x6801_4f3c_62ed_850b);
+    assert_eq!(phys(PhysConfig::new(200, SceneMode::Pile), 200), 0x1fef_75c4_e09b_7165);
 }
 
 #[test]
 fn golden_phys_mixer150() {
-    assert_eq!(phys(PhysConfig::new(150, SceneMode::Mixer), 200), 0x7f0f_854e_3630_7e1b);
+    assert_eq!(phys(PhysConfig::new(150, SceneMode::Mixer), 200), 0x2160_da46_fafa_040c);
 }
 
 #[test]

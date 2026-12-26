@@ -43,6 +43,12 @@ pub(crate) struct ContactPt {
     normal_mass: FP,
     tangent_mass: FP,
     target: FP,
+    /// Separating speed restitution asks for (0 for none).
+    rest: FP,
+    /// Impulse of [`restitute`], on top of `jn` and not warm started.
+    jr: FP,
+    /// True once an iteration needed a normal impulse here.
+    hit: bool,
     /// Separating speed the position correction asks for, and its impulse.
     push: FP,
     jp: FP,
@@ -107,7 +113,11 @@ pub(crate) fn prepare(cons: &mut [Constraint], xfs: &[Xf], vw: &mut [Vw], cfg: &
         c.nay = nmul(ny, ima);
         c.nbx = nmul(nx, imb);
         c.nby = nmul(ny, imb);
-        let (mut va, mut vb) = (vw[a], vw[b]);
+        // no warm start yet: restitution must see the velocities the tick started with
+        let (va, vb) = (vw[a], vw[b]);
+        // gravity still to close the pair: only dynamic bodies fall
+        let fall = |im: FP| if im > FP::ZERO { nmul(cfg.gravity.x, nx) + nmul(cfg.gravity.y, ny) } else { FP::ZERO };
+        let closing = fall(ima) - fall(imb);
         for k in 0..c.count as usize {
             let p = &mut c.pts[k];
             let ra = p.point - pa;
@@ -132,16 +142,36 @@ pub(crate) fn prepare(cons: &mut [Constraint], xfs: &[Xf], vw: &mut [Vw], cfg: &
             } else {
                 nmul(nmul(cfg.baumgarte, (p.sep + cfg.linear_slop).min(FP::ZERO)), inv_dt).max(-cfg.max_correction_speed)
             };
-            // a bouncy point that reaches the surface this tick: the speculative target would eat the speed first
-            let hits = p.sep <= FP::ZERO || (c.restitution > FP::ZERO && nmul(vn0, cfg.dt) < -p.sep);
-            let rest = if hits && vn0 < -cfg.restitution_threshold { -nmul(c.restitution, vn0) } else { FP::ZERO };
+            p.rest = if c.restitution > FP::ZERO && vn0 < -cfg.restitution_threshold {
+                // the speed where it reaches the surface, not the one a gap before it
+                let speed = if p.sep > FP::ZERO && closing > FP::ZERO {
+                    (nmul(vn0, vn0) + nmul(closing + closing, p.sep)).sqrt()
+                } else {
+                    -vn0
+                };
+                nmul(c.restitution, speed)
+            } else {
+                FP::ZERO
+            };
+            (p.jr, p.hit) = (FP::ZERO, false);
             // penetration is corrected by `push` only, so it never stays in the velocity
-            p.target = if p.sep <= FP::ZERO || rest > FP::ZERO { rest } else { -bias };
-            p.push = -bias;
+            p.target = if p.sep <= FP::ZERO { FP::ZERO } else { -bias };
+            // a bouncing point leaves by itself; lifting it as well would add height
+            p.push = if p.rest > FP::ZERO && p.sep <= FP::ZERO { FP::ZERO } else { -bias };
             p.jp = FP::ZERO;
             correcting |= p.push > p.target;
+        }
+    }
+    warm_start(cons, vw);
+    correcting
+}
 
-            // Warm start: friction then normal impulse from last tick.
+/// Applies the impulses of last tick, friction then normal.
+fn warm_start(cons: &[Constraint], vw: &mut [Vw]) {
+    for c in cons {
+        let (a, b) = (c.a as usize, c.b as usize);
+        let (mut va, mut vb) = (vw[a], vw[b]);
+        for p in &c.pts[..c.count as usize] {
             let (jt, jn) = (p.jt, p.jn);
             va.v.x -= nmul(jt, c.nay) + nmul(jn, c.nax);
             va.v.y += nmul(jt, c.nax) - nmul(jn, c.nay);
@@ -153,7 +183,50 @@ pub(crate) fn prepare(cons: &mut [Constraint], xfs: &[Xf], vw: &mut [Vw], cfg: &
         vw[a] = va;
         vw[b] = vb;
     }
-    correcting
+}
+
+/// Sweeps of [`restitute`].
+pub(crate) const RESTITUTION_SWEEPS: u32 = 4;
+
+/// Lists the manifolds [`restitute`] has work on, so its sweeps skip the rest of a pile.
+pub(crate) fn bouncing(cons: &[Constraint], out: &mut Vec<u32>) {
+    out.clear();
+    for (k, c) in cons.iter().enumerate() {
+        if c.pts[..c.count as usize].iter().any(|p| p.hit && p.rest != FP::ZERO) {
+            out.push(k as u32);
+        }
+    }
+}
+
+/// Every point that needed an impulse and closed faster than the threshold leaves at
+/// `restitution` times its impact speed. Runs after the move velocities are taken.
+pub(crate) fn restitute(cons: &mut [Constraint], active: &[u32], vw: &mut [Vw]) {
+    let n = active.len();
+    for sweep in 0..RESTITUTION_SWEEPS {
+        for k in 0..n {
+            let c = &mut cons[active[if sweep & 1 == 0 { k } else { n - 1 - k }] as usize];
+            let (a, b) = (c.a as usize, c.b as usize);
+            let (mut va, mut vb) = (vw[a], vw[b]);
+            let (nx, ny) = (c.normal.x, c.normal.y);
+            for p in c.pts[..c.count as usize].iter_mut() {
+                if !p.hit || p.rest == FP::ZERO {
+                    continue;
+                }
+                let vn = dot4([vb.v.x - va.v.x, vb.v.y - va.v.y, vb.w, neg(va.w)], [nx, ny, p.rnb, p.rna]);
+                let jr = (p.jr + nmul(p.normal_mass, p.rest - vn)).max(neg(p.jn));
+                let lam = jr - p.jr;
+                p.jr = jr;
+                va.v.x -= nmul(lam, c.nax);
+                va.v.y -= nmul(lam, c.nay);
+                va.w -= nmul(lam, p.wna);
+                vb.v.x += nmul(lam, c.nbx);
+                vb.v.y += nmul(lam, c.nby);
+                vb.w += nmul(lam, p.wnb);
+            }
+            vw[a] = va;
+            vw[b] = vb;
+        }
+    }
 }
 
 /// Sweeps of [`push`].
@@ -212,6 +285,7 @@ pub(crate) fn solve(cons: &mut [Constraint], vw: &mut [Vw], iterations: u32) {
                 let new_jn = (p.jn + nmul(p.normal_mass, p.target - vn)).max(FP::ZERO);
                 let lam = new_jn - p.jn;
                 p.jn = new_jn;
+                p.hit |= new_jn > FP::ZERO;
                 va.v.x -= nmul(lam, nax);
                 va.v.y -= nmul(lam, nay);
                 va.w -= nmul(lam, p.wna);
