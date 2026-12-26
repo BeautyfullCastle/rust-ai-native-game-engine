@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # wasm32-wasip1 determinism check: runs the pinned checksums of crates/orr_wasm_bench/tests/checksums.rs
-# and the tests of the sim crates (orr_fp, orr_ecs, orr_sim, orr_session, orr_games, which hold
-# their own golden checksums) as wasm under wasmtime. The browser target has its own check
+# and the tests of the sim crates (orr_fp, orr_ecs, orr_sim, orr_session, orr_physics,
+# orr_physics3d, orr_terrain_physics3d, orr_games, which hold their own golden checksums) as wasm
+# under wasmtime. The browser target has its own check
 # (tools/check_wasm_golden.sh); this one covers the WASI target with a test harness.
 #
 # Needs: rustup target add wasm32-wasip1
@@ -44,6 +45,7 @@ cargo test -p orr_wasm_bench --release --target wasm32-wasip1 --test checksums |
 if [ "${ONLY_BENCH:-0}" != "1" ]; then
   echo "== sim crate tests (wasm32-wasip1)"
   cargo test --release --target wasm32-wasip1 --no-fail-fast \
-    -p orr_fp -p orr_ecs -p orr_sim -p orr_session -p orr_games || exit 1
+    -p orr_fp -p orr_ecs -p orr_sim -p orr_session \
+    -p orr_physics -p orr_physics3d -p orr_terrain_physics3d -p orr_games || exit 1
 fi
 echo "wasip1 check passed"
