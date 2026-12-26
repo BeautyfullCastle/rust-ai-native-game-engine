@@ -8,9 +8,33 @@ use serde_json::json;
 
 use crate::{args, out, CliErr};
 
-const MAIN_RS: &str = include_str!("../templates/new_game/main.rs");
-const README_MD: &str = include_str!("../templates/new_game/README.md");
-const LEVEL: &str = include_str!("../templates/new_game/level.scene.yaml");
+/// One kind of starting game.
+struct Template {
+    name: &'static str,
+    main_rs: &'static str,
+    readme: &'static str,
+    level: &'static str,
+    /// The engine crates the game code names.
+    crates: &'static [&'static str],
+}
+
+/// The first one is made without `--template`.
+const TEMPLATES: &[Template] = &[
+    Template {
+        name: "2d",
+        main_rs: include_str!("../templates/new_game/main.rs"),
+        readme: include_str!("../templates/new_game/README.md"),
+        level: include_str!("../templates/new_game/level.scene.yaml"),
+        crates: &["orr_app", "orr_reflect", "orr_sim"],
+    },
+    Template {
+        name: "3d",
+        main_rs: include_str!("../templates/new_game_3d/main.rs"),
+        readme: include_str!("../templates/new_game_3d/README.md"),
+        level: include_str!("../templates/new_game_3d/level.scene.yaml"),
+        crates: &["orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"],
+    },
+];
 const GITIGNORE: &str = "/target\n/dist\n";
 
 /// The profiles of the engine's root `Cargo.toml`: `iterate` inherits `release`, so both are needed.
@@ -33,21 +57,22 @@ const RESERVED: &[&str] = &[
     "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv",
     "pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "try", "type", "typeof", "unsafe", "unsized",
     "use", "virtual", "where", "while", "yield", "alloc", "core", "proc_macro", "std", "test", "build", "deps", "examples",
-    "incremental", "con", "prn", "aux", "nul", "bytemuck", "orr_app", "orr_reflect", "orr_sim",
+    "incremental", "con", "prn", "aux", "nul", "bytemuck", "orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim",
 ];
 
 pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
-    let p = args::parse(rest, &[("--name", true), ("--engine", true)], false)?;
+    let p = args::parse(rest, &[("--name", true), ("--engine", true), ("--template", true)], false)?;
     let [folder] = p.pos.as_slice() else {
         return Err(CliErr::Usage("new needs exactly one folder".into()));
     };
     if folder.is_empty() {
         return Err(CliErr::Usage("the folder must not be empty".into()));
     }
+    let template = template(p.get("--template"))?;
     let folder = std::path::absolute(folder).map_err(|e| CliErr::Erp(format!("cannot resolve '{folder}': {e}")))?;
     let name = crate_name(&folder, p.get("--name"))?;
     let engine = find_engine(p.get("--engine"))?;
-    let files = write_project(&folder, &name, &engine)?;
+    let files = write_project(&folder, &name, &engine, template)?;
     if as_json {
         out(&json!({"folder": folder.to_string_lossy(), "name": name, "engine": engine.to_string_lossy(), "files": files}).to_string());
     } else {
@@ -59,6 +84,14 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
         ));
     }
     Ok(())
+}
+
+fn template(given: Option<&str>) -> Result<&'static Template, CliErr> {
+    let Some(given) = given else { return Ok(&TEMPLATES[0]) };
+    TEMPLATES.iter().find(|t| t.name == given).ok_or_else(|| {
+        let names: Vec<&str> = TEMPLATES.iter().map(|t| t.name).collect();
+        CliErr::Usage(format!("unknown template '{given}'; choose one of: {}", names.join(", ")))
+    })
 }
 
 fn crate_name(folder: &Path, given: Option<&str>) -> Result<String, CliErr> {
@@ -127,7 +160,8 @@ fn toml_escape(text: &str) -> String {
     escaped
 }
 
-fn cargo_toml(name: &str, engine: &str) -> String {
+fn cargo_toml(name: &str, engine: &str, crates: &[&str]) -> String {
+    let crates: String = crates.iter().map(|c| format!("{c} = {{ path = \"{engine}/crates/{c}\" }}\n")).collect();
     format!(
         r#"[package]
 name = "{name}"
@@ -137,10 +171,7 @@ publish = false
 
 [dependencies]
 bytemuck = {{ version = "1", features = ["derive"] }}
-orr_app = {{ path = "{engine}/crates/orr_app" }}
-orr_reflect = {{ path = "{engine}/crates/orr_reflect" }}
-orr_sim = {{ path = "{engine}/crates/orr_sim" }}
-
+{crates}
 # This project is its own workspace, also when it sits inside another one.
 [workspace]
 
@@ -162,13 +193,13 @@ fn refuse_filled(folder: &Path) -> Result<(), CliErr> {
 }
 
 /// The names and contents of the project's files.
-fn project_files(name: &str, engine: &Path) -> Result<Vec<(&'static str, Vec<u8>)>, CliErr> {
+fn project_files(name: &str, engine: &Path, template: &Template) -> Result<Vec<(&'static str, Vec<u8>)>, CliErr> {
     let mut files = vec![
-        ("Cargo.toml", cargo_toml(name, &toml_path(engine)?).into_bytes()),
-        ("src/main.rs", MAIN_RS.replace("{{name}}", name).into_bytes()),
-        ("scenes/level.scene.yaml", LEVEL.as_bytes().to_vec()),
+        ("Cargo.toml", cargo_toml(name, &toml_path(engine)?, template.crates).into_bytes()),
+        ("src/main.rs", template.main_rs.replace("{{name}}", name).into_bytes()),
+        ("scenes/level.scene.yaml", template.level.as_bytes().to_vec()),
         (".gitignore", GITIGNORE.as_bytes().to_vec()),
-        ("README.md", README_MD.replace("{{name}}", name).into_bytes()),
+        ("README.md", template.readme.replace("{{name}}", name).into_bytes()),
     ];
     // The engine's lock file makes the project build the dependency versions the engine was built with.
     match fs::read(engine.join("Cargo.lock")) {
@@ -180,9 +211,9 @@ fn project_files(name: &str, engine: &Path) -> Result<Vec<(&'static str, Vec<u8>
 }
 
 /// Writes the files into a new or empty folder and returns their names. Nothing is overwritten or removed.
-fn write_project(folder: &Path, name: &str, engine: &Path) -> Result<Vec<&'static str>, CliErr> {
+fn write_project(folder: &Path, name: &str, engine: &Path, template: &Template) -> Result<Vec<&'static str>, CliErr> {
     refuse_filled(folder)?;
-    let files = project_files(name, engine)?;
+    let files = project_files(name, engine, template)?;
     let shown = folder.display();
     let incomplete = |path: &Path, e: std::io::Error| {
         CliErr::Erp(format!("cannot write {}: {e}. The project in {shown} is incomplete; files already written were left there", path.display()))

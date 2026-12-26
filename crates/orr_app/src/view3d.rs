@@ -37,6 +37,13 @@ pub trait View3D: Extractor3 {
         scene_camera(frame, &default_orbit())
     }
 
+    /// The camera of one picture. `drawn` holds its entities at their smoothed places, so a camera
+    /// that follows one moves as smoothly as it does. By default [`View3D::camera`].
+    fn follow_camera(&self, frame: FrameView<'_>, drawn: &[RenderItem3]) -> Camera3D {
+        let _ = drawn;
+        self.camera(frame)
+    }
+
     /// The sun and the ambient light when the scene has no `orr_gfx::Light` of its own
     /// (a scene light, environment or post effect replaces this). By default [`default_lighting`].
     fn lighting(&self, frame: FrameView<'_>) -> Lighting {
@@ -344,7 +351,7 @@ pub(crate) fn fill_draw_list3(
     orr_gfx_view::scene_look(frame, &view.0.lighting(frame)).apply(list);
     let lookup = ModelLookup::new(view.0.view_assets(), frame);
     fill_items(items, list, models, lookup.as_ref().map(|l| (l, frame)));
-    view.0.camera(frame)
+    view.0.follow_camera(frame, items)
 }
 
 #[cfg(test)]
@@ -525,6 +532,38 @@ mod tests {
         // A second fill replaces the first.
         fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new());
         assert_eq!(list.instance_count(), 2);
+    }
+
+    /// Looks at the first entity of the picture.
+    struct Follow;
+
+    impl Extractor3 for Follow {
+        fn extract(&self, frame: FrameView<'_>, out: &mut Vec<Extracted3>) {
+            extract_default(frame, out);
+        }
+    }
+
+    impl View3D for Follow {
+        fn follow_camera(&self, _frame: FrameView<'_>, drawn: &[RenderItem3]) -> Camera3D {
+            Camera3D::perspective([0.0, 9.0, 9.0], drawn[0].transform.pos.to_array(), 50.0)
+        }
+    }
+
+    #[test]
+    fn a_following_camera_gets_the_entities_of_its_picture() {
+        let mut f = frame();
+        dynamic(&mut f, FPVec3::new(fp!(1), fp!(2), fp!(3)), Shape::sphere(fp!(1)));
+        let view = SharedView3(Rc::new(Follow));
+        let mut world = ViewWorld3::new(view.clone(), ViewConfig::default());
+        let mut now = Vec::new();
+        view.extract(FrameView::of(&f), &mut now);
+        world.push_predicted(1, &[], &now, false);
+        world.advance(0.0);
+        let (mut items, mut list) = (Vec::new(), RenderList3D::new());
+
+        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new());
+
+        assert_eq!(camera, Camera3D::perspective([0.0, 9.0, 9.0], [1.0, 2.0, 3.0], 50.0));
     }
 
     #[test]
