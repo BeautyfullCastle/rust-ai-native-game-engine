@@ -227,6 +227,17 @@ impl YardFrame {
         size: (u32, u32),
         rows: &[EntityRow],
     ) -> Option<Target> {
+        self.cast(camera, pixel, size, rows).map(|hit| hit.target)
+    }
+
+    /// What the ray under `pixel` meets first, and how far away.
+    pub fn cast(
+        &self,
+        camera: &Camera3D,
+        pixel: [f32; 2],
+        size: (u32, u32),
+        rows: &[EntityRow],
+    ) -> Option<Hit> {
         let (origin, direction) = camera.screen_ray(pixel, size);
         // A sensor is picked only where no solid is: what it holds stays clickable.
         self.items
@@ -242,12 +253,25 @@ impl YardFrame {
                 let d = orr_render::math3::quat_rotate(inv, direction);
                 let t = ray_box(o, d, half_extents(item.style.shape))?;
                 let target = rows.iter().find(|row| row.entity == item.entity)?.target();
-                Some((orr_sample::yard3d_view::is_sensor_style(&item.style), t, target))
+                let floor = matches!(item.style.shape, Shape3::Plane { .. });
+                let hit = Hit { target, distance: t, floor };
+                Some((orr_sample::yard3d_view::is_sensor_style(&item.style), hit))
             })
-            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
-            .map(|(_, _, target)| target)
+            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.distance.total_cmp(&b.1.distance)))
+            .map(|(_, hit)| hit)
     }
 }
+
+/// One collider proxy under a screen ray.
+pub struct Hit {
+    pub target: Target,
+    pub distance: f32,
+    /// The wide static slab that is drawn as the ground.
+    pub floor: bool,
+}
+/// Half the thickness a plane is picked with, above and below its surface.
+pub const PLANE_HALF: f32 = 0.025;
+
 fn half_extents(shape: Shape3) -> [f32; 3] {
     match shape {
         Shape3::Box { half } | Shape3::Hull { half, .. } => half,
@@ -256,7 +280,7 @@ fn half_extents(shape: Shape3) -> [f32; 3] {
             half_length,
             radius,
         } => [radius, half_length + radius, radius],
-        Shape3::Plane { half_x, half_z } => [half_x, 0.025, half_z],
+        Shape3::Plane { half_x, half_z } => [half_x, PLANE_HALF, half_z],
     }
 }
 fn ray_box(o: [f32; 3], d: [f32; 3], half: [f32; 3]) -> Option<f32> {

@@ -1,0 +1,155 @@
+//! Dropping cooked models.
+
+use super::*;
+use orr_package::{Project, Runtime};
+
+const MODEL: &str = "상자 모형.orrmodel";
+const STRAY: &str = "stray.orrmodel";
+const PACKAGE: &str = "sample-imported-scene";
+
+fn cooked(glb: &str) -> Vec<u8> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/imported_scene_demo");
+    orr_model::import::import_path(&source, glb)
+        .unwrap()
+        .to_bytes()
+        .unwrap()
+}
+
+/// Installs a package with one cooked model and lists two loose files.
+fn install(root: &Path) {
+    let source = root.parent().unwrap().join("package source");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("model.orrmodel"), cooked("foreground.glb")).unwrap();
+    std::fs::write(source.join("LICENSE.txt"), b"test").unwrap();
+    let manifest = serde_json::json!({
+        "schema": 1, "name": PACKAGE, "version": "1.0.0", "engine": "^0.0.1",
+        "capabilities": ["models"], "dependencies": {},
+        "files": ["model.orrmodel", "LICENSE.txt"]
+    });
+    std::fs::write(source.join("orr.package.json"), manifest.to_string()).unwrap();
+    Project::open_for_install(root, Runtime::content_only().engine_version)
+        .unwrap()
+        .install(&[source])
+        .unwrap();
+    std::fs::create_dir_all(root.join("모델 폴더")).unwrap();
+    std::fs::write(root.join("모델 폴더").join(MODEL), cooked("foreground.glb")).unwrap();
+    std::fs::write(root.join(STRAY), cooked("background.glb")).unwrap();
+}
+
+fn bound(h: &App) -> usize {
+    let bindings = h.state().models.bindings.as_ref();
+    bindings.map_or(0, |bindings| bindings.document().bindings.len())
+}
+
+fn drawn(h: &App) -> usize {
+    let app = h.state();
+    app.models.placements(&app.editor).len()
+}
+
+fn save_and_reopen(mut h: App, scene: &Path) -> App<'static> {
+    let app = h.state_mut();
+    app.models.save(&app.editor).unwrap();
+    assert!(app.editor.save(), "{}", message(&h));
+    settle(&mut h);
+    drop(h);
+    let mut h = open(scene, false);
+    let app = h.state_mut();
+    app.models.open_for_editor(&app.editor, false).unwrap();
+    settle(&mut h);
+    h
+}
+
+#[test]
+fn a_game_without_model_bindings_refuses_a_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, _) = project(dir.path());
+    install(&root);
+    let scene = root.join("hull.scene.yaml");
+    std::fs::write(&scene, include_str!("../../../../scenes/hull_yard.scene.yaml")).unwrap();
+    let mut h = open_game(&scene, EditorGame::HullYard, false);
+    let at = h.state().ui.viewport_rect.unwrap().center();
+    drag(&mut h, MODEL, at);
+    assert!(says(&h, "require a local Yard3D scene"));
+    release(&mut h, at);
+    assert!(h.state().models.bindings.is_none() && !h.state().editor.is_dirty());
+}
+
+#[test]
+fn a_model_dropped_on_an_object_connects_and_undoes_in_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, scene) = project(dir.path());
+    install(&root);
+    let mut h = open(&scene, std::env::var_os("ORR_DROP_SHOTS").is_some());
+    let at = screen(&h, [-2.0, 1.0, 0.0]);
+
+    drag(&mut h, STRAY, at);
+    assert!(says(&h, "Not in an installed package"));
+    release(&mut h, at);
+    assert!(untouched(&h), "{}", message(&h));
+
+    drag(&mut h, MODEL, at);
+    assert!(
+        says(&h, "Release to connect to box_left"),
+        "{}",
+        message(&h)
+    );
+    shot(&mut h, "drag_over_object.png");
+    release(&mut h, at);
+    assert_eq!(
+        (bound(&h), drawn(&h), entities(&h)),
+        (1, 1, 3),
+        "{}",
+        message(&h)
+    );
+    assert!(!h.state().editor.is_dirty(), "the scene is not edited");
+    assert!(message(&h).contains("Connected"));
+    shot(&mut h, "after_object.png");
+
+    let app = h.state_mut();
+    app.models.undo(&app.editor).unwrap();
+    assert_eq!(bound(&h), 0);
+    let app = h.state_mut();
+    app.models.redo(&app.editor).unwrap();
+    assert_eq!(bound(&h), 1);
+
+    let h = save_and_reopen(h, &scene);
+    assert_eq!((bound(&h), drawn(&h)), (1, 1));
+}
+
+#[test]
+fn a_model_dropped_on_the_floor_makes_a_box_that_one_undo_takes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, scene) = project(dir.path());
+    install(&root);
+    let mut h = open(&scene, std::env::var_os("ORR_DROP_SHOTS").is_some());
+    let at = screen(&h, FLOOR);
+
+    drag(&mut h, MODEL, at);
+    assert!(says(&h, "Release to add a box with this model here"));
+    shot(&mut h, "drag_over_floor.png");
+    release(&mut h, at);
+    assert_eq!(
+        (entities(&h), bound(&h), drawn(&h)),
+        (4, 1, 1),
+        "{}",
+        message(&h)
+    );
+    shot(&mut h, "after_floor.png");
+    let app = h.state();
+    let box_pose = app.editor.yard_frame().poses.iter().find(|(_, pose)| {
+        (pose.pos.x - FLOOR[0]).abs() < 0.05 && (pose.pos.z - FLOOR[2]).abs() < 0.05
+    });
+    assert!((box_pose.expect("a box at the cursor").1.pos.y - 0.5).abs() < 0.01);
+
+    assert!(h.state_mut().editor.undo());
+    settle(&mut h);
+    assert_eq!((entities(&h), drawn(&h)), (3, 0));
+    assert!(!h.state().editor.is_dirty());
+    assert_eq!(bound(&h), 1, "the unused binding stays for redo");
+    assert!(h.state_mut().editor.redo());
+    settle(&mut h);
+    assert_eq!((entities(&h), drawn(&h)), (4, 1));
+
+    let h = save_and_reopen(h, &scene);
+    assert_eq!((entities(&h), bound(&h), drawn(&h)), (4, 1, 1));
+}
