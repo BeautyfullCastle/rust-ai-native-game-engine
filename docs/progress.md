@@ -29,6 +29,7 @@
 - **3D 뷰포트 손잡이 (2026-12-25, #627, 윈도우)**: 이동·회전·크기 손잡이(Q/W/E/R, Ctrl 스냅, 드래그 한 번에 Undo 한 번). kittest와 캡처로 확인했고, 사람이 창에서 마우스로 하는 확인은 하지 않았다. 2D와 여러 개 선택은 지원하지 않는다. [editor-transform-gizmo.md](editor-transform-gizmo.md).
 - **프로파일러 (2026-12-26, #629)**: `orr profile`, ERP `sim.profile`, 에디터 Profiler 탭에서 시뮬레이션 시스템별 시간을 본다. 기본은 꺼져 있다. GPU 시간과 `orr_app` 창은 재지 않는다. [profiler.md](profiler.md).
 - **Files 탭 (2026-12-26, #630)**: 에디터 아래쪽에서 프로젝트의 장면·모델·이미지·셰이더·소리 파일을 폴더별로 보고, 이름과 종류로 거르고, PNG를 미리 보고, 장면을 두 번 눌러 연다. 읽기 전용이다. 탐색기 열기는 명령 인수만 시험했고 실제로 눌러 보지 않았다. [editor-files.md](editor-files.md).
+- **Files 탭 끌어 놓기 (2026-12-26)**: Yard3D·HullYard 뷰포트에 장면을 끌어 놓으면 열고, 설치된 패키지와 같은 `.orrmodel`은 (Yard3D에서) 물체에 연결하거나 빈 바닥에 상자를 만들어 연결한다. 모델 연결 되돌리기는 장면 되돌리기와 따로다. [editor-files.md](editor-files.md).
 - **저장 안 한 장면 확인 (2026-12-26, #631)**: 다른 장면을 열 때 저장하고 열기, 저장하지 않고 열기, 취소를 묻는다. ERP `scene.load`는 묻지 않는다. [editor-files.md](editor-files.md).
 - **흔한 glTF 내보내기 읽기 1단계 (2026-12-26, #634)**: `orr_model::import::geometry`는 모양만 읽고, `import::common`은 양면·거칠기·추가 속성이 있는 파일과 JPEG base color 텍스처를 읽으며 무시한 항목을 돌려준다. 금속성·거칠기 값은 스칼라 셰이딩을 켠 빌드에서 그대로 보인다. `orr hull`이 쓴다. 에디터의 Content packages도 정적 GLB를 이 경로로 가져오고 무시한 항목을 보여 준다([editor-model-import.md](editor-model-import.md)). 실제 Blender 파일로는 시험하지 않았다. [README](../crates/orr_model/README.md).
 - **편집 중 모델 표시 (2026-12-26, #633)**: 3D 에디터에서 물체를 끌거나 고치는 동안 연결된 모델이 사라지던 문제를 고쳤다. 모델 50개 장면의 배치 계산도 약 2.0 ms에서 0.4~0.6 ms로 줄었다.
