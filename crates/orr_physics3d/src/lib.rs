@@ -92,6 +92,29 @@
 //! Both skip hulls; [`raycast_with_hulls`] and [`sphere_cast_with_hulls`]
 //! take the [`HullSet`] and include them.
 //!
+//! Queries skip sensors unless [`QueryFilter::include_sensors`] is set.
+//!
+//! # Sensors
+//!
+//! A collider made with [`Collider::sensor`] lets everything through and
+//! reports what overlaps it: a pickup, a zone, a door trigger. The game calls
+//! [`register_sensors`] next to [`register`]. [`overlaps`] is the current
+//! list; [`Scratch::triggers`] has the enter and exit events of the last step,
+//! and [`PhysicsSystem::with_triggers`] emits them as game events. The rules
+//! are those of the 2D crate:
+//!
+//! - A pair needs one sensor and matching layers and masks. Its bodies may be
+//!   of any kind, asleep or static, so a zone also reports the floor it
+//!   touches: leave the floor's layer out of the zone's `mask`.
+//! - Touching counts. Hulls need the [`HullSet`], as for contacts.
+//! - A step tests the poses it starts with, so an overlap shows one tick after
+//!   the motion that made it. A body that jumps over a sensor within one tick
+//!   is not seen.
+//! - A despawned entity, or a removed component, ends its overlaps.
+//! - A sensor never wakes a body or carries one. Changing a solid collider to
+//!   a sensor does not wake what rests on it: call [`wake`].
+//! - External static geometry ([`step_with_static_contacts`]) is not sensed.
+//!
 //! # Sleeping
 //!
 //! Same rules as the 2D crate: a dynamic body is *still* when its linear
@@ -123,8 +146,7 @@
 //!
 //! # Not included yet
 //!
-//! Hull editor support, motorized or limited joints (ball, rod and rope joints exist),
-//! continuous collision detection, sensors/triggers,
+//! Continuous collision detection, sensors in the editor and in scene files,
 //! gyroscopic torque (angular velocity is integrated as a world-frame
 //! vector, which is stable but not exact for spinning non-spherical
 //! bodies), a circular friction cone (each tangent is clamped on its
@@ -142,6 +164,7 @@ mod hull;
 mod joints;
 mod query;
 mod reflection;
+mod sensors;
 mod sleep;
 mod solver;
 mod step;
@@ -158,13 +181,14 @@ pub use hull::{
 };
 pub use query::{raycast, raycast_with_hulls, sphere_cast, sphere_cast_with_hulls, QueryFilter, RayHit};
 pub use reflection::{register_joints_reflect, register_reflect, register_reflect_with_hulls, HullCatalog};
+pub use sensors::{overlaps, register_sensors, OverlapPair, PhysicsSensors, TriggerEvent, TRIGGER_ENTER, TRIGGER_EXIT};
 pub use sleep::{apply_impulse, is_asleep, set_velocity, wake, wake_all};
 pub use step::{step, step_probed, Phase, Scratch, StepStats};
 pub use static_contacts::{validate_static_sleeping_support, step_with_static_contacts, StaticContact, StaticContactBody, StaticContactError, StaticContactObject};
 pub use system::PhysicsSystem;
 pub use types::{
-    Body, Collider, ContactCache, MassData, PhysicsConfig, PhysicsState, Shape, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, SHAPE_BOX,
-    SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, SLEEP_FLAG,
+    Body, Collider, ContactCache, MassData, PhysicsConfig, PhysicsState, Shape, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, COLLIDER_SENSOR,
+    SHAPE_BOX, SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, SLEEP_FLAG,
 };
 
 use orr_ecs::{ComponentRegistryBuilder, Entity, Frame};

@@ -19,6 +19,7 @@ use crate::collide::collide;
 use crate::fastmath::{div, length, mul_round, sqrt};
 use crate::geom::Xf;
 use crate::hull::HullSet;
+use crate::sensors::{self, OverlapPair, TriggerEvent};
 use crate::solver::{self, BodyInv, Constraint, ContactPt, Vw};
 use crate::static_contacts::{StaticContact, StaticContactBody, StaticContactError, StaticContactObject};
 use crate::types::{
@@ -47,8 +48,14 @@ struct SweepBox {
     idx: u32,
     layer: u32,
     mask: u32,
-    /// Bit 1: dynamic body. Bit 2: moves this tick.
+    /// Bit 0: sensor. Bit 1: dynamic body. Bit 2: moves this tick.
     flags: u32,
+}
+
+impl SweepBox {
+    fn set_body_flags(&mut self, body: u8) {
+        self.flags = (self.flags & 1) | (((body & F_DYN != 0) as u32) << 1) | (((body & F_ACTIVE != 0) as u32) << 2);
+    }
 }
 
 /// Counts of the last [`step`], for tuning and tests.
@@ -97,6 +104,10 @@ pub struct Scratch {
     sorted: Vec<SweepBox>,
     keys: Vec<(i64, u32)>,
     pairs: Vec<u64>,
+    has_sensor: bool,
+    sensor_pairs: Vec<u64>,
+    new_overlaps: Vec<OverlapPair>,
+    triggers: Vec<TriggerEvent>,
     cons: Vec<Constraint>,
     pool: Vec<ContactPt>,
     binv: Vec<BodyInv>,
@@ -155,6 +166,16 @@ impl Scratch {
 
     pub(crate) fn hulls(&self) -> Option<&Arc<HullSet>> {
         self.hulls.as_ref()
+    }
+
+    /// Sensor enter and exit events of the last [`step`], in pair order.
+    /// Empty unless the game called [`crate::register_sensors`].
+    pub fn triggers(&self) -> &[TriggerEvent] {
+        &self.triggers
+    }
+
+    pub(crate) fn clear_triggers(&mut self) {
+        self.triggers.clear();
     }
 
     /// Counts of the last [`step`].
@@ -340,6 +361,7 @@ impl Scratch {
         self.xfs.clear();
         self.brad.clear();
         self.sorted.clear();
+        self.has_sensor = false;
         for i in 0..n {
             let b = &bd[self.bslot[i] as usize];
             let c = &cd[self.cslot[i] as usize];
@@ -356,15 +378,17 @@ impl Scratch {
                 _ => FPVec3::new(r.r0.y.abs(), r.r1.y.abs(), r.r2.y.abs()) * sh.half.y + FPVec3::splat(sh.radius),
             } + FPVec3::splat(margin);
             let (lo, hi) = (b.pos - ext, b.pos + ext);
-            let f = self.flags[i];
-            self.sorted.push(SweepBox {
+            self.has_sensor |= c.is_sensor();
+            let mut sweep = SweepBox {
                 min: [lo.x.raw(), lo.y.raw(), lo.z.raw()],
                 max: [hi.x.raw(), hi.y.raw(), hi.z.raw()],
                 idx: i as u32,
                 layer: c.layer,
                 mask: c.mask,
-                flags: (((f & F_DYN != 0) as u32) << 1) | (((f & F_ACTIVE != 0) as u32) << 2),
-            });
+                flags: c.is_sensor() as u32,
+            };
+            sweep.set_body_flags(self.flags[i]);
+            self.sorted.push(sweep);
             self.xfs.push(xf);
             self.brad.push(match sh.kind {
                 SHAPE_SPHERE => sh.radius,
@@ -375,11 +399,22 @@ impl Scratch {
     }
 
     /// Sort and sweep along the axis with the largest spread of box
-    /// centers. Pairs come out sorted by `(lo, hi)` body index.
+    /// centers. Pairs come out sorted by `(lo, hi)` body index. A pair with a
+    /// sensor goes to `sensor_pairs`, whether its bodies move or not.
     fn broad_phase(&mut self) {
+        // A scene without sensors keeps the plain inner loop.
+        if self.has_sensor {
+            self.sweep::<true>();
+        } else {
+            self.sweep::<false>();
+        }
+    }
+
+    fn sweep<const SENSORS: bool>(&mut self) {
         self.pairs.clear();
+        self.sensor_pairs.clear();
         let n = self.sorted.len();
-        if self.movers.is_empty() || n < 2 {
+        if (self.movers.is_empty() && !SENSORS) || n < 2 {
             return;
         }
         // Axis of largest variance (ties: lowest axis).
@@ -411,7 +446,8 @@ impl Scratch {
                 }
                 let b = &self.sorted[bi as usize];
                 let f = a.flags | b.flags;
-                if (f & 6) == 6
+                let sensor = SENSORS && f & 1 != 0;
+                if (sensor || (f & 6) == 6)
                     && b.min[ay] <= a.max[ay]
                     && b.max[ay] >= a.min[ay]
                     && b.min[az] <= a.max[az]
@@ -420,11 +456,33 @@ impl Scratch {
                     && b.layer & a.mask != 0
                 {
                     let (lo, hi) = if a.idx < b.idx { (a.idx, b.idx) } else { (b.idx, a.idx) };
-                    self.pairs.push(pair_key(lo, hi));
+                    if sensor {
+                        self.sensor_pairs.push(pair_key(lo, hi));
+                    } else {
+                        self.pairs.push(pair_key(lo, hi));
+                    }
                 }
             }
         }
         self.pairs.sort_unstable();
+        if SENSORS {
+            self.sensor_pairs.sort_unstable();
+        }
+    }
+
+    /// Tests the sensor pairs at the poses the tick started with and compares
+    /// them with the overlaps of the last tick.
+    fn sense(&mut self, cd: &[Collider], old: &[OverlapPair]) {
+        self.new_overlaps.clear();
+        for &key in &self.sensor_pairs {
+            let (lo, hi) = ((key >> 32) as usize, (key & 0xffff_ffff) as usize);
+            let shape = |i: usize| &cd[self.cslot[i] as usize].shape;
+            let (first, second) = if shape(lo).kind <= shape(hi).kind { (lo, hi) } else { (hi, lo) };
+            if sensors::touch(shape(first), &self.xfs[first], shape(second), &self.xfs[second], self.hulls.as_deref()) {
+                self.new_overlaps.push(OverlapPair { a: self.ents[lo], b: self.ents[hi] });
+            }
+        }
+        sensors::diff(old, &self.new_overlaps, &mut self.triggers);
     }
 
     fn inv_mass_of(&self, i: usize, bd: &[Body]) -> bool {
@@ -608,6 +666,7 @@ impl Scratch {
             if self.flags[i] & F_DYN == 0 {
                 continue;
             }
+            let collider = cd[self.cslot[i] as usize];
             let mut body = bd[self.bslot[i] as usize];
             body.pos += self.pw[i].v;
             if self.pw[i].w != FPVec3::ZERO {
@@ -617,11 +676,9 @@ impl Scratch {
             body.omega = self.vw[i].w;
             self.current_binv[i].pos = body.pos;
             self.current_binv[i].inv_inertia = FPMat3::from_quat(body.rot).rotate_diag(body.inv_inertia);
-            self.static_bodies.push(StaticContactBody {
-                entity: self.ents[i],
-                body,
-                collider: cd[self.cslot[i] as usize],
-            });
+            if !collider.is_sensor() {
+                self.static_bodies.push(StaticContactBody { entity: self.ents[i], body, collider });
+            }
         }
     }
 
@@ -1053,6 +1110,8 @@ pub enum Phase {
     Broad,
     /// Contact manifolds and warm-start lookup.
     Narrow,
+    /// Sensor overlaps, in a game that registered them.
+    Sensors,
     /// Velocity integration.
     Integrate,
     /// Constraint setup and warm starting.
@@ -1124,7 +1183,9 @@ pub(crate) fn validate_static_sleeping_support<E>(
     validation.gather(&be, &bd, &ce, &cfg);
     validation.wake_orphans(old_cache, &bd);
     let sleepers: Vec<Entity> = validation.ents.iter().zip(&validation.flags)
-        .filter_map(|(&e, &f)| (f & F_ASLEEP != 0).then_some(e)).collect();
+        .zip(&validation.cslot)
+        // A sensor needs no support.
+        .filter_map(|((&e, &f), &c)| (f & F_ASLEEP != 0 && !cd[c as usize].is_sensor()).then_some(e)).collect();
     if sleepers.is_empty() { return Ok(()); }
     // Enable only scratch discovery, never the authoritative bodies. Contacts
     // between two sleepers must be rebuilt to verify transitive support.
@@ -1171,9 +1232,11 @@ fn step_impl<E>(
     let cfg = st.config;
     assert!(cfg.dt.raw() > 0, "orr_physics3d: call orr_physics3d::init before step");
     crate::joints::settle(frame);
+    sc.triggers.clear();
+    let sensing = sensors::registered(frame);
 
     // Read phase: everything is computed from shared borrows of the frame.
-    {
+    let idle = 'read: {
         let (be, bd) = frame.dense::<Body>();
         let (ce, cd) = frame.dense::<Collider>();
         // External geometry has real frame identity but no fabricated convex
@@ -1199,6 +1262,7 @@ fn step_impl<E>(
             (be, bd, ce, cd)
         };
         let old_cache = frame.list(st.contacts);
+        let old_overlaps = sensors::overlaps(frame);
 
         sc.gather(be, bd, ce, &cfg);
         if sc.flags.iter().any(|&f| f & F_ASLEEP != 0) {
@@ -1213,8 +1277,15 @@ fn step_impl<E>(
             sc.pairs.clear();
             sc.mslept.clear();
             sc.asleep_end = sc.flags.iter().filter(|&&f| f & F_ASLEEP != 0).count() as u32;
-            probe(Phase::Finish);
-            return Ok(());
+            // Game code may still have placed, moved or removed something.
+            if sensing && (!old_overlaps.is_empty() || cd.iter().any(Collider::is_sensor)) {
+                sc.build_transforms(bd, cd, cfg.contact_margin);
+                sc.broad_phase();
+                sc.sense(cd, old_overlaps);
+            } else {
+                sc.new_overlaps.clear();
+            }
+            break 'read true;
         }
         sc.build_transforms(bd, cd, cfg.contact_margin);
         probe(Phase::Transforms);
@@ -1226,7 +1297,7 @@ fn step_impl<E>(
         loop {
             // The wake flags may have changed the sweep flags.
             for (b, &f) in sc.sorted.iter_mut().zip(&sc.flags) {
-                b.flags = (((f & F_DYN != 0) as u32) << 1) | (((f & F_ACTIVE != 0) as u32) << 2);
+                b.set_body_flags(f);
             }
             sc.broad_phase();
             probe(Phase::Broad);
@@ -1237,6 +1308,10 @@ fn step_impl<E>(
                 continue;
             }
             break;
+        }
+        if sensing {
+            sc.sense(cd, old_overlaps);
+            probe(Phase::Sensors);
         }
 
         // Dynamics.
@@ -1263,6 +1338,14 @@ fn step_impl<E>(
         let asleep_now = sc.flags.iter().filter(|&&f| f & F_ASLEEP != 0).count() as u32;
         sc.build_cache(old_cache, asleep_now > 0);
         sc.asleep_end = asleep_now + sc.mslept.iter().filter(|&&x| x != 0).count() as u32;
+        false
+    };
+    if sensing {
+        sensors::store(frame, &sc.new_overlaps);
+    }
+    if idle {
+        probe(Phase::Finish);
+        return Ok(());
     }
 
     // Position integration and write-back, for the bodies that moved.
@@ -1309,7 +1392,7 @@ fn step_impl<E>(
 
 /// Replaces the contents of a frame list, in place when the length is
 /// unchanged.
-fn store_list<T: Component>(frame: &mut Frame, h: FrameList<T>, new: &[T]) {
+pub(crate) fn store_list<T: Component>(frame: &mut Frame, h: FrameList<T>, new: &[T]) {
     if frame.list(h).len() == new.len() {
         frame.list_mut(h).copy_from_slice(new);
     } else {
