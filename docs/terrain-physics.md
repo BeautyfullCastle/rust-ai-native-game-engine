@@ -317,17 +317,29 @@ intermediate outside the Q48.16 product range refuses the step and never wraps.
 A large mass ratio is a solver question, not an arithmetic one. With the default
 single velocity iteration the light body under a heavy one keeps a downward
 speed. Therefore, in every substep, a body whose contact island holds a dynamic
-body over 16 times its mass has its terrain contacts solved once more, after all
-others. Islands with smaller ratios step exactly as before. Without this pass a
-mass-1 cube was pressed into the ground and the step refused from mass 125 at
-speed 16; with it 1000:1 runs at speeds up to 32 (spheres, cubes and capsules,
-also on a static slab). This is not a guarantee for every pile.
+body of 16 times its mass or more has its immovable contacts (terrain, static
+and kinematic bodies) solved once more, after all others, in ordinary and terrain
+physics. Islands with smaller ratios do not take this pass. Without it a mass-1
+cube was pressed into the ground and the step refused from mass 125 at speed 16;
+with it 1000:1 runs at speeds up to 32 (spheres, cubes and capsules, also on a
+static slab). This is not a guarantee for every pile.
 
-A heavy box that hits a light one at speed is still thrown back up at
-restitution 0: at speed 16, about 3 units/s at equal mass, 8 at 4:1 and 16 at
-64:1. Ordinary physics on a static floor does the same. A resting body on a much
-lighter one may also slide off it (seen from about 256:1). More
-`velocity_iterations` reduce the rebound only at small ratios.
+A hit on a body that rests on something presses that body between two contacts,
+and the few solver sweeps do not converge: both used to leave upward (at speed 16
+about 5 units/s at equal mass and 18 at 16:1, restitution 0). Such a chain is now
+held back once per substep, support first, in ordinary and terrain physics. A
+contact between two dynamic bodies is a hit when it closes faster than 1 at the
+start of a tick, and stays one while the pair or the body under it overlaps by
+more than one and a half `linear_slop`; `ContactCache::squeezed` carries this
+across ticks. Contacts with restitution keep their bounce and are not held.
+
+For one box or ball on a resting box, up to 64:1 and speed 16, the rebound stays
+at about 1.4 units/s or less (30 drop heights each). The hit is first seen up to
+one tick of travel deep; the overlap can be up to about 0.1 more than it was with
+the rebound, and it is gone within a second. Stacks of three rebound much less
+than before but not below that: up to 7 units/s at 4:1 and 16 at 16:1, and under
+16 times or more they can still fall over, with deeper overlap. A resting body on
+a much lighter one may also slide off it (seen from about 256:1).
 
 A tick costs, on the machine used for this work (release code, several runs,
 varying by about two times with other load): 100 bodies about 2 to 4 ms, 512

@@ -75,6 +75,8 @@ pub(crate) struct Constraint {
     pub first: u32,
     /// External contacts already carry the current substep separation.
     pub refreshed: bool,
+    /// The contact carries a hit (see [`crate::squeeze`]).
+    pub squeezed: bool,
     // Derived by `prepare`.
     pub(crate) t1: FPVec3,
     pub(crate) t2: FPVec3,
@@ -100,7 +102,7 @@ fn dot3(a: FPVec3, b: FPVec3) -> i64 {
 /// Relative velocity of the contact along a direction `d`:
 /// `(vb - va) . d + wb . rbd - wa . rad`, one rounding.
 #[inline(always)]
-fn rel_vel(va: &Vw, vb: &Vw, d: FPVec3, row: &Row) -> FP {
+pub(crate) fn rel_vel(va: &Vw, vb: &Vw, d: FPVec3, row: &Row) -> FP {
     let dv = vb.v - va.v;
     let s = dot3(dv, d).wrapping_add(dot3(vb.w, row.rbd)).wrapping_sub(dot3(va.w, row.rad));
     rshift(s)
@@ -304,6 +306,28 @@ pub(crate) fn restitute(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [V
             vw[a] = va;
             vw[b] = vb;
         }
+    }
+}
+
+/// Stops the upper body of each listed contact from leaving the lower one, as if the lower
+/// one could not move. It only takes impulse back.
+pub(crate) fn hold(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [Vw], order: &[(u32, bool)]) {
+    for &(k, a_lower) in order {
+        let c = &cons[k as usize];
+        let (a, b) = (c.a as usize, c.b as usize);
+        let (mut va, mut vb) = (vw[a], vw[b]);
+        let (ima, imb) = if a_lower { (FP::ZERO, c.imb) } else { (c.ima, FP::ZERO) };
+        for p in &mut pool[c.first as usize..(c.first + c.count) as usize] {
+            let row = &p.rows[0];
+            let kk = ima + imb + rshift(if a_lower { dot3(row.wbd, row.rbd) } else { dot3(row.wad, row.rad) });
+            let vn = rel_vel(&va, &vb, c.normal, row);
+            let mass = if kk > FP::ZERO { fastmath::div(FP::ONE, kk) } else { FP::ZERO };
+            let new_jn = (p.jn + nmul(mass, p.target.min(FP::ZERO) - vn)).clamp(FP::ZERO, p.jn);
+            apply(&mut va, &mut vb, c.normal, ima, imb, row, new_jn - p.jn);
+            p.jn = new_jn;
+        }
+        vw[a] = va;
+        vw[b] = vb;
     }
 }
 

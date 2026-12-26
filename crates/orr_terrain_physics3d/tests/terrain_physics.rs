@@ -801,3 +801,32 @@ fn a_sphere_bounces_to_the_ideal_height_on_a_heightfield() {
         near(top - FP::HALF, ideal, ideal * fp!(0.02));
     }
 }
+
+#[test]
+fn a_hit_on_a_box_resting_on_a_heightfield_does_not_throw_it_up() {
+    let t = flat(17, FP::ONE, vec![false; 256]);
+    let cube = Shape::cuboid(FP::HALF, FP::HALF, FP::HALF);
+    for mass in [1, 4, 16] {
+        // the outer gaps once pressed the lower box into the ground at 16:1 and speed 16
+        for (speed, gap) in [4, 8, 16].into_iter().flat_map(|s| [fp!(0.03), fp!(0.05), fp!(0.3)].map(|g| (s, g))) {
+            let mut f = frame(&t, fp!(0.6));
+            let spawn = |f: &mut Frame, y: FP, mass: i32, speed: i32| {
+                let mut body = Body::new_dynamic(v(fp!(8.3), y, fp!(8.2)), &cube, FP::from_int(mass));
+                body.vel.y = -FP::from_int(speed);
+                orr_physics3d::spawn_body(f, body, Collider::new(cube).with_friction(fp!(0.6)).with_filter(1, 3))
+            };
+            let low = spawn(&mut f, FP::HALF, 1, 0);
+            run(&mut f, 60);
+            let y = f.get::<Body>(low).unwrap().pos.y + FP::ONE + gap;
+            let top = spawn(&mut f, y, mass, speed);
+            let mut scratch = Scratch::new();
+            for tick in 0..120 {
+                terrain_step(&mut f, &mut scratch).unwrap();
+                for e in [low, top] {
+                    let up = f.get::<Body>(e).unwrap().vel.y;
+                    assert!(up < fp!(1.6), "mass {mass} speed {speed} gap {gap} tick {tick}: up {up}");
+                }
+            }
+        }
+    }
+}

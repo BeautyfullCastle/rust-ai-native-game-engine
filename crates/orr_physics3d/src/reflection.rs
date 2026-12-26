@@ -773,7 +773,7 @@ mod tests {
                 a: 2,
                 b: 7,
                 id: 19,
-                _pad: 0,
+                squeezed: 0,
                 normal_impulse: fp!(0.25),
                 tangent_impulse: FPVec3::new(fp!(1), fp!(2), fp!(3)),
             },

@@ -359,8 +359,8 @@ pub struct ContactCache {
     pub b: u32,
     /// Feature id of the contact point (stable across ticks).
     pub id: u32,
-    /// Explicit padding.
-    pub _pad: u32,
+    /// 1 while the pair carries a hit on a supported body, else 0.
+    pub squeezed: u32,
     /// Accumulated normal impulse.
     pub normal_impulse: FP,
     /// Accumulated friction impulse, as a world-space vector (projected

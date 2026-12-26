@@ -19,11 +19,11 @@ use orr_physics3d::{apply_impulse, Body, Scratch, BODY_DYNAMIC};
 // scenes and physics state assertions are unchanged; see docs/frame-compatibility.md.
 const STACK_GOLDEN: u64 = 0x7c718107fec4b1ff;
 const PYRAMID_GOLDEN: u64 = 0x02793214c9f0ae66;
-const RAIN_GOLDEN: u64 = 0xece775c2b2967278;
+const RAIN_GOLDEN: u64 = 0x0d9744fa5724f42f;
 const RAMP_GOLDEN: u64 = 0xc089ef2798bf870c;
-const MIXED_GOLDEN: u64 = 0xedb9152d01909951;
+const MIXED_GOLDEN: u64 = 0x420ccc45ba7fd3ac;
 /// Hulls, boxes, spheres and capsules piled in a walled floor.
-const HULL_GOLDEN: u64 = 0x9aba5c0891a014c8;
+const HULL_GOLDEN: u64 = 0xf32cef22cc5d661d;
 
 fn sane(f: &mut Frame, limit: FP) {
     for (_, (b,)) in f.query::<(&Body,)>().filter(|(_, (b,))| b.kind == BODY_DYNAMIC) {

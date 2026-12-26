@@ -90,7 +90,7 @@ pub enum StaticContactError<E> {
 /// output order does not affect the solve. Materials, filters, restitution,
 /// friction, warm starting, sleep and integration use the ordinary solver.
 /// Velocities are additionally clamped before each substep integration.
-/// A body in a contact island with a dynamic body over 16 times its mass has its
+/// A body in a contact island with a dynamic body of 16 times its mass or more has its
 /// external contacts solved once more, after the others, in every substep.
 /// Under nonzero gravity, sleep requires an island connected by endpoint
 /// contacts with positive normal impulses to an immovable contact whose normal
