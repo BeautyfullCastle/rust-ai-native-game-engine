@@ -153,3 +153,25 @@ fn a_model_dropped_on_the_floor_makes_a_box_that_one_undo_takes_back() {
     let h = save_and_reopen(h, &scene);
     assert_eq!((entities(&h), bound(&h), drawn(&h)), (4, 1, 1));
 }
+
+#[test]
+fn a_refused_model_takes_back_only_its_own_box() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, scene) = project(dir.path());
+    install(&root);
+    let mut h = open(&scene, false);
+    let at = screen(&h, FLOOR);
+    drag(&mut h, MODEL, at);
+    // The package goes away while the file is in the air.
+    std::fs::remove_file(root.join("orr.packages.lock.json")).unwrap();
+    h.drop_at(at);
+    h.step();
+    let elsewhere = orr_fp::FPVec3::new(orr_fp::FP::ZERO, orr_fp::FP::from_int(3), orr_fp::FP::ZERO);
+    assert!(h.state_mut().editor.spawn_yard_body(elsewhere));
+    settle(&mut h);
+
+    assert_eq!((entities(&h), bound(&h)), (4, 0), "{}", message(&h));
+    let poses = &h.state().editor.yard_frame().poses;
+    assert!(poses.iter().any(|(_, pose)| pose.pos.y == 3.0), "the later box stays");
+    assert!(message(&h).contains(MODEL), "{}", message(&h));
+}

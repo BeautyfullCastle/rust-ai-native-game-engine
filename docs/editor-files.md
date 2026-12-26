@@ -66,6 +66,7 @@ file name and what a release would do (or why it cannot drop) are shown at the p
 - Dropping is refused in Play mode, on a read-only host, and while an edit, transaction, preview,
   dialog or unconfirmed edit is pending.
 - Escape, a release outside the viewport or a file that is gone changes nothing.
+- If the model is refused after the new box was made, that box is deleted. Undo brings it back.
 
 ### Undo
 

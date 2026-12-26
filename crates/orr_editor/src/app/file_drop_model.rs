@@ -183,9 +183,11 @@ impl EditorApp {
                 .error(format!("{} was not connected to the new box", pending.name));
             return;
         }
-        // A refused model must not leave the box behind.
-        if !self.connect_model(&pending.name, pending.guid, &pending.model, pending.opened) {
-            self.editor.undo();
+        let Pending { guid, name, model, opened, .. } = pending;
+        if !self.connect_model(&name, guid.clone(), &model, opened) {
+            // Undo could take back an edit made after the box.
+            self.editor.select(Some(Target::Guid(guid)));
+            self.editor.delete_selected();
         }
     }
 

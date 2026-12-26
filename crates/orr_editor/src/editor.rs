@@ -1606,8 +1606,13 @@ impl Editor {
             self.checksum = 0;
             self.mark_changed();
             self.dirty.state = true;
+            // A routine recovery note must not hide an error the user has not read yet.
+            let unread = self.status.take().filter(|status| status.error);
             for message in recovery_messages("view", reset) {
                 self.push_message(message);
+            }
+            if unread.is_some() && self.status.as_ref().is_some_and(|status| !status.error) {
+                self.status = unread;
             }
         }
         if let Some(snapshot) = snapshot {
