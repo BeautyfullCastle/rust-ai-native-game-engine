@@ -146,6 +146,7 @@ pub fn render(discover: &J, types: &J, schema: &J, groups: ToolGroups) -> String
     line("| `orr activity [--since seq] [--reads] [-f]` | the activity feed of the host | `read` |");
     line("| `orr profile [--ticks N] [--off]` | time of each simulation system of the play session | `read` |");
     line("| `orr save [--write]` | scene YAML to stdout, or write the host's scene file | `read` / `scene_edit` |");
+    line("| `orr load <file> [--discard-unsaved]` | replace the scene with a file and clear the history; refused over unsaved edits without the flag | `scene_edit` |");
     line("| `orr agents-md` | this guide, generated from the host | `read` |");
     line("| `orr hull <model.gltf\\|.glb> --out <file> [--scale N] [--faces N]` | local: make a convex hull collider file from a model (`docs/physics3d-convex-hull.md`); never overwrites | no host |");
     line("");
@@ -343,6 +344,7 @@ pub fn render(discover: &J, types: &J, schema: &J, groups: ToolGroups) -> String
     line("- Despawning an entity that another entity still points at is refused: change the reference first (same `apply`).");
     line("- While a play session runs (`orr sim`), the scene document cannot be accepted into or undone; `orr sim stop` first.");
     line("- `orr save --write` overwrites the host's scene file: do it only when asked to keep the change.");
+    line("- `orr load` (ERP `scene.load`) is refused while the scene has unsaved edits, a person's included. Ask before repeating it with `--discard-unsaved` (`discard_unsaved: true`): there is no undo.");
     line("");
 
     line("## MCP alternative");

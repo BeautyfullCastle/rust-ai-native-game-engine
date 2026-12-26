@@ -210,7 +210,7 @@ fn sprite_settings_picker_rejects_atomically_and_preserves_admitted_cache() {
         include_str!("../../../scenes/arena_blank.scene.yaml"),
     )
     .unwrap();
-    assert!(editor.open_path(&other));
+    assert!(editor.open_path_discarding(&other));
     editor.sync();
     assert!(panel.use_selected_settings(&editor).is_err());
     assert_eq!(draft(&panel), before);

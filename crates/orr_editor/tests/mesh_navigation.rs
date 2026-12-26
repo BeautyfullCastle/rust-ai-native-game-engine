@@ -704,7 +704,7 @@ fn save_as_preserves_drafts_but_opening_another_scene_clears_them() {
     click(&mut harness, "Place mesh agent");
     assert!(harness.state().mesh_navigation.model().is_some());
 
-    assert!(harness.state_mut().editor.open_path(&replacement));
+    assert!(harness.state_mut().editor.open_path_discarding(&replacement));
     harness.state_mut().editor.sync();
     harness.run_steps(4);
 

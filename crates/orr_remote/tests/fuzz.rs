@@ -215,7 +215,7 @@ fn two_thousand_random_and_malformed_messages_never_panic_the_server() {
     // (The fuzz may have started a play session or edited the scene: stop and load a clean scene.)
     let _ = fresh.call("sim.stop", json!({}));
     let _ = fresh.call("tx.rollback", json!({}));
-    fresh.call("scene.load", json!({"text": demo_text()})).unwrap();
+    fresh.call("scene.load", json!({"text": demo_text(), "discard_unsaved": true})).unwrap();
     assert_eq!(checksum(&fresh.call("sim.checksum", json!({})).unwrap()), demo_doc().checksum());
     // The unauthenticated path takes garbage too.
     let mut raw = ErpClient::connect(&host.url, None).unwrap();

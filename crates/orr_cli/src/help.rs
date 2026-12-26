@@ -28,6 +28,7 @@ Other
   activity [-f]                what agents did on the host (a live feed with -f)
   profile [--ticks N] [--off]  time of each simulation system of the play session
   save [--write]               scene YAML, or write the host's scene file
+  load <file> [--discard-unsaved]   open a scene file in the host (refused over unsaved edits)
   agents-md                    the guide for AI agents, generated from the host
   help [command]
 
@@ -349,6 +350,20 @@ See docs/profiler.md for what is measured.",
         "save",
         "orr save [--write]",
         "orr save [--write]\n\nPrints the scene as YAML. With --write the host writes its scene file and marks the document saved (needs scene_edit).\n\nExamples:\n  orr save > backup.scene.yaml\n  orr save --write",
+    ),
+    (
+        "load",
+        "orr load <file> [--discard-unsaved]",
+        "orr load <file> [--discard-unsaved]
+
+Replaces the host's scene with a scene file and clears the undo history (needs scene_edit, edit mode).
+The file becomes the host's scene file if the host lets clients choose one (the editor does).
+Refused (exit 1, nothing changes) while the scene has unsaved edits, yours or another client's:
+save them first (orr save --write), or repeat with --discard-unsaved to lose them.
+
+Examples:
+  orr load levels/two.scene.yaml
+  orr load levels/two.scene.yaml --discard-unsaved",
     ),
     ("agents-md", "orr agents-md", "orr agents-md\n\nPrints the guide for AI agents, generated from this host (engine version, build id, types, metrics, check grammar).\n\nExample:\n  orr agents-md > AGENTS.md"),
 ];

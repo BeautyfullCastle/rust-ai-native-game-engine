@@ -4079,6 +4079,7 @@ impl EditorApp {
                 return;
             }
             let ok = match dialog.kind {
+                DialogKind::Open if discard => self.editor.open_path_discarding(&path),
                 DialogKind::Open => self.editor.open_path(&path),
                 DialogKind::SaveAs => self.editor.save_as(&path),
                 #[cfg(feature="mesh-navigation")]
