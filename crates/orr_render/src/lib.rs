@@ -74,6 +74,9 @@ pub use sprite_list::{SpriteDrawList, SpriteInstance};
 #[cfg(feature = "sprites")]
 pub use sprite_renderer::{SpriteRenderError, SpriteRenderer};
 
+/// Whether model renderers in this build draw scalar metallic and roughness.
+pub const SCALAR_SHADING: bool = cfg!(feature = "metallic-roughness");
+
 #[cfg(feature = "metallic-roughness")]
 pub mod material_shading;
 #[cfg(feature = "metallic-roughness")]

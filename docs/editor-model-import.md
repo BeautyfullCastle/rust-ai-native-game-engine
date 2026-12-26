@@ -73,6 +73,16 @@ package status gives the count. The list is not stored in the package: it stays
 until the next import or until the editor closes. Keep the source GLB to import
 it again.
 
+Scalar metallic and roughness factors are kept in the cooked model. An editor or
+game built with scalar shading (`mesh-prop-shading` in the editor, which `full`
+includes; `material-demo` in `orr_sample`) draws them without further settings.
+Any other build draws the model diffuse, and such an editor lists the kept
+factors in the notes. A file that omits both factors means metallic 1 and
+roughness 1 in glTF. A material with a metallic-roughness texture is drawn
+diffuse, because its factors only scale the texture, which is not read. There are
+no environment reflections: a metal reflects the sun, the point light and the
+ambient sky and ground colors.
+
 Only the plain static import does this. The variant actions (such as the GLB
 subtree and its node inspection) stay strict, and a `.gltf` with separate files
 is still not accepted by this panel. No file from Blender or another exporter

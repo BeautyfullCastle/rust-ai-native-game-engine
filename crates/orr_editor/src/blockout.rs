@@ -125,7 +125,7 @@ impl Recipe {
             format: "orr_static_model".into(), version: 1, asset_id: RECIPE_ASSET.into(),
             dependencies: vec![Dependency { uri: "$source".into(), sha256: digest(exact_recipe_bytes) }],
             primitives,
-            materials: self.colors().into_iter().map(|rgb| Material { base_color: [rgb[0], rgb[1], rgb[2], 1.0], image: 0, linear_filter: false, wrap_s: Wrap::Repeat, wrap_t: Wrap::Repeat }).collect(),
+            materials: self.colors().into_iter().map(|rgb| Material { scalar: None, base_color: [rgb[0], rgb[1], rgb[2], 1.0], image: 0, linear_filter: false, wrap_s: Wrap::Repeat, wrap_t: Wrap::Repeat }).collect(),
             images: vec![checker()],
         }).map_err(|e| e.to_string())
     }

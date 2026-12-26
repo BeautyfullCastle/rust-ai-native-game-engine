@@ -216,6 +216,7 @@ pub fn to_static_model(
 }
 fn material(image: u32) -> Material {
     Material {
+        scalar: None,
         base_color: [1.0; 4],
         image,
         linear_filter: false,

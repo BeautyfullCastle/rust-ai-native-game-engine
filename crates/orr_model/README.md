@@ -61,12 +61,13 @@ rejects, and so does a repeated JSON key.
 The editor uses it when a static GLB fails the strict import; see
 [the editor guide](../../docs/editor-model-import.md#static-files-with-common-export-settings).
 Returns a `StaticModel` and a `Vec<ImportNote>`. The renderer draws opaque,
-single-sided diffuse surfaces, so the rest is approximated or ignored:
+single-sided surfaces, so the rest is kept, approximated or ignored:
 
 | Source | Result |
 | --- | --- |
 | No material | white material |
-| Metallic or roughness other than 0 and 1, also by default | read as 0 and 1 |
+| Scalar metallic and roughness in 0..=1 (glTF default 1 and 1), without a metallic-roughness texture | kept in the material; drawn only with the `orr_render` `metallic-roughness` feature, diffuse without it |
+| Metallic or roughness outside 0..=1, or factors of a metallic-roughness texture | read as 0 and 1 |
 | `doubleSided` | single-sided, back faces are not drawn |
 | Normal, occlusion, emissive and metallic-roughness textures, emission | ignored |
 | Mipmap or mixed sampler filters | one filter without mipmaps |
@@ -152,6 +153,9 @@ ranges/strides/alignment, triangle indices, graph cycles/multiple parents,
 transforms and image metadata are checked before indexed access or GPU creation.
 Cooked JSON is bounded to 64 MiB and revalidated through the same immutable
 `StaticModel` constructor. It is a separate `orr_static_model` version-1 format.
+A material may carry `scalar` factors. The field is left out when they are
+metallic 0 and roughness 1, so such files keep their bytes. A reader built before
+the field existed refuses a file that has it.
 
 The renderer uploads sRGB RGBA8 through the existing `Rhi::write_texture_rgba8`
 contract. It uses actual source vertex/index buffers, inverse-transpose normals

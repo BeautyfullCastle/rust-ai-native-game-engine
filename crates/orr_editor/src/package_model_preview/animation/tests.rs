@@ -122,6 +122,7 @@ fn model() -> AnimatedModel {
             sha256: "0".repeat(64),
         }],
         materials: vec![Material {
+            scalar: None,
             base_color: [1.0; 4],
             image: 0,
             linear_filter: false,

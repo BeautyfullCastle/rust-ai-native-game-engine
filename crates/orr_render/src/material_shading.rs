@@ -1,7 +1,7 @@
 //! Opt-in presentation-only scalar metallic/roughness shading.
 //!
 //! These immutable runtime overrides do not change cooked model formats or glTF
-//! import support. Existing constructors select [`MaterialShading::LegacyDiffuse`].
+//! import support. Materials without factors select [`MaterialShading::LegacyDiffuse`].
 //! Base color stays in the model: factors are linear and its sRGB texture is
 //! decoded by the texture format before filtering and shading.
 
@@ -54,8 +54,8 @@ impl ScalarMaterial {
     }
 }
 
-/// Select explicitly per imported material; feature unification never upgrades
-/// old assets or constructors to a different shading model.
+/// Constructors without a table use the model's own factors. A model without
+/// them stays diffuse, so feature unification never changes an old asset.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum MaterialShading {
     #[default]
@@ -63,6 +63,13 @@ pub enum MaterialShading {
     MetallicRoughness(ScalarMaterial),
 }
 impl MaterialShading {
+    /// The shading a model material asks for: its own factors, else diffuse.
+    pub fn of(material: &orr_model::Material) -> Self {
+        material
+            .scalar
+            .and_then(|s| ScalarMaterial::new(s.metallic, s.roughness).ok())
+            .map_or(Self::LegacyDiffuse, Self::MetallicRoughness)
+    }
     pub(crate) fn uniform(self) -> [f32; 4] {
         match self {
             Self::LegacyDiffuse => [0.0; 4],
@@ -117,13 +124,14 @@ pub(crate) fn shader(source: &str) -> String {
             v = mr_normalize(globals.material_eye.xyz - in.world_position);
         }
         let l = -globals.direction.xyz;
-        color = mr_brdf(n, v, l, base, metal, rough)
+        // Light intensities contain PI, as in the legacy diffuse branch.
+        color = 3.141592653589793 * mr_brdf(n, v, l, base, metal, rough)
             * globals.sun.xyz * globals.sun.w * max(dot(n, l), 0.0) * scene_sun_shadow(visibility) * scene_sun_reaches(1.0);
         // Scene lights add diffuse light only; metals receive none.
         color += base * (1.0 - metal) * scene_lights_diffuse(in.world_position, n, 1.0);
-        // The existing hemisphere/probe signal is approximate diffuse lighting,
-        // not specular IBL. Its legacy units are retained; metals receive none.
-        color += base * (1.0 - metal) * 0.96 * ambient;
+        // The hemisphere/probe signal stands in for both lobes; the diffuse one yields to the specular one.
+        let reflected = mr_environment(mix(vec3<f32>(0.04), base, metal), rough, clamp(dot(n, v), 0.0, 1.0));
+        color += (base * (1.0 - metal) * (vec3<f32>(1.0) - reflected) + reflected) * ambient;
         // Preserve the bounded stylized attenuation; this is not photometric.
         if globals.point_color_intensity.w > 0.0 {
             let delta = globals.point_position_range.xyz - in.world_position;
@@ -131,7 +139,7 @@ pub(crate) fn shader(source: &str) -> String {
             if distance > 1e-6 {
                 let pl = delta / distance;
                 let attenuation = max(1.0 - distance / globals.point_position_range.w, 0.0);
-                color += mr_brdf(n, v, pl, base, metal, rough)
+                color += 3.141592653589793 * mr_brdf(n, v, pl, base, metal, rough)
                     * globals.point_color_intensity.xyz * globals.point_color_intensity.w
                     * max(dot(n, pl), 0.0) * attenuation * attenuation;
             }

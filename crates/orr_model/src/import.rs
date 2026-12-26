@@ -827,6 +827,7 @@ fn load_document(
                 linear_filter: false,
                 wrap_s: Wrap::Clamp,
                 wrap_t: Wrap::Clamp,
+                scalar: None,
             });
             continue;
         };
@@ -855,6 +856,7 @@ fn load_document(
             linear_filter: min == 9729,
             wrap_s: wrap(s.wrap_s.unwrap_or(10497))?,
             wrap_t: wrap(s.wrap_t.unwrap_or(10497))?,
+            scalar: None,
         });
     }
     Ok(Loaded {

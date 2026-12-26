@@ -138,6 +138,7 @@ fn source_model(index: usize) -> StaticModel {
         .collect();
     source.materials = (0..2)
         .map(|node| Material {
+            scalar: None,
             image: node,
             base_color: if node == 0 {
                 [0.8, 0.6, 0.9, 0.25]

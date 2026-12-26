@@ -57,6 +57,7 @@ pub(super) fn build(
             [1.0, 0.55, 0.05, 1.0]
         };
         source.materials.push(Material {
+            scalar: None,
             base_color: color,
             image: 0,
             linear_filter: false,
