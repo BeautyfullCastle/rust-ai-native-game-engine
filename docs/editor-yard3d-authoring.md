@@ -29,13 +29,31 @@ undo step and selects it. In TerrainYard3D the one-click button is `+ Terrain Sp
 
 | Entry | Collider | Body |
 |---|---|---|
-| Box | half extents 0.5 | dynamic, at (0, 5, 0), mass and inertia at density 1 |
+| Box | half extents 0.5 | dynamic, mass and inertia at density 1 |
 | Sphere | radius 0.5 | the same |
 | Capsule | half length 0.5, radius 0.5 | the same |
-| Floor (static) | half extents 4, 0.25, 4 | static, standing on y = 0 |
-| Wall (static) | half extents 2, 1, 0.25 | static, standing on y = 0 |
+| Floor (static) | half extents 4, 0.25, 4 | static |
+| Wall (static) | half extents 2, 1, 0.25 | static |
 
-A new body is not moved away from bodies that are already at that place.
+#### Where a new body goes
+
+The one-click button and the menu use the same rule.
+
+1. The ray through the middle of the 3D view picks the point: the first terrain or
+   collider it meets (sensors and terrain holes do not count), else the plane y = 0
+   (not in TerrainYard3D), within 200 m.
+2. The new body stands on that surface. On a collider it goes on top of it, moved
+   inward so that it stays over the top. On terrain it stands on the highest point
+   under it, and it is kept inside the terrain.
+3. If nothing is met (the sky), a dynamic body starts at the camera's focus point and
+   a floor or wall stands on the ground below it.
+4. If another body is in that place, a dynamic body goes up, above it. A floor or wall
+   goes along +X, past it.
+5. Positions are multiples of 0.05 and stay within 1000 m of the origin.
+
+Bodies added one after another without moving the camera make a stack. Taken places
+are judged by the upright boxes around the colliders. `+ Light` does not use this
+rule: it adds the light at (0, 4, 0).
 
 ### Mass
 

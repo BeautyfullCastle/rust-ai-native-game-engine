@@ -4,6 +4,7 @@
 
 ## 지금 되는 것
 
+- **3D 에디터의 새 물체 위치 (2026-12-27)**: `+ 3D Box`, `+ Terrain Sphere`, `+ Shape`로 넣는 물체가 고정 좌표 (0, 5, 0) 대신 3D 뷰 가운데가 가리키는 표면(지형, 충돌체, y = 0 바닥)에 놓인다. 자리가 차 있으면 움직이는 물체는 위로, 바닥과 벽은 +X로 옮긴다. 하늘을 보면 카메라 초점에 놓는다. 좌표는 0.05 단위다. `+ Light`는 그대로다. Hierarchy의 `Delete`는 filter 칸 오른쪽으로 옮겼다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 규칙은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#where-a-new-body-goes)다.
 - **3D 에디터의 물체 추가와 질량 (2026-12-27)**: Yard3D, ViewYard3D, HullYard, TerrainYard3D의 Hierarchy에 `+ Shape` 메뉴(Box, Sphere, Capsule, Floor, Wall)를 더했다. 움직이는 물체는 엔진의 질량 함수로 밀도 1의 질량과 관성을 받는다. Inspector에 `mass` 칸이 있고, 모양·크기·질량을 바꾸면 전에 모양과 맞던 관성만 같은 Undo 단계에서 따라 바뀐다. 맞지 않으면 안내와 `Fix inertia` 단추를 보여 준다. `orr`의 원격 편집 동작은 바뀌지 않았다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 설명은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#add-a-body)다.
 
 아래는 2026-11-11~12에 윈도우 11(NVIDIA RTX 4060)에서 직접 실행해 확인한 항목이다. 실행 방법은 [README](../README.md)에 있다.
