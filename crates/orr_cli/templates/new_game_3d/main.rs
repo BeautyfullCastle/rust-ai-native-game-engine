@@ -1,0 +1,189 @@
+//! Roll the blue ball with the arrow keys or W A S D, push the crates around and collect the gold gems.
+
+use std::path::PathBuf;
+
+use bytemuck::{Pod, Zeroable};
+use orr_app::{
+    fp_to_f32, fp_to_transform3, App, Camera3D, Extracted3, Extractor3, FrameView, InputContext, InterpMode, KeyCode, RenderItem3,
+    SceneView, Shape3, Style3, View3D, ViewContext,
+};
+use orr_physics3d::{Body, Collider, PhysicsSystem, BODY_STATIC, SHAPE_BOX, SHAPE_CAPSULE, SHAPE_SPHERE};
+use orr_reflect::TypeRegistry;
+use orr_sim::{fn_systems, fp, ComponentRegistryBuilder, Entity, FPVec3, Frame, Game, PlayerSlot, SimContext, System, FP};
+
+// ---- Simulation: the game rules. Use FP here, never f32, so every computer gets the same result. ----
+
+const PUSH: FP = fp!(0.3); // speed the keys add in one tick (60 ticks are one second)
+const TOP_SPEED: FP = fp!(7); // the keys add no speed above this, on each axis
+const REACH: FP = fp!(0.9); // a gem whose center is this close to the ball's center is collected
+
+// The collision layer of a body says what it is. Everything else is on layer 1.
+const PLAYER_LAYER: u32 = 2;
+const GEM_LAYER: u32 = 4; // gems have `mask: 0` in the level, so nothing bumps into them
+
+/// What the player presses: -1, 0 or 1 to the right (x) and toward the camera (z).
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Pod, Zeroable)]
+pub struct Move {
+    pub dx: i32,
+    pub dz: i32,
+}
+
+/// One number for the whole game, not for one entity.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Score {
+    pub gems: u32,
+}
+
+pub struct Roll;
+
+impl Game for Roll {
+    type Input = Move;
+    type Command = ();
+    type Event = ();
+    type Config = ();
+
+    fn register(builder: &mut ComponentRegistryBuilder) {
+        orr_physics3d::register(builder); // bodies and colliders
+        orr_gfx::register(builder); // the light
+        builder.register_singleton::<Score>("Score");
+    }
+
+    // The ball, the floor, the walls, the crates, the gems and the light are in scenes/level.scene.yaml.
+    fn setup(_frame: &mut Frame, _config: &()) {}
+
+    fn systems() -> Vec<Box<dyn System<Self>>> {
+        // Run in this order every tick.
+        let mut systems = fn_systems([push_player]);
+        systems.push(Box::new(PhysicsSystem::new())); // gravity, movement and collisions
+        systems.extend(fn_systems([collect_gems]));
+        systems
+    }
+}
+
+fn push_player(ctx: &mut SimContext<Roll>) {
+    let input = *ctx.inputs.input(PlayerSlot(0));
+    let (dx, dz) = (input.dx.clamp(-1, 1), input.dz.clamp(-1, 1)); // input may come from another computer
+    for (_, (body, collider)) in ctx.frame.query::<(&mut Body, &Collider)>() {
+        if collider.layer != PLAYER_LAYER {
+            continue;
+        }
+        // Only the velocity changes here. The physics step moves the ball, so walls and crates stop it.
+        if body.vel.x.mul_int(dx) < TOP_SPEED {
+            body.vel.x += PUSH.mul_int(dx);
+        }
+        if body.vel.z.mul_int(dz) < TOP_SPEED {
+            body.vel.z += PUSH.mul_int(dz);
+        }
+    }
+}
+
+fn collect_gems(ctx: &mut SimContext<Roll>) {
+    let bodies: Vec<(Entity, u32, FPVec3)> =
+        ctx.frame.query::<(&Body, &Collider)>().map(|(entity, (body, collider))| (entity, collider.layer, body.pos)).collect();
+    for &(gem, layer, at) in &bodies {
+        let touched = bodies.iter().any(|&(_, other, ball)| other == PLAYER_LAYER && (ball - at).length_sq() < REACH * REACH);
+        if layer == GEM_LAYER && touched {
+            ctx.frame.despawn(gem);
+            ctx.frame.singleton_mut::<Score>().gems += 1;
+        }
+    }
+}
+
+/// The names the scene file uses.
+fn scene_types(types: &mut TypeRegistry) {
+    orr_physics3d::register_reflect(types);
+    orr_gfx::register_reflect(types);
+}
+
+// ---- View: draws the game state and never changes it. f32 is fine here. ----
+
+const FLOOR: [f32; 3] = [0.09, 0.20, 0.15];
+const WALL: [f32; 3] = [0.13, 0.16, 0.32];
+const CRATE: [f32; 3] = [0.55, 0.20, 0.04];
+const BALL: [f32; 3] = [0.03, 0.30, 0.85];
+const GEM: [f32; 3] = [1.0, 0.68, 0.05];
+const CAMERA_OFFSET: [f32; 3] = [0.0, 11.0, 9.0]; // above and behind the ball
+
+struct Look;
+
+impl Extractor3 for Look {
+    fn extract(&self, frame: FrameView<'_>, out: &mut Vec<Extracted3>) {
+        for (entity, body) in frame.iter::<Body>() {
+            let Some(collider) = frame.get::<Collider>(entity) else { continue };
+            let shape = &collider.shape;
+            let drawn = match shape.kind {
+                SHAPE_SPHERE => Shape3::Sphere { radius: fp_to_f32(shape.radius) },
+                SHAPE_CAPSULE => Shape3::Capsule { half_length: fp_to_f32(shape.half.y), radius: fp_to_f32(shape.radius) },
+                SHAPE_BOX => Shape3::Box { half: [fp_to_f32(shape.half.x), fp_to_f32(shape.half.y), fp_to_f32(shape.half.z)] },
+                _ => continue,
+            };
+            let fixed = body.kind == BODY_STATIC;
+            let floor = fixed && body.pos.y < FP::ZERO; // a static body below height 0
+            let color = match collider.layer {
+                PLAYER_LAYER => BALL,
+                GEM_LAYER => GEM,
+                _ if floor => FLOOR,
+                _ if fixed => WALL,
+                _ => CRATE,
+            };
+            let mut style = Style3::new(drawn, color);
+            style.checker = floor;
+            style.roughness = if collider.layer == 1 { 0.9 } else { 0.35 }; // the ball and the gems shine
+            // Prediction: smooth movement between two ticks.
+            out.push(Extracted3 { entity, transform: fp_to_transform3(body.pos, body.rot), mode: InterpMode::Prediction, style });
+        }
+    }
+}
+
+impl View3D for Look {
+    /// The camera follows the ball as it is drawn, between two ticks.
+    fn follow_camera(&self, frame: FrameView<'_>, drawn: &[RenderItem3]) -> Camera3D {
+        let is_ball = |item: &&RenderItem3| frame.get::<Collider>(item.entity).is_some_and(|c| c.layer == PLAYER_LAYER);
+        let at = drawn.iter().find(is_ball).map_or([0.0; 3], |item| item.transform.pos.to_array());
+        let target = [at[0], at[1], at[2] - 1.5]; // a little ahead, to see where the ball goes
+        let eye = [target[0] + CAMERA_OFFSET[0], target[1] + CAMERA_OFFSET[1], target[2] + CAMERA_OFFSET[2]];
+        Camera3D::perspective(eye, target, 50.0)
+    }
+}
+
+/// Writes the score in the top left corner.
+struct ScoreText;
+
+impl SceneView<Roll> for ScoreText {
+    fn on_update(&mut self, ctx: &mut ViewContext<'_, Roll>) {
+        let Some(frame) = ctx.verified() else { return };
+        let taken = frame.singleton::<Score>().gems;
+        let left = frame.iter::<Collider>().filter(|(_, c)| c.layer == GEM_LAYER).count();
+        let text = if left == 0 { "All gems collected!".to_string() } else { format!("Gems {taken} / {}", taken as usize + left) };
+        let scale = ctx.ui_scale();
+        // A dark copy behind the text keeps it readable on any color.
+        for (offset, color) in [(3.0, [0.0, 0.0, 0.0, 0.8]), (0.0, [1.0, 0.9, 0.3, 1.0])] {
+            ctx.draw().text([(20.0 + offset) * scale, (18.0 + offset) * scale], 30.0 * scale, color, &text);
+        }
+    }
+}
+
+fn read_keys(keys: &InputContext) -> Move {
+    Move {
+        dx: keys.axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]),
+        dz: keys.axis(&[KeyCode::KeyW, KeyCode::ArrowUp], &[KeyCode::KeyS, KeyCode::ArrowDown]),
+    }
+}
+
+/// A data file of the game: next to the program (`orr pack`), else in the project folder (`cargo run`).
+/// `orr pack` copies the folders `scenes` and `assets`.
+fn data_file(path: &str) -> PathBuf {
+    let program_folder = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)).unwrap_or_default();
+    let beside = program_folder.join(path);
+    match std::env::var_os("CARGO_MANIFEST_DIR") {
+        Some(project) if !beside.is_file() => PathBuf::from(project).join(path),
+        _ => beside,
+    }
+}
+
+fn main() -> Result<(), orr_app::Error> {
+    let level = data_file("scenes/level.scene.yaml");
+    App::<Roll>::new().scene(level, scene_types).input(|keys, _slot| read_keys(keys)).view3d(Look).scene_view(ScoreText).title("{{name}}").run()
+}
