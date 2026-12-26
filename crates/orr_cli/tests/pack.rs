@@ -11,6 +11,8 @@ const ORR: &str = env!("CARGO_BIN_EXE_orr");
 fn orr(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut command = Command::new(ORR);
     command.current_dir(cwd).args(args).env("CARGO_NET_OFFLINE", "true").env_remove("CARGO_TARGET_DIR");
+    // CI sets `always`, which puts color codes inside the messages the tests look for.
+    command.env("CARGO_TERM_COLOR", "never");
     command.env_remove("RUSTFLAGS").env_remove("CARGO_ENCODED_RUSTFLAGS").envs(envs.iter().copied());
     command.output().expect("spawn orr")
 }
