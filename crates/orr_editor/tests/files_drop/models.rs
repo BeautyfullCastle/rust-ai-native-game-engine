@@ -3,7 +3,7 @@
 use super::*;
 use orr_package::{Project, Runtime};
 
-const MODEL: &str = "상자 모형.orrmodel";
+pub(super) const MODEL: &str = "상자 모형.orrmodel";
 const STRAY: &str = "stray.orrmodel";
 const PACKAGE: &str = "sample-imported-scene";
 
@@ -16,7 +16,7 @@ fn cooked(glb: &str) -> Vec<u8> {
 }
 
 /// Installs a package with one cooked model and lists two loose files.
-fn install(root: &Path) {
+pub(super) fn install(root: &Path) {
     let source = root.parent().unwrap().join("package source");
     std::fs::create_dir_all(&source).unwrap();
     std::fs::write(source.join("model.orrmodel"), cooked("foreground.glb")).unwrap();
@@ -64,12 +64,13 @@ fn a_game_without_model_bindings_refuses_a_model() {
     let dir = tempfile::tempdir().unwrap();
     let (root, _) = project(dir.path());
     install(&root);
-    let scene = root.join("hull.scene.yaml");
-    std::fs::write(&scene, include_str!("../../../../scenes/hull_yard.scene.yaml")).unwrap();
-    let mut h = open_game(&scene, EditorGame::HullYard, false);
+    let scene = root.join("view.scene.yaml");
+    let yaml = include_str!("../../../../scenes/view_yard3d/view_yard3d.scene.yaml");
+    std::fs::write(&scene, yaml).unwrap();
+    let mut h = open_game(&scene, EditorGame::ViewYard3D, false);
     let at = h.state().ui.viewport_rect.unwrap().center();
     drag(&mut h, MODEL, at);
-    assert!(says(&h, "require a local Yard3D scene"));
+    assert!(says(&h, "require a local Yard3D or HullYard scene"));
     release(&mut h, at);
     assert!(h.state().models.bindings.is_none() && !h.state().editor.is_dirty());
 }

@@ -11,7 +11,6 @@ use super::{Action, EditorApp, FileDrag, Mode, Target, View};
 use crate::editor::fp_of_f64;
 use crate::model_panel::FileModel;
 use crate::viewport3d::Hit;
-use crate::viewport3d::PLANE_HALF;
 
 /// How far in front of the camera a box goes when the ray meets no ground.
 const FRONT_DISTANCE: f32 = 10.0;
@@ -86,16 +85,16 @@ impl EditorApp {
             return Err("Wait for the scene to update".into());
         }
         Ok(match self.hit(view, at) {
-            Some(hit) if !hit.floor => Place::Object(hit.target),
+            Some(hit) if hit.floor.is_none() => Place::Object(hit.target),
             _ => self.floor_place(view, at),
         })
     }
 
     /// A new box at `at`, also when an object is in front.
     pub(super) fn floor_place(&mut self, view: &View<'_>, at: Pos2) -> Place {
-        let floor = self.hit(view, at).filter(|hit| hit.floor);
-        let distance = floor.map(|hit| hit.distance);
-        Place::Floor(box_center(view.camera, pixel(view, at), self.ui.viewport_px, distance))
+        let hit = self.hit(view, at);
+        let floor = hit.and_then(|hit| Some((hit.distance, hit.floor?)));
+        Place::Floor(box_center(view.camera, pixel(view, at), self.ui.viewport_px, floor))
     }
 
     fn hit(&mut self, view: &View<'_>, at: Pos2) -> Option<Hit> {
@@ -306,15 +305,14 @@ fn box_center(
     camera: &Camera3D,
     pixel: [f32; 2],
     size: (u32, u32),
-    floor: Option<f32>,
+    floor: Option<(f32, f32)>,
 ) -> [f32; 3] {
     let (origin, direction) = camera.screen_ray(pixel, size);
     let along = |distance: f32| std::array::from_fn(|i| origin[i] + direction[i] * distance);
     let lifted = |[x, y, z]: [f32; 3]| [x, y + BOX_HALF, z];
-    if let Some(distance) = floor {
-        // The ray meets the upper face of the thickness a plane is picked with.
+    if let Some((distance, above)) = floor {
         let [x, y, z] = along(distance);
-        return lifted([x, y - PLANE_HALF, z]);
+        return lifted([x, y - above, z]);
     }
     camera
         .screen_to_plane_y(pixel, size, 0.0)
