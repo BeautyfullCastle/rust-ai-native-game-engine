@@ -70,6 +70,8 @@ pub mod model;
 pub mod script;
 pub mod viewport;
 
+#[cfg(feature = "package-manager")]
+pub use app::{Chooser, ImportHooks};
 pub use app::{EditorApp, ScreenshotJob};
 pub use backend::HostSpec;
 pub use editor::{Editor, Mode, Owner};
@@ -265,6 +267,8 @@ mod room_wall_stamp_panel;
 pub mod package_manager;
 #[cfg(feature = "package-manager")]
 mod glb_import;
+#[cfg(feature = "package-manager")]
+mod license_files;
 #[cfg(feature = "package-manager")]
 mod model_package_import;
 #[cfg(feature = "package-manager")]

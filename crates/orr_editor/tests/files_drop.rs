@@ -224,6 +224,10 @@ mod models;
 #[path = "files_drop/import.rs"]
 mod import;
 
+#[cfg(feature = "package-manager")]
+#[path = "files_drop/license.rs"]
+mod license;
+
 #[test]
 fn a_dropped_scene_of_another_game_asks_about_a_new_window() {
     let dir = tempfile::tempdir().unwrap();

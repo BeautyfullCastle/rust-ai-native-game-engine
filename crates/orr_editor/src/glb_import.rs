@@ -12,8 +12,6 @@ use crate::model_package_import::{import_package, Request as ImportRequest, Sour
 
 const VERSION: &str = "1.0.0";
 const NAME_LIMIT: usize = 64;
-/// Folder entries looked at for a license file.
-const LICENSE_SCAN: usize = 1_000;
 
 pub(crate) struct Request {
     pub(crate) source: PathBuf,
@@ -128,27 +126,6 @@ pub(crate) fn name_problem(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The license next to `source`: its own `.license.txt`, else the only candidate.
-pub(crate) fn find_license(source: &Path) -> Option<PathBuf> {
-    let stem = source.file_stem()?.to_str()?.to_lowercase();
-    let own = format!("{stem}.license.txt");
-    let mut found = Vec::new();
-    for entry in source.parent()?.read_dir().ok()?.take(LICENSE_SCAN).flatten() {
-        let name = entry.file_name().to_string_lossy().to_lowercase();
-        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            continue;
-        }
-        if name == own {
-            return Some(entry.path());
-        }
-        if name.starts_with("license") || name.ends_with(".license.txt") {
-            found.push(entry.path());
-        }
-    }
-    // With several candidates the user says which one covers this model.
-    (found.len() == 1).then(|| found.remove(0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,19 +141,5 @@ mod tests {
             assert_eq!(name_problem(&package_name(&name)), None);
         }
         assert!(name_problem("Red Crate").is_some());
-    }
-
-    #[test]
-    fn a_license_is_preselected_only_when_it_is_clear_which() {
-        let dir = tempfile::tempdir().unwrap();
-        let model = dir.path().join("crate.glb");
-        let write = |name: &str| std::fs::write(dir.path().join(name), "text").unwrap();
-        assert_eq!(find_license(&model), None);
-        write("LICENSE.txt");
-        assert_eq!(find_license(&model), Some(dir.path().join("LICENSE.txt")));
-        write("chair.license.txt");
-        assert_eq!(find_license(&model), None);
-        write("Crate.license.txt");
-        assert_eq!(find_license(&model), Some(dir.path().join("Crate.license.txt")));
     }
 }

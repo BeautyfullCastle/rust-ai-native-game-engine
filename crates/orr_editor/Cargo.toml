@@ -43,7 +43,7 @@ room-character = ["room-animated-models", "orr_sample/room-character"]
 room-project = ["models", "orr_remote/room-project", "orr_sample/room-project"]
 room-animated-models = ["room-project", "animated-models", "orr_sample/room-animated-models"]
 room-authoring = ["room-project"]
-package-manager = ["room-project"]
+package-manager = ["room-project", "dep:windows-sys"]
 package-upgrade-copy = ["package-manager", "orr_sample/runtime-export-support"]
 package-upgrade-animated = ["package-upgrade-copy", "room-character"]
 windows-export = ["room-project", "orr_sample/project-export"]
@@ -140,6 +140,10 @@ egui = "0.36"
 egui_tiles = { version = "0.17.1", default-features = false }
 egui-wgpu = "0.36"
 png = "0.17"
+
+# The system file dialog that picks the license of an imported model.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [dev-dependencies]
 # Parse Cargo manifests in dependency-boundary regression guards.

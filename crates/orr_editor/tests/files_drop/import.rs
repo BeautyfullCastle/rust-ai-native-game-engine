@@ -6,11 +6,11 @@ use super::models::{bound, drawn};
 use super::*;
 use orr_package::{Lock, Project, Runtime};
 
-const RED: &str = "빨간 상자 1.glb";
+pub(super) const RED: &str = "빨간 상자 1.glb";
 const BROKEN: &str = "broken.glb";
 const GLTF: &str = "scene.gltf";
 const NAME: &str = "Package name";
-const REVIEWED: &str = "I have reviewed rights to distribute this content";
+pub(super) const REVIEWED: &str = "I have reviewed rights to distribute this content";
 const IMPORT: &str = "Import and place";
 
 /// The project folder with two models, one broken, and one license.
@@ -31,24 +31,24 @@ fn fixture() -> (tempfile::TempDir, PathBuf, App<'static>) {
     (dir, root, h)
 }
 
-fn packages(root: &Path) -> Vec<String> {
+pub(super) fn packages(root: &Path) -> Vec<String> {
     let project = Project::open_for_install(root, Runtime::content_only().engine_version).unwrap();
     let lock: Lock = project.verify().unwrap();
     lock.packages.into_keys().collect()
 }
 
-fn click(h: &mut App, label: &str) {
+pub(super) fn click(h: &mut App, label: &str) {
     h.get_by_role_and_label(Role::Button, label).click();
     h.run_steps(3);
 }
 
-fn review(h: &mut App) {
+pub(super) fn review(h: &mut App) {
     h.get_by_label(REVIEWED).click();
     h.run_steps(3);
 }
 
 /// Steps until the import thread has answered.
-fn finish(h: &mut App) {
+pub(super) fn finish(h: &mut App) {
     let end = Instant::now() + Duration::from_secs(30);
     h.step();
     while says(h, "Importing and installing") {
@@ -184,16 +184,24 @@ impl egui::DroppedFile for Outside {
     }
 }
 
+/// Files dragged in from File Explorer.
+pub(super) fn drop_outside(h: &mut App, paths: &[&PathBuf]) {
+    for path in paths {
+        let file = Arc::new(Outside((*path).clone()));
+        h.input_mut().dropped_files.push(file);
+    }
+    h.run_steps(3);
+}
+
 #[test]
 fn a_glb_dropped_from_outside_goes_to_a_new_box_in_the_middle_of_the_view() {
     let (dir, root, mut h) = fixture();
     let outside = dir.path().join("내 모델 폴더");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::copy(root.join(RED), outside.join(RED)).unwrap();
-    h.input_mut().dropped_files.push(Arc::new(Outside(outside.join(RED))));
-    h.run_steps(3);
+    drop_outside(&mut h, &[&outside.join(RED)]);
     assert!(says(&h, "Import model"), "{}", message(&h));
-    assert!(says(&h, "Type the license file"), "no license next to it");
+    assert!(says(&h, "Choose the license file"), "no license next to it");
     let license = h.get_by_role_and_label(Role::TextInput, "License file");
     license.focus();
     h.run_steps(2);
