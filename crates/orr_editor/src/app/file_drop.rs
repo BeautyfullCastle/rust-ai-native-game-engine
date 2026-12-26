@@ -131,19 +131,22 @@ impl EditorApp {
         Err("This editor build cannot import models".into())
     }
 
-    /// A `.glb` dropped from outside the window, where the pointer is not known.
+    /// A `.glb`, or the license for the open import, dropped from outside the
+    /// window, where the pointer is not known.
     #[cfg(feature = "package-manager")]
     pub(super) fn take_os_drops(&mut self, ctx: &egui::Context) {
-        let models: Vec<_> = ctx.input(|input| {
-            let paths = input.raw.dropped_files.iter().map(|file| file.path().to_path_buf());
-            paths
-                .filter(|path| {
-                    let extension = path.extension().unwrap_or_default();
-                    extension.eq_ignore_ascii_case("glb") || extension.eq_ignore_ascii_case("gltf")
-                })
-                .collect()
+        let paths: Vec<_> = ctx.input(|input| {
+            let files = input.raw.dropped_files.iter();
+            files.map(|file| file.path().to_path_buf()).collect()
+        });
+        let (models, others): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| {
+            let extension = path.extension().unwrap_or_default();
+            extension.eq_ignore_ascii_case("glb") || extension.eq_ignore_ascii_case("gltf")
         });
         let Some(path) = models.first() else {
+            if !others.is_empty() {
+                self.take_license_drop(&others);
+            }
             return;
         };
         let refused = if models.len() > 1 {
@@ -157,7 +160,7 @@ impl EditorApp {
             return self.editor.error(reason);
         }
         match self.middle_of_view(ctx) {
-            Some(place) => self.ask_glb_import(path.clone(), place),
+            Some(place) => self.ask_glb_import(path.clone(), place, ctx),
             None => self.editor.error("Open a Yard3D scene in the 3D viewport to import a model"),
         }
     }
@@ -238,7 +241,7 @@ impl EditorApp {
             #[cfg(feature = "models")]
             Ok(Action::Model(place, model)) => self.place_model(&drag.name, place, model, None),
             #[cfg(feature = "package-manager")]
-            Ok(Action::Import(place)) => self.ask_glb_import(drag.path.clone(), place),
+            Ok(Action::Import(place)) => self.ask_glb_import(drag.path.clone(), place, ctx),
         }
     }
 
