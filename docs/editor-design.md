@@ -55,6 +55,6 @@
 
 - 뷰포트 위 그림 글자(오류, 경고, 힌트)와 패널별 입력 위젯(기능 패널 파일들)은 이 단계에서 `theme` 토큰으로 옮기지 않았다. `Color32::RED`처럼 직접 쓴 색은 `app.rs`에서만 토큰으로 바꿨다.
 - Inspector 숫자 칸의 드래그 손잡이(`↔`, `inspector.rs`)는 글자 글리프로 남았다. `tests/ui.rs`가 이 글자로 손잡이를 찾으므로 아이콘으로 바꾸려면 테스트의 찾는 이름도 함께 바꿔야 한다.
-- Inspector는 쿼터니언 필드를 각도 한 줄(Z, X, Y 순, `inspector/rotation.rs`)로 보이고 저장은 쿼터니언 그대로다. 2D `angle`은 타입 정보에 단위가 없어 라디안으로 남았다.
+- Inspector는 쿼터니언 필드를 각도 한 줄(Z, X, Y 순, `inspector/rotation.rs`)로 보이고 저장은 쿼터니언 그대로다. 단위가 적힌 필드(`#[reflect(unit = "rad")]` 또는 `"rad/s"`: 2D `angle`·`omega`, 3D `omega`, 최대·수면 각속도, 관절의 각도와 모터 속도)는 도 단위로 보이고 입력하며(`inspector/angle.rs`), 저장, 씬 파일, `orr`, ERP는 라디안 그대로다. 스키마에는 `x-unit`(종류에 따라 다르면 `x-unit-kinds`)으로 나온다.
 - 밝은 테마는 만들지 않았다. 테마 전환도 없다.
 - 확인은 `egui_kittest` 렌더와 CPU 측정이다. 윈도우 실제 창에서 사람이 하는 100/150/200% DPI 확인은 하지 않았다.
