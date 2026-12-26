@@ -5,7 +5,11 @@
 //! process. Flags: see `--help` (`--game`, `--scene`, `--select`, `--play-ticks`,
 //! `--script`, `--screenshot <png> --frames <n>`, `--erp <addr>` with
 //! `--erp-token` or `--erp-dev`, `--connect <ws://host:port> [--token t]`).
+//! On Windows it opens no terminal of its own (`console.rs`).
 use std::path::PathBuf;
+
+#[cfg(windows)]
+mod console;
 
 use orr_editor::cli::{Args, USAGE};
 use orr_editor::editor::Editor;
@@ -15,16 +19,21 @@ use orr_remote::{Auth, ServerConfig, TokenEntry};
 
 fn fail(msg: &str) -> ! {
     eprintln!("{msg}");
+    #[cfg(windows)]
+    console::report(msg);
     std::process::exit(2);
 }
 
 fn main() {
+    #[cfg(windows)]
+    console::start();
     let args = match Args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
-        Err(m) => {
+        Err(m) if m == USAGE => {
             eprintln!("{m}");
-            std::process::exit(if m == USAGE { 0 } else { 2 });
+            std::process::exit(0);
         }
+        Err(m) => fail(&m),
     };
     // All project files, active package bytes and presentation references are
     // admitted before constructing any host or window. Keep this owned candidate
