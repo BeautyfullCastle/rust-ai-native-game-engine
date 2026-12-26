@@ -1,9 +1,10 @@
-# Optional bounded sphere–terrain physics
+# Optional bounded terrain physics
 
-This is the first **sphere-only, static-heightfield slice of #102**. The wider
-terrain collision issue remains open. It does not implement general
-box/capsule/convex terrain collision, a moving terrain mesh, editable collision
-geometry during play, or continuous collision detection (CCD).
+This is a **static-heightfield slice of #102** for dynamic spheres, capsules,
+boxes and convex hulls. The wider terrain collision issue remains open. It does
+not implement a moving terrain mesh, static or kinematic bodies on terrain,
+editable collision geometry during play, or continuous collision detection
+(CCD).
 
 The optional `orr_terrain_physics3d` crate joins `orr_terrain`, `orr_ecs`, and
 `orr_physics3d`. Core ECS does not depend on terrain. Existing convex physics and
@@ -139,6 +140,43 @@ two-sided. Outer rims and hole boundaries use their actual finite-edge/vertex
 normal, rather than an invented vertical wall. A sphere can pass under the
 heightfield and encounter its underside.
 
+### Capsules, boxes and hulls
+
+They use the same solver seam and one contact per point. No second narrow phase
+exists beyond these three sources:
+
+- **Capsule ends**: the sphere query above at both end centers
+- **Box and hull corners**: the plane of the triangle vertically under or over
+  the corner, as a one-sided plane. The side faces the body center. A corner
+  deeper than the inner radius gives no contact. The feature id is the corner,
+  so warm starting survives a move to the next triangle
+- **Convex ridges and rims** (grid edges whose two triangles fold downward seen
+  from above, and edges with one triangle): the edge goes as a radius-zero
+  segment through the narrow phase of body pairs
+  (`orr_physics3d::segment_contacts`). The normal must point away from both
+  faces of the edge
+
+A straight part of a convex body can only reach into a heightfield between its
+own corners over a ridge or a rim, so flat and hollow edges give no contact.
+Nothing therefore catches on the inner edges of flat ground. Edges are tested as
+convex seen from above only: a body under the heightfield meets the corners and
+rims, not the underside of a valley.
+
+The heightfield is one asset with no chunks, so there is no chunk border.
+
+The inner radius is the smallest half extent of a box, the capsule radius, or the
+distance from a hull's center of mass to its nearest face. The displacement test
+and the depth guard of the next section apply to a sphere of that radius at the
+body center, and to both capsule end spheres. With `terrain_config()` a box
+needs half extents of 0.5 or more; thinner ones (at least 0.25) need up to 16
+substeps. A capsule longer than its radius needs more substeps too, because its
+ends also move by rotation.
+
+Hulls need the hull set: step with `Scratch::with_hulls` and validate a restored
+frame with `validate_frame_with_hulls`. A hull must have an inner radius of
+0.25 to 8 and vertices within 14 of its center of mass. `TerrainYard3D` has no
+hull set and refuses hulls.
+
 A hole removes both triangles of its cell. There is no bottom surface, hole
 wall, infinite plane, or implicit collision outside the terrain boundary. A
 sphere still touches a neighboring solid rim if its radius reaches that rim.
@@ -215,7 +253,7 @@ the host validates that runtime profile before publication.
 | Quantity | Limit |
 | --- | --- |
 | Ordinary physics bodies | At most 64; each Body has exactly one Collider |
-| Dynamic terrain-contact shapes | Spheres only; radius 0.25–8 |
+| Dynamic terrain-contact shapes | Sphere or capsule radius 0.25–8 (capsule half length plus radius at most 8), box half extents 0.25–8, hulls as above |
 | Body center coordinates | Each axis −1024 to +1024 |
 | Dynamic inverse mass | 0.25–64 |
 | Principal inverse inertia | Each axis 0–1024 |
@@ -225,7 +263,7 @@ the host validates that runtime profile before publication.
 | Gravity | Each axis −128 to +128 |
 | Collider friction / restitution | 0–2 / 0–1 |
 | Collider flags and explicit padding | Zero |
-| Quaternion components | −1 to +1; squared norm within 1/256 of one |
+| Quaternion components | −1 to +1 with 1/256 slack for rounding; squared norm within 1/256 of one |
 | Tick duration | Greater than 0, at most 1/30 second |
 | Substeps / velocity iterations | 1–64 / 1–16 |
 | Substep duration | At least one raw fixed-point time unit |
@@ -233,8 +271,8 @@ the host validates that runtime profile before publication.
 | Contact margin | 0–0.25 |
 | Restitution threshold / correction speed | 0–128 / 0–16 |
 | Sleep linear/angular speed / sleep ticks | 0–1 / 0–65535 |
-| Candidate triangles per sphere refresh | At most 4096, counting hole cells |
-| Retained contacts per sphere refresh | At most 64 |
+| Candidate triangles per query | At most 4096, counting hole cells |
+| Retained contacts per body refresh | At most 64 |
 | Persistent cache entries | At most 16384; sorted unique live-entity keys |
 | Cached normal / per-axis tangent impulse | 0–1024 / −1024 to +1024 |
 
@@ -248,11 +286,11 @@ linear and angular caps of 16. It satisfies the displacement test for radius
 0.5 or larger. A radius-0.25 sphere needs a lower speed cap or more substeps.
 Do not reuse ordinary physics' default speed cap of 500 for terrain.
 
-At the crate adapter boundary, a non-sphere body whose two-way collision filter
-excludes terrain can continue using ordinary convex physics within the numeric
-profile. A filter-permitted non-sphere, static sphere, or kinematic sphere is
-rejected even when it is asleep or far away. The `TerrainYard3D` host is stricter:
-all authored physics objects must be dynamic spheres, regardless of filtering.
+At the crate adapter boundary, a body whose two-way collision filter excludes
+terrain can continue using ordinary convex physics within the numeric profile. A
+filter-permitted static or kinematic body is rejected even when it is asleep or
+far away. The `TerrainYard3D` host is stricter: all authored physics objects must
+be dynamic spheres, capsules or boxes, regardless of filtering.
 
 ## Discrete motion guard; no CCD claim
 
