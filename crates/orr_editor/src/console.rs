@@ -25,7 +25,7 @@ pub fn report(reason: &str) {
         return;
     }
     // The usage text after a command line error is taller than the screen.
-    let reason = reason.strip_suffix(orr_editor::cli::USAGE).unwrap_or(reason).trim_end();
+    let reason = reason.strip_suffix(crate::cli::USAGE).unwrap_or(reason).trim_end();
     let mut text = reason.to_string();
     if let Some(log) = write_log(reason) {
         text = format!("{text}\n\nAlso written to {log}");
@@ -65,7 +65,7 @@ fn unheard(id: u32) -> bool {
 
 /// Appends to `orrery\editor\error.log`, next to the saved layouts, and returns its path.
 fn write_log(reason: &str) -> Option<String> {
-    let path = orr_editor::layout::LayoutStore::user_default()?.dir().with_file_name("error.log");
+    let path = crate::layout::LayoutStore::user_default()?.dir().with_file_name("error.log");
     std::fs::create_dir_all(path.parent()?).ok()?;
     let seconds = std::time::UNIX_EPOCH.elapsed().map_or(0, |time| time.as_secs());
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok()?;
