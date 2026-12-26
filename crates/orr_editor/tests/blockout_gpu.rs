@@ -153,8 +153,17 @@ fn capture_layout(h:&mut Harness<'_,EditorApp>, evidence:&Path)->[bool;2] {
     assert!(h.query_by_label("New box recipe").is_none()&&h.query_by_label("Load model asset").is_none());
     // Collapsing preserves the panels' previous resized widths. Apply the same
     // docked layout on both apps before comparing readbacks.
-    dock_panels::set_panel_widths(h,478.0,230.0);
-    h.run_steps(20);settle(h);
+    // Features add toolbar rows above the viewport, so fit the window height.
+    // Always start from WINDOW_SIZE: every app then ends at the same window.
+    h.set_size(egui::vec2(WINDOW_SIZE[0],WINDOW_SIZE[1]));
+    for _ in 0..6 {
+        dock_panels::set_panel_widths(h,478.0,230.0);
+        h.run_steps(20);settle(h);
+        let height=h.state().ui.viewport_px.1;
+        if height==CAPTURE_SIZE.1 {break;}
+        let window=h.ctx.viewport_rect().size();
+        h.set_size(egui::vec2(window.x,window.y+CAPTURE_SIZE.1 as f32-height as f32));
+    }
     // Retain actual geometry before the fixed-size assertions, even on failure.
     let rect = |r: egui::Rect| [r.min.x, r.min.y, r.max.x, r.max.y];
     let toolbar = h.get_by_label("Frame selected collider").rect();
@@ -167,7 +176,7 @@ fn capture_layout(h:&mut Harness<'_,EditorApp>, evidence:&Path)->[bool;2] {
     });
     let mut log = fs::OpenOptions::new().create(true).append(true).open(evidence.join("capture-layout.jsonl")).unwrap();
     writeln!(log,"{diagnostic}").unwrap();
-    assert_eq!(h.ctx.viewport_rect().size(),egui::vec2(WINDOW_SIZE[0],WINDOW_SIZE[1]));
+    assert_eq!(h.ctx.viewport_rect().width(),WINDOW_SIZE[0]);
     for (name,rect,width) in [("inspector",dock_panels::inspector_rect(h),478.0),("hierarchy",dock_panels::hierarchy_rect(h),230.0)] {
         assert!((rect.width()-width).abs()<1.0,"canonical {name} width must remain fixed: {rect:?}");
     }
@@ -219,8 +228,8 @@ fn expected_model(recipe_bytes:&[u8], revised_uv:bool, revised_material:bool)->S
     let ids=["box.blockout.json#node=positive_x","box.blockout.json#node=negative_x","box.blockout.json#node=positive_y","box.blockout.json#node=negative_y","box.blockout.json#node=positive_z","box.blockout.json#node=negative_z"];
     let slots=[0,1,0,1,u32::from(revised_material),1];
     StaticModel::new(ModelSource {format:"orr_static_model".into(),version:1,asset_id:"box.blockout.json".into(),dependencies:vec![Dependency {uri:"$source".into(),sha256:digest(recipe_bytes)}],primitives:(0..6).map(|i| Primitive{id:ids[i].into(),vertices:(0..4).map(|v|Vertex{position:positions[i][v],normal:normals[i],uv:uv[i][v]}).collect(),indices:vec![0,1,2,0,2,3],material:slots[i],transform:IDENTITY}).collect(),materials:vec![
-        Material{base_color:[1.0,1.0,1.0,1.0],image:0,linear_filter:false,wrap_s:Wrap::Repeat,wrap_t:Wrap::Repeat},
-        Material{base_color:[0.3,0.65,1.0,1.0],image:0,linear_filter:false,wrap_s:Wrap::Repeat,wrap_t:Wrap::Repeat},
+        Material{base_color:[1.0,1.0,1.0,1.0],image:0,linear_filter:false,wrap_s:Wrap::Repeat,wrap_t:Wrap::Repeat,scalar:None},
+        Material{base_color:[0.3,0.65,1.0,1.0],image:0,linear_filter:false,wrap_s:Wrap::Repeat,wrap_t:Wrap::Repeat,scalar:None},
     ],images:vec![Image{width:4,height:4,rgba8:vec![
         255,32,16,255,224,208,32,255,24,176,64,255,16,96,240,255,
         144,24,192,255,240,120,24,255,32,216,200,255,192,64,96,255,
