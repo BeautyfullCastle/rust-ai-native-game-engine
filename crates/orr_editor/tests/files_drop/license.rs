@@ -40,7 +40,7 @@ fn ask(h: &mut App) {
     wait_until_gone(h, "Looking for license files");
 }
 
-fn wait_until_gone(h: &mut App, text: &str) {
+pub(super) fn wait_until_gone(h: &mut App, text: &str) {
     let end = Instant::now() + Duration::from_secs(10);
     h.step();
     while says(h, text) {
