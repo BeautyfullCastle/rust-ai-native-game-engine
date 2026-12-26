@@ -10,11 +10,6 @@ use super::EditorApp;
 use crate::editor::{Editor, MassState, Mode, NewBody};
 use crate::inspector::{show_component, InspEvent};
 
-/// Where the one-click button and the menu put a new body.
-pub(super) fn spawn_point() -> FPVec3 {
-    FPVec3::new(FP::ZERO, FP::from_int(5), FP::ZERO)
-}
-
 pub(super) enum MassAction {
     Field(InspEvent),
     FromShape,
@@ -63,7 +58,10 @@ impl EditorApp {
         let edit = self.editor.mode() == Mode::Edit;
         let usual = if game.is_terrain() { "+ Terrain Sphere" } else { "+ 3D Box" };
         if ui.add_enabled(edit, egui::Button::new(usual)).clicked() {
-            self.editor.spawn_yard_body(spawn_point());
+            // Both the box and the terrain sphere are a meter across.
+            if let Some(pos) = self.spawn_place(FPVec3::splat(FP::HALF), false) {
+                self.editor.spawn_yard_body(pos);
+            }
         }
         let mut chosen = None;
         ui.add_enabled_ui(edit, |ui| {
@@ -77,7 +75,9 @@ impl EditorApp {
             });
         });
         if let Some(kind) = chosen {
-            self.editor.spawn_shape(kind, spawn_point());
+            if let Some(pos) = self.spawn_place(kind.half_extents(), kind.is_static()) {
+                self.editor.spawn_shape(kind, pos);
+            }
         }
     }
 

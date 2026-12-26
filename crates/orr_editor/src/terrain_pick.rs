@@ -120,9 +120,29 @@ pub fn pick_cell(
     if origin.iter().chain(&direction).any(|v| !v.is_finite()) {
         return None;
     }
+    closest_hit(terrain, origin, direction, |_| true).map(|(_, cell)| cell)
+}
+
+/// How far along the ray the terrain surface is. Holes are not surface.
+#[cfg(feature = "terrain-physics")]
+pub(crate) fn surface_distance(terrain: &Terrain, origin: [f32; 3], direction: [f32; 3]) -> Option<f32> {
+    let solid = |[x, z]: [u32; 2]| !terrain.holes()[(z * (terrain.width() - 1) + x) as usize];
+    closest_hit(terrain, origin, direction, solid).map(|(distance, _)| distance)
+}
+
+/// The closest hit among the cells that `admit` takes.
+fn closest_hit(
+    terrain: &Terrain,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    admit: impl Fn([u32; 2]) -> bool,
+) -> Option<(f32, [u32; 2])> {
     let mut closest: Option<(f32, [u32; 2])> = None;
     for z in 0..terrain.depth() - 1 {
         for x in 0..terrain.width() - 1 {
+            if !admit([x, z]) {
+                continue;
+            }
             let [a, b, d, c] = cell_vertices(terrain, [x, z])?.map(|p| p.map(FP::to_f32));
             for triangle in [[a, c, d], [a, d, b]] {
                 if let Some(distance) = ray_triangle(origin, direction, triangle) {
@@ -134,7 +154,7 @@ pub fn pick_cell(
             }
         }
     }
-    closest.map(|(_, cell)| cell)
+    closest
 }
 
 /// Ray-pick the frozen terrain and snap its hit to the nearest grid center.
@@ -152,19 +172,7 @@ pub fn pick_sculpt_center(
     if origin.iter().chain(&direction).any(|v| !v.is_finite()) {
         return None;
     }
-    let mut closest: Option<(f32, [u32; 2])> = None;
-    for z in 0..terrain.depth() - 1 {
-        for x in 0..terrain.width() - 1 {
-            let [a, b, d, c] = cell_vertices(terrain, [x, z])?.map(|p| p.map(FP::to_f32));
-            for triangle in [[a, c, d], [a, d, b]] {
-                if let Some(distance) = ray_triangle(origin, direction, triangle) {
-                    if closest.is_none_or(|(old, _)| distance <= old) {
-                        closest = Some((distance, [x, z]));
-                    }
-                }
-            }
-        }
-    }
+    let closest = closest_hit(terrain, origin, direction, |_| true);
     let (distance, [x, z]) = closest?;
     if terrain.holes()[(z * (terrain.width() - 1) + x) as usize] {
         return None;

@@ -153,7 +153,11 @@ fn every_entry_rests_and_undoes(h: &mut Harness<'_, EditorApp>) {
             assert!(inverse_mass(h, &body) > FP::ZERO && inertia(h, &body).y > FP::ZERO, "{label}");
         }
         let Value::Vec3(start) = read(h, &body, BODY, "pos") else { panic!("pos") };
-        assert_eq!((start.x, start.z), (FP::ZERO, FP::ZERO), "{label}");
+        let size = h.state().ui.viewport_px;
+        let point = [start.x.to_f32(), start.y.to_f32(), start.z.to_f32()];
+        let seen = h.state().editor.camera3d.camera().world_to_screen(point, size).expect("in front of the camera");
+        // A floor or wall goes beside what is in its place.
+        assert!(kind == "static" || (seen[0] - size.0 as f32 / 2.0).abs() < 8.0, "{label} is not in the middle of the view: {seen:?} of {size:?}");
 
         h.state_mut().editor.step(360);
         h.state_mut().editor.sync();
