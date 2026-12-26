@@ -72,15 +72,34 @@ single-sided surfaces, so the rest is kept, approximated or ignored:
 | Normal, occlusion, emissive and metallic-roughness textures, emission | ignored |
 | Mipmap or mixed sampler filters | one filter without mipmaps |
 | Images that no base color texture uses (JPEG included) | not read |
+| JPEG base color image, baseline or progressive, RGB or grayscale (`import-jpeg` feature) | decoded to RGBA8, as PNG is |
+| EXIF orientation of that JPEG (glTF says to ignore it) | pixels used as stored, noted |
+| ICC color profile of that JPEG | pixels read as sRGB, noted |
 | Attributes other than POSITION, NORMAL, TEXCOORD_0 | ignored |
 | Cameras, animations, extensions that are only in `extensionsUsed` | ignored |
 | Morph targets whose default weights are all 0 | ignored |
 
 Still refused: skins, morph targets with a nonzero default weight, alpha mode
 MASK or BLEND, a required extension other than `KHR_texture_transform`,
-`EXT_mesh_gpu_instancing`, a JPEG or other non-PNG base color image, a base
-color texture on another UV set, missing normals, missing UVs on a textured
+`EXT_mesh_gpu_instancing`, a base color image that is neither PNG nor JPEG, a
+base color texture on another UV set, missing normals, missing UVs on a textured
 primitive, and non-triangle primitives.
+
+#### JPEG base color images
+
+The `import-jpeg` feature (on in the editor) adds `zune-jpeg`. Without it the
+common import refuses JPEG. It is apart from `import` because games link
+`import` for their strict loading, and they need no JPEG decoder: the cooked
+model holds RGBA8 pixels. The `mimeType` must match the file, and the limits are
+those of PNG, checked from the frame header before decoding.
+
+Refused: CMYK, YCCK, files with an Adobe marker that stores RGB directly,
+12-bit, lossless and arithmetic coding, and truncated files. The decoder fills
+missing scan data with a flat color without an error, so every image is decoded
+a second time with padding after each scan and both results must match. Not
+caught: scan data missing from the first scan of a progressive file whose end
+marker is still there. JPEG has no checksum, so other changed bytes can also
+decode to wrong pixels.
 
 ### `import::geometry` (shape only)
 
@@ -194,6 +213,9 @@ Focused CPU/GPU tests do not replace mandatory CI. Software offscreen GPU
 readback is distinct from window play, Windows validation and physical-device
 runs. Full issue #99, editor placement/undo/save/reopen, package registration,
 shadows and PBR are not claimed complete by this slice.
+
+`tests/fixtures/jpeg_generate.py` writes the tiny JPEG files with Pillow 12.1.1.
+The committed files are the test input, so Pillow is not needed to run tests.
 
 ## Optional skeletal path
 

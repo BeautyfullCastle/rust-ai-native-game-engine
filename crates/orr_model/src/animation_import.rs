@@ -38,6 +38,7 @@ pub fn import_with_resolver(
         dependencies,
         materials,
         images,
+        ..
     } = import::load_resources(asset_id, bytes, resolver, true)?;
     validate_document_limits(&doc)?;
     let (nodes, parents, active) = hierarchy(&doc)?;

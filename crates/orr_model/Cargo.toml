@@ -13,6 +13,8 @@ workspace = true
 default = []
 animation = []
 import = ["dep:png", "dep:base64", "dep:sha2"]
+# JPEG base color images of the common import. Only tools enable it, not players.
+import-jpeg = ["import", "dep:zune-jpeg"]
 
 [dependencies]
 orr_fsid = { path = "../orr_fsid" }
@@ -21,3 +23,4 @@ serde_json = "1"
 sha2 = { version = "0.11", optional = true }
 png = { version = "0.18", optional = true }
 base64 = { version = "0.22", optional = true }
+zune-jpeg = { version = "0.5.15", default-features = false, optional = true }

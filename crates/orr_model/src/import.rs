@@ -17,6 +17,8 @@ const MAX_RESOURCES: usize = 256;
 
 pub mod common;
 pub mod geometry;
+#[cfg(feature = "import-jpeg")]
+mod jpeg;
 mod notes;
 mod sanitize;
 pub use notes::{ImportNote, Item, MaterialMap, Owner};
@@ -543,6 +545,7 @@ pub(crate) struct Loaded {
     pub(crate) dependencies: Vec<Dependency>,
     pub(crate) materials: Vec<Material>,
     pub(crate) images: Vec<Image>,
+    pub(crate) image_notes: Vec<ImportNote>,
 }
 
 /// Both importers use this strict schema/resource reader; the static entrypoint
@@ -554,17 +557,19 @@ pub(crate) fn load_resources(
     animated: bool,
 ) -> Result<Loaded, Error> {
     load_document(asset_id, bytes, resolver, animated, |json| {
-        serde_json::from_slice(json).map_err(|e| invalid(format!("glTF subset: {e}")))
+        let document = serde_json::from_slice(json).map_err(|e| invalid(format!("glTF subset: {e}")))?;
+        Ok((document, None))
     })
 }
 
 /// [`load_resources`] with a caller-provided JSON reader, under the same byte budgets.
+/// A reader that admits JPEG images also returns the source entry of every image.
 fn load_document(
     asset_id: &str,
     bytes: &[u8],
     mut resolver: impl FnMut(&str) -> Result<Vec<u8>, Error>,
     animated: bool,
-    parse: impl FnOnce(&[u8]) -> Result<Document, Error>,
+    parse: impl FnOnce(&[u8]) -> Result<(Document, Option<Vec<Item>>), Error>,
 ) -> Result<Loaded, Error> {
     valid_path(asset_id)?;
     if bytes.len() > MAX_FILE_BYTES {
@@ -574,7 +579,7 @@ fn load_document(
     if json.len() > MAX_JSON_BYTES {
         return Err(invalid("glTF JSON exceeds byte budget"));
     }
-    let mut doc = parse(json)?;
+    let (mut doc, jpeg_labels) = parse(json)?;
     if !animated
         && (doc.accessors.iter().any(|a| a.sparse.is_some())
             || doc.skins.is_some()
@@ -620,7 +625,8 @@ fn load_document(
                 "application/octet-stream;base64"
                     | "application/gltf-buffer;base64"
                     | "image/png;base64"
-            ) {
+            ) && !(jpeg_labels.is_some() && kind == "image/jpeg;base64")
+            {
                 return Err(invalid("unsupported data URI MIME/encoding"));
             }
             if payload.len() > MAX_FILE_BYTES {
@@ -760,13 +766,17 @@ fn load_document(
     resolve_sparse(&mut doc, &mut buffers, &mut accessor_validation_bytes)?;
     let mut images = Vec::new();
     let mut decoded = 0usize;
-    for image in &doc.images {
-        if image.mime_type.as_deref().is_some_and(|m| m != "image/png") {
+    // Only the JPEG decoder adds to it.
+    #[cfg_attr(not(feature = "import-jpeg"), allow(unused_mut))]
+    let mut image_notes = Vec::new();
+    for (index, image) in doc.images.iter().enumerate() {
+        let declared = image.mime_type.as_deref();
+        if declared.is_some_and(|m| m != "image/png" && !(jpeg_labels.is_some() && m == "image/jpeg")) {
             return Err(invalid("only PNG supported"));
         }
         let data = match (&image.uri, image.buffer_view) {
             (Some(uri), None) => resolve(uri)?,
-            (None, Some(i)) if image.mime_type.as_deref() == Some("image/png") => {
+            (None, Some(i)) if declared.is_some() => {
                 let v = at(&doc.buffer_views, i, "image view")?;
                 if v.byte_stride.is_some() || v.target.is_some() {
                     return Err(invalid("image view must not be vertex/index data"));
@@ -775,7 +785,14 @@ fn load_document(
             }
             _ => return Err(invalid("image requires exactly URI or PNG bufferView")),
         };
-        let image = decode_png(&data, MAX_DECODED_BYTES - decoded)?;
+        let remaining = MAX_DECODED_BYTES - decoded;
+        let image = match jpeg_labels.as_ref().and_then(|labels| labels.get(index)) {
+            #[cfg(feature = "import-jpeg")]
+            Some(label) if declared == Some("image/jpeg") || declared.is_none() && data.starts_with(&jpeg::SIGNATURE) => {
+                jpeg::decode(&data, remaining, label, &mut image_notes)?
+            }
+            _ => decode_png(&data, remaining)?,
+        };
         decoded += image.rgba8.len();
         images.push(image);
     }
@@ -864,6 +881,7 @@ fn load_document(
         buffers,
         materials,
         images,
+        image_notes,
         dependencies: dependencies
             .into_iter()
             .map(|(uri, sha256)| Dependency { uri, sha256 })
@@ -886,6 +904,7 @@ fn build_static(asset_id: &str, loaded: Loaded) -> Result<StaticModel, Error> {
         dependencies,
         materials,
         images,
+        ..
     } = loaded;
     // Validate every source mesh before allocating any decoded geometry.
     let mut primitive_count = 0usize;
@@ -1562,18 +1581,23 @@ fn decode_png(bytes: &[u8], remaining: usize) -> Result<Image, Error> {
     }
     reader.finish().map_err(|e| invalid(format!("PNG: {e}")))?;
     if opaque_rgb {
-        // Expand backwards so each source pixel is read before it is overwritten.
-        for pixel in (0..pixels).rev() {
-            let rgb = [rgba8[pixel * 3], rgba8[pixel * 3 + 1], rgba8[pixel * 3 + 2]];
-            rgba8[pixel * 4..pixel * 4 + 3].copy_from_slice(&rgb);
-            rgba8[pixel * 4 + 3] = 255;
-        }
+        expand_opaque(&mut rgba8, 3);
     }
     Ok(Image {
         width,
         height,
         rgba8,
     })
+}
+
+/// Turns 1 or 3 channel pixels at the front of an RGBA8 buffer into opaque RGBA8.
+fn expand_opaque(rgba8: &mut [u8], channels: usize) {
+    // Expand backwards so each source pixel is read before it is overwritten.
+    for pixel in (0..rgba8.len() / 4).rev() {
+        let rgb: [u8; 3] = std::array::from_fn(|c| rgba8[pixel * channels + c.min(channels - 1)]);
+        rgba8[pixel * 4..pixel * 4 + 3].copy_from_slice(&rgb);
+        rgba8[pixel * 4 + 3] = 255;
+    }
 }
 
 #[cfg(test)]
