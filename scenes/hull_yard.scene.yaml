@@ -1,0 +1,614 @@
+schema: orr.scene/1
+singletons:
+  orr_physics3d::PhysicsState:
+    config:
+      gravity: [0, -10, 0]
+      dt: 0.01666
+      baumgarte: 0.2
+      linear_slop: 0.01
+      contact_margin: 0.02
+      restitution_threshold: 1
+      max_correction_speed: 6
+      max_linear_speed: 500
+      max_angular_speed: 60
+      velocity_iterations: 1
+      substeps: 8
+      sleep_ticks: 30
+      sleep_linear_speed: 0.05
+      sleep_angular_speed: 0.05
+entities:
+  e_00000000:
+    orr_physics3d::Body:
+      pos: [0, -1, 0]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0
+      inv_inertia: [0, 0, 0]
+      linear_damping: 0
+      angular_damping: 0
+      kind: static
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [12, 1, 12] }
+      restitution: 0
+      friction: 0.7
+      layer: 1
+      mask: 4294967295
+  e_10b0f93f:
+    orr_physics3d::Body:
+      pos: [7.25, 0.4, 0]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0
+      inv_inertia: [0, 0, 0]
+      linear_damping: 0
+      angular_damping: 0
+      kind: static
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [0.25, 0.4, 7.5] }
+      restitution: 0
+      friction: 0.5
+      layer: 1
+      mask: 4294967295
+  e_15cf0b44:
+    orr_physics3d::Body:
+      pos: [-3.44284, 4.20001, -2.47548]
+      rot: { kind: unit, x: 0.04288, y: 0.43404, z: -0.02069, w: 0.89963 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.56818
+      inv_inertia: [2.19066, 1.24394, 1.96303]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: wedge }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_1909f5ee:
+    orr_physics3d::Body:
+      pos: [1.35913, 1.6, 2.24231]
+      rot: { kind: unit, x: 0.24956, y: -0.10056, z: 0.02606, w: 0.96277 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.10527
+      inv_inertia: [7.6758, 7.6758, 7.6758]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: sphere, radius: 0.6 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_2161f27e:
+    orr_physics3d::Body:
+      pos: [-7.25, 0.4, 0]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0
+      inv_inertia: [0, 0, 0]
+      linear_damping: 0
+      angular_damping: 0
+      kind: static
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [0.25, 0.4, 7.5] }
+      restitution: 0
+      friction: 0.5
+      layer: 1
+      mask: 4294967295
+  e_2181dce8:
+    orr_physics3d::Body:
+      pos: [-3.4106, 1.6, 2.39279]
+      rot: { kind: unit, x: -0.00732, y: 0.14464, z: 0.00108, w: 0.98946 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.57867
+      inv_inertia: [2.41118, 2.41118, 2.41118]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: crate }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_2da27caa:
+    orr_physics3d::Body:
+      pos: [1.48323, 6.80002, -2.64633]
+      rot: { kind: unit, x: 0.06665, y: -0.73645, z: 0.07336, w: 0.66917 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.57867
+      inv_inertia: [2.41118, 2.41118, 2.41118]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: crate }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_3002a744:
+    orr_physics3d::Body:
+      pos: [0.9693, 4.20001, 2.6556]
+      rot: { kind: unit, x: -0.04427, y: -0.90794, z: -0.09927, w: 0.40479 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.10527
+      inv_inertia: [7.6758, 7.6758, 7.6758]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: sphere, radius: 0.6 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_361c2544:
+    orr_physics3d::Body:
+      pos: [-1.30096, 4.20001, 0.12413]
+      rot: { kind: unit, x: 0.25543, y: -0.21994, z: 0.0598, w: 0.93956 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.65868
+      inv_inertia: [6.91234, 28.80702, 6.91234]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: capsule, half_length: 0.55, radius: 0.35 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_37b3f044:
+    orr_physics3d::Body:
+      pos: [-3.35075, 1.6, -2.57747]
+      rot: { kind: unit, x: -0.25012, y: -0.68227, z: -0.27014, w: 0.63165 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.56818
+      inv_inertia: [2.19066, 1.24394, 1.96303]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: wedge }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_390747e4:
+    orr_physics3d::Body:
+      pos: [3.43777, 1.6, 0.11339]
+      rot: { kind: unit, x: 0.02591, y: 0.79373, z: -0.0339, w: 0.60674 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.89366
+      inv_inertia: [5.6443, 4.36673, 4.73389]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: rock }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_4cbc431c:
+    orr_physics3d::Body:
+      pos: [-3.32704, 1.6, -0.19281]
+      rot: { kind: unit, x: 0.03577, y: -0.91129, z: 0.08109, w: 0.40211 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.10527
+      inv_inertia: [7.6758, 7.6758, 7.6758]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: sphere, radius: 0.6 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_5ce5d6b2:
+    orr_physics3d::Body:
+      pos: [-3.6263, 6.80002, 0.17322]
+      rot: { kind: unit, x: 0.33937, y: -0.25075, z: 0.09439, w: 0.90167 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.10527
+      inv_inertia: [7.6758, 7.6758, 7.6758]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: sphere, radius: 0.6 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_64565258:
+    orr_physics3d::Body:
+      pos: [1.1042, 1.6, 0.232]
+      rot: { kind: unit, x: -0.014, y: -0.97865, z: -0.19234, w: 0.07124 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.56818
+      inv_inertia: [2.19066, 1.24394, 1.96303]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: wedge }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_720e8fc8:
+    orr_physics3d::Body:
+      pos: [3.47284, 4.20001, 0.23541]
+      rot: { kind: unit, x: -0.18567, y: -0.1733, z: -0.03328, w: 0.96664 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.89366
+      inv_inertia: [5.6443, 4.36673, 4.73389]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: rock }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_74b00aa5:
+    orr_physics3d::Body:
+      pos: [-0.93236, 4.20001, 2.53807]
+      rot: { kind: unit, x: -0.13852, y: -0.82999, z: -0.23668, w: 0.4857 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.77165
+      inv_inertia: [4.1158, 3.21538, 4.1158]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [0.6, 0.45, 0.6] }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_7744f490:
+    orr_physics3d::Body:
+      pos: [3.76347, 4.20001, -2.49306]
+      rot: { kind: unit, x: -0.06494, y: 0.51056, z: 0.03871, w: 0.85649 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.77165
+      inv_inertia: [4.1158, 3.21538, 4.1158]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [0.6, 0.45, 0.6] }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_7889643f:
+    orr_physics3d::Body:
+      pos: [-3.88213, 4.20001, 2.6499]
+      rot: { kind: unit, x: 0.37494, y: 0.15369, z: -0.06317, w: 0.91203 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.57867
+      inv_inertia: [2.41118, 2.41118, 2.41118]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: crate }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_7c513f18:
+    orr_physics3d::Body:
+      pos: [0, 0.4, -7.25]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0
+      inv_inertia: [0, 0, 0]
+      linear_damping: 0
+      angular_damping: 0
+      kind: static
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [7.5, 0.4, 0.25] }
+      restitution: 0
+      friction: 0.5
+      layer: 1
+      mask: 4294967295
+  e_877fb62e:
+    orr_physics3d::Body:
+      pos: [3.66597, 4.20001, 2.38939]
+      rot: { kind: unit, x: -0.22308, y: -0.47449, z: -0.12567, w: 0.8422 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.65868
+      inv_inertia: [6.91234, 28.80702, 6.91234]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: capsule, half_length: 0.55, radius: 0.35 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_8ae70213:
+    orr_physics3d::Body:
+      pos: [1.02963, 4.20001, -2.36841]
+      rot: { kind: unit, x: -0.15048, y: 0.68732, z: 0.14886, w: 0.69481 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.57867
+      inv_inertia: [2.41118, 2.41118, 2.41118]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: crate }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_94937dd4:
+    orr_physics3d::Body:
+      pos: [-1.34886, 6.80002, 0.00468]
+      rot: { kind: unit, x: 0.10857, y: 0.09254, z: -0.01015, w: 0.9897 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.65868
+      inv_inertia: [6.91234, 28.80702, 6.91234]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: capsule, half_length: 0.55, radius: 0.35 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_9be1d225:
+    orr_physics3d::Body:
+      pos: [-3.4243, 6.80002, -2.63446]
+      rot: { kind: unit, x: 0.28226, y: -0.16138, z: 0.04823, w: 0.94444 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.56818
+      inv_inertia: [2.19066, 1.24394, 1.96303]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: wedge }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_a064ab16:
+    orr_physics3d::Body:
+      pos: [-3.55865, 4.20001, 0.10626]
+      rot: { kind: unit, x: -0.23447, y: -0.57076, z: -0.17438, w: 0.76738 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.10527
+      inv_inertia: [7.6758, 7.6758, 7.6758]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: sphere, radius: 0.6 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_a8505744:
+    orr_physics3d::Body:
+      pos: [3.72485, 6.80002, -2.19995]
+      rot: { kind: unit, x: -0.1107, y: 0.66776, z: 0.1014, w: 0.72908 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.77165
+      inv_inertia: [4.1158, 3.21538, 4.1158]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [0.6, 0.45, 0.6] }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_a8dc2579:
+    orr_physics3d::Body:
+      pos: [-1.0692, 6.80002, -2.62811]
+      rot: { kind: unit, x: 0.07877, y: -0.01123, z: 0.0009, w: 0.99683 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.89366
+      inv_inertia: [5.6443, 4.36673, 4.73389]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: rock }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_bba27a48:
+    orr_physics3d::Body:
+      pos: [-1.04832, 1.6, 0.24123]
+      rot: { kind: unit, x: 0.03217, y: 0.93993, z: -0.32701, w: 0.09247 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.65868
+      inv_inertia: [6.91234, 28.80702, 6.91234]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: capsule, half_length: 0.55, radius: 0.35 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_bff2d5dd:
+    orr_physics3d::Body:
+      pos: [3.36844, 1.6, -2.59773]
+      rot: { kind: unit, x: -0.07137, y: 0.85172, z: 0.12036, w: 0.50494 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.77165
+      inv_inertia: [4.1158, 3.21538, 4.1158]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [0.6, 0.45, 0.6] }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_c3bfdb17:
+    orr_physics3d::Body:
+      pos: [-0.9637, 1.6, 2.15588]
+      rot: { kind: unit, x: -0.01234, y: -0.9522, z: -0.0388, w: 0.30281 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.77165
+      inv_inertia: [4.1158, 3.21538, 4.1158]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [0.6, 0.45, 0.6] }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_ce4666c2:
+    orr_physics3d::Body:
+      pos: [3.49297, 1.6, 2.59053]
+      rot: { kind: unit, x: -0.1273, y: -0.34435, z: -0.04718, w: 0.92897 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 1.65868
+      inv_inertia: [6.91234, 28.80702, 6.91234]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: capsule, half_length: 0.55, radius: 0.35 }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_d4b40b79:
+    orr_physics3d::Body:
+      pos: [-1.01724, 4.20001, -2.46178]
+      rot: { kind: unit, x: -0.3596, y: -0.13278, z: -0.05177, w: 0.92215 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.89366
+      inv_inertia: [5.6443, 4.36673, 4.73389]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: rock }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_e728e3f8:
+    orr_physics3d::Body:
+      pos: [-0.93498, 1.6, -2.27151]
+      rot: { kind: unit, x: 0.16107, y: -0.33606, z: 0.05846, w: 0.92613 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.89366
+      inv_inertia: [5.6443, 4.36673, 4.73389]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: rock }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_edd433b8:
+    orr_physics3d::Body:
+      pos: [1.00844, 4.20001, 0.1951]
+      rot: { kind: unit, x: 0.02228, y: -0.93706, z: 0.06087, w: 0.3431 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.56818
+      inv_inertia: [2.19066, 1.24394, 1.96303]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: wedge }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295
+  e_f39471fc:
+    orr_physics3d::Body:
+      pos: [0, 0.4, 7.25]
+      rot: { kind: unit, x: 0, y: 0, z: 0, w: 1 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0
+      inv_inertia: [0, 0, 0]
+      linear_damping: 0
+      angular_damping: 0
+      kind: static
+    orr_physics3d::Collider:
+      shape: { kind: box, half_extents: [7.5, 0.4, 0.25] }
+      restitution: 0
+      friction: 0.5
+      layer: 1
+      mask: 4294967295
+  e_fbe1b32b:
+    orr_physics3d::Body:
+      pos: [1.36314, 1.6, -2.46507]
+      rot: { kind: unit, x: 0.01788, y: 0.9777, z: -0.18716, w: 0.09343 }
+      vel: [0, 0, 0]
+      omega: [0, 0, 0]
+      inv_mass: 0.57867
+      inv_inertia: [2.41118, 2.41118, 2.41118]
+      linear_damping: 0
+      angular_damping: 0
+      kind: dynamic
+    orr_physics3d::Collider:
+      shape: { kind: hull, hull: crate }
+      restitution: 0.1
+      friction: 0.6
+      layer: 1
+      mask: 4294967295

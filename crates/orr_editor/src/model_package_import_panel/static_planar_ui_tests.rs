@@ -410,6 +410,7 @@ fn static_planar_complete_snapshot_rejects_stale_inputs_and_accepts_static_repor
                     kind: ModelKind::Static,
                     source_sha256: "a".repeat(64),
                     license_sha256: "c".repeat(64),
+                    notes: Vec::new(),
                 }),
             })
             .unwrap();

@@ -339,6 +339,7 @@ impl Backend {
             EditorGame::RoomEscape => orr_remote::room_escape::spawn_host(text,Some(scene.to_path_buf()),cfg)?,
             EditorGame::Yard3D => orr_remote::yard3d::spawn_yard3d_scene_host(scene.to_path_buf(), cfg)?,
             EditorGame::ViewYard3D => orr_remote::view_yard3d::spawn_view_yard3d_scene_host(scene.to_path_buf(), cfg)?,
+            EditorGame::HullYard => orr_remote::hull_yard::spawn_hull_yard_scene_host(scene.to_path_buf(), cfg)?,
             #[cfg(feature = "terrain-physics")]
             EditorGame::TerrainYard3D => orr_remote::terrain_yard3d::spawn_terrain_yard3d_scene_host(scene.to_path_buf(), cfg)?,
             #[cfg(feature = "navigation")]

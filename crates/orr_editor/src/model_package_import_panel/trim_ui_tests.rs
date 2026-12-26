@@ -141,6 +141,7 @@ fn held_worker_disables_trim_fields_and_out_and_back_generation_rejects_completi
                 kind: ModelKind::Animated,
                 source_sha256: "asset".into(),
                 license_sha256: "license".into(),
+                notes: Vec::new(),
             }),
         })
         .unwrap();

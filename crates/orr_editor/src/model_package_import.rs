@@ -83,6 +83,7 @@ use sampler::sampler_variant_bytes;
 #[cfg(feature = "room-animated-models")]
 use sampler::validate_sampler_variant;
 use crate::{model_bindings::ModelKind, package_manager};
+use orr_model::import::ImportNote;
 use orr_package::Manifest;
 use sha2::{Digest, Sha256};
 use std::{
@@ -188,6 +189,8 @@ pub(crate) struct Report {
     /// SHA-256 of the published model payload (the cooked variant when authored).
     pub source_sha256: String,
     pub license_sha256: String,
+    /// What the conversion of a raw static GLB ignored or approximated.
+    pub notes: Vec<ImportNote>,
 }
 
 struct InputBytes {
@@ -471,7 +474,7 @@ fn import_package_inner(
     let baking_pose = matches!(&variant, Some(AuthoringVariant::PoseBake(_)));
     let output_kind = if baking_pose { ModelKind::Static } else { request.kind };
     let source_label = request.source_format.source_label();
-    let asset_name = if baking_pose || matches!(&variant, Some(AuthoringVariant::GlbSubtree(_))) {
+    let mut asset_name = if baking_pose || matches!(&variant, Some(AuthoringVariant::GlbSubtree(_))) {
         "model.orrmodel"
     } else {
         request.source_format.asset_name()
@@ -532,8 +535,16 @@ fn import_package_inner(
     {
         return Err("license must be nonempty UTF-8 text".into());
     }
+    let mut notes = Vec::new();
     if !creating_cylinder {
         match request.source_format {
+            SourceFormat::RawGlb if variant.is_none() && request.kind == ModelKind::Static => {
+                if let Some((cooked, found)) = convert_static_glb(&source.bytes)? {
+                    source = InputBytes { digest: digest(&cooked), bytes: cooked };
+                    asset_name = SourceFormat::CookedStatic.asset_name();
+                    notes = found;
+                }
+            }
             SourceFormat::RawGlb => validate_glb(&source.bytes, request.kind)?,
             SourceFormat::CookedAnimated => validate_cooked_animated(&source.bytes)?,
             SourceFormat::CookedStatic => {
@@ -629,6 +640,7 @@ fn import_package_inner(
         kind: output_kind,
         source_sha256: source.digest,
         license_sha256: license.digest,
+        notes,
     })
 }
 
@@ -680,15 +692,28 @@ fn validate_cooked_animated(bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+fn refuse_external(_: &str) -> Result<Vec<u8>, orr_model::Error> {
+    Err(orr_model::Error::message("external resources are unsupported for raw model package import"))
+}
+
+type Converted = (Vec<u8>, Vec<ImportNote>);
+
+/// `None` keeps a file the strict importer reads; any other one is cooked with its notes.
+fn convert_static_glb(bytes: &[u8]) -> Result<Option<Converted>, String> {
+    if orr_model::import::import_with_resolver("model.glb", bytes, refuse_external).is_ok() {
+        return Ok(None);
+    }
+    let failed = |error| format!("static GLB import: {error}");
+    let (model, notes) = orr_model::import::common::import_with_resolver("model.glb", bytes, refuse_external)
+        .map_err(failed)?;
+    Ok(Some((model.to_bytes().map_err(failed)?, notes)))
+}
+
 fn validate_glb(bytes: &[u8], kind: ModelKind) -> Result<(), String> {
     match kind {
         ModelKind::Static => {
-            orr_model::import::import_with_resolver("model.glb", bytes, |_| {
-                Err(orr_model::Error::message(
-                    "external resources are unsupported for raw model package import",
-                ))
-            })
-            .map_err(|error| format!("static GLB import: {error}"))?;
+            orr_model::import::import_with_resolver("model.glb", bytes, refuse_external)
+                .map_err(|error| format!("static GLB import: {error}"))?;
         }
         ModelKind::Animated => {
             #[cfg(feature = "room-animated-models")]
@@ -976,6 +1001,10 @@ fn digest(bytes: &[u8]) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "model_package_import/common_export_tests.rs"]
+pub(crate) mod common_export_tests;
 
 #[cfg(test)]
 #[path = "model_package_import/tests.rs"]

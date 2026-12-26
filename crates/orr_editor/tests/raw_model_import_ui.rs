@@ -400,7 +400,7 @@ fn preview_add_verify(
 
 fn source_hashes(status: &str) -> (String, String) {
     let hashes = status
-        .split_once("Source SHA-256: ")
+        .split_once("Model SHA-256: ")
         .expect("successful importer status includes the source digest")
         .1;
     let (source, license) = hashes

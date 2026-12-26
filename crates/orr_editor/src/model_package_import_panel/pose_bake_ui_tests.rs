@@ -363,6 +363,7 @@ fn pose_bake_full_animated_source_snapshot_accepts_static_report_once_and_reject
                     kind: ModelKind::Static,
                     source_sha256: "a".repeat(64),
                     license_sha256: "c".repeat(64),
+                    notes: Vec::new(),
                 }),
             })
             .unwrap();

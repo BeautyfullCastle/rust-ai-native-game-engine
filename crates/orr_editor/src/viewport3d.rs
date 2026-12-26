@@ -560,6 +560,8 @@ pub struct Viewport3dGpu {
     point_light: orr_render::PointLightSettings,
     target: OffscreenTarget<Wgpu>,
     renderer: Renderer3D<Wgpu>,
+    /// The game whose hull meshes `renderer` holds.
+    hull_game: Option<crate::game::EditorGame>,
     /// Surface shaders added to `renderer`, in id order, one per name: name, library version, shader.
     surfaces: Vec<(String, u64, orr_render::SurfaceShader)>,
     /// Textures added to `renderer`, in id order, one per file and kind: key, library version, image.
@@ -589,6 +591,7 @@ impl Viewport3dGpu {
             point_light: orr_render::PointLightSettings::default(),
             target: OffscreenTarget::new(rhi, size.0, size.1, TARGET_FORMAT),
             renderer: Renderer3D::with_settings(rhi.clone(), TARGET_FORMAT, Settings3D::LOW),
+            hull_game: None,
             surfaces: Vec::new(),
             textures: Vec::new(),
             #[cfg(feature = "models")]
@@ -705,6 +708,13 @@ impl Viewport3dGpu {
         settings.validate().map_err(|e| e.to_string())?;
         self.point_light = settings;
         Ok(())
+    }
+    /// Uploads the hull meshes of `game`; a repeated call for the same game does nothing.
+    pub fn set_game_hulls(&mut self, game: crate::game::EditorGame) {
+        if self.hull_game != Some(game) {
+            self.renderer.set_hull_meshes(&game.hull_meshes());
+            self.hull_game = Some(game);
+        }
     }
     pub fn target(&self) -> &OffscreenTarget<Wgpu> {
         &self.target
@@ -1077,6 +1087,9 @@ impl Viewport3dGpu {
         }
         if let Some(renderer) = replacement_renderer {
             self.renderer = renderer;
+            if let Some(game) = self.hull_game {
+                self.renderer.set_hull_meshes(&game.hull_meshes());
+            }
             // The new renderer gets the same surface shaders in the same order, so their ids stay valid.
             for (_, _, shader) in &self.surfaces {
                 self.renderer.add_surface(shader);
@@ -1255,6 +1268,10 @@ impl GpuViewport3d {
     #[cfg(feature = "outdoor")]
     pub fn set_dragons(&mut self, dragons: Vec<orr_scenery::dragon::DragonLook>) {
         self.gpu.set_dragons(dragons);
+    }
+    /// See [`Viewport3dGpu::set_game_hulls`].
+    pub fn set_game_hulls(&mut self, game: crate::game::EditorGame) {
+        self.gpu.set_game_hulls(game);
     }
     /// See [`Viewport3dGpu::set_shadow_cascades`].
     #[cfg(feature = "models")]

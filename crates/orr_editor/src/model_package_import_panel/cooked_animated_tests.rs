@@ -114,6 +114,7 @@ fn completion() -> Completion {
             kind: ModelKind::Animated,
             source_sha256: "source".into(),
             license_sha256: "license".into(),
+            notes: Vec::new(),
         }),
     }
 }

@@ -1,0 +1,104 @@
+//! A GLB with common export settings through the raw static import.
+use super::{digest, import_package, Request, SourceFormat};
+use crate::model_bindings::ModelKind;
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+
+#[path = "../../../orr_model/tests/common/export_fixture.rs"]
+mod export_fixture;
+
+/// The strict importer refuses it; `edit` changes the document before packing.
+pub(crate) fn common_glb(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+    let (mut document, mut bin) = export_fixture::cube();
+    let png = export_fixture::PNG;
+    let views = document["bufferViews"].as_array_mut().unwrap();
+    let view = views.len();
+    views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": png.len()}));
+    bin.extend_from_slice(png);
+    bin.resize(bin.len().next_multiple_of(4), 0);
+    for image in document["images"].as_array_mut().unwrap() {
+        image.as_object_mut().unwrap().remove("uri");
+        image["bufferView"] = view.into();
+    }
+    document["buffers"] = json!([{"byteLength": bin.len()}]);
+    edit(&mut document);
+    let mut text = export_fixture::bytes(&document);
+    text.resize(text.len().next_multiple_of(4), b' ');
+    let total = 12 + 8 + text.len() + 8 + bin.len();
+    let mut glb = b"glTF".to_vec();
+    glb.extend([2, total as u32, text.len() as u32, 0x4E4F_534A].into_iter().flat_map(u32::to_le_bytes));
+    glb.extend(text);
+    glb.extend([bin.len() as u32, 0x004E_4942].into_iter().flat_map(u32::to_le_bytes));
+    glb.extend(bin);
+    glb
+}
+
+fn request(root: &Path, source: &[u8]) -> Request {
+    fs::write(root.join("source.glb"), source).unwrap();
+    fs::write(root.join("LICENSE.txt"), b"Example license text\n").unwrap();
+    Request {
+        source: root.join("source.glb"),
+        license: root.join("LICENSE.txt"),
+        destination: root.join("package"),
+        name: "common-export".into(),
+        version: "1.0.0".into(),
+        kind: ModelKind::Static,
+        source_format: SourceFormat::RawGlb,
+        license_acknowledged: true,
+    }
+}
+
+fn entries(root: &Path) -> usize {
+    fs::read_dir(root).unwrap().count()
+}
+
+#[test]
+fn a_common_export_is_published_as_a_cooked_model_with_notes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let source = common_glb(|_| {});
+    let refuse = |_: &str| panic!("embedded resources only");
+    assert!(orr_model::import::import_with_resolver("model.glb", &source, refuse).is_err());
+    let (model, notes) = orr_model::import::common::import_with_resolver("model.glb", &source, refuse).unwrap();
+
+    let report = import_package(request(&root, &source)).unwrap();
+
+    let published = fs::read(report.root.join("model.orrmodel")).unwrap();
+    assert_eq!(published, model.to_bytes().unwrap());
+    assert_eq!(report.asset, "model.orrmodel");
+    assert_eq!(report.source_sha256, digest(&published));
+    assert_eq!(report.notes, notes);
+    assert!(!notes.is_empty());
+    assert!(!report.root.join("model.glb").exists());
+    assert_eq!(fs::read(root.join("source.glb")).unwrap(), source);
+}
+
+#[test]
+fn a_refused_file_leaves_nothing_behind() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let source = common_glb(|document| document["materials"][0]["alphaMode"] = "MASK".into());
+    let request = request(&root, &source);
+    let before = entries(&root);
+
+    let error = import_package(request).err().expect("alpha mask is refused");
+
+    assert!(error.starts_with("static GLB import:") && error.contains("MASK"), "{error}");
+    assert_eq!(entries(&root), before);
+}
+
+#[test]
+fn a_common_export_never_replaces_an_existing_destination() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let request = request(&root, &common_glb(|_| {}));
+    fs::create_dir(&request.destination).unwrap();
+    fs::write(request.destination.join("model.orrmodel"), b"keep").unwrap();
+    let before = entries(&root);
+
+    assert!(import_package(request).is_err());
+
+    assert_eq!(fs::read(root.join("package/model.orrmodel")).unwrap(), b"keep");
+    assert_eq!(entries(&root.join("package")), 1);
+    assert_eq!(entries(&root), before);
+}
