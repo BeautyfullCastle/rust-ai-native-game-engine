@@ -211,7 +211,8 @@ cached support, and is cleared only by reacquired endpoint support. Under nonzer
 gravity, the optional path sleeps only islands connected through positive-normal-
 impulse endpoint contacts to immovable support whose normal opposes gravity.
 Terrain contacts must be within `linear_slop`; ordinary convex contacts retain
-their existing `contact_margin` collision skin. A disconnected falling cluster,
+their existing `contact_margin` collision skin, or the separation at which the
+row began when that is larger (box edge pairs can start just beyond the margin). A disconnected falling cluster,
 far speculative terrain proximity, or sideways/ceiling contact cannot ground an
 island. Friction-only wall support conservatively stays awake. Zero-gravity free
 sleep and the original no-provider sleep behavior remain unchanged.
@@ -252,10 +253,10 @@ the host validates that runtime profile before publication.
 
 | Quantity | Limit |
 | --- | --- |
-| Ordinary physics bodies | At most 64; each Body has exactly one Collider |
+| Ordinary physics bodies | At most 512; each Body has exactly one Collider |
 | Dynamic terrain-contact shapes | Sphere or capsule radius 0.25–8 (capsule half length plus radius at most 8), box half extents 0.25–8, hulls as above |
 | Body center coordinates | Each axis −1024 to +1024 |
-| Dynamic inverse mass | 0.25–64 |
+| Dynamic inverse mass | 65 raw units (mass about 1008) to 64 |
 | Principal inverse inertia | Each axis 0–1024 |
 | Linear/angular damping | 0–64 |
 | Linear speed cap | Greater than 0, at most 32 per axis |
@@ -273,8 +274,23 @@ the host validates that runtime profile before publication.
 | Sleep linear/angular speed / sleep ticks | 0–1 / 0–65535 |
 | Candidate triangles per query | At most 4096, counting hole cells |
 | Retained contacts per body refresh | At most 64 |
-| Persistent cache entries | At most 16384; sorted unique live-entity keys |
-| Cached normal / per-axis tangent impulse | 0–1024 / −1024 to +1024 |
+| Persistent cache entries | At most 65536; sorted unique live-entity keys |
+| Cached normal / per-axis tangent impulse | 0 to 2^26 / −2^28 to +2^28 |
+
+The impulse bounds cover 512 bodies of the largest mass changing speed by 118
+in one substep (6.1e7). Every narrow conversion of the solver is checked, so an
+intermediate outside the Q48.16 product range refuses the step and never wraps.
+
+A large mass ratio is a solver question, not an arithmetic one. With the default
+single velocity iteration a heavy body that lands on a much lighter one presses
+it into the ground and the step is refused: on a mass-1 cube this began at mass
+125 at speed 16. Sixteen iterations ran 1000:1 and 64000:1 without refusal. A
+hard box-on-box hit at a ratio of about 125:1 or more also throws the heavy box
+back up even with restitution 0.
+
+A tick costs, on the machine used for this work (release code, several runs,
+varying by about two times with other load): 100 bodies about 2 to 4 ms, 512
+bodies about 3 to 33 ms depending on shape and packing, capsules highest.
 
 These independent bounds are necessary but not sufficient: the displacement
 and penetration checks below must also pass. Large spheres over finely spaced
@@ -351,7 +367,7 @@ cross-target checksum testing, or interactive native-window verification.
 
 Still outside this slice, and therefore **#102 remains open**:
 
-- Terrain contacts for boxes, capsules, general convex hulls, or arbitrary meshes
+- Terrain contacts for arbitrary meshes
 - Swept CCD, unrestricted high-speed contact, and deep-overlap recovery
 - Multiple terrain assets, streaming/chunking, rotated/scaled/moving terrain
 - Live terrain deformation or replacement with explicit cache invalidation

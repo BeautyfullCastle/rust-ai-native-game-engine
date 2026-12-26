@@ -1,7 +1,7 @@
 //! Contacts of the grid edges a body can reach between its own corners.
 
-use orr_fp::{FPVec3, FP};
-use orr_physics3d::{segment_contacts, Body, HullSet, Shape};
+use orr_fp::{FPMat3, FPVec3, FP};
+use orr_physics3d::{segment_contacts, Body, HullSet, Shape, SHAPE_BOX, SHAPE_CAPSULE};
 
 use crate::asset::TerrainView;
 use crate::geometry::{
@@ -42,12 +42,37 @@ pub(crate) fn edges(
     if u64::from(x1 - x0 + 1) * u64::from(z1 - z0 + 1) * 2 > u64::from(MAX_SPHERE_CANDIDATES) {
         return Err(GeometryError("terrain candidate budget"));
     }
+    // the narrow phase only answers within `margin`, so an edge outside this box cannot touch;
+    // the slack covers rounding and a quaternion that is not quite normalized
+    let turn = FPMat3::from_quat(body.rot);
+    let half = match shape.kind {
+        SHAPE_BOX => FPVec3::new(
+            turn.r0.abs().dot(shape.half),
+            turn.r1.abs().dot(shape.half),
+            turn.r2.abs().dot(shape.half),
+        ),
+        SHAPE_CAPSULE => {
+            FPVec3::new(turn.r0.y.abs(), turn.r1.y.abs(), turn.r2.y.abs()) * shape.half.y
+                + FPVec3::splat(shape.radius)
+        }
+        _ => FPVec3::splat(outer),
+    };
+    let grown = half + FPVec3::splat(margin + outer / 32 + FP::from_ratio(1, 64));
+    let (low, high) = (body.pos - grown, body.pos + grown);
     // The triangle `which` of a cell, if it exists, without its hole.
     let triangle = |x: Option<u32>, z: Option<u32>, which: usize| {
         Some(cell_triangles(view, x?, z?)?[which])
     };
-    for z in z0..=z1 + 1 {
-        for x in x0..=x1 + 1 {
+    // the budget above keeps counting the whole reach, only the walk is narrowed
+    let narrow = |from: u32, to: u32, lo: FP, hi: FP, origin: FP| {
+        let cell = |v: FP| (i128::from(v.raw()) - i128::from(origin.raw())).div_euclid(spacing);
+        let clamp = |v: i128| v.clamp(i128::from(from), i128::from(to)) as u32;
+        (clamp(cell(lo) - 1), clamp(cell(hi)))
+    };
+    let (walk_x0, walk_x1) = narrow(x0, x1 + 1, low.x, high.x, asset.origin[0]);
+    let (walk_z0, walk_z1) = narrow(z0, z1 + 1, low.z, high.z, asset.origin[1]);
+    for z in walk_z0..=walk_z1 {
+        for x in walk_x0..=walk_x1 {
             let i = z * w + x;
             let (in_x, in_z) = (x <= x1, z <= z1);
             // Each grid edge with its two triangles: along X, along Z, diagonal.
@@ -69,16 +94,15 @@ pub(crate) fn edges(
                 if !inside {
                     continue;
                 }
+                let (a, b) = (vertex(view, i)?, vertex(view, end)?);
+                if (0..3).any(|k| a.get(k).max(b.get(k)) < low.get(k) || a.get(k).min(b.get(k)) > high.get(k)) {
+                    continue;
+                }
                 let mut faces = triangles.into_iter().flatten();
                 let Some(first) = faces.next() else {
                     continue;
                 };
                 let second = faces.next();
-                let (a, b) = (vertex(view, i)?, vertex(view, end)?);
-                let near = outer + margin;
-                if a.y.max(b.y) < body.pos.y - near || a.y.min(b.y) > body.pos.y + near {
-                    continue;
-                }
                 let far = |t: [u32; 3]| t.into_iter().find(|&v| v != i && v != end).unwrap_or(t[0]);
                 let tip = vertex(view, far(first))?;
                 let up = {
