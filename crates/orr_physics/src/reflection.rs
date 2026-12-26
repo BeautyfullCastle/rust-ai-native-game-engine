@@ -306,3 +306,25 @@ impl Reflect for Joint {
 pub fn register_joints_reflect(types: &mut TypeRegistry) {
     types.register_component::<Joint>("orr_physics::Joint");
 }
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn the_schema_states_which_joint_numbers_are_angles() {
+        let mut types = TypeRegistry::new();
+        register_reflect(&mut types);
+        register_joints_reflect(&mut types);
+        let unit = |name: &str, field: &str| {
+            let schema = types.type_json_schema(name).unwrap();
+            let line = schema.split(&format!("\"{field}\": {{")).nth(1).unwrap();
+            let body = &line[..line.find('}').unwrap()];
+            (body.contains("\"x-unit\""), body.contains("x-unit-kinds"))
+        };
+        assert_eq!(unit("orr_physics::Body", "angle"), (true, false));
+        assert_eq!(unit("orr_physics::Body", "vel"), (false, false));
+        assert_eq!(unit("orr_physics::Joint", "lower"), (true, true));
+        assert_eq!(unit("orr_physics::Joint", "max_motor_torque"), (false, false));
+    }
+}

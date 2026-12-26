@@ -9,7 +9,7 @@ fn degrees_of_stored_radians_convert_back_to_the_same_bits() {
 
 #[test]
 fn a_number_with_two_decimals_reads_back_as_typed() {
-    for hundredths in (-36_000..=36_000).step_by(1) {
+    for hundredths in -36_000_i64..=36_000 {
         let typed = decimal::parse_fp(&format!("{}.{:02}", hundredths / 100, (hundredths % 100).abs())).unwrap().raw();
         // "-0.50" keeps its sign, which the integer part alone would lose.
         let typed = if hundredths < 0 { -typed.abs() } else { typed };
