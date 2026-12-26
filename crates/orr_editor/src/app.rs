@@ -306,6 +306,7 @@ pub struct UiState {
     pub pulses: Vec<Pulse>,
     body_drag: Option<BodyDrag>,
     anchor_drag: Option<AnchorDrag>,
+    inspector_target: Option<Target>,
     yard_transform_target: Option<Target>,
     yard_xyz: [String;3],
     yard_quat: [String;4],
@@ -2297,10 +2298,14 @@ impl EditorApp {
             return;
         }
         // Components and feature panels share one scroll, so all stay reachable in a short window.
-        egui::ScrollArea::vertical()
-            .id_salt("terrain_authoring_inspector")
-            .auto_shrink([false, false])
-            .show(ui, |ui| self.inspector(ui));
+        let mut scroll = egui::ScrollArea::vertical().id_salt("terrain_authoring_inspector").auto_shrink([false, false]);
+        let target = self.editor.selection().cloned();
+        if self.ui.inspector_target != target {
+            // A new selection starts at its name, not where the last one was left.
+            scroll = scroll.vertical_scroll_offset(0.0);
+            self.ui.inspector_target = target;
+        }
+        scroll.show(ui, |ui| self.inspector(ui));
     }
 
     fn hierarchy(&mut self, ui: &mut Ui) {
@@ -2428,17 +2433,15 @@ impl EditorApp {
         // Overridden field marks are read while the components draw.
         #[cfg(feature = "scene-prefabs")]
         self.prefabs.sync(&mut self.editor);
-        // One scroll order: the selection, its tools, singletons, then scene tools.
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let selected = self.editor.selection().is_some();
-            self.inspector_selection(ui);
-            if selected { self.selection_tools(ui); }
-            self.inspector_singletons(ui);
-            ui.add_space(crate::theme::space::MD);
-            crate::theme::section_title(ui, "Scene tools");
-            self.scene_tools(ui);
-            if !selected { self.selection_tools(ui); }
-        });
+        // The order: the selection, its tools, singletons, then scene tools.
+        let selected = self.editor.selection().is_some();
+        self.inspector_selection(ui);
+        if selected { self.selection_tools(ui); }
+        self.inspector_singletons(ui);
+        ui.add_space(crate::theme::space::MD);
+        crate::theme::section_title(ui, "Scene tools");
+        self.scene_tools(ui);
+        if !selected { self.selection_tools(ui); }
     }
 
     /// Tools for the selected entity. They stay drawn with no selection so that none becomes unreachable.

@@ -640,6 +640,26 @@ fn stacked_inspector_panels_scroll_into_view_in_a_short_window() {
     );
 }
 
+/// Selecting another entity shows its name again after the inspector was scrolled down.
+#[cfg(feature = "terrain-surface")]
+#[test]
+fn a_new_selection_starts_at_the_top_of_the_inspector() {
+    let scene = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/yard3d_authoring.scene.yaml");
+    let editor = orr_editor::Editor::open_game(&scene, orr_editor::game::EditorGame::Yard3D).unwrap();
+    let mut h = Harness::builder().with_size([1400.0, 500.0]).build_eframe(move |_cc| EditorApp::new(editor, None));
+    settle(&mut h);
+    h.get_by_label("ground").click();
+    settle(&mut h);
+    let title = h.get_by_label("Physics body").rect();
+    h.get_by_label("Scene tools").scroll_to_me();
+    h.run_steps(30);
+    assert!(h.get_by_label("Scene tools").rect().max.y < 500.0);
+    h.get_by_label("box_left").click();
+    settle(&mut h);
+    let next = h.get_by_label("Physics body").rect();
+    assert_eq!(next.min.y, title.min.y);
+}
+
 /// Game-specific inspector panels stay hidden in a game they do not apply to.
 #[cfg(feature = "terrain-surface")]
 #[test]
