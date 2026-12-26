@@ -232,7 +232,7 @@ fn shower() -> (Frame, Scratch) {
 
 /// Pinned checksum. Update only for an intended behavior change, and say why
 /// in the commit message.
-const SENSOR_GOLDEN: u64 = 0x3a32c52c5d1390f8;
+const SENSOR_GOLDEN: u64 = 0x71cedc34003d2450;
 
 #[test]
 fn golden_sensor_shower_replays_the_same_events_after_a_rollback() {

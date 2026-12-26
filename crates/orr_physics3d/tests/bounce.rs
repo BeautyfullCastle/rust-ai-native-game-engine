@@ -1,0 +1,109 @@
+//! A body that lands fast and deep must not keep the position correction speed.
+mod common;
+
+use common::hulls::{sample_hulls, spawn_hull, CUBE};
+use common::*;
+use orr_fp::{fp, FPQuat, FPVec3, FP};
+use orr_physics3d::{
+    step, step_with_static_contacts, Collider, Scratch, StaticContact, StaticContactObject,
+};
+
+const SHAPES: [&str; 4] = ["sphere", "box", "capsule", "hull"];
+
+/// Highest point above the rest height after the first landing, and the lowest
+/// final height, of a body dropped from `height` onto the floor.
+fn drop_on_ground(shape: &str, height: FP, restitution: FP, ticks: u32) -> (FP, FP) {
+    let hulls = sample_hulls();
+    let mut f = new_frame();
+    ground(&mut f);
+    let p = FPVec3::new(FP::ZERO, height, FP::ZERO);
+    let (e, rest) = match shape {
+        "sphere" => (spawn_sphere(&mut f, p, fp!(0.4)), fp!(0.4)),
+        "box" => (spawn_box(&mut f, p, v3!(0.4, 0.4, 0.4)), fp!(0.4)),
+        "capsule" => (spawn_capsule(&mut f, p, fp!(0.3), fp!(0.2), FPQuat::IDENTITY), fp!(0.5)),
+        _ => (spawn_hull(&mut f, &hulls, CUBE, p, FPQuat::IDENTITY), fp!(0.5)),
+    };
+    f.get_mut::<Collider>(e).unwrap().restitution = restitution;
+    let mut sc = Scratch::with_hulls(hulls);
+    let (mut landed, mut rise) = (false, FP::ZERO);
+    for _ in 0..ticks {
+        step(&mut f, &mut sc);
+        let y = body(&f, e).pos.y;
+        landed |= y < rest + fp!(0.03);
+        if landed {
+            rise = rise.max(y - rest);
+        }
+    }
+    assert!(landed, "{shape} never landed");
+    (rise, body(&f, e).pos.y - rest)
+}
+
+#[test]
+fn a_fast_landing_without_restitution_does_not_bounce() {
+    for shape in SHAPES {
+        for height in [fp!(2), fp!(6), fp!(12)] {
+            let (rise, rest) = drop_on_ground(shape, height, FP::ZERO, 300);
+            assert!(rise < fp!(0.04), "{shape} from {height} rose {rise}");
+            assert!(rest.abs() < fp!(0.02), "{shape} from {height} rests at {rest}");
+        }
+    }
+}
+
+#[test]
+fn restitution_still_reaches_the_same_height() {
+    // Heights measured before the correction speed was removed.
+    for (height, before) in [(fp!(1), fp!(0.4197)), (fp!(2.5), fp!(1.4144)), (fp!(6), fp!(3.6752))] {
+        let (rise, _) = drop_on_ground("sphere", height, fp!(0.8), 200);
+        assert!((rise - before).abs() < fp!(0.02), "from {height}: {rise}, was {before}");
+    }
+}
+
+#[test]
+fn an_overlap_at_spawn_separates_without_a_launch() {
+    for y in [fp!(0.3), fp!(0), fp!(-0.2)] {
+        let mut f = new_frame();
+        ground(&mut f);
+        let e = spawn_sphere(&mut f, FPVec3::new(FP::ZERO, y, FP::ZERO), fp!(0.4));
+        let mut sc = Scratch::new();
+        for _ in 0..240 {
+            step(&mut f, &mut sc);
+            assert!(body(&f, e).pos.y < fp!(0.42), "launched from {y}");
+        }
+        assert!(body(&f, e).pos.y > fp!(0.38), "did not separate from {y}");
+    }
+}
+
+#[test]
+fn a_fast_landing_on_static_contacts_does_not_bounce() {
+    for height in [fp!(2), fp!(6), fp!(12)] {
+        let mut f = new_frame();
+        let entity = f.spawn();
+        let floor = StaticContactObject { entity, friction: fp!(0.6), restitution: FP::ZERO, layer: !0, mask: !0 };
+        let e = spawn_sphere(&mut f, FPVec3::new(FP::ZERO, height, FP::ZERO), fp!(0.4));
+        let mut sc = Scratch::new();
+        let mut landed = false;
+        for _ in 0..300 {
+            step_with_static_contacts(&mut f, &mut sc, &[floor], &mut |bodies, margin, out| {
+                for b in bodies {
+                    let separation = b.body.pos.y - fp!(0.4);
+                    if separation <= margin {
+                        out.push(StaticContact {
+                            body: b.entity,
+                            static_body: floor.entity,
+                            point: FPVec3::new(b.body.pos.x, FP::ZERO, b.body.pos.z),
+                            normal: FPVec3::Y,
+                            separation,
+                            feature_id: 0,
+                        });
+                    }
+                }
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+            let y = body(&f, e).pos.y;
+            landed |= y < fp!(0.43);
+            assert!(!landed || y < fp!(0.44), "from {height} rose to {y}");
+        }
+        assert!(landed);
+    }
+}
