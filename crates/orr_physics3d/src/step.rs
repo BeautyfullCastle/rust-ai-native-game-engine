@@ -111,6 +111,8 @@ pub struct Scratch {
     cons: Vec<Constraint>,
     pool: Vec<ContactPt>,
     binv: Vec<BodyInv>,
+    /// Velocities before the first substep of a static-contact step.
+    start_vw: Vec<Vw>,
     vw: Vec<Vw>,
     /// Position and rotation vector accumulated over the substeps.
     pw: Vec<Vw>,
@@ -660,6 +662,7 @@ impl Scratch {
                 }
             }
         }
+        solver::restitute(&self.cons, &mut self.pool, &mut self.vw);
         solver::store_friction(&self.cons, &mut self.pool);
     }
 
@@ -726,6 +729,7 @@ impl Scratch {
                 }
             }
         }
+        self.start_vw.clone_from(&self.vw);
         for sub in 0..subs {
             self.refresh_static_bodies(bd, cd);
             self.static_points.clear();
@@ -783,12 +787,14 @@ impl Scratch {
                     a: self.ents[constraint.a as usize].index,
                     b: self.ents[constraint.b as usize].index,
                     id: point.id,
-                    _pad: 0,
+                    // scratch copy only: carries `hit` over the refreshes of one tick
+                    _pad: u32::from(point.hit),
                     normal_impulse: point.jn,
                     tangent_impulse: point.jt,
                 });
             }
         }
+        crate::checked_solver::restitute(&self.cons, &mut self.pool, &mut self.vw).map_err(|_| StaticContactError::NumericOverflow)?;
         // Retain the endpoint's actual feature ownership. A body can leave a
         // finite surface in any integration; its old contact must not survive
         // in the cache or let it fall asleep above a newly reached hole. Only
@@ -927,6 +933,7 @@ impl Scratch {
             if let Ok(index) = self.static_cache.binary_search_by_key(&key, |cached| (cached.a, cached.b, cached.id)) {
                 contact.jn = self.static_cache[index].normal_impulse;
                 contact.jt = self.static_cache[index].tangent_impulse;
+                contact.hit = self.static_cache[index]._pad != 0;
             }
             let mut constraint = Constraint {
                 a: a as u32,
@@ -941,6 +948,13 @@ impl Scratch {
             };
             self.pool.push(contact);
             crate::checked_solver::prepare(core::slice::from_mut(&mut constraint), &mut self.pool, &self.current_binv, &self.vw, cfg).map_err(|_| StaticContactError::NumericOverflow)?;
+            // restitution answers the speed at the start of the tick, not of this substep
+            // (sleep validation has no tick and no start velocities)
+            if let (Some(p), Some(va), Some(vb)) = (self.pool.last_mut(), self.start_vw.get(a), self.start_vw.get(b)) {
+                p.rest = crate::checked_solver::rel_vel(va, vb, normal, &p.rows[0])
+                    .and_then(|vn0| crate::checked_solver::rest_speed(constraint.restitution, vn0, cfg))
+                    .map_err(|_| StaticContactError::NumericOverflow)?;
+            }
             self.cons.push(constraint);
         }
         Ok(())
