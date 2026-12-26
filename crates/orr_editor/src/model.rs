@@ -249,6 +249,25 @@ impl SimState {
             entities: u("entities") as u32,
         }
     }
+
+    /// The timeline of a game that sends no frames: what the state says, without keyframes.
+    pub(crate) fn timeline(&self) -> orr_bridge::Timeline {
+        orr_bridge::Timeline {
+            mode: if self.viewer { orr_bridge::PlayMode::Viewer } else { orr_bridge::PlayMode::Record },
+            tick: self.head_tick,
+            verified_tick: self.head_tick,
+            first_tick: self.first_tick,
+            last_tick: self.last_tick,
+            playing: self.playing,
+            speed: orr_bridge::Speed::from_permille(self.speed_permille),
+            checksum: self.checksum,
+            keyframes: [].into(),
+            recent_checksums: [].into(),
+            pending_edits: 0,
+            branches: self.branches,
+            epoch: self.epoch,
+        }
+    }
 }
 
 /// One entry of the undo history.

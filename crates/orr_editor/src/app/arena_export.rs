@@ -204,6 +204,10 @@ impl EditorApp {
         Ok(())
     }
     pub(super) fn show_arena_export(&mut self, ui: &mut egui::Ui) {
+        if self.editor.game().is_hosted() {
+            ui.label("This exports the engine's Arena only. For your own game, run `orr pack` in its project folder.");
+            return;
+        }
         ui.label(if cfg!(windows) {
             "Windows x86-64 · saved Arena scene + sprites; matching saved Korean preset requires project-ui. Tilemaps and Collect UI are refused."
         } else {

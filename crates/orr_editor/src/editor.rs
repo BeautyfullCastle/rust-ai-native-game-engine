@@ -79,6 +79,10 @@ const CLIENTS_EVERY: Duration = Duration::from_millis(500);
 const SYNC_ASK_EVERY: Duration = Duration::from_millis(50);
 /// How long a click in the 3D view waits for the entity map before it is dropped.
 const CLICK_WAIT: Duration = Duration::from_secs(2);
+/// Why a hosted game opens and saves no other file.
+pub(crate) const ONE_LEVEL: &str = "This game reads and writes its own level file. Use Save";
+/// Why a hosted game has no proposal preview.
+pub(crate) const NO_PREVIEW: &str = "This game sends no frames, so a proposal cannot be previewed";
 /// Most messages the log keeps.
 const LOG_LIMIT: usize = 200;
 
@@ -409,7 +413,7 @@ impl Editor {
             caps.iter().any(|cap| cap == "scene_edit"));
         let mut feed = Feed::default();
         feed.own.clone_from(&backend.own_client);
-        let types = Arc::new(backend.game.types());
+        let types = Arc::new(backend.hosted.as_ref().map_or_else(|| backend.game.types(), |h| h.types.clone()));
         let mut input = input::Input::new(backend.managed_input);
         #[cfg(feature = "static-games")]
         { input.registered = backend.game.registered(); }
@@ -519,6 +523,13 @@ impl Editor {
         e.read_history()?;
         e.read_rows()?;
         e.read_singletons()?;
+        if e.game().is_hosted() {
+            // The look of the 3D view comes from the singletons, which were not known yet.
+            e.read_rows()?;
+            for why in e.backend.hosted.iter().flat_map(|h| h.skipped.clone()).collect::<Vec<_>>() {
+                e.error(format!("a type of the game cannot be shown: {why}"));
+            }
+        }
         e.read_proposals()?;
         e.read_clients(true)?;
         e.fit_camera();
@@ -542,11 +553,19 @@ impl Editor {
     fn read_rows(&mut self) -> Result<(), String> {
         let r = self.timed_erp_call("world.query", rows_params(self.backend.game)).map_err(|e| format!("world.query: {e}"))?;
         self.rows = rows_of(&r, self.backend.game);
+        self.draw_hosted(&r);
         self.rows_version += 1;
         self.yard_rows_checksum=r.get("checksum").and_then(orr_remote::wire::parse_checksum);
         self.yard_rows_tick=r.get("tick").and_then(J::as_u64).unwrap_or(u64::MAX);
         self.yard_rows_generation=self.change_gen;
         Ok(())
+    }
+
+    /// A hosted game sends no frames: the 3D view is drawn from the values of a query.
+    fn draw_hosted(&mut self, query: &J) {
+        if self.game() == (EditorGame::Hosted { bodies: true }) {
+            self.yard_frame = crate::hosted::bodies_frame(query, &self.singletons, &self.types);
+        }
     }
 
     fn read_singletons(&mut self) -> Result<(), String> {
@@ -632,6 +651,9 @@ impl Editor {
         if self.sim.mode != Mode::Play {
             return None;
         }
+        if self.game().is_hosted() {
+            return Some(self.sim.timeline());
+        }
         self.snapshot.as_ref().and_then(|s| s.timeline().cloned())
     }
 
@@ -644,6 +666,9 @@ impl Editor {
     /// for ERP or changes playback; the ordinary UI pump resolves this state.
     pub(crate) fn screenshot_waiting_for(&self) -> Option<&'static str> {
         if self.down.is_some() { return Some("host connection"); }
+        if self.game().is_hosted() {
+            return (!self.pending.is_empty() || self.dirty.rows || self.dirty.inspect).then_some("model refresh");
+        }
         let Some(snapshot) = &self.snapshot else { return Some("frame snapshot") };
         if self.sim.playing || snapshot.timeline().is_some_and(|t| t.playing) { return Some("paused playback"); }
         if self.checksum != self.sim.checksum
@@ -1281,6 +1306,11 @@ impl Editor {
                 } else if mode == Mode::Play {
                     self.dirty.inspect = true;
                 }
+                // Without frames a tick is the only sign that entities and singletons moved on.
+                if mode == Mode::Play && self.game().is_hosted() {
+                    self.dirty.rows = true;
+                    self.dirty.singletons = true;
+                }
             }
             "watch.history" => {
                 let b = |k: &str| params.get(k).and_then(J::as_bool).unwrap_or(false);
@@ -1332,6 +1362,7 @@ impl Editor {
                 self.inflight.rows = false;
                 if let Ok(v) = r {
                     self.rows = rows_of(&v, self.backend.game);
+                    self.draw_hosted(&v);
                     self.rows_version += 1;
                     self.yard_rows_checksum=v.get("checksum").and_then(orr_remote::wire::parse_checksum);
                     self.yard_rows_tick=v.get("tick").and_then(J::as_u64).unwrap_or(u64::MAX);
@@ -1407,6 +1438,7 @@ impl Editor {
         #[cfg(feature="static-gameplay")] {self.gameplay_state=v.clone(); if let Some(core)=&mut self.gameplay {core.apply_state(&mut self.input,v.clone());}}
         let was = self.sim.mode;
         let next=SimState::from_json(v);
+        if self.game().is_hosted() { self.checksum = next.checksum; }
         if self.sim.scene_path != next.scene_path { self.clear_room_camera(); }
         self.sim = next;
         if was != self.sim.mode {
@@ -2108,6 +2140,10 @@ impl Editor {
             self.error("clear the proposal preview before opening a scene");
             return false;
         }
+        if self.game().is_hosted() {
+            self.error(ONE_LEVEL);
+            return false;
+        }
         if self.game().has_pinned_scene() && self.path().as_deref() != Some(path) {
             self.error("Pinned terrain/navigation hosts are bound to their original scene directory. Open the other scene in a new local host");
             return false;
@@ -2170,6 +2206,10 @@ impl Editor {
 
     /// Saves the scene text to `path` and makes it the current path.
     pub fn save_as(&mut self, path: &Path) -> bool {
+        if self.game().is_hosted() {
+            self.error(ONE_LEVEL);
+            return false;
+        }
         if self.game().has_pinned_scene() {
             self.error("Pinned terrain/navigation scene paths are fixed for this host; use Save to preserve its pinned source directory");
             return false;
@@ -2547,6 +2587,11 @@ impl Editor {
     /// required. Play preserves the seeded GUID map and versions runtime handles;
     /// queries from a future tick are withheld after a backwards seek.
     pub fn yard_rows_coherent(&self)->bool {
+        if self.game().is_hosted() {
+            // The picture and the rows come from one reply, so only an edit since then parts them.
+            // Waiting for a clean cache would leave no time to pick while the game runs.
+            return self.yard_rows_generation==self.change_gen&&self.down.is_none();
+        }
         let Some(snapshot)=&self.snapshot else{return false};
         !self.dirty.rows&&!self.inflight.rows&&self.yard_rows_generation==self.change_gen&&self.down.is_none()
             && if snapshot.timeline().is_some(){self.yard_rows_tick<=snapshot.tick()}else{self.yard_rows_checksum==Some(snapshot.predicted().checksum())}
@@ -2798,6 +2843,30 @@ impl Editor {
         match self.call("world.spawn",params) {
             Ok(r)=>{ let t=r.get("guid").and_then(J::as_str).and_then(Target::parse); self.mark_acknowledged_edit(&r);self.select(t);self.inspect=None;self.dirty.inspect=true;true }
             Err(e)=>{self.error(format!("add light: {e}"));false}
+        }
+    }
+
+    /// Adds an entity without components and selects it. A game of the user's own has no
+    /// ready-made things to add, so its components are added afterwards in the Inspector.
+    pub fn spawn_entity(&mut self) -> bool {
+        if self.mode() != Mode::Edit || !self.can_mutate() {
+            self.error("Entities can be added only in edit mode");
+            return false;
+        }
+        let params = json!({"name": self.fresh_name_with("entity")});
+        match self.call("world.spawn", params) {
+            Ok(r) => {
+                let t = r.get("guid").and_then(J::as_str).and_then(Target::parse);
+                self.mark_acknowledged_edit(&r);
+                self.select(t);
+                self.inspect = None;
+                self.dirty.inspect = true;
+                true
+            }
+            Err(e) => {
+                self.error(format!("add entity: {e}"));
+                false
+            }
         }
     }
 
@@ -3103,6 +3172,10 @@ impl Editor {
     pub fn set_preview(&mut self, id: Option<String>) -> bool {
         self.release_control();
         match id {
+            Some(_) if self.game().is_hosted() => {
+                self.error(NO_PREVIEW);
+                false
+            }
             Some(_) if self.sim.mode == Mode::Play => {
                 self.error("preview needs edit mode; stop play first");
                 false
@@ -3537,7 +3610,7 @@ fn parse_capture_view(value: &J) -> Option<(u64, u64)> {
 
 /// Room rows need component values to name unnamed actors; other games read names only.
 fn rows_params(game: EditorGame) -> J {
-    if game.is_room() { json!({"limit": ROWS_LIMIT, "values": true}) } else { json!({"limit": ROWS_LIMIT}) }
+    if game.is_room() || game == (EditorGame::Hosted { bodies: true }) { json!({"limit": ROWS_LIMIT, "values": true}) } else { json!({"limit": ROWS_LIMIT}) }
 }
 
 fn rows_of(v: &J, game: EditorGame) -> Vec<EntityRow> {

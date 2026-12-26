@@ -222,6 +222,9 @@ pub(crate) fn call<G: Game>(
             if let Some(input) = input {
                 result["engine"]["input"] = input.descriptor.clone();
             }
+            if lim.game.user_game {
+                result["engine"]["user_game"] = J::Bool(true);
+            }
             Ok(result)
         },
         "proposal.begin" => proposals::begin(t, &p, origin),

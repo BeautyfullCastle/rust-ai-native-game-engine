@@ -43,6 +43,11 @@ impl Extractor3 for YardExtractor {
     }
 }
 
+/// The components of the Yard3D game, for a tool that draws bodies it got as values.
+pub fn component_registry() -> std::sync::Arc<orr_ecs::ComponentRegistry> {
+    orr_sim::Simulation::<crate::yard3d_game::Yard3D>::build_registry()
+}
+
 /// Authoritative body poses for presentation bindings. Unlike the decorative
 /// ground plane mapping, these retain the exact body's center. No write-back.
 pub fn editor_body_poses(frame: FrameView<'_>) -> Vec<(Entity, orr_view::Transform3)> {

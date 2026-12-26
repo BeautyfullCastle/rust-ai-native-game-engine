@@ -30,13 +30,22 @@ Pick a body in the Hierarchy, move it with the gizmo, then use `File > Save`. Sa
 
 - The editor shows the level with its own colors and camera, not the ones of your game.
 - `Play` in the editor runs the physics only. Your rules in `src/main.rs` (keys, gems, score) are not part of the editor.
-- The editor cannot attach to your running game. Save, then start the game again, or use `orr` as below.
+- This opens the level file on its own. To edit your running game instead, see below.
 
 ## Look at the running game
 
 ```sh
 cargo run --profile iterate --features orr_app/erp -- --erp --erp-dev
 ```
+
+The editor can attach to the game while it runs. In the engine folder:
+
+```sh
+cargo run --release -p orr_editor -- --connect ws://127.0.0.1:7777
+```
+
+It shows your entities and components. Press `Stop` to change the level, then `File > Save`.
+It draws your bodies in 3D, where you can pick and move them.
 
 The game runs as usual and also answers `orr` from another terminal (`orr` is the engine tool that made this project):
 

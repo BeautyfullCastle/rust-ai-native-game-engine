@@ -118,7 +118,7 @@ pub fn render(discover: &J, types: &J, schema: &J, groups: ToolGroups) -> String
         line("- `orr set`, `apply`, `undo` and `orr save --write` change the level, so stop first: `orr sim stop`. The window then shows the level as you change it. `orr sim start` and `orr sim play` run it again.");
         line("- `orr save --write` writes the project's level file and no other. Closing the game drops unsaved changes.");
         line("- `orr verify` and `orr apply` replay with idle input (`--idle`, `--last-play`): the game gives no metrics of its own and no scripted players. A bot of `App::bot` does not run under `--erp`, and views get no player signals.");
-        line("- The editor cannot attach to such a game yet (`orr_editor --connect` knows only the engine's own games).");
+        line("- A person can watch and edit the same game in the editor, from the engine folder: `cargo run --release -p orr_editor -- --connect ws://127.0.0.1:7777`. It reads the game's types from the host, draws `orr_physics3d` bodies in 3D, and saves with `File > Save`. It does not draw other games, preview proposals, or open another scene file.");
         line("");
     }
 
