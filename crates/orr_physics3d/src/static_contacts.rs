@@ -54,6 +54,9 @@ pub struct StaticContact {
     pub separation: FP,
     /// Stable, unique feature identity within this entity pair.
     pub feature_id: u32,
+    /// Deepest the body may end a substep along `normal`. Approach speed that would take it
+    /// further is removed after the solve. Not negative; `FP::MAX` for no limit.
+    pub max_depth: FP,
 }
 
 /// A rejected static-geometry step. The frame is unchanged on every error.
@@ -89,7 +92,10 @@ pub enum StaticContactError<E> {
 /// independent normals for one pair;
 /// output order does not affect the solve. Materials, filters, restitution,
 /// friction, warm starting, sleep and integration use the ordinary solver.
-/// Velocities are additionally clamped before each substep integration.
+/// Velocities are additionally clamped before each substep integration, and then
+/// limited by each contact's [`StaticContact::max_depth`]. A kinematic body that presses a
+/// dynamic body nearly head on into a depth-limited surface it touches loses that contact for
+/// the tick: the two overlap and the dynamic body stays on the surface.
 /// A body in a contact island with a dynamic body of 16 times its mass or more has its
 /// external contacts solved once more, after the others, in every substep.
 /// Under nonzero gravity, sleep requires an island connected by endpoint

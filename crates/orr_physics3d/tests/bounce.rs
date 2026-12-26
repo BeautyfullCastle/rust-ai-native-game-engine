@@ -102,6 +102,7 @@ fn a_fast_landing_on_static_contacts_does_not_bounce() {
                             normal: FPVec3::Y,
                             separation,
                             feature_id: 0,
+                            max_depth: FP::MAX,
                         });
                     }
                 }
@@ -227,6 +228,7 @@ fn a_flat_box_bounces_on_four_static_points() {
                                 normal: FPVec3::Y,
                                 separation,
                                 feature_id: id as u32,
+                                max_depth: FP::MAX,
                             });
                         }
                     }
@@ -262,6 +264,7 @@ fn step_box_on_static(f: &mut Frame, sc: &mut Scratch, floor: StaticContactObjec
                         normal: FPVec3::Y,
                         separation: corner.y,
                         feature_id: id,
+                        max_depth: FP::MAX,
                     });
                 }
             }
@@ -383,6 +386,7 @@ fn step_on_plane(f: &mut Frame, sc: &mut Scratch, floor: StaticContactObject, no
                     normal,
                     separation: distance - fp!(0.4),
                     feature_id: 0,
+                    max_depth: FP::MAX,
                 });
             }
         }

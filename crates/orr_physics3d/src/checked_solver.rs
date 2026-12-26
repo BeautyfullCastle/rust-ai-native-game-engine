@@ -288,6 +288,37 @@ pub(crate) fn hold(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [Vw], o
     Ok(())
 }
 
+/// Removes the approach speed that would end this substep deeper than an external contact
+/// allows; never asks for a separating speed. Returns true if a velocity changed.
+pub(crate) fn limit_depth(
+    cons: &[Constraint],
+    pool: &[ContactPt],
+    vw: &mut [Vw],
+    is_static: &[bool],
+    h: FP,
+) -> Result<bool> {
+    let mut changed = false;
+    for c in cons.iter().filter(|c| c.refreshed && c.max_depth != FP::MAX) {
+        let (a, b) = (c.a as usize, c.b as usize);
+        for p in &pool[c.first as usize..(c.first + c.count) as usize] {
+            let room = add(c.max_depth, p.sep)?.max(FP::ZERO);
+            let vn = rel_vel(&vw[a], &vw[b], c.normal, &p.rows[0])?;
+            // compared as a distance: dividing by `h` first would round the common case
+            if vn >= FP::ZERO || mul(neg(vn)?, h)? <= room {
+                continue;
+            }
+            let push = scale(c.normal, sub(neg(room / h)?, vn)?)?;
+            if is_static[a] {
+                vw[b].v = vector_add(vw[b].v, push)?;
+            } else {
+                vw[a].v = vector_sub(vw[a].v, push)?;
+            }
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
 /// Current endpoint separation using the same checked anchor-motion terms
 /// as target updates. Refreshed geometry already supplies endpoint separation.
 pub(crate) fn endpoint_separation(

@@ -311,7 +311,7 @@ fn unsafe_dt_substeps_speed_radius_and_state_reject_without_mutation() {
             0 => f.singleton_mut::<PhysicsState>().config.dt = FP::ZERO,
             1 => f.singleton_mut::<PhysicsState>().config.substeps = 0,
             2 => f.singleton_mut::<PhysicsState>().config.substeps = 65,
-            3 => f.singleton_mut::<PhysicsState>().config.max_linear_speed = fp!(128),
+            3 => f.singleton_mut::<PhysicsState>().config.max_linear_speed = fp!(161),
             4 => f.get_mut::<Collider>(e).unwrap().shape.radius = fp!(0.1),
             5 => f.get_mut::<Body>(e).unwrap().pos.x = FP::from_raw(i64::MAX),
             6 => {
@@ -331,15 +331,17 @@ fn unsafe_dt_substeps_speed_radius_and_state_reject_without_mutation() {
 }
 
 #[test]
-fn conservative_displacement_guard_blocks_high_speed_crossing() {
+fn a_fast_sphere_stops_on_the_surface_instead_of_crossing_it() {
     let mut f = frame(&flat(2, fp!(4), vec![false]), FP::ZERO);
     let e = sphere(&mut f, v(fp!(2), fp!(1), fp!(2)));
     f.get_mut::<Body>(e).unwrap().vel.y = fp!(-128);
     f.singleton_mut::<PhysicsState>().config.max_linear_speed = fp!(128);
-    let before = f.to_bytes();
-    let e = terrain_step(&mut f, &mut Scratch::new()).unwrap_err();
-    assert!(e.to_string().contains("configuration"));
-    assert_eq!(before, f.to_bytes());
+    let mut scratch = Scratch::new();
+    for _ in 0..60 {
+        terrain_step(&mut f, &mut scratch).unwrap();
+        assert!(f.get::<Body>(e).unwrap().pos.y > fp!(0.45));
+    }
+    near(f.get::<Body>(e).unwrap().pos.y, FP::HALF, fp!(0.02));
 }
 
 #[test]
@@ -391,7 +393,7 @@ fn rollback_and_fresh_scratch_replay_terrain_contacts_bit_exactly() {
 }
 
 #[test]
-fn small_sphere_requires_enough_substeps_and_then_has_real_contact() {
+fn a_small_sphere_lands_with_the_default_substeps() {
     let mut f = frame(&flat(2, fp!(4), vec![false]), FP::ZERO);
     let shape = Shape::sphere(fp!(0.25));
     let e = orr_physics3d::spawn_body(
@@ -399,11 +401,7 @@ fn small_sphere_requires_enough_substeps_and_then_has_real_contact() {
         Body::new_dynamic(v(fp!(2), fp!(1), fp!(2)), &shape, FP::ONE),
         Collider::new(shape).with_filter(1, 2),
     );
-    assert!(validate_frame(&f)
-        .unwrap_err()
-        .to_string()
-        .contains("displacement"));
-    f.singleton_mut::<PhysicsState>().config.substeps = 16;
+    f.get_mut::<Body>(e).unwrap().vel.y = fp!(-16);
     run(&mut f, 180);
     near(f.get::<Body>(e).unwrap().pos.y, fp!(0.25), fp!(0.02));
     assert!(orr_physics3d::is_asleep(&f, e));
