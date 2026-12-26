@@ -253,9 +253,9 @@ impl YardFrame {
                 let d = orr_render::math3::quat_rotate(inv, direction);
                 let t = ray_box(o, d, half_extents(item.style.shape))?;
                 let target = rows.iter().find(|row| row.entity == item.entity)?.target();
-                let floor = matches!(item.style.shape, Shape3::Plane { .. });
-                let hit = Hit { target, distance: t, floor };
-                Some((orr_sample::yard3d_view::is_sensor_style(&item.style), hit))
+                let sensor = orr_sample::yard3d_view::is_sensor_style(&item.style);
+                let floor = ground_offset(item.style.shape).filter(|_| !sensor);
+                Some((sensor, Hit { target, distance: t, floor }))
             })
             .min_by(|a, b| a.0.cmp(&b.0).then(a.1.distance.total_cmp(&b.1.distance)))
             .map(|(_, hit)| hit)
@@ -266,11 +266,25 @@ impl YardFrame {
 pub struct Hit {
     pub target: Target,
     pub distance: f32,
-    /// The wide static slab that is drawn as the ground.
-    pub floor: bool,
+    /// Set on the ground: how far the face that was hit lies above the drawn surface.
+    pub floor: Option<f32>,
 }
 /// Half the thickness a plane is picked with, above and below its surface.
 pub const PLANE_HALF: f32 = 0.025;
+/// Half width and depth from which a flat box is taken for the ground.
+const GROUND_HALF: f32 = 10.0;
+const GROUND_THICKNESS_HALF: f32 = 2.0;
+
+/// The view draws only a floor over 20 m half width as a plane, and the HullYard floor is smaller.
+fn ground_offset(shape: Shape3) -> Option<f32> {
+    match shape {
+        Shape3::Plane { .. } => Some(PLANE_HALF),
+        Shape3::Box { half: [x, y, z] } => {
+            (x >= GROUND_HALF && z >= GROUND_HALF && y <= GROUND_THICKNESS_HALF).then_some(0.0)
+        }
+        _ => None,
+    }
+}
 
 fn half_extents(shape: Shape3) -> [f32; 3] {
     match shape {

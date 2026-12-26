@@ -180,14 +180,14 @@ fn a_scene_of_another_game_refuses_a_model() {
             EditorGame::Arena,
             include_str!("../../../../scenes/arena_blank.scene.yaml"),
             "Drop it on the 3D viewport of a Yard3D or HullYard scene",
-            "require a local Yard3D scene",
+            "require a local Yard3D or HullYard scene",
         ),
         (
-            "hull.scene.yaml",
-            EditorGame::HullYard,
-            include_str!("../../../../scenes/hull_yard.scene.yaml"),
-            "require a local Yard3D scene",
-            "require a local Yard3D scene",
+            "view.scene.yaml",
+            EditorGame::ViewYard3D,
+            include_str!("../../../../scenes/view_yard3d/view_yard3d.scene.yaml"),
+            "require a local Yard3D or HullYard scene",
+            "require a local Yard3D or HullYard scene",
         ),
     ] {
         let scene = root.join(name);

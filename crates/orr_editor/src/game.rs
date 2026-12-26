@@ -197,6 +197,11 @@ impl EditorGame {
         self == Self::Yard3D || self == Self::ViewYard3D || self == Self::HullYard || self.is_room() || self.is_terrain() || self.is_navigation() || self.has_mesh_view()
     }
 
+    /// Whether the `orr_physics3d` bodies of a scene can be drawn with a model of its `.models.json`.
+    pub fn binds_models(self) -> bool {
+        self == Self::Yard3D || self == Self::HullYard || self.is_room()
+    }
+
     pub fn is_mesh_navigation(self) -> bool {
         #[cfg(feature = "mesh-navigation")]
         { self == Self::MeshNavigation }

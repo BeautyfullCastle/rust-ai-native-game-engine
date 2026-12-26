@@ -34,7 +34,7 @@ A group at the top lists the models of installed packages with the `models` capa
 `package / asset`. It is read from the package lock of the project that the model bindings name
 (usually the folder of the scene), not by walking `.orr`. Listed assets are `.orrmodel` and `.glb`
 files; packages with animation are left out, because a drop connects a model as static. Without
-such a model there is no group, and in a Yard3D scene the **Model** filter says to drop a `.glb`.
+such a model there is no group, and in a Yard3D or HullYard scene the **Model** filter says to drop a `.glb`.
 
 ## Scenes of other games
 
@@ -83,10 +83,14 @@ file name and what a release would do (or why it cannot drop) are shown at the p
 
 - A model binding names an installed package asset, not a loose file. A loose `.orrmodel` must have
   the same bytes as one in an installed package with the `models` capability, else it is refused.
-- Model bindings need a Yard3D scene. In HullYard only scenes can be dropped.
+- Model bindings need a Yard3D or HullYard scene. They are kept in the same
+  `<scene>.models.json` beside the scene, and the model follows the body in Edit and in Play.
+- A model is a picture only: the collider stays as it is and the simulation never reads the model.
+  A new box has a box collider, also in HullYard; no hull is built from the model.
 - Bindings are opened (or created in memory) if needed. **Save model bindings** writes them.
-- The floor is the wide static slab drawn as the ground (more than 20 m in half width and depth).
-  A smaller floor counts as an object. With no hit the box goes on the plane y = 0, or 10 m ahead.
+- The floor is a flat box of at least 10 m half width and depth (at most 2 m half height), or the
+  slab drawn as the ground. A smaller floor counts as an object. With no hit the box goes on the
+  plane y = 0, or 10 m ahead.
 - Dropping is refused in Play mode, on a read-only host, and while an edit, transaction, preview,
   dialog or unconfirmed edit is pending.
 - Escape, a release outside the viewport or a file that is gone changes nothing.
@@ -94,7 +98,7 @@ file name and what a release would do (or why it cannot drop) are shown at the p
 
 ### Importing a dropped `.glb`
 
-Needs a build with `package-manager` (in `full`) and a Yard3D scene.
+Needs a build with `package-manager` (in `full`) and a Yard3D or HullYard scene.
 
 1. Drop a `.glb` from this list on an object or the floor. A `.glb` dragged in from outside the
    window (File Explorer) also works; the pointer position is unknown then, so it always gets a new

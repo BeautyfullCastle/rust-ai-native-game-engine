@@ -204,7 +204,7 @@ impl Panel {
     }
 
     pub(super) fn show(&mut self, ui: &mut egui::Ui, editor: &Editor, models: &mut ModelPanel) {
-        if editor.game() != crate::game::EditorGame::Yard3D && !editor.game().is_room() {
+        if !editor.game().binds_models() {
             return;
         }
         crate::theme::collapsing(ui, "Recipe-space UV density", |ui| {

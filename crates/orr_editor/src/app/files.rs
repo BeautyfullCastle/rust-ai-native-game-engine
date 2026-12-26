@@ -7,7 +7,6 @@ use egui::{Align, Layout, Response, Sense, TextWrapMode, Ui};
 
 use super::close_review::SCENE_ITEM;
 use super::{Dialog, DialogKind, EditorApp};
-use crate::game::EditorGame;
 use crate::asset_files::{
     reveal_in_explorer, Asset, Kind, PackageAsset, ScanContext, SceneUse, CAN_REVEAL,
 };
@@ -96,7 +95,8 @@ impl EditorApp {
     fn no_model_line(&self) -> Option<&'static str> {
         let files = &self.ui.files;
         let wanted = cfg!(feature = "package-manager")
-            && self.editor.game() == EditorGame::Yard3D
+            && self.editor.game().binds_models()
+            && !self.editor.game().is_room()
             && files.kind == Some(Kind::Model)
             && files.scan.is_none()
             && !files.has_installed_model();

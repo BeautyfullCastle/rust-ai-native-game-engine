@@ -1,8 +1,7 @@
-//! Yard3D static and animated model bindings. Sidecar history/save is explicitly
+//! Static and animated model bindings of 3D scenes. Sidecar history/save is explicitly
 //! separate from the host document; animation samples only the host snapshot.
 use crate::{
     editor::Editor,
-    game::EditorGame,
     model::Mode,
     model_bindings::{self, Binding, Bindings, LoadedAsset, LocalTransform, ModelKind},
     viewport3d::ModelPlacement,
@@ -213,7 +212,7 @@ impl ModelPanel {
     }
     /// What [`ModelPanel::scene_matches`] compares, without touching the file system.
     fn scene_paths<'a>(&'a self, editor: &'a Editor) -> Option<(&'a Bindings, &'a std::path::Path, &'a str)> {
-        if !editor.spec().is_local() || (editor.game() != EditorGame::Yard3D && !editor.game().is_room()) {
+        if !editor.spec().is_local() || !editor.game().binds_models() {
             return None;
         }
         let bindings = self.bindings.as_ref()?;
@@ -246,10 +245,8 @@ impl ModelPanel {
             && editor.previewing().is_none()
     }
     fn local_scene(editor: &Editor) -> Result<PathBuf, String> {
-        if !editor.spec().is_local()
-            || (editor.game() != EditorGame::Yard3D && !editor.game().is_room())
-        {
-            return Err("Model bindings require a local Yard3D scene".into());
+        if !editor.spec().is_local() || !editor.game().binds_models() {
+            return Err("Model bindings require a local Yard3D or HullYard scene".into());
         }
         let expected: &std::path::Path = match editor.spec() {
             crate::backend::HostSpec::Local { scene, .. }
@@ -1471,7 +1468,7 @@ impl ModelPanel {
     pub fn show(&mut self, ui: &mut Ui, editor: &Editor) {
         // Cancellation is safe even when the host is read-only or has changed game.
         if draft_preview_cancel_button(ui,self.draft_preview_active()) {self.cancel_draft_preview();}
-        if editor.game() != EditorGame::Yard3D && !editor.game().is_room() {
+        if !editor.game().binds_models() {
             return;
         }
         self.sync_scene(editor);

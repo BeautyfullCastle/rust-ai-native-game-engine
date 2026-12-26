@@ -161,7 +161,7 @@ impl EditorApp {
         }
         match self.middle_of_view(ctx) {
             Some(place) => self.ask_glb_import(path.clone(), place, ctx),
-            None => self.editor.error("Open a Yard3D scene in the 3D viewport to import a model"),
+            None => self.editor.error("Open a Yard3D or HullYard scene in the 3D viewport to import a model"),
         }
     }
 

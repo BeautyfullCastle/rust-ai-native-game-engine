@@ -220,6 +220,10 @@ fn a_dropped_scene_asks_about_unsaved_edits_before_it_opens() {
 #[path = "files_drop/models.rs"]
 mod models;
 
+#[cfg(feature = "models")]
+#[path = "files_drop/hull.rs"]
+mod hull;
+
 #[cfg(feature = "package-manager")]
 #[path = "files_drop/import.rs"]
 mod import;
