@@ -354,3 +354,40 @@ fn main_viewport_routes_vertex_cell_hole_and_entity_selection_explicitly() {
     assert_eq!(h.state().editor.checksum(), checksum);
     assert!(h.state().editor.history().entries.is_empty());
 }
+
+/// Every scene edit makes the editor ask for the entity map again. The terrain panel must not
+/// move or disable its buttons in that gap: a click there was lost (#636).
+#[test]
+fn terrain_controls_stay_in_place_while_the_entity_map_is_refreshed() {
+    let dir = tempfile::tempdir().unwrap();
+    let scene = dir.path().join("yard.scene.yaml");
+    std::fs::write(&scene, FIXTURE).unwrap();
+    let mut editor = Editor::open_game(&scene, EditorGame::Yard3D).unwrap();
+    editor.sync();
+    let mut panel = orr_editor::terrain_panel::TerrainPanel::default();
+    panel.create_for_editor(&editor).unwrap();
+    // This harness never syncs the editor, so the gap lasts as long as the test needs.
+    let mut h = Harness::builder().with_size([420.0, 1600.0]).build_ui_state(
+        |ui, (editor, panel): &mut (Editor, orr_editor::terrain_panel::TerrainPanel)| {
+            panel.show(ui, editor);
+        },
+        (editor, panel),
+    );
+    h.get_by_label("Terrain authoring").click();
+    h.run_steps(30);
+    let before = h.get_by_label("Vertex").rect();
+
+    assert!(h.state_mut().0.spawn_yard_body(orr_fp::FPVec3::ZERO));
+    assert!(!h.state().0.yard_rows_coherent(), "the map must be stale here");
+    h.run_steps(2);
+    assert_eq!(h.get_by_label("Vertex").rect(), before);
+    h.get_by_label("Vertex").click();
+    h.run_steps(3);
+    assert!(!h.state().0.yard_rows_coherent());
+    assert_eq!(h.state().1.selection_mode, TerrainSelectionMode::Vertex);
+
+    let (editor, panel) = h.state_mut();
+    panel.height = "0.5".into();
+    panel.apply_height(editor).unwrap();
+    assert_eq!(panel.document.terrain().unwrap().heights()[0].raw(), 32768);
+}
