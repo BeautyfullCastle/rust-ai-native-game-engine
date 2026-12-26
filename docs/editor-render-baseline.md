@@ -17,7 +17,10 @@ must not be summed into an invented end-to-end duration.
 The first drag is the first observed move after the existing fixed harness
 settling sequence. Its other 39 moves form the steady sample group. This first
 move is not OS process startup or the first frame of an interactive native
-editor. The larger scene adds 1000 bodies to the demo; record the actual body
+editor. It starts past egui's 6 px click distance. Records made before 2026-12-26
+started at 3 px, so their first move also contains egui's 0.8 s click wait
+(about 50 simulated frames).
+The larger scene adds 1000 bodies to the demo; record the actual body
 count. Collect 60 edit frames, 240 play frames at 1x and 240 at 4x separately.
 
 The headless GPU workload renders a fixed grid of 1000 instances into a 640 by
