@@ -291,16 +291,14 @@ fn actual_ridge_and_outer_rim_contact_change_horizontal_velocity() {
 
 #[test]
 fn all_filter_permitted_unsupported_bodies_are_rejected_atomically() {
-    for shape in [
-        Shape::cuboid(FP::HALF, FP::HALF, FP::HALF),
-        Shape::capsule(FP::HALF, FP::HALF),
-        Shape::sphere(FP::HALF),
+    for (shape, kind) in [
+        (Shape::cuboid(FP::HALF, FP::HALF, FP::HALF), orr_physics3d::BODY_KINEMATIC),
+        (Shape::capsule(FP::HALF, FP::HALF), orr_physics3d::BODY_STATIC),
+        (Shape::sphere(FP::HALF), orr_physics3d::BODY_KINEMATIC),
     ] {
         let mut f = frame(&flat(2, fp!(4), vec![false]), FP::ZERO);
         let mut body = Body::new_dynamic(v(fp!(900), fp!(900), fp!(900)), &shape, FP::ONE);
-        if shape.kind == orr_physics3d::SHAPE_SPHERE {
-            body.kind = orr_physics3d::BODY_KINEMATIC;
-        }
+        body.kind = kind;
         orr_physics3d::spawn_body(&mut f, body, Collider::new(shape).with_filter(1, 2));
         let before = f.to_bytes();
         assert!(terrain_step(&mut f, &mut Scratch::new()).is_err());

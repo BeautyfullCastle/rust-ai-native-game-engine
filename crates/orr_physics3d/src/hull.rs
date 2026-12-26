@@ -49,6 +49,11 @@ pub(crate) fn collide_with_hull(a: &Shape, transform_a: &Xf, b: &Shape, transfor
     }
 }
 
+/// Contacts of a segment grown by `radius` against the hull shape `b`.
+pub(crate) fn ends_with_hull(ends: (FPVec3, FPVec3), radius: FP, b: &Shape, transform_b: &Xf, margin: FP, hulls: &HullSet) -> Manifold {
+    segment::ends_hull(ends, radius, b, transform_b, margin, hulls)
+}
+
 /// True if any shape `a` and the hull shape `b` overlap or touch. A hull that
 /// is not in `hulls` touches nothing.
 pub(crate) fn touches_hull(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: &Xf, hulls: &HullSet) -> bool {

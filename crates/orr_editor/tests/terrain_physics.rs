@@ -49,7 +49,7 @@ fn actual_play_controls_use_pinned_frame_and_disable_terrain_play_edits() {
         .build_eframe(move |_| EditorApp::new(editor, None));
     h.run_steps(3);
     click(&mut h, "Terrain collision");
-    h.get_by_label("Admitted Frame-owned terrain · dynamic spheres only");
+    h.get_by_label("Admitted Frame-owned terrain · dynamic spheres, capsules and boxes");
     click(&mut h, LBL_PLAY);
     assert_eq!(h.state().editor.mode(), Mode::Play);
     click(&mut h, LBL_PAUSE);
@@ -107,7 +107,7 @@ fn terrain_game_spawns_only_spheres_and_cannot_open_without_admission() {
         "shape",
         Value::Variant(
             "box".into(),
-            vec![("half_extents".into(), Value::Vec3(FPVec3::splat(fp!(0.5))))]
+            vec![("half_extents".into(), Value::Vec3(FPVec3::splat(fp!(0.1))))]
         )
     ));
     editor.sync();

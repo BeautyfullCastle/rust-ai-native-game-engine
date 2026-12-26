@@ -174,6 +174,7 @@ mod hull;
 mod joints;
 mod query;
 mod reflection;
+mod segment_contacts;
 mod sensors;
 mod sleep;
 mod solver;
@@ -191,10 +192,11 @@ pub use hull::{
 };
 pub use query::{raycast, raycast_with_hulls, sphere_cast, sphere_cast_with_hulls, QueryFilter, RayHit};
 pub use reflection::{register_joints_reflect, register_reflect, register_reflect_with_hulls, register_sensors_reflect, HullCatalog};
+pub use segment_contacts::{segment_contacts, SegmentContact, SegmentContacts};
 pub use sensors::{overlaps, register_sensors, OverlapPair, PhysicsSensors, TriggerEvent, TRIGGER_ENTER, TRIGGER_EXIT};
 pub use sleep::{apply_impulse, is_asleep, set_velocity, wake, wake_all};
 pub use step::{step, step_probed, Phase, Scratch, StepStats};
-pub use static_contacts::{validate_static_sleeping_support, step_with_static_contacts, StaticContact, StaticContactBody, StaticContactError, StaticContactObject};
+pub use static_contacts::{validate_static_sleeping_support, validate_static_sleeping_support_with_hulls, step_with_static_contacts, StaticContact, StaticContactBody, StaticContactError, StaticContactObject};
 pub use system::PhysicsSystem;
 pub use types::{
     Body, Collider, ContactCache, MassData, PhysicsConfig, PhysicsState, Shape, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, COLLIDER_SENSOR,

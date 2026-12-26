@@ -1,4 +1,4 @@
-//! Explicit sphere-only, scene-pinned terrain host. Filesystem access is confined
+//! Explicit scene-pinned terrain host. Filesystem access is confined
 //! to bake admission; simulation and replay consume only immutable Frame data.
 use crate::{GameHooks, HostLimits, LocalHost, ServerConfig, ViewStreamHook};
 use orr_ecs::Frame;

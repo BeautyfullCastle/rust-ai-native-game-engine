@@ -12,15 +12,17 @@
 //! swept CCD and does not promise exact time of first grazing contact.
 
 use crate::asset::{terrain_view, TerrainView};
+use crate::convex::{convex_contacts, hull_profile};
 use crate::geometry::{sphere_contacts, GeometryError};
 use orr_ecs::{Entity, Frame};
 use orr_fp::{fp, FPVec3, FP};
 use orr_physics3d::{
     Body, Collider, ContactCache, PhysicsConfig, PhysicsState, Scratch, StaticContact,
     StaticContactBody, StaticContactObject, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, SHAPE_BOX,
-    SHAPE_CAPSULE, SHAPE_SPHERE,
+    SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, HullSet,
 };
 use std::fmt;
+use std::sync::Arc;
 
 /// Maximum ordinary physics bodies admitted by the terrain runtime profile.
 pub const MAX_TERRAIN_BODIES: u32 = 64;
@@ -99,9 +101,11 @@ fn validate_body(b: &Body, c: &Collider, cfg: &PhysicsConfig) -> Result<(), Terr
         return Err(bad("body outside bounded terrain runtime profile"));
     }
     let q = b.rot;
+    // a normalized quaternion can round to just past one
+    let limit = FP::ONE + FP::from_raw(256);
     if ![q.x, q.y, q.z, q.w]
         .into_iter()
-        .all(|v| (-FP::ONE..=FP::ONE).contains(&v))
+        .all(|v| (-limit..=limit).contains(&v))
     {
         return Err(bad("invalid body orientation"));
     }
@@ -116,7 +120,7 @@ fn validate_body(b: &Body, c: &Collider, cfg: &PhysicsConfig) -> Result<(), Terr
         || !positive(c.friction, fp!(2))
         || c.flags != 0
         || c._pad != 0
-        || c.shape.hull != 0
+        || (c.shape.hull != 0 && c.shape.kind != SHAPE_HULL)
     {
         return Err(bad("unsupported collider material or flags"));
     }
@@ -132,6 +136,7 @@ fn validate_body(b: &Body, c: &Collider, cfg: &PhysicsConfig) -> Result<(), Terr
                 && positive(s.half.y, fp!(8))
                 && s.half.y + s.radius <= fp!(8)
         }
+        SHAPE_HULL => s.radius == FP::ZERO && vec_in(s.half, FP::ZERO, fp!(14)),
         _ => false,
     };
     if !shape_ok {
@@ -149,11 +154,6 @@ fn check_sphere(
     displacement: FP,
     margin: FP,
 ) -> Result<Vec<crate::TerrainContact>, GeometryError> {
-    if b.kind != BODY_DYNAMIC || c.shape.kind != SHAPE_SPHERE {
-        return Err(GeometryError(
-            "terrain supports only filter-permitted dynamic spheres",
-        ));
-    }
     if displacement > c.shape.radius / 4 {
         return Err(GeometryError(
             "substep displacement exceeds radius / 4; lower speed or increase substeps",
@@ -182,6 +182,30 @@ fn check_sphere(
     Ok(contacts)
 }
 
+/// Terrain contacts of one permitted body, or why it cannot be on terrain.
+fn check_body(
+    view: &TerrainView<'_>,
+    b: &Body,
+    c: &Collider,
+    cfg: &PhysicsConfig,
+    hulls: Option<&HullSet>,
+    displacement: FP,
+    margin: FP,
+) -> Result<Vec<crate::TerrainContact>, GeometryError> {
+    if b.kind != BODY_DYNAMIC {
+        return Err(GeometryError(
+            "terrain supports only filter-permitted dynamic bodies",
+        ));
+    }
+    match c.shape.kind {
+        SHAPE_SPHERE => check_sphere(view, b, c, displacement, margin),
+        SHAPE_HULL if hull_profile(&c.shape, hulls).is_none() => Err(GeometryError(
+            "terrain hull is missing from the hull set or outside its size limits",
+        )),
+        _ => convex_contacts(view, b, &c.shape, cfg, hulls, displacement, margin),
+    }
+}
+
 fn validate_physics_registration(frame: &Frame) -> Result<(), TerrainStepError> {
     if frame.registry().singleton_id::<PhysicsState>().is_none()
         || frame.registry().component_id::<Body>().is_none()
@@ -195,9 +219,18 @@ fn validate_physics_registration(frame: &Frame) -> Result<(), TerrainStepError> 
 
 /// Validates present terrain physics without changing frame state. Empty
 /// optional terrain uses the original physics numerical contract. Unsupported
-/// shapes are rejected whenever their filters permit terrain, even far away,
-/// asleep, or not currently overlapping its triangles.
+/// bodies are rejected whenever their filters permit terrain, even far away,
+/// asleep, or not currently overlapping its triangles. Hulls need
+/// [`validate_frame_with_hulls`].
 pub fn validate_frame(frame: &Frame) -> Result<(), TerrainStepError> {
+    validate_frame_with_hulls(frame, None)
+}
+
+/// [`validate_frame`] with the hull set that the frame's hull shapes index.
+pub fn validate_frame_with_hulls(
+    frame: &Frame,
+    hulls: Option<&Arc<HullSet>>,
+) -> Result<(), TerrainStepError> {
     validate_physics_registration(frame)?;
     let view = terrain_view(frame).map_err(|e| bad(&e.to_string()))?;
     if view.is_none() {
@@ -226,7 +259,8 @@ pub fn validate_frame(frame: &Frame) -> Result<(), TerrainStepError> {
         validate_body(b, c, &cfg)?;
         if let Some(view) = &view {
             if permits(view, c) {
-                let contacts = check_sphere(view, b, c, displacement, cfg.contact_margin)
+                let set = hulls.map(|h| h.as_ref());
+                let contacts = check_body(view, b, c, &cfg, set, displacement, cfg.contact_margin)
                     .map_err(|e| bad(&e.to_string()))?;
                 let cached_support = cache.iter().any(|p| {
                     p.normal_impulse > FP::ZERO
@@ -236,7 +270,7 @@ pub fn validate_frame(frame: &Frame) -> Result<(), TerrainStepError> {
                 if b.sleep & orr_physics3d::SLEEP_FLAG != 0 && cached_support && contacts.is_empty()
                 {
                     return Err(bad(
-                        "sleeping sphere has stale terrain support; wake after teleporting",
+                        "sleeping body has stale terrain support; wake after teleporting",
                     ));
                 }
             }
@@ -264,9 +298,13 @@ pub fn validate_frame(frame: &Frame) -> Result<(), TerrainStepError> {
         layer: view.collider.layer,
         mask: view.collider.mask,
     }];
-    orr_physics3d::validate_static_sleeping_support(frame, &objects, &mut |bodies, margin, out| {
-        provide(view, displacement, &cfg, bodies, margin, out)
-    })
+    let set = hulls.map(|h| h.as_ref());
+    orr_physics3d::validate_static_sleeping_support_with_hulls(
+        frame,
+        &objects,
+        &mut |bodies, margin, out| provide(view, displacement, &cfg, set, bodies, margin, out),
+        hulls,
+    )
     .map_err(|e| bad(&format!("terrain sleeping support: {e:?}")))?;
     Ok(())
 }
@@ -275,6 +313,7 @@ fn provide(
     view: &TerrainView<'_>,
     displacement: FP,
     cfg: &PhysicsConfig,
+    hulls: Option<&HullSet>,
     bodies: &[StaticContactBody],
     margin: FP,
     out: &mut Vec<StaticContact>,
@@ -285,7 +324,7 @@ fn provide(
         if !permits(view, &b.collider) {
             continue;
         }
-        for p in check_sphere(view, &b.body, &b.collider, displacement, margin)? {
+        for p in check_body(view, &b.body, &b.collider, cfg, hulls, displacement, margin)? {
             out.push(StaticContact {
                 body: b.entity,
                 static_body: view.asset.entity,
@@ -323,7 +362,8 @@ pub fn terrain_step(frame: &mut Frame, scratch: &mut Scratch) -> Result<(), Terr
         orr_physics3d::step(frame, scratch);
         return Ok(());
     }
-    validate_frame(frame)?;
+    let hulls = scratch.hull_set();
+    validate_frame_with_hulls(frame, hulls.as_ref())?;
     let source = frame.clone();
     let cfg = source.singleton::<PhysicsState>().config;
     let displacement = validate_config(&cfg)?;
@@ -341,12 +381,15 @@ pub fn terrain_step(frame: &mut Frame, scratch: &mut Scratch) -> Result<(), Terr
         frame,
         scratch,
         &objects,
-        &mut |bodies, margin, out| provide(&view, displacement, &cfg, bodies, margin, out),
+        &mut |bodies, margin, out| {
+            let set = hulls.as_deref();
+            provide(&view, displacement, &cfg, set, bodies, margin, out)
+        },
     );
     result.map_err(|e| bad(&format!("terrain physics step: {e:?}")))?;
     // Validate the newly produced cache as well. Keep rejection atomic even if
     // another ordinary collider made a solver impulse exceed the profile.
-    if let Err(e) = validate_frame(frame) {
+    if let Err(e) = validate_frame_with_hulls(frame, hulls.as_ref()) {
         frame.copy_from(&source);
         return Err(e);
     }
