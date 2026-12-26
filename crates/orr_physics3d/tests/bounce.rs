@@ -246,6 +246,70 @@ fn a_flat_box_bounces_on_four_static_points() {
     }
 }
 
+/// One tick of boxes with half size `half` over a floor that reports every corner as a point.
+fn step_box_on_static(f: &mut Frame, sc: &mut Scratch, floor: StaticContactObject, half: FP) {
+    step_with_static_contacts(f, sc, &[floor], &mut |bodies, margin, out| {
+        for b in bodies {
+            for id in 0..8 {
+                let side = |axis: u32| if id >> axis & 1 == 1 { half } else { -half };
+                let corner = b.body.pos + b.body.rot.rotate_vec3(FPVec3::new(side(0), side(1), side(2)));
+                if corner.y <= margin {
+                    out.push(StaticContact {
+                        body: b.entity,
+                        static_body: floor.entity,
+                        point: FPVec3::new(corner.x, FP::ZERO, corner.z),
+                        normal: FPVec3::Y,
+                        separation: corner.y,
+                        feature_id: id,
+                    });
+                }
+            }
+        }
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_flat_box_lands_on_static_points_without_spinning_or_sliding() {
+    let half = fp!(0.4);
+    for height in [1, 2, 3, 6, 9, 12] {
+        for restitution in [FP::ZERO, fp!(0.5), fp!(0.8), FP::ONE] {
+            for yaw in [FP::ZERO, fp!(0.5)] {
+                let label = format!("from {height}, restitution {restitution}, yaw {yaw}");
+                let height = FP::from_int(height);
+                let mut f = new_frame();
+                let floor = static_floor(&mut f, restitution);
+                let e = spawn_box(&mut f, FPVec3::new(FP::ZERO, height, FP::ZERO), FPVec3::splat(half));
+                f.get_mut::<Body>(e).unwrap().rot = FPQuat::from_axis_angle(FPVec3::Y, yaw);
+                let mut sc = Scratch::new();
+                let (mut bounces, mut top, mut speed) = (0, FP::ZERO, FP::ZERO);
+                for _ in 0..4000 {
+                    step_box_on_static(&mut f, &mut sc, floor, half);
+                    let b = body(&f, e);
+                    for axis in 0..3 {
+                        assert!(b.omega.get(axis).abs() < fp!(0.05), "{label}: spins at {:?}", b.omega);
+                    }
+                    assert!(b.pos.x.abs() < fp!(0.02) && b.pos.z.abs() < fp!(0.02), "{label}: slid to {:?}", b.pos);
+                    if speed > FP::ZERO && b.vel.y <= FP::ZERO {
+                        bounces += 1;
+                        if restitution == FP::ONE {
+                            assert!((top - height).abs() < height * fp!(0.01), "{label}: bounce {bounces} reached {top}");
+                        }
+                        top = FP::ZERO;
+                        if bounces == 20 {
+                            break;
+                        }
+                    }
+                    top = top.max(b.pos.y);
+                    speed = b.vel.y;
+                }
+                assert!(restitution != FP::ONE || bounces == 20, "{label}: bounced {bounces} times");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_perfect_bounce_does_not_gain_height() {
     for shape in SHAPES {

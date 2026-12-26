@@ -238,20 +238,25 @@ pub(crate) fn update_targets(
 pub(crate) fn relax(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [Vw]) -> Result<()> {
     let n = cons.len();
     for sweep in 0..crate::solver::RELAX_SWEEPS {
-        for k in 0..n {
-            let c = &cons[if sweep & 1 == 0 { k } else { n - 1 - k }];
-            let points = &mut pool[c.first as usize..(c.first + c.count) as usize];
-            if !points.iter().any(|p| p.target > FP::ZERO) {
+        let mut done = 0;
+        while done < n {
+            let (start, end) = pair_run(cons, if sweep & 1 == 0 { done } else { n - 1 - done });
+            done += end - start;
+            let run = &cons[start..end];
+            let points = |c: &Constraint| c.first as usize..(c.first + c.count) as usize;
+            if !run.iter().any(|c| pool[points(c)].iter().any(|p| p.target > FP::ZERO)) {
                 continue;
             }
-            let (a, b) = (c.a as usize, c.b as usize);
+            let (a, b) = (run[0].a as usize, run[0].b as usize);
             let (mut va, mut vb) = (vw[a], vw[b]);
-            for p in points {
-                let vn = rel_vel(&va, &vb, c.normal, &p.rows[0])?;
-                let new_jn = add(p.jn, mul(p.rows[0].mass, sub(p.target.min(FP::ZERO), vn)?)?)?.max(FP::ZERO);
-                let lambda = sub(new_jn, p.jn)?;
-                p.jn = new_jn;
-                apply(&mut va, &mut vb, c.normal, c.ima, c.imb, &p.rows[0], lambda)?;
+            for c in run {
+                for p in &mut pool[points(c)] {
+                    let vn = rel_vel(&va, &vb, c.normal, &p.rows[0])?;
+                    let new_jn = add(p.jn, mul(p.rows[0].mass, sub(p.target.min(FP::ZERO), vn)?)?)?.max(FP::ZERO);
+                    let lambda = sub(new_jn, p.jn)?;
+                    p.jn = new_jn;
+                    apply(&mut va, &mut vb, c.normal, c.ima, c.imb, &p.rows[0], lambda)?;
+                }
             }
             vw[a] = va;
             vw[b] = vb;
@@ -318,6 +323,30 @@ pub(crate) fn warm_start(cons: &[Constraint], pool: &[ContactPt], vw: &mut [Vw])
     Ok(())
 }
 
+/// Constraints `start..end` of the pair at `at`. Static contacts are one constraint per
+/// point, next to each other in the sorted list; a convex pair has a single constraint.
+fn pair_run(cons: &[Constraint], at: usize) -> (usize, usize) {
+    let same = |c: &Constraint| (c.a, c.b) == (cons[at].a, cons[at].b);
+    let start = at - cons[..at].iter().rev().take_while(|c| same(c)).count();
+    let end = at + cons[at..].iter().take_while(|c| same(c)).count();
+    (start, end)
+}
+
+/// Most normal sweeps over the points of one static pair in a solver sweep. One leaves a flat
+/// box that lands hard spinning, and friction then slides it sideways. Four are enough for
+/// one landing, but restitution 1 amplifies what is left with every bounce.
+const PAIR_SWEEPS: u32 = 8;
+/// The sweeps of a pair stop once no point is further than this from its normal speed (about 0.001).
+const PAIR_SETTLED: FP = FP::from_raw(64);
+
+/// A single point needs one sweep, and so does the manifold of a convex pair, as in `solver`.
+fn pair_sweeps(run: &[Constraint]) -> u32 {
+    if run.len() > 1 { PAIR_SWEEPS } else { 1 }
+}
+
+/// All friction rows of a pair before its normal rows, as `solver::solve_range` does inside
+/// a manifold. Going point by point instead, friction would answer the tilt that the normal
+/// impulse of the previous point causes for a moment, and a flat box would land spinning.
 pub(crate) fn solve(
     cons: &mut [Constraint],
     pool: &mut [ContactPt],
@@ -326,36 +355,51 @@ pub(crate) fn solve(
 ) -> Result<()> {
     let n = cons.len();
     for iteration in 0..iterations {
-        for k in 0..n {
-            let c = &mut cons[if iteration & 1 == 0 { k } else { n - 1 - k }];
-            let (a, b) = (c.a as usize, c.b as usize);
+        let mut done = 0;
+        while done < n {
+            let forward = iteration & 1 == 0;
+            let (start, end) = pair_run(cons, if forward { done } else { n - 1 - done });
+            done += end - start;
+            let run = &cons[start..end];
+            let (a, b) = (run[0].a as usize, run[0].b as usize);
             let (mut va, mut vb) = (vw[a], vw[b]);
-            let points = &mut pool[c.first as usize..(c.first + c.count) as usize];
-            for p in points.iter_mut() {
-                let max_f = mul(c.friction, p.jn)?;
-                if max_f < FP::ZERO {
-                    return Err(NumericOverflow);
+            for c in run {
+                for p in &mut pool[c.first as usize..(c.first + c.count) as usize] {
+                    let max_f = mul(c.friction, p.jn)?;
+                    if max_f < FP::ZERO {
+                        return Err(NumericOverflow);
+                    }
+                    if max_f == FP::ZERO && p.j1 == FP::ZERO && p.j2 == FP::ZERO {
+                        continue;
+                    }
+                    let vt1 = rel_vel(&va, &vb, c.t1, &p.rows[1])?;
+                    let vt2 = rel_vel(&va, &vb, c.t2, &p.rows[2])?;
+                    let new1 = sub(p.j1, mul(p.rows[1].mass, vt1)?)?.clamp(neg(max_f)?, max_f);
+                    let new2 = sub(p.j2, mul(p.rows[2].mass, vt2)?)?.clamp(neg(max_f)?, max_f);
+                    let (lambda1, lambda2) = (sub(new1, p.j1)?, sub(new2, p.j2)?);
+                    p.j1 = new1;
+                    p.j2 = new2;
+                    apply(&mut va, &mut vb, c.t1, c.ima, c.imb, &p.rows[1], lambda1)?;
+                    apply(&mut va, &mut vb, c.t2, c.ima, c.imb, &p.rows[2], lambda2)?;
                 }
-                if max_f == FP::ZERO && p.j1 == FP::ZERO && p.j2 == FP::ZERO {
-                    continue;
-                }
-                let vt1 = rel_vel(&va, &vb, c.t1, &p.rows[1])?;
-                let vt2 = rel_vel(&va, &vb, c.t2, &p.rows[2])?;
-                let new1 = sub(p.j1, mul(p.rows[1].mass, vt1)?)?.clamp(neg(max_f)?, max_f);
-                let new2 = sub(p.j2, mul(p.rows[2].mass, vt2)?)?.clamp(neg(max_f)?, max_f);
-                let (lambda1, lambda2) = (sub(new1, p.j1)?, sub(new2, p.j2)?);
-                p.j1 = new1;
-                p.j2 = new2;
-                apply(&mut va, &mut vb, c.t1, c.ima, c.imb, &p.rows[1], lambda1)?;
-                apply(&mut va, &mut vb, c.t2, c.ima, c.imb, &p.rows[2], lambda2)?;
             }
-            for p in points {
-                let vn = rel_vel(&va, &vb, c.normal, &p.rows[0])?;
-                let new_jn = add(p.jn, mul(p.rows[0].mass, sub(p.target, vn)?)?)?.max(FP::ZERO);
-                let lambda = sub(new_jn, p.jn)?;
-                p.jn = new_jn;
-                p.hit |= new_jn > FP::ZERO;
-                apply(&mut va, &mut vb, c.normal, c.ima, c.imb, &p.rows[0], lambda)?;
+            for _ in 0..pair_sweeps(run) {
+                let mut settled = true;
+                for c in run {
+                    for p in &mut pool[c.first as usize..(c.first + c.count) as usize] {
+                        let vn = rel_vel(&va, &vb, c.normal, &p.rows[0])?;
+                        let error = sub(p.target, vn)?;
+                        let new_jn = add(p.jn, mul(p.rows[0].mass, error)?)?.max(FP::ZERO);
+                        let lambda = sub(new_jn, p.jn)?;
+                        settled &= lambda == FP::ZERO || (error <= PAIR_SETTLED && error >= -PAIR_SETTLED);
+                        p.jn = new_jn;
+                        p.hit |= new_jn > FP::ZERO;
+                        apply(&mut va, &mut vb, c.normal, c.ima, c.imb, &p.rows[0], lambda)?;
+                    }
+                }
+                if settled {
+                    break;
+                }
             }
             vw[a] = va;
             vw[b] = vb;
@@ -364,25 +408,35 @@ pub(crate) fn solve(
     Ok(())
 }
 
-/// Checked [`crate::solver::restitute`].
+/// Checked [`crate::solver::restitute`], with the sweeps of [`solve`] over a static pair.
 pub(crate) fn restitute(cons: &[Constraint], pool: &mut [ContactPt], vw: &mut [Vw]) -> Result<()> {
     let n = cons.len();
     for sweep in 0..crate::solver::RESTITUTION_SWEEPS {
-        for k in 0..n {
-            let c = &cons[if sweep & 1 == 0 { k } else { n - 1 - k }];
-            if c.restitution == FP::ZERO {
-                continue;
-            }
-            let (a, b) = (c.a as usize, c.b as usize);
+        let mut done = 0;
+        while done < n {
+            let (start, end) = pair_run(cons, if sweep & 1 == 0 { done } else { n - 1 - done });
+            done += end - start;
+            let run = &cons[start..end];
+            let (a, b) = (run[0].a as usize, run[0].b as usize);
             let (mut va, mut vb) = (vw[a], vw[b]);
-            for p in &mut pool[c.first as usize..(c.first + c.count) as usize] {
-                if !p.hit || p.rest == FP::ZERO {
-                    continue;
+            for _ in 0..pair_sweeps(run) {
+                let mut settled = true;
+                for c in run.iter().filter(|c| c.restitution != FP::ZERO) {
+                    for p in &mut pool[c.first as usize..(c.first + c.count) as usize] {
+                        if !p.hit || p.rest == FP::ZERO {
+                            continue;
+                        }
+                        let vn = rel_vel(&va, &vb, c.normal, &p.rows[0])?;
+                        let error = sub(p.rest, vn)?;
+                        let jr = add(p.jr, mul(p.rows[0].mass, error)?)?.max(neg(p.jn)?);
+                        settled &= jr == p.jr || (error <= PAIR_SETTLED && error >= -PAIR_SETTLED);
+                        apply(&mut va, &mut vb, c.normal, c.ima, c.imb, &p.rows[0], sub(jr, p.jr)?)?;
+                        p.jr = jr;
+                    }
                 }
-                let vn = rel_vel(&va, &vb, c.normal, &p.rows[0])?;
-                let jr = add(p.jr, mul(p.rows[0].mass, sub(p.rest, vn)?)?)?.max(neg(p.jn)?);
-                apply(&mut va, &mut vb, c.normal, c.ima, c.imb, &p.rows[0], sub(jr, p.jr)?)?;
-                p.jr = jr;
+                if settled {
+                    break;
+                }
             }
             vw[a] = va;
             vw[b] = vb;
