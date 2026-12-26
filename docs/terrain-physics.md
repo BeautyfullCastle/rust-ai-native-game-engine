@@ -253,7 +253,7 @@ the host validates that runtime profile before publication.
 
 | Quantity | Limit |
 | --- | --- |
-| Ordinary physics bodies | At most 64; each Body has exactly one Collider |
+| Ordinary physics bodies | At most 512; each Body has exactly one Collider |
 | Dynamic terrain-contact shapes | Sphere or capsule radius 0.25–8 (capsule half length plus radius at most 8), box half extents 0.25–8, hulls as above |
 | Body center coordinates | Each axis −1024 to +1024 |
 | Dynamic inverse mass | 65 raw units (mass about 1008) to 64 |
@@ -274,7 +274,7 @@ the host validates that runtime profile before publication.
 | Sleep linear/angular speed / sleep ticks | 0–1 / 0–65535 |
 | Candidate triangles per query | At most 4096, counting hole cells |
 | Retained contacts per body refresh | At most 64 |
-| Persistent cache entries | At most 16384; sorted unique live-entity keys |
+| Persistent cache entries | At most 65536; sorted unique live-entity keys |
 | Cached normal / per-axis tangent impulse | 0 to 2^26 / −2^28 to +2^28 |
 
 The impulse bounds cover 512 bodies of the largest mass changing speed by 118

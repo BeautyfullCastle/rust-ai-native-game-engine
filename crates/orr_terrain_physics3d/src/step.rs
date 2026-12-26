@@ -25,7 +25,9 @@ use std::fmt;
 use std::sync::Arc;
 
 /// Maximum ordinary physics bodies admitted by the terrain runtime profile.
-pub const MAX_TERRAIN_BODIES: u32 = 64;
+pub const MAX_TERRAIN_BODIES: u32 = 512;
+// 512 bodies with 64 terrain points and 6 neighbours of 4 points each stay below this
+const MAX_CACHED_CONTACTS: usize = 65536;
 /// Smallest inverse mass of a dynamic body: 65 raw units, a mass of about 1008.
 pub const MIN_TERRAIN_INV_MASS: FP = FP::from_raw(65);
 // 512 bodies of mass 1008 each changing speed by 118 in one substep press 6.1e7, below 2^26.
@@ -246,7 +248,7 @@ pub fn validate_frame_with_hulls(
     let cfg = state.config;
     let displacement = validate_config(&cfg)?;
     let cache = frame.list(state.contacts);
-    if !frame.list_is_alive(state.contacts) || cache.len() > 16384 {
+    if !frame.list_is_alive(state.contacts) || cache.len() > MAX_CACHED_CONTACTS {
         return Err(bad("invalid physics contact cache"));
     }
     if view.as_ref().is_some_and(|v| v.collider.friction > fp!(2)) {
