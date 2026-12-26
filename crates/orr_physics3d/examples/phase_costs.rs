@@ -34,6 +34,7 @@ fn phase_index(phase: Phase) -> usize {
         Phase::Solve => 6,
         Phase::Sleep => 7,
         Phase::Finish => 8,
+        Phase::Sensors => unreachable!("no scene here registers sensors"),
     }
 }
 

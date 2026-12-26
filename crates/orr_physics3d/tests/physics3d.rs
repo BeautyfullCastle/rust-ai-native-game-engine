@@ -459,7 +459,7 @@ fn raycast_hits_every_shape_with_the_right_distance_and_normal() {
     let h = raycast(&mut f, v3!(0.2, 0, 0), FPVec3::X, fp!(10), filter).unwrap();
     assert_eq!((h.entity, h.distance), (sph, FP::ZERO));
     // Layer mask.
-    assert!(raycast(&mut f, v3!(-5, 0, 0), FPVec3::X, fp!(5), QueryFilter { mask: 2 }).is_none());
+    assert!(raycast(&mut f, v3!(-5, 0, 0), FPVec3::X, fp!(5), QueryFilter { mask: 2, ..QueryFilter::default() }).is_none());
 }
 
 fn vnear(a: FPVec3, b: FPVec3) -> bool {

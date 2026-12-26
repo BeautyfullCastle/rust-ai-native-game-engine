@@ -102,6 +102,9 @@ pub enum StaticContactError<E> {
 /// `Scratch` may be reused after errors or rollback. Empty `objects` invokes
 /// ordinary [`crate::step`] without calling the provider.
 ///
+/// Sensors never reach the provider: they pass through the external geometry
+/// and report no overlap with it.
+///
 /// This is an adapter seam, not continuous collision detection or a general
 /// mutable mesh API. The adapter is responsible for admitting supported shapes,
 /// bounding displacement, validating its geometry and invalidating old caches
@@ -116,6 +119,20 @@ pub fn step_with_static_contacts<E>(
         crate::step(frame, scratch);
         return Ok(());
     }
+    let result = step_admitted(frame, scratch, objects, provider);
+    if result.is_err() {
+        // The frame did not advance, so nothing entered or left a sensor.
+        scratch.clear_triggers();
+    }
+    result
+}
+
+fn step_admitted<E>(
+    frame: &mut Frame,
+    scratch: &mut Scratch,
+    objects: &[StaticContactObject],
+    provider: &mut impl FnMut(&[StaticContactBody], FP, &mut Vec<StaticContact>) -> Result<(), E>,
+) -> Result<(), StaticContactError<E>> {
     let cfg = frame.singleton::<crate::PhysicsState>().config;
     if !valid_config(&cfg) {
         return Err(StaticContactError::InvalidConfig);

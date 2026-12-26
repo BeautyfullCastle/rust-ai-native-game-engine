@@ -224,6 +224,9 @@ impl Body {
     }
 }
 
+/// `Collider::flags` bit: sensor. Detects overlaps, never collides.
+pub const COLLIDER_SENSOR: u32 = 1;
+
 /// Collision shape and material of one body.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -239,7 +242,7 @@ pub struct Collider {
     /// Layers this collider can touch. A pair collides only if each one's
     /// `layer` intersects the other's `mask`.
     pub mask: u32,
-    /// Reserved flags, keep 0.
+    /// [`COLLIDER_SENSOR`] bit; the other bits are reserved, keep 0.
     pub flags: u32,
     /// Explicit padding, keep 0.
     pub _pad: u32,
@@ -259,6 +262,16 @@ impl Collider {
     pub fn with_friction(mut self, f: FP) -> Collider {
         self.friction = f;
         self
+    }
+    /// Same collider as a sensor: it lets everything through and reports what
+    /// overlaps it (see [`crate::register_sensors`]).
+    pub fn sensor(mut self) -> Collider {
+        self.flags |= COLLIDER_SENSOR;
+        self
+    }
+    /// True if this collider is a sensor.
+    pub fn is_sensor(&self) -> bool {
+        self.flags & COLLIDER_SENSOR != 0
     }
     /// Same collider with layer and mask bits.
     pub fn with_filter(mut self, layer: u32, mask: u32) -> Collider {

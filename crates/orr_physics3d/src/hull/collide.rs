@@ -105,6 +105,19 @@ pub(super) fn polytopes(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: &Xf
     manifold
 }
 
+/// True if two polytopes overlap or touch: no face or edge axis separates them.
+pub(super) fn polytopes_touch(first: &Polytope, transform_a: &Xf, second: &Polytope, transform_b: &Xf) -> bool {
+    let rotation = transform_a.r.transpose().mul_mat(&transform_b.r);
+    let offset = transform_a.r.tmul_vec(transform_b.p - transform_a.p);
+    let mut placed = Placed::new(second, rotation, offset);
+    if face_axis(first, &placed.vertices[..second.vertices.len()], FP::ZERO, FP::ZERO).is_none() {
+        return false;
+    }
+    placed.place_faces_and_edges(second);
+    let second = &placed.view(second);
+    face_axis(second, first.vertices, FP::ZERO, FP::ZERO).is_some() && edge_axis(first, second, FP::ZERO).is_ok()
+}
+
 /// The face of `of` that `points` are farthest outside of, unless some face
 /// separates them by more than `margin`. Only faces above `floor` are told
 /// apart; with none, the result is `(floor, 0)`. `floor` is at most `margin`.

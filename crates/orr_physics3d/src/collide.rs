@@ -245,6 +245,15 @@ pub(crate) fn seg_box_closest(p0: FPVec3, d: FPVec3, h: FPVec3) -> (FP, FPVec3, 
     best
 }
 
+/// True if the sphere or capsule `a` and the box `b` overlap or touch.
+pub(crate) fn segment_box_touch(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf) -> bool {
+    let (from, to) = segment_of(a, xa);
+    let start = xb.to_local(from);
+    let delta = xb.to_local(to) - start;
+    let radius = i128::from(a.radius.raw());
+    clip_axes(start, delta, b.half, &[0, 1, 2]).is_some() || seg_box_closest(start, delta, b.half).3 <= radius * radius
+}
+
 fn seg_box(a: &Shape, xa: &Xf, b: &Shape, xb: &Xf, margin: FP) -> Manifold {
     let (w0, w1) = segment_of(a, xa);
     let r = a.radius;

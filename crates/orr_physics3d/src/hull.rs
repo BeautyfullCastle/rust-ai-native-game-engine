@@ -21,7 +21,7 @@ use xxhash_rust::xxh3::Xxh3;
 use crate::collide::Manifold;
 use crate::geom::Xf;
 use crate::types::{Body, MassData, Shape, SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE};
-use polytope::{Edge, Face, Polytope};
+use polytope::{BoxPolytope, Edge, Face, Polytope};
 
 pub use file::HullFileError;
 
@@ -47,6 +47,25 @@ pub(crate) fn collide_with_hull(a: &Shape, transform_a: &Xf, b: &Shape, transfor
     } else {
         collide::polytopes(a, transform_a, b, transform_b, margin, hulls)
     }
+}
+
+/// True if any shape `a` and the hull shape `b` overlap or touch. A hull that
+/// is not in `hulls` touches nothing.
+pub(crate) fn touches_hull(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: &Xf, hulls: &HullSet) -> bool {
+    let Some(second) = hulls.get(b.hull) else { return false };
+    match a.kind {
+        SHAPE_SPHERE | SHAPE_CAPSULE => segment::segment_touches(a, transform_a, &second.view(), transform_b),
+        SHAPE_HULL => hulls
+            .get(a.hull)
+            .is_some_and(|first| collide::polytopes_touch(&first.view(), transform_a, &second.view(), transform_b)),
+        _ => collide::polytopes_touch(&BoxPolytope::new(a.half).view(), transform_a, &second.view(), transform_b),
+    }
+}
+
+/// True if two boxes overlap or touch.
+pub(crate) fn boxes_touch(a: &Shape, transform_a: &Xf, b: &Shape, transform_b: &Xf) -> bool {
+    let (first, second) = (BoxPolytope::new(a.half), BoxPolytope::new(b.half));
+    collide::polytopes_touch(&first.view(), transform_a, &second.view(), transform_b)
 }
 
 /// Why points do not make a hull.

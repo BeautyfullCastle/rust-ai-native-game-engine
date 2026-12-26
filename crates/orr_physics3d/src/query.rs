@@ -21,11 +21,13 @@ use crate::types::{Body, Collider, SHAPE_BOX, SHAPE_HULL, SHAPE_SPHERE};
 pub struct QueryFilter {
     /// Only colliders whose `layer` intersects this mask are tested.
     pub mask: u32,
+    /// Also test sensor colliders.
+    pub include_sensors: bool,
 }
 
 impl Default for QueryFilter {
     fn default() -> Self {
-        QueryFilter { mask: u32::MAX }
+        QueryFilter { mask: u32::MAX, include_sensors: false }
     }
 }
 
@@ -218,7 +220,7 @@ fn cast(
     }
     let mut best: Option<RayHit> = None;
     for (e, (b, c)) in frame.query::<(&Body, &Collider)>() {
-        if c.layer & filter.mask == 0 {
+        if c.layer & filter.mask == 0 || (c.is_sensor() && !filter.include_sensors) {
             continue;
         }
         let xf = Xf { p: b.pos, r: orr_fp::FPMat3::from_quat(b.rot) };
