@@ -108,6 +108,8 @@ pub struct Scratch {
     sensor_pairs: Vec<u64>,
     cons: Vec<Constraint>,
     vw: Vec<Vw>,
+    /// Velocities the positions move with: `vw` plus the position correction.
+    pushed: Vec<Vw>,
     /// Per mover: new sleep timer, and the island id if it falls asleep.
     mtimer: Vec<u32>,
     mslept: Vec<u32>,
@@ -645,6 +647,17 @@ impl Scratch {
         }
     }
 
+    fn push(&mut self, cfg: &PhysicsConfig) {
+        self.pushed.clone_from(&self.vw);
+        for _ in 0..solver::PUSH_SWEEPS {
+            solver::push(&mut self.cons, &mut self.pushed);
+            crate::joints::solve(&mut self.joints, &mut self.pushed);
+        }
+        core::mem::swap(&mut self.vw, &mut self.pushed);
+        self.clamp_velocities(cfg);
+        core::mem::swap(&mut self.vw, &mut self.pushed);
+    }
+
     /// Updates the sleep timers of the awake dynamic bodies and finds the
     /// islands (groups linked by contacts between dynamic bodies) in which
     /// every body has been still long enough to sleep.
@@ -659,8 +672,10 @@ impl Scratch {
             let i = i as usize;
             let mut t = 0;
             if enabled && self.flags[i] & F_DYN != 0 && !self.held.get(i).copied().unwrap_or(false) {
-                let x = self.vw[i];
-                let still = x.v.dotf(x.v) <= lin2 && x.w.abs() <= cfg.sleep_angular_speed;
+                // a body the correction still moves must not freeze where it overlaps
+                let still = [self.vw[i], *self.pushed.get(i).unwrap_or(&self.vw[i])]
+                    .iter()
+                    .all(|x| x.v.dotf(x.v) <= lin2 && x.w.abs() <= cfg.sleep_angular_speed);
                 if still {
                     let prev = bd[self.bslot[i] as usize].sleep & !SLEEP_FLAG;
                     t = (prev + 1).min(limit);
@@ -842,7 +857,7 @@ pub fn step_probed(frame: &mut Frame, sc: &mut Scratch, events: &mut Vec<Trigger
         // Dynamics.
         sc.integrate_velocities(bd, &cfg);
         probe(Phase::Integrate);
-        solver::prepare(&mut sc.cons, &sc.xfs, &mut sc.vw, &cfg);
+        let correcting = solver::prepare(&mut sc.cons, &sc.xfs, &mut sc.vw, &cfg);
         sc.joints = crate::joints::prepare(frame, &sc.ents, &sc.bslot, bd, &sc.xfs, cfg.dt, &mut sc.held);
         probe(Phase::Prepare);
         if sc.joints.is_empty() {
@@ -855,6 +870,10 @@ pub fn step_probed(frame: &mut Frame, sc: &mut Scratch, events: &mut Vec<Trigger
             }
         }
         sc.clamp_velocities(&cfg);
+        sc.pushed.clear();
+        if correcting {
+            sc.push(&cfg);
+        }
         probe(Phase::Solve);
         sc.update_sleep(bd, &cfg);
         probe(Phase::Sleep);
@@ -881,14 +900,15 @@ pub fn step_probed(frame: &mut Frame, sc: &mut Scratch, events: &mut Vec<Trigger
             b.omega = FP::ZERO;
             continue;
         }
+        let Vw { v: move_v, w: move_w } = *sc.pushed.get(i).unwrap_or(&sc.vw[i]);
         let (v, w) = (sc.vw[i].v, sc.vw[i].w);
-        let mut angle = b.angle + w * cfg.dt;
+        let mut angle = b.angle + move_w * cfg.dt;
         if angle > pi {
             angle -= two_pi;
         } else if angle <= -pi {
             angle += two_pi;
         }
-        b.pos += v * cfg.dt;
+        b.pos += move_v * cfg.dt;
         b.angle = angle;
         b.vel = v;
         b.omega = w;

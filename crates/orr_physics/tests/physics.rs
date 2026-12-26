@@ -15,7 +15,7 @@ use orr_sim::{Game, SimCommand, Simulation, System, TickInputs};
 // Frame goldens intentionally migrated to ORRF v2's complete encoded-body
 // checksum. Physics, inputs, state assertions and raw query hashes are
 // unchanged; see docs/frame-compatibility.md for the compatibility boundary.
-const GOLDEN_CHECKSUM: u64 = 0x855cdac5f070c595;
+const GOLDEN_CHECKSUM: u64 = 0x728af2c772defbf8;
 const GOLDEN_TICKS: u32 = 300;
 
 fn new_frame(cfg: PhysicsConfig) -> Frame {
@@ -956,6 +956,62 @@ fn golden_churn_with_sleeping_is_scratch_independent() {
     assert!(asleep >= 20, "only {asleep} bodies asleep");
 }
 
+/// Clusters of bodies spawned inside each other, apart from each other.
+fn drop_overlapping(f: &mut Frame, rng: &mut FrameRng, x: FP) {
+    for i in 0..4 {
+        let p = v2(x + rng.range_fp(-fp!(0.3), fp!(0.3)), fp!(0.6) + FP::from_int(i) * fp!(0.4));
+        if i % 2 == 0 {
+            ball(f, p.x, p.y, fp!(0.4), FP::ZERO);
+        } else {
+            box_body(f, p.x, p.y, fp!(0.5), fp!(0.5));
+        }
+    }
+}
+
+#[test]
+fn overlaps_and_sleep_resimulate_the_same_with_any_scratch() {
+    let mut f = new_frame(PhysicsConfig::default());
+    ground(&mut f);
+    let mut rng = FrameRng::new(31);
+    for k in 0..6 {
+        drop_overlapping(&mut f, &mut rng, FP::from_int(k * 6 - 15));
+    }
+    let mut used = Scratch::new();
+    run(&mut f, &mut used, 200);
+    let snapshot = f.clone();
+    let asleep = |f: &mut Frame| f.query::<(&Body,)>().filter(|(_, (b,))| b.sleep >> 31 != 0).count();
+    let n = asleep(&mut f);
+    assert!(n >= 4, "only {n} asleep at the snapshot");
+    // The used scratch has run past the snapshot, with other bodies in it.
+    drop_overlapping(&mut f, &mut rng, FP::ZERO);
+    run(&mut f, &mut used, 60);
+
+    let (mut a, mut b) = (snapshot.clone(), snapshot);
+    let mut fresh = Scratch::new();
+    let (mut ra, mut rb) = (FrameRng::new(32), FrameRng::new(32));
+    for t in 0..240 {
+        if t % 40 == 5 {
+            let x = FP::from_int((t / 40) * 6 - 15);
+            drop_overlapping(&mut a, &mut ra, x);
+            drop_overlapping(&mut b, &mut rb, x);
+        }
+        run(&mut a, &mut used, 1);
+        run(&mut b, &mut fresh, 1);
+        assert_eq!(a.checksum(), b.checksum(), "diverged {t} ticks after the snapshot");
+    }
+}
+
+#[test]
+fn a_body_does_not_sleep_while_the_correction_still_moves_it() {
+    // A slow correction: the velocity is zero long before the overlap is gone.
+    let cfg = PhysicsConfig { max_correction_speed: fp!(0.1), ..PhysicsConfig::default() };
+    let mut f = new_frame(cfg);
+    ground(&mut f);
+    let e = ball(&mut f, FP::ZERO, fp!(0.1), fp!(0.5), FP::ZERO);
+    run(&mut f, &mut Scratch::new(), 600);
+    assert!(body(&f, e).pos.y > fp!(0.48), "froze inside the floor: {}", body(&f, e).pos.y);
+}
+
 #[test]
 fn documented_range_limits_stay_inside_the_solver_ranges() {
     // The solver multiplies in 64 bits (debug builds assert on overflow).
@@ -994,7 +1050,7 @@ fn documented_range_limits_stay_inside_the_solver_ranges() {
 
 /// Checksum of [`sleepy_scene`] after settling, one impulse and settling
 /// again: pins the sleep, island and wake code on every platform.
-const SLEEPY_GOLDEN_CHECKSUM: u64 = 0x6ae200c3b2f80bda;
+const SLEEPY_GOLDEN_CHECKSUM: u64 = 0xfb52514a515e7e7d;
 
 #[test]
 fn golden_sleepy_scene_checksum() {
@@ -1016,9 +1072,9 @@ fn golden_sleepy_scene_checksum() {
 // ---- (g) capsules ----
 
 /// Checksum of [`capsule_scene`] after `CAPSULE_GOLDEN_TICKS`.
-const CAPSULE_GOLDEN_CHECKSUM: u64 = 0x0cff0a7615447dad;
+const CAPSULE_GOLDEN_CHECKSUM: u64 = 0x17cb93e10e5117ec;
 /// Hash of the ray and shape cast results over the settled capsule scene.
-const CAPSULE_QUERY_GOLDEN: u64 = 0x3e3bc2a9abb8a76c;
+const CAPSULE_QUERY_GOLDEN: u64 = 0x1f487947b4a4e97f;
 const CAPSULE_GOLDEN_TICKS: u32 = 300;
 
 /// ~130 bodies: capsules lying and standing in stacks, capsules of random

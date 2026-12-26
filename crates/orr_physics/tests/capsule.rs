@@ -316,21 +316,13 @@ fn upright_capsule_drop_settles_on_its_cap() {
 }
 
 #[test]
-fn capsule_stack_and_pyramid_stay_up() {
+fn capsule_stack_stays_up() {
     let mut f = new_frame();
     ground(&mut f);
     // A stack of four capsules lying on their sides.
     let hl = fp!(1);
     let r = fp!(0.3);
     let stack: Vec<Entity> = (0..4).map(|i| capsule(&mut f, FP::ZERO, r + FP::from_int(i) * r * 2 + fp!(0.01) * i, hl, r, FP::HALF_PI)).collect();
-    // A pyramid of 3 + 2 + 1 (side by side pairs) further away.
-    let mut pyr = Vec::new();
-    for row in 0..3 {
-        for k in 0..(3 - row) {
-            let x = fp!(8) + FP::from_int(k) * (r * 2 + fp!(0.02)) + FP::from_int(row) * (r + fp!(0.01));
-            pyr.push(capsule(&mut f, x, r + FP::from_int(row) * (r * 2 - fp!(0.05)) + fp!(0.02), hl, r, FP::HALF_PI));
-        }
-    }
     let mut sc = Scratch::new();
     run(&mut f, &mut sc, 600);
     for (i, &e) in stack.iter().enumerate() {
@@ -341,13 +333,72 @@ fn capsule_stack_and_pyramid_stay_up() {
         assert!((b.pos.y - want).abs() < fp!(0.08), "capsule {i} y = {} want {want}", b.pos.y);
         assert!((b.angle - FP::HALF_PI).abs() < fp!(0.05), "capsule {i} angle = {}", b.angle);
     }
-    // The pyramid may settle, but nothing falls out of it.
-    for &e in &pyr {
-        let b = body(&f, e);
-        assert!(b.pos.y > fp!(0.2) && b.pos.y < fp!(1.4), "pyramid capsule y = {}", b.pos.y);
-        assert!(b.vel.length() < fp!(0.2));
-    }
     assert!(stack.iter().all(|&e| is_asleep(&f, e)), "the stack sleeps");
+}
+
+#[test]
+fn capsule_pyramid_stays_a_pyramid() {
+    let mut f = new_frame();
+    ground(&mut f);
+    let hl = fp!(1);
+    let r = fp!(0.3);
+    // End to end with a small gap; each upper capsule lies across two lower ones.
+    let step_x = (hl + r) * 2 + fp!(0.02);
+    let mut pyr = Vec::new();
+    for row in 0..3 {
+        for k in 0..(3 - row) {
+            let x = FP::from_int(k) * step_x + FP::from_int(row) * (step_x / 2);
+            let y = r + FP::from_int(row) * r * 2;
+            pyr.push((capsule(&mut f, x, y + fp!(0.01) * row, hl, r, FP::HALF_PI), x, y));
+        }
+    }
+    let mut sc = Scratch::new();
+    run(&mut f, &mut sc, 600);
+    for (i, &(e, x, y)) in pyr.iter().enumerate() {
+        let b = body(&f, e);
+        assert!((b.pos.x - x).abs() < fp!(0.25), "capsule {i} x = {} want {x}", b.pos.x);
+        assert!((b.pos.y - y).abs() < fp!(0.08), "capsule {i} y = {} want {y}", b.pos.y);
+        assert!((b.angle - FP::HALF_PI).abs() < fp!(0.05), "capsule {i} angle = {}", b.angle);
+        assert!(b.vel.length() < fp!(0.2), "capsule {i} speed = {}", b.vel.length());
+        assert!(is_asleep(&f, e), "capsule {i} sleeps");
+    }
+}
+
+#[test]
+fn capsules_spawned_inside_each_other_part_without_a_launch() {
+    let mut f = new_frame();
+    ground(&mut f);
+    let hl = fp!(1);
+    let r = fp!(0.3);
+    // Side by side along the axis they are all on, so each overlaps its neighbours.
+    let mut pile = Vec::new();
+    for row in 0..3 {
+        for k in 0..(3 - row) {
+            let x = fp!(8) + FP::from_int(k) * (r * 2 + fp!(0.02)) + FP::from_int(row) * (r + fp!(0.01));
+            pile.push(capsule(&mut f, x, r + FP::from_int(row) * (r * 2 - fp!(0.05)) + fp!(0.02), hl, r, FP::HALF_PI));
+        }
+    }
+    let mut sc = Scratch::new();
+    let (mut speed, mut top, mut low) = (FP::ZERO, FP::ZERO, FP::MAX);
+    for _ in 0..600 {
+        run(&mut f, &mut sc, 1);
+        for &e in &pile {
+            let b = body(&f, e);
+            speed = speed.max(b.vel.length());
+            top = top.max(b.pos.y);
+            low = low.min(b.pos.y);
+        }
+    }
+    for &e in &pile {
+        let b = body(&f, e);
+        assert!(is_asleep(&f, e) && b.vel == FPVec2::ZERO, "all at rest");
+        assert!(b.pos.y > r - fp!(0.02), "rests inside the floor at {}", b.pos.y);
+    }
+    // Measured 2.03 and 2.88; a launch reached 20 in both.
+    assert!(speed < fp!(3), "top speed {speed}");
+    assert!(top < fp!(3.5), "top height {top}");
+    // A center may dip deep for a while (measured 0.005) but never under the floor surface.
+    assert!(low > FP::ZERO, "lowest center {low}");
 }
 
 #[test]

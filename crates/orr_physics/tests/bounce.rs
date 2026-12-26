@@ -1,4 +1,4 @@
-//! A body with restitution must bounce from every drop height.
+//! Restitution bounces from every height, and position correction adds no bounce.
 use orr_ecs::{ComponentRegistryBuilder, Frame};
 use orr_fp::{fp, FPVec2, FP};
 use orr_physics::{init, register, spawn_body, step, Body, Collider, PhysicsConfig, Scratch, Shape};
@@ -75,5 +75,37 @@ fn restitution_bounces_every_shape_from_every_height() {
 fn restitution_does_not_depend_on_the_tick_phase_of_the_impact() {
     for k in 10..=120 {
         assert_bounce("circle", FP::from_ratio(k, 10));
+    }
+}
+
+#[test]
+fn a_fast_landing_without_restitution_does_not_bounce() {
+    for name in SHAPES {
+        for height in [fp!(1), fp!(2), fp!(6), fp!(12), fp!(18)] {
+            let (rise, _) = first_bounce(name, height, FP::ZERO);
+            assert!(rise < fp!(0.04), "{name} from {height} rose {rise}");
+        }
+    }
+}
+
+#[test]
+fn an_overlap_at_spawn_separates_without_a_launch() {
+    for name in SHAPES {
+        let (shape, rest, angle) = shape_of(name);
+        for depth in [fp!(0.1), fp!(0.2), fp!(0.4)] {
+            let mut f = new_frame();
+            let body = Body::new_dynamic(FPVec2::new(FP::ZERO, rest - depth), &shape, FP::ONE).with_angle(angle);
+            let e = spawn_body(&mut f, body, Collider::new(shape));
+            let mut sc = Scratch::new();
+            let mut events = Vec::new();
+            for tick in 0..240 {
+                f.set_tick(tick + 1);
+                step(&mut f, &mut sc, &mut events);
+                let y = f.get::<Body>(e).expect("body").pos.y;
+                assert!(y < rest + fp!(0.02), "{name} launched from depth {depth}: {y}");
+            }
+            let y = f.get::<Body>(e).expect("body").pos.y;
+            assert!(y > rest - fp!(0.02), "{name} did not separate from depth {depth}: {y}");
+        }
     }
 }
