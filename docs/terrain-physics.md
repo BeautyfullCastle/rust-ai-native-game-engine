@@ -256,7 +256,7 @@ the host validates that runtime profile before publication.
 | Ordinary physics bodies | At most 64; each Body has exactly one Collider |
 | Dynamic terrain-contact shapes | Sphere or capsule radius 0.25–8 (capsule half length plus radius at most 8), box half extents 0.25–8, hulls as above |
 | Body center coordinates | Each axis −1024 to +1024 |
-| Dynamic inverse mass | 0.25–64 |
+| Dynamic inverse mass | 65 raw units (mass about 1008) to 64 |
 | Principal inverse inertia | Each axis 0–1024 |
 | Linear/angular damping | 0–64 |
 | Linear speed cap | Greater than 0, at most 32 per axis |
@@ -275,7 +275,18 @@ the host validates that runtime profile before publication.
 | Candidate triangles per query | At most 4096, counting hole cells |
 | Retained contacts per body refresh | At most 64 |
 | Persistent cache entries | At most 16384; sorted unique live-entity keys |
-| Cached normal / per-axis tangent impulse | 0–1024 / −1024 to +1024 |
+| Cached normal / per-axis tangent impulse | 0 to 2^26 / −2^28 to +2^28 |
+
+The impulse bounds cover 512 bodies of the largest mass changing speed by 118
+in one substep (6.1e7). Every narrow conversion of the solver is checked, so an
+intermediate outside the Q48.16 product range refuses the step and never wraps.
+
+A large mass ratio is a solver question, not an arithmetic one. With the default
+single velocity iteration a heavy body that lands on a much lighter one presses
+it into the ground and the step is refused: on a mass-1 cube this began at mass
+125 at speed 16. Sixteen iterations ran 1000:1 and 64000:1 without refusal. A
+hard box-on-box hit at a ratio of about 125:1 or more also throws the heavy box
+back up even with restitution 0.
 
 These independent bounds are necessary but not sufficient: the displacement
 and penetration checks below must also pass. Large spheres over finely spaced

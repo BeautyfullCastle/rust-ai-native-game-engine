@@ -26,6 +26,12 @@ use std::sync::Arc;
 
 /// Maximum ordinary physics bodies admitted by the terrain runtime profile.
 pub const MAX_TERRAIN_BODIES: u32 = 64;
+/// Smallest inverse mass of a dynamic body: 65 raw units, a mass of about 1008.
+pub const MIN_TERRAIN_INV_MASS: FP = FP::from_raw(65);
+// 512 bodies of mass 1008 each changing speed by 118 in one substep press 6.1e7, below 2^26.
+const MAX_NORMAL_IMPULSE: FP = FP::from_raw((1 << 26) << 16);
+// friction is at most 2 and a world axis mixes both tangents, so below 2^28
+const MAX_TANGENT_IMPULSE: FP = FP::from_raw((1 << 28) << 16);
 /// Maximum triangles visited for a sphere on one provider refresh.
 pub const MAX_SPHERE_CANDIDATES: u32 = 4096;
 /// Maximum contacts retained per sphere on one refresh.
@@ -92,7 +98,7 @@ fn validate_body(b: &Body, c: &Collider, cfg: &PhysicsConfig) -> Result<(), Terr
         || !vec_in(b.omega, -cfg.max_angular_speed, cfg.max_angular_speed)
         || !vec_in(b.inv_inertia, FP::ZERO, fp!(1024))
         || !positive(b.inv_mass, fp!(64))
-        || (b.kind == BODY_DYNAMIC && b.inv_mass < fp!(0.25))
+        || (b.kind == BODY_DYNAMIC && b.inv_mass < MIN_TERRAIN_INV_MASS)
         || !positive(b.linear_damping, fp!(64))
         || !positive(b.angular_damping, fp!(64))
         || ![BODY_STATIC, BODY_DYNAMIC, BODY_KINEMATIC].contains(&b.kind)
@@ -283,8 +289,8 @@ pub fn validate_frame_with_hulls(
             return Err(bad("invalid cached contact ordering"));
         }
         previous = Some(key);
-        if !positive(c.normal_impulse, fp!(1024))
-            || !vec_in(c.tangent_impulse, fp!(-1024), fp!(1024))
+        if !positive(c.normal_impulse, MAX_NORMAL_IMPULSE)
+            || !vec_in(c.tangent_impulse, -MAX_TANGENT_IMPULSE, MAX_TANGENT_IMPULSE)
             || c._pad != 0
         {
             return Err(bad("unsafe cached contact impulse"));
