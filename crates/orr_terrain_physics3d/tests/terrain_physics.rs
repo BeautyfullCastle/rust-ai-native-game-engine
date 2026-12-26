@@ -794,3 +794,29 @@ fn restored_touching_sleeping_cluster_needs_a_static_anchor() {
     f.singleton_mut::<PhysicsState>().config.gravity = v(FP::ZERO, fp!(-0.1), FP::ZERO);
     rejects_sleeping_snapshot(&f);
 }
+
+#[test]
+fn a_sphere_bounces_to_the_ideal_height_on_a_heightfield() {
+    let t = flat(9, FP::ONE, vec![false; 64]);
+    for height in [1, 3, 6, 12] {
+        let height = FP::from_int(height);
+        let mut f = frame(&t, fp!(0.6));
+        let e = sphere(&mut f, v(fp!(4.3), height, fp!(3.7)));
+        f.get_mut::<Collider>(e).unwrap().restitution = fp!(0.8);
+        let mut scratch = Scratch::new();
+        let (mut up, mut top) = (false, FP::ZERO);
+        for _ in 0..200 {
+            terrain_step(&mut f, &mut scratch).unwrap();
+            let b = *f.get::<Body>(e).unwrap();
+            if up && b.vel.y <= FP::ZERO {
+                break;
+            }
+            up |= b.vel.y > FP::ZERO;
+            if up {
+                top = top.max(b.pos.y);
+            }
+        }
+        let ideal = fp!(0.64) * (height - FP::HALF);
+        near(top - FP::HALF, ideal, ideal * fp!(0.02));
+    }
+}

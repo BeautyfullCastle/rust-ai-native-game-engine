@@ -158,11 +158,91 @@ fn restitution_bounces_from_every_height() {
 
 #[test]
 fn restitution_bounces_from_every_height_on_static_contacts() {
-    // A static contact appears mid tick, so up to one tick of gravity is missing from the speed.
     for k in 100..=1200 {
         let height = FP::from_ratio(k, 100);
         let rise = drop_on_static(height, fp!(0.8), 200);
-        assert_rebound("static", rise, height, fp!(0.4), (fp!(0.9), fp!(1)));
+        assert_rebound("static", rise, height, fp!(0.4), (fp!(0.96), fp!(1.02)));
+    }
+}
+
+#[test]
+fn a_perfect_bounce_on_static_contacts_keeps_its_height() {
+    for height in [1, 2, 3, 6, 12] {
+        let height = FP::from_int(height);
+        let peaks = static_peaks(height, FP::ONE, 20, 6000);
+        let first = peaks[0];
+        assert_eq!(peaks.len(), 20, "from {height}");
+        assert!((peaks[19] - first).abs() < first * fp!(0.01), "from {height}: {first} then {}", peaks[19]);
+        assert!(peaks.iter().all(|&y| y < height * fp!(1.01)), "from {height}: {peaks:?}");
+    }
+}
+
+/// Speed along the normal after the first bounce off a slope, against `e` times the impact speed.
+#[test]
+fn restitution_keeps_the_normal_speed_on_static_slopes() {
+    for normal in [v3!(0.5, 0.866025, 0), v3!(0.707107, 0.707107, 0)] {
+        for height in [1, 3, 6, 12] {
+            let mut f = new_frame();
+            let floor = static_floor(&mut f, fp!(0.8));
+            let e = spawn_sphere(&mut f, FPVec3::new(FP::ZERO, FP::from_int(height), FP::ZERO), fp!(0.4));
+            f.get_mut::<Collider>(e).unwrap().friction = FP::ZERO;
+            let fall = FP::from_int(height) - fp!(0.4) / normal.y;
+            let ideal = fp!(0.8) * (fp!(20) * fall).sqrt() * normal.y;
+            let mut sc = Scratch::new();
+            let out = (0..200)
+                .find_map(|_| {
+                    step_on_plane(&mut f, &mut sc, floor, normal);
+                    let v = body(&f, e).vel;
+                    let out = v.x * normal.x + v.y * normal.y;
+                    (out > FP::ZERO).then_some(out)
+                })
+                .unwrap();
+            assert!(out > ideal * fp!(0.98) && out < ideal * fp!(1.02), "from {height}: {out}, ideal {ideal}");
+        }
+    }
+}
+
+#[test]
+fn a_flat_box_bounces_on_four_static_points() {
+    let half = fp!(0.4);
+    for height in [1, 2, 3, 6, 12] {
+        let height = FP::from_int(height);
+        let mut f = new_frame();
+        let floor = static_floor(&mut f, fp!(0.8));
+        let e = spawn_box(&mut f, FPVec3::new(FP::ZERO, height, FP::ZERO), FPVec3::splat(half));
+        let mut sc = Scratch::new();
+        let (mut up, mut rise) = (false, FP::ZERO);
+        for _ in 0..200 {
+            // the box lands flat, so its four lower corners stay below the center by `half`
+            step_with_static_contacts(&mut f, &mut sc, &[floor], &mut |bodies, margin, out| {
+                for b in bodies {
+                    let separation = b.body.pos.y - half;
+                    if separation <= margin {
+                        for (id, (x, z)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
+                            out.push(StaticContact {
+                                body: b.entity,
+                                static_body: floor.entity,
+                                point: FPVec3::new(half * FP::from_int(x), FP::ZERO, half * FP::from_int(z)),
+                                normal: FPVec3::Y,
+                                separation,
+                                feature_id: id as u32,
+                            });
+                        }
+                    }
+                }
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+            let b = body(&f, e);
+            if up && b.vel.y <= FP::ZERO {
+                break;
+            }
+            up |= b.vel.y > FP::ZERO;
+            if up {
+                rise = rise.max(b.pos.y - half);
+            }
+        }
+        assert_rebound("box", rise, height, half, (fp!(0.98), fp!(1.02)));
     }
 }
 
@@ -220,40 +300,57 @@ fn a_bouncy_pile_does_not_throw_bodies() {
     }
 }
 
-/// [`first_rebound`] for a sphere over a plane given by static contacts.
-fn drop_on_static(height: FP, restitution: FP, ticks: u32) -> FP {
+fn static_floor(f: &mut Frame, restitution: FP) -> StaticContactObject {
+    StaticContactObject { entity: f.spawn(), friction: fp!(0.6), restitution, layer: !0, mask: !0 }
+}
+
+/// One tick of spheres of radius 0.4 over the plane through the origin with unit `normal`.
+fn step_on_plane(f: &mut Frame, sc: &mut Scratch, floor: StaticContactObject, normal: FPVec3) {
+    step_with_static_contacts(f, sc, &[floor], &mut |bodies, margin, out| {
+        for b in bodies {
+            let p = b.body.pos;
+            let distance = p.x * normal.x + p.y * normal.y + p.z * normal.z;
+            if distance - fp!(0.4) <= margin {
+                out.push(StaticContact {
+                    body: b.entity,
+                    static_body: floor.entity,
+                    point: p - FPVec3::new(normal.x * distance, normal.y * distance, normal.z * distance),
+                    normal,
+                    separation: distance - fp!(0.4),
+                    feature_id: 0,
+                });
+            }
+        }
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+}
+
+/// Center heights of the first `count` rebounds of a sphere dropped onto a static floor.
+fn static_peaks(height: FP, restitution: FP, count: usize, ticks: u32) -> Vec<FP> {
     let mut f = new_frame();
-    let entity = f.spawn();
-    let floor = StaticContactObject { entity, friction: fp!(0.6), restitution, layer: !0, mask: !0 };
+    let floor = static_floor(&mut f, restitution);
     let e = spawn_sphere(&mut f, FPVec3::new(FP::ZERO, height, FP::ZERO), fp!(0.4));
     let mut sc = Scratch::new();
-    let (mut up, mut rise) = (false, FP::ZERO);
+    let (mut peaks, mut up, mut top) = (Vec::new(), false, FP::ZERO);
     for _ in 0..ticks {
-        step_with_static_contacts(&mut f, &mut sc, &[floor], &mut |bodies, margin, out| {
-            for b in bodies {
-                let separation = b.body.pos.y - fp!(0.4);
-                if separation <= margin {
-                    out.push(StaticContact {
-                        body: b.entity,
-                        static_body: floor.entity,
-                        point: FPVec3::new(b.body.pos.x, FP::ZERO, b.body.pos.z),
-                        normal: FPVec3::Y,
-                        separation,
-                        feature_id: 0,
-                    });
-                }
-            }
-            Ok::<_, ()>(())
-        })
-        .unwrap();
+        step_on_plane(&mut f, &mut sc, floor, FPVec3::Y);
         let b = body(&f, e);
         if up && b.vel.y <= FP::ZERO {
-            break;
+            peaks.push(top);
+            (up, top) = (false, FP::ZERO);
+            if peaks.len() == count {
+                break;
+            }
         }
-        up |= b.vel.y > FP::ZERO;
-        if up {
-            rise = rise.max(b.pos.y - fp!(0.4));
+        if b.vel.y > FP::ZERO {
+            (up, top) = (true, top.max(b.pos.y));
         }
     }
-    rise
+    peaks
+}
+
+/// [`first_rebound`] for a sphere over a plane given by static contacts.
+fn drop_on_static(height: FP, restitution: FP, ticks: u32) -> FP {
+    static_peaks(height, restitution, 1, ticks).first().map_or(FP::ZERO, |&y| y - fp!(0.4))
 }
