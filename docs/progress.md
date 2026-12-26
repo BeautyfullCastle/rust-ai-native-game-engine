@@ -4,6 +4,7 @@
 
 ## 지금 되는 것
 
+- **`orr new` 3D 템플릿 (2026-12-27, 윈도우)**: `orr new <폴더> --template 3d`가 공을 굴려 상자를 밀고 보석을 모으는 3D 물리 게임을 만든다. 레벨은 물리·조명 컴포넌트만 써서 `orr_editor --game yard3d --scene`으로 열고 저장할 수 있다. 에디터의 Play는 게임 규칙을 돌리지 않고, 실행 중인 게임에는 붙지 못한다(`orr_app`에 ERP 호스트가 없음).
 - **3D 에디터의 새 물체 위치 (2026-12-27)**: `+ 3D Box`, `+ Terrain Sphere`, `+ Shape`로 넣는 물체가 고정 좌표 (0, 5, 0) 대신 3D 뷰 가운데가 가리키는 표면(지형, 충돌체, y = 0 바닥)에 놓인다. 자리가 차 있으면 움직이는 물체는 위로, 바닥과 벽은 +X로 옮긴다. 하늘을 보면 카메라 초점에 놓는다. 좌표는 0.05 단위다. `+ Light`는 그대로다. Hierarchy의 `Delete`는 filter 칸 오른쪽으로 옮겼다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 규칙은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#where-a-new-body-goes)다.
 - **3D 에디터의 물체 추가와 질량 (2026-12-27)**: Yard3D, ViewYard3D, HullYard, TerrainYard3D의 Hierarchy에 `+ Shape` 메뉴(Box, Sphere, Capsule, Floor, Wall)를 더했다. 움직이는 물체는 엔진의 질량 함수로 밀도 1의 질량과 관성을 받는다. Inspector에 `mass` 칸이 있고, 모양·크기·질량을 바꾸면 전에 모양과 맞던 관성만 같은 Undo 단계에서 따라 바뀐다. 맞지 않으면 안내와 `Fix inertia` 단추를 보여 준다. `orr`의 원격 편집 동작은 바뀌지 않았다. 창 없는 에디터 시험과 화면 캡처로 확인했고 실제 창에서는 확인하지 않았다. 설명은 [editor-yard3d-authoring.md](editor-yard3d-authoring.md#add-a-body)다.
 
