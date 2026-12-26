@@ -157,4 +157,6 @@ CI (2026-12-21): `.github/workflows/ci.yml` 하나만 둔다. 리눅스(ubuntu-2
 
 CI 대기열과 빌드 시간 (2026-12-26): 두 작업이 한 대기열을 써서, 90분짜리 `workspace`를 기다리는 사이 다음 병합이 오면 3분짜리 `golden`까지 취소됐다(최근 60회 중 14회 취소). 이제 `golden`은 main 커밋마다 기다리지 않고 돌고, `workspace`는 기다리는 것 중 최신 커밋만 남긴다. `workspace`의 95분 중 88분은 시험 바이너리를 thin LTO로 링크하는 시간이어서, 이 작업만 LTO를 끄고 `codegen-units = 16`으로 빌드한다(이 컨테이너 4코어에서 캐시 없이 컴파일 11분 23초와 시험 6분 12초, 4087 통과·0 실패. 예전 설정은 2026-12-21에 합쳐 77분). 배포 설정 그대로 보는 것은 `golden`이며, 빠져 있던 `orr_ecs` `serialize`, `orr_physics` `physics`, `orr_games` `hull_yard`, `orr_physics3d` `sensors`·`session_hulls`를 더했다. 그래서 LTO를 켤 때만 나는 결함은 골든 묶음 밖에서는 CI가 잡지 못한다.
 
+CI 색 출력 (2026-12-26): `orr pack` 시험이 들어온 뒤 main의 `workspace`가 끝까지 돈 세 번 모두 `a_failed_build_shows_cargo_errors_and_leaves_no_folder` 하나로 실패했다. CI의 `CARGO_TERM_COLOR=always`가 cargo 오류 글 사이에 색 코드를 넣어 시험이 찾는 문장과 달라졌다. 제품 결함은 아니며, 시험이 띄우는 `orr`에 `CARGO_TERM_COLOR=never`를 준다. cargo 출력 글을 찾는 시험은 색 설정을 직접 정한다.
+
 `main`만 오래 유지한다. 작업마다 짧은 브랜치 하나를 만들고, 빌드와 테스트가 통과하면 바로 `main`에 합친 뒤 브랜치를 지운다. 자세한 규칙은 [AGENTS.md](../AGENTS.md)의 Delivery rules에 있다.
