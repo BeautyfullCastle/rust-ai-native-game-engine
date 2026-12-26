@@ -4,9 +4,9 @@ mod common;
 use common::hulls::{sample_hulls, spawn_hull, CUBE};
 use common::*;
 use orr_ecs::{Entity, Frame};
-use orr_fp::{fp, FPQuat, FPVec3, FP};
+use orr_fp::{fp, FPQuat, FPVec3, FrameRng, FP};
 use orr_physics3d::{
-    step, step_with_static_contacts, Collider, HullSet, Scratch, StaticContact, StaticContactObject,
+    step, step_with_static_contacts, Body, Collider, HullSet, Scratch, StaticContact, StaticContactObject,
 };
 
 const SHAPES: [&str; 4] = ["sphere", "box", "capsule", "hull"];
@@ -188,6 +188,35 @@ fn a_perfect_bounce_does_not_gain_height() {
             }
             assert!(bounces >= 10, "{shape} from {height} bounced {bounces} times");
         }
+    }
+}
+
+#[test]
+fn a_bouncy_pile_does_not_throw_bodies() {
+    for seed in 0..4 {
+        let hulls = sample_hulls();
+        let mut f = new_frame();
+        ground(&mut f);
+        let mut rng = FrameRng::new(1000 + seed);
+        let bodies: Vec<Entity> = (0..24)
+            .map(|i| {
+                let (e, _) = spawn_dropped(&mut f, &hulls, SHAPES[i % 4], fp!(1), fp!(0.8));
+                let mut side = || rng.range_fp(fp!(-1.5), fp!(1.5));
+                let (x, z) = (side(), side());
+                f.get_mut::<Body>(e).unwrap().pos = FPVec3::new(x, rng.range_fp(fp!(0.4), fp!(4)), z);
+                e
+            })
+            .collect();
+        let mut sc = Scratch::with_hulls(hulls);
+        let mut top = FP::ZERO;
+        for _ in 0..600 {
+            step(&mut f, &mut sc);
+            for &e in &bodies {
+                top = top.max(body(&f, e).pos.y);
+                assert!(body(&f, e).pos.y > FP::ZERO, "seed {seed}: under the floor");
+            }
+        }
+        assert!(top < fp!(8), "seed {seed}: thrown to {top}");
     }
 }
 

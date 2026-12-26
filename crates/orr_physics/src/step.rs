@@ -110,6 +110,8 @@ pub struct Scratch {
     vw: Vec<Vw>,
     /// Velocities the positions move with: `vw` plus the position correction.
     pushed: Vec<Vw>,
+    /// Constraint indices of [`solver::restitute`].
+    bouncing: Vec<u32>,
     /// Per mover: new sleep timer, and the island id if it falls asleep.
     mtimer: Vec<u32>,
     mslept: Vec<u32>,
@@ -658,6 +660,19 @@ impl Scratch {
         core::mem::swap(&mut self.vw, &mut self.pushed);
     }
 
+    /// Changes `vw` only: the bodies still move to the surface with the earlier velocities.
+    fn restitute(&mut self, cfg: &PhysicsConfig) {
+        solver::bouncing(&self.cons, &mut self.bouncing);
+        if self.bouncing.is_empty() {
+            return;
+        }
+        if self.pushed.is_empty() {
+            self.pushed.clone_from(&self.vw);
+        }
+        solver::restitute(&mut self.cons, &self.bouncing, &mut self.vw);
+        self.clamp_velocities(cfg);
+    }
+
     /// Updates the sleep timers of the awake dynamic bodies and finds the
     /// islands (groups linked by contacts between dynamic bodies) in which
     /// every body has been still long enough to sleep.
@@ -874,6 +889,7 @@ pub fn step_probed(frame: &mut Frame, sc: &mut Scratch, events: &mut Vec<Trigger
         if correcting {
             sc.push(&cfg);
         }
+        sc.restitute(&cfg);
         probe(Phase::Solve);
         sc.update_sleep(bd, &cfg);
         probe(Phase::Sleep);

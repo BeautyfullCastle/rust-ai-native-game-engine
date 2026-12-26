@@ -15,7 +15,7 @@ use orr_sim::{Game, SimCommand, Simulation, System, TickInputs};
 // Frame goldens intentionally migrated to ORRF v2's complete encoded-body
 // checksum. Physics, inputs, state assertions and raw query hashes are
 // unchanged; see docs/frame-compatibility.md for the compatibility boundary.
-const GOLDEN_CHECKSUM: u64 = 0x728af2c772defbf8;
+const GOLDEN_CHECKSUM: u64 = 0xb73ee09bc8d3c9b4;
 const GOLDEN_TICKS: u32 = 300;
 
 fn new_frame(cfg: PhysicsConfig) -> Frame {
@@ -1072,9 +1072,9 @@ fn golden_sleepy_scene_checksum() {
 // ---- (g) capsules ----
 
 /// Checksum of [`capsule_scene`] after `CAPSULE_GOLDEN_TICKS`.
-const CAPSULE_GOLDEN_CHECKSUM: u64 = 0x17cb93e10e5117ec;
+const CAPSULE_GOLDEN_CHECKSUM: u64 = 0x11fa20d7eb9cf1c6;
 /// Hash of the ray and shape cast results over the settled capsule scene.
-const CAPSULE_QUERY_GOLDEN: u64 = 0x1f487947b4a4e97f;
+const CAPSULE_QUERY_GOLDEN: u64 = 0x9328c213f957201d;
 const CAPSULE_GOLDEN_TICKS: u32 = 300;
 
 /// ~130 bodies: capsules lying and standing in stacks, capsules of random

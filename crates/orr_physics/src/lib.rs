@@ -32,10 +32,10 @@
 //! 4. Sensor pairs: exact overlap test, enter/exit events. Sensors always
 //!    see sleeping bodies.
 //! 5. Semi-implicit Euler for velocities, warm start, fixed count of
-//!    sequential impulse iterations (friction then normal), restitution
-//!    above a closing speed (also for a speculative point that reaches the
-//!    surface within the tick). Baumgarte position correction with slop runs
-//!    in separate sweeps on the velocities the positions move with.
+//!    sequential impulse iterations (friction then normal). Baumgarte
+//!    position correction with slop runs in separate sweeps on the velocities
+//!    the positions move with. Restitution is one pass after both, so a body
+//!    reaches the surface this tick and leaves at the new velocity next tick.
 //! 6. Sleep timers and islands, then integrate positions of the moving
 //!    bodies, write back, store the contact cache.
 //!
