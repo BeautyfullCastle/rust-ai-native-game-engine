@@ -146,8 +146,7 @@
 //!
 //! # Not included yet
 //!
-//! Hull editor support, motorized or limited joints (ball, rod and rope joints exist),
-//! continuous collision detection,
+//! Continuous collision detection, sensors in the editor and in scene files,
 //! gyroscopic torque (angular velocity is integrated as a world-frame
 //! vector, which is stable but not exact for spinning non-spherical
 //! bodies), a circular friction cone (each tangent is clamped on its
