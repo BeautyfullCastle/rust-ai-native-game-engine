@@ -130,7 +130,7 @@ fn the_project_manifest_sets_the_root_above_the_scene() {
     write(dir.path(), "art/tile.png", b"x");
     write(dir.path(), "scenes/a.scene.yaml", b"x");
     let scene = dir.path().join("scenes/a.scene.yaml");
-    let listing = scan_project(&scene, &AtomicBool::new(false)).unwrap();
+    let listing = scan_project(&scene, &Default::default(), &AtomicBool::new(false)).unwrap();
     assert_eq!(listing.root, dir.path());
     assert_eq!(listing.assets.len(), 3);
 }
@@ -141,7 +141,7 @@ fn a_scene_without_a_manifest_lists_its_own_folder() {
     write(dir.path(), "scenes/a.scene.yaml", b"x");
     write(dir.path(), "elsewhere.png", b"x");
     let scene = dir.path().join("scenes/a.scene.yaml");
-    let listing = scan_project(&scene, &AtomicBool::new(false)).unwrap();
+    let listing = scan_project(&scene, &Default::default(), &AtomicBool::new(false)).unwrap();
     assert_eq!(names(&listing), [":a.scene.yaml"]);
 }
 

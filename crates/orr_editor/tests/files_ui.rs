@@ -207,3 +207,6 @@ fn a_remote_host_has_no_file_list() {
     assert!(h.query_by_label_contains("remote host").is_some());
     assert!(h.query_by_label("Refresh files").is_none());
 }
+
+#[path = "files_ui/other_games.rs"]
+mod other_games;

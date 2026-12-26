@@ -28,10 +28,32 @@ does not watch for changes.
 
 The tab shows a note when a scan limit is reached or something cannot be read.
 
+## Installed models
+
+A group at the top lists the models of installed packages with the `models` capability, as
+`package / asset`. It is read from the package lock of the project that the model bindings name
+(usually the folder of the scene), not by walking `.orr`. Listed assets are `.orrmodel` and `.glb`
+files; packages with animation are left out, because a drop connects a model as static. Without
+such a model there is no group, and in a Yard3D scene the **Model** filter says to drop a `.glb`.
+
+## Scenes of other games
+
+Each scene (up to 8 MiB) is parsed against the types of every game in this build, as `scene.load`
+does, plus the cheap rules of the terrain, navigation and mesh hosts. A larger scene is not checked
+and stays listed.
+
+- By default only scenes that this window can open are listed. **Other games' scenes (N)** shows
+  the rest, each with a game name, or "cannot be read" with the first error when selected.
+- Opening or dropping a scene of another game asks first. **Open in new window** starts this editor
+  again with `--game <name> --scene <path>`. This window and its unsaved edits are not touched.
+- Collect Dodge and Room Escape scenes open only as the entry scene of a project folder
+  (`--collect-project`, `--room-project`).
+- A terrain or navigation window stays on its own scene, so every other scene counts as elsewhere.
+
 ```mermaid
 flowchart LR
     tab[Files tab] -- scene path --> scan[scan thread]
-    scan -- sorted list --> tab
+    scan -- sorted list, installed models, games per scene --> tab
     tab -- selected PNG --> preview[preview thread]
     preview -- small RGBA copy --> tab
     tab -- double-clicked scene --> open[File > Open scene]
@@ -42,7 +64,8 @@ flowchart LR
 - Filter by part of a file name and by kind.
 - Select a file to see its kind and size. PNG images also show a preview.
 - **Copy path** copies the full path. **Show in File Explorer** selects the file (Windows only).
-- Double-click a scene to open it through the same checks as **File > Open scene**.
+- Double-click a scene, or press **Open**, to open it through the same checks as
+  **File > Open scene**.
 
 ## Drag a file into the viewport
 
@@ -52,13 +75,14 @@ file name and what a release would do (or why it cannot drop) are shown at the p
 | File | Release on | Result |
 |---|---|---|
 | Scene | anywhere in the viewport | The same as a double-click, with the same question. |
-| `.orrmodel` | an object (outlined) | The model is connected to it, like assigning in the Inspector. |
-| `.orrmodel` | the floor or nothing (marked) | A box is made there, as **+ 3D Box** does, and gets the model. |
-| `.glb`, `.gltf` | | Refused: import it first (**File > Content packages**). Nothing is imported. |
+| Installed model or `.orrmodel` | an object (outlined) | The model is connected to it, like assigning in the Inspector. |
+| Installed model or `.orrmodel` | the floor or nothing (marked) | A box is made there, as **+ 3D Box** does, and gets the model. |
+| `.glb` | object or floor | The import dialog, then the same as a model (see below). |
+| `.gltf` | | Refused: only a self-contained `.glb` is imported. |
 | other | | Refused. |
 
-- A model binding names an installed package asset, not a loose file. The dropped file must have the
-  same bytes as a `.orrmodel` in an installed package with the `models` capability, else it is refused.
+- A model binding names an installed package asset, not a loose file. A loose `.orrmodel` must have
+  the same bytes as one in an installed package with the `models` capability, else it is refused.
 - Model bindings need a Yard3D scene. In HullYard only scenes can be dropped.
 - Bindings are opened (or created in memory) if needed. **Save model bindings** writes them.
 - The floor is the wide static slab drawn as the ground (more than 20 m in half width and depth).
@@ -67,6 +91,27 @@ file name and what a release would do (or why it cannot drop) are shown at the p
   dialog or unconfirmed edit is pending.
 - Escape, a release outside the viewport or a file that is gone changes nothing.
 - If the model is refused after the new box was made, that box is deleted. Undo brings it back.
+
+### Importing a dropped `.glb`
+
+Needs a build with `package-manager` (in `full`) and a Yard3D scene.
+
+1. Drop a `.glb` from this list on an object or the floor. A `.glb` dragged in from outside the
+   window (File Explorer) also works; the pointer position is unknown then, so it always gets a new
+   box in the middle of the view.
+2. Check the dialog: the package name (made from the file name, `model-<hash>` without Latin
+   letters), the license file (preselected for `<model>.license.txt`, or the only `LICENSE*` or
+   `*.license.txt` beside the model; else type its path), and tick the rights acknowledgement.
+3. **Import and place** runs the raw GLB package import into a temporary folder and installs that
+   package into the project. The install copies the files into `.orr/packages`, so the temporary
+   source is removed. Keep your `.glb` to import it again.
+
+- Ignored or approximated items are listed in the dialog after placing.
+- A model that is already installed with the same bytes is reused. A name taken by other content is
+  refused: type another.
+- On failure nothing is installed and the dialog shows why. When the model cannot be placed, the new
+  package is taken out of the lock again (its stored files stay in the `.orr` cache).
+- One import at a time. The window asks again before closing while it runs.
 
 ### Undo
 

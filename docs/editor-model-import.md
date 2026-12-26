@@ -18,6 +18,12 @@ The project must already be a valid Room project. A clean local Physics editor
 can create one through **File → New Room project…**. The project workflow
 preserves the normal Room admission, camera, and model-sidecar checks.
 
+## Drop a `.glb` in a Yard3D scene
+
+A plain Yard3D scene needs no project setup: drop a `.glb` on the viewport, confirm the name,
+license and rights, and press **Import and place**. See [editor-files.md](editor-files.md). The
+steps below are for Room projects and for choosing the package folder yourself.
+
 ## Import and use a model
 
 1. Open **File → Content packages…** and expand **Import a raw GLB package**.

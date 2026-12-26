@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use crate::asset_files::{load_preview, scan_project, Asset, Job, Kind, Listing, Preview};
+use crate::asset_files::{
+    load_preview, scan_project, Asset, Job, Kind, Listing, Preview, ScanContext, SceneUse,
+};
 
 /// One line of the list.
 pub(super) enum Row {
@@ -20,11 +22,14 @@ pub(super) enum Picture {
 pub(in crate::app) struct State {
     /// The scene whose project was last scanned.
     pub(super) scene: Option<PathBuf>,
+    pub(super) context: ScanContext,
     pub(super) scan: Option<Job<Result<Listing, String>>>,
     pub(super) listing: Listing,
     pub(super) error: Option<String>,
     pub(super) filter: String,
     pub(super) kind: Option<Kind>,
+    /// Whether scenes this window cannot open are listed too.
+    pub(super) show_other: bool,
     /// The filtered list, rebuilt only when the listing or a filter changes.
     pub(super) rows: Vec<Row>,
     pub(super) selected: Option<PathBuf>,
@@ -35,11 +40,13 @@ impl Default for State {
     fn default() -> State {
         State {
             scene: None,
+            context: ScanContext::default(),
             scan: None,
             listing: Listing::default(),
             error: None,
             filter: String::new(),
             kind: None,
+            show_other: false,
             rows: Vec::new(),
             selected: None,
             picture: Picture::None,
@@ -48,13 +55,14 @@ impl Default for State {
 }
 
 impl State {
-    pub(super) fn scan(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn scan(&mut self, ctx: &egui::Context) {
         let Some(scene) = self.scene.clone() else {
             return;
         };
         let ctx = ctx.clone();
+        let context = self.context.clone();
         let job = Job::spawn(
-            move |cancel| scan_project(&scene, cancel),
+            move |cancel| scan_project(&scene, &context, cancel),
             move || ctx.request_repaint(),
         );
         self.error = job.as_ref().err().map(ToString::to_string);
@@ -104,20 +112,30 @@ impl State {
 
     pub(super) fn rebuild_rows(&mut self) {
         let wanted = self.filter.to_lowercase();
-        let mut folder = None;
+        let mut group = None;
         self.rows.clear();
         for (index, asset) in self.listing.assets.iter().enumerate() {
             if self.kind.is_some_and(|kind| kind != asset.kind)
                 || !asset.name.to_lowercase().contains(&wanted)
+                || (is_other(asset) && !self.show_other)
             {
                 continue;
             }
-            if folder != Some(&asset.folder) {
-                folder = Some(&asset.folder);
+            let next = (asset.installed.is_some(), &asset.folder);
+            if group != Some(next) {
+                group = Some(next);
                 self.rows.push(Row::Folder(asset.folder.clone()));
             }
             self.rows.push(Row::Asset(index));
         }
+    }
+
+    pub(super) fn other_scenes(&self) -> usize {
+        self.listing.assets.iter().filter(|asset| is_other(asset)).count()
+    }
+
+    pub(super) fn has_installed_model(&self) -> bool {
+        self.listing.assets.iter().any(|asset| asset.installed.is_some())
     }
 
     pub(super) fn selected_asset(&self) -> Option<&Asset> {
@@ -146,6 +164,10 @@ impl State {
             Err(error) => Picture::Failed(format!("No preview: {error}.")),
         };
     }
+}
+
+fn is_other(asset: &Asset) -> bool {
+    !matches!(asset.scene_use, None | Some(SceneUse::Here))
 }
 
 fn texture(ctx: &egui::Context, preview: Preview) -> Picture {

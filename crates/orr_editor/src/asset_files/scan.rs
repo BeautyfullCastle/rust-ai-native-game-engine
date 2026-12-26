@@ -6,7 +6,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::games::Readers;
 use super::{find_project_root, Asset, Kind};
+use crate::game::EditorGame;
 
 /// Bytes read from a YAML file to see if it is a scene.
 const SNIFF_BYTES: u64 = 4096;
@@ -41,6 +43,8 @@ pub(crate) struct Listing {
     pub(crate) entry_limit_hit: bool,
     /// Folders or entries the system refused to read.
     pub(crate) unreadable: usize,
+    /// Why the installed models are missing.
+    pub(crate) package_error: Option<String>,
 }
 
 impl Listing {
@@ -62,17 +66,49 @@ impl Listing {
         if self.unreadable > 0 {
             notes.push(format!("{} item(s) could not be read.", self.unreadable));
         }
+        notes.extend(self.package_error.clone());
         notes
     }
 }
 
+/// What the scan needs to know about the editor.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ScanContext {
+    /// The game of this window. Scenes are not checked without it.
+    pub(crate) game: Option<EditorGame>,
+    /// Folder and project entry of the open model bindings.
+    #[cfg(feature = "models")]
+    pub(crate) bindings: Option<(PathBuf, String)>,
+    /// The project entry new model bindings would get.
+    #[cfg(feature = "models")]
+    pub(crate) project: String,
+}
+
 /// Scans the project of `scene`: the folder with its manifest, else its own folder.
-pub(crate) fn scan_project(scene: &Path, cancel: &AtomicBool) -> Result<Listing, String> {
+/// Models of installed packages come first.
+pub(crate) fn scan_project(
+    scene: &Path,
+    context: &ScanContext,
+    cancel: &AtomicBool,
+) -> Result<Listing, String> {
     let scene = std::path::absolute(scene).map_err(|error| error.to_string())?;
     let root = find_project_root(&scene)
         .or_else(|| scene.parent().map(Path::to_path_buf))
         .ok_or("the scene path has no folder")?;
-    scan_folder(root, LIMITS, cancel)
+    let mut listing = scan_folder(root, LIMITS, cancel)?;
+    if let Some(game) = context.game {
+        let readers = Readers::new(game, &scene);
+        let scenes = listing.assets.iter_mut().filter(|asset| asset.kind == Kind::Scene);
+        for asset in scenes {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            asset.scene_use = Some(readers.classify(&asset.path, asset.bytes));
+        }
+    }
+    #[cfg(feature = "models")]
+    super::installed::add_models(&mut listing, &scene, context);
+    Ok(listing)
 }
 
 pub(crate) fn scan_folder(
@@ -183,6 +219,8 @@ impl Walk {
             path,
             kind,
             bytes: metadata.len(),
+            installed: None,
+            scene_use: None,
         });
     }
 }

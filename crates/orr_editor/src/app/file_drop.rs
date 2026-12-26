@@ -5,7 +5,7 @@ use orr_render::Camera3D;
 
 use super::files::FileDrag;
 use super::EditorApp;
-use crate::asset_files::Kind;
+use crate::asset_files::{Kind, SceneUse};
 use crate::editor::Mode;
 use crate::game::EditorGame;
 #[cfg(feature = "models")]
@@ -15,9 +15,13 @@ use crate::viewport3d::gizmo::View;
 #[cfg(feature = "models")]
 #[path = "file_drop_model.rs"]
 mod model;
+#[cfg(feature = "models")]
+pub(super) use model::{Place, Undo};
 
 const LABEL_OFFSET: egui::Vec2 = egui::vec2(16.0, 12.0);
 const NOT_HERE: &str = "Drop it on the 3D viewport of a Yard3D or HullYard scene";
+const GLTF_REFUSED: &str =
+    "Only a self-contained .glb can be imported here, not .gltf. Export the model as .glb";
 
 #[derive(Default)]
 pub(super) struct State {
@@ -29,19 +33,34 @@ pub(super) struct State {
 
 enum Action {
     OpenScene,
+    /// A scene of another game, which asks about a new window.
+    OtherScene,
     #[cfg(feature = "models")]
-    Connect(Target, crate::model_panel::FileModel),
-    #[cfg(feature = "models")]
-    Create([f32; 3], crate::model_panel::FileModel),
+    Model(Place, crate::model_panel::FileModel),
+    #[cfg(feature = "package-manager")]
+    Import(Place),
 }
 
 impl EditorApp {
     fn drop_blocker(&self) -> Option<&'static str> {
-        let editor = &self.editor;
+        #[cfg(feature = "package-manager")]
+        if self.ui.glb_import.is_running() {
+            return Some("A model import is running");
+        } else if self.ui.glb_import.is_open() {
+            return Some("Finish or cancel the model import first");
+        }
         #[cfg(feature = "models")]
         if self.ui.file_drop.model.is_pending() {
             return Some("The last drop is not finished yet");
         }
+        let asking = self.ui.dialog.is_some() || self.ui.other_game.is_some();
+        let dialog = asking.then_some("Close the dialog first");
+        self.edit_blocker().or(dialog)
+    }
+
+    /// Why a drop cannot edit the scene now.
+    pub(super) fn edit_blocker(&self) -> Option<&'static str> {
+        let editor = &self.editor;
         if !editor.spec().is_local() || !editor.can_mutate() {
             Some("This host is remote or read-only")
         } else if editor.mode() != Mode::Edit {
@@ -54,8 +73,6 @@ impl EditorApp {
             Some("A transaction is open")
         } else if editor.batch_outcome_uncertain() {
             Some("An earlier edit is not confirmed")
-        } else if self.ui.dialog.is_some() {
-            Some("Close the dialog first")
         } else {
             None
         }
@@ -84,17 +101,77 @@ impl EditorApp {
             .and_then(|extension| extension.to_str());
         let extension = extension.unwrap_or_default().to_ascii_lowercase();
         match (drag.kind, extension.as_str()) {
-            (Kind::Scene, _) => match self.files_open_blocker() {
+            (Kind::Scene, _) => self.scene_action(drag),
+            (Kind::Model, "orrmodel") => self.model_action(drag, view, at),
+            (Kind::Model, "glb") => self.import_action(view, at),
+            (Kind::Model, "gltf") => Err(GLTF_REFUSED.into()),
+            _ => Err("Only scenes, .glb and .orrmodel models can be dropped here".into()),
+        }
+    }
+
+    fn scene_action(&self, drag: &FileDrag) -> Result<Action, String> {
+        match self.scene_use(&drag.path) {
+            Some(SceneUse::Elsewhere(_)) => Ok(Action::OtherScene),
+            Some(SceneUse::Unreadable(error)) => Err(format!("Cannot be read: {error}")),
+            None | Some(SceneUse::Here) => match self.files_open_blocker() {
                 Some(reason) => Err(reason.into()),
                 None => Ok(Action::OpenScene),
             },
-            (Kind::Model, "orrmodel") => self.model_action(drag, view, at),
-            (Kind::Model, "glb" | "gltf") => Err(
-                "Not cooked. Import it first: File > Content packages > Import a raw GLB package"
-                    .into(),
-            ),
-            _ => Err("Only scenes and cooked .orrmodel models can be dropped here".into()),
         }
+    }
+
+    #[cfg(feature = "package-manager")]
+    fn import_action(&mut self, view: &View<'_>, at: Pos2) -> Result<Action, String> {
+        self.models.can_bind(&self.editor)?;
+        Ok(Action::Import(self.model_place(view, at)?))
+    }
+
+    #[cfg(not(feature = "package-manager"))]
+    fn import_action(&mut self, _: &View<'_>, _: Pos2) -> Result<Action, String> {
+        Err("This editor build cannot import models".into())
+    }
+
+    /// A `.glb` dropped from outside the window, where the pointer is not known.
+    #[cfg(feature = "package-manager")]
+    pub(super) fn take_os_drops(&mut self, ctx: &egui::Context) {
+        let models: Vec<_> = ctx.input(|input| {
+            let paths = input.raw.dropped_files.iter().map(|file| file.path().to_path_buf());
+            paths
+                .filter(|path| {
+                    let extension = path.extension().unwrap_or_default();
+                    extension.eq_ignore_ascii_case("glb") || extension.eq_ignore_ascii_case("gltf")
+                })
+                .collect()
+        });
+        let Some(path) = models.first() else {
+            return;
+        };
+        let refused = if models.len() > 1 {
+            Some("Drop one .glb at a time")
+        } else if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("glb")) {
+            Some(GLTF_REFUSED)
+        } else {
+            self.drop_blocker()
+        };
+        if let Some(reason) = refused {
+            return self.editor.error(reason);
+        }
+        match self.middle_of_view(ctx) {
+            Some(place) => self.ask_glb_import(path.clone(), place),
+            None => self.editor.error("Open a Yard3D scene in the 3D viewport to import a model"),
+        }
+    }
+
+    #[cfg(feature = "package-manager")]
+    fn middle_of_view(&mut self, ctx: &egui::Context) -> Option<Place> {
+        let rect = self.ui.viewport_rect?;
+        let camera = self.editor.presentation_camera3d(self.ui.viewport_px).ok()?;
+        let view = View {
+            camera: &camera,
+            rect,
+            ppp: ctx.pixels_per_point(),
+        };
+        Some(self.floor_place(&view, rect.center()))
     }
 
     #[cfg(not(feature = "models"))]
@@ -130,16 +207,11 @@ impl EditorApp {
         }
         let hint = match &action {
             Ok(Action::OpenScene) => "Release to open this scene".to_owned(),
+            Ok(Action::OtherScene) => "Release to open this scene in a new window".to_owned(),
             #[cfg(feature = "models")]
-            Ok(Action::Connect(target, _)) => {
-                self.outline_target(ui, &view, target);
-                format!("Release to connect to {}", self.target_label(target))
-            }
-            #[cfg(feature = "models")]
-            Ok(Action::Create(point, _)) => {
-                model::mark_point(ui, &view, *point);
-                "Release to add a box with this model here".to_owned()
-            }
+            Ok(Action::Model(place, _)) => self.place_hint(ui, &view, place, false),
+            #[cfg(feature = "package-manager")]
+            Ok(Action::Import(place)) => self.place_hint(ui, &view, place, true),
             Err(reason) => reason.clone(),
         };
         self.ui.file_drop.hint = Some(hint);
@@ -160,11 +232,13 @@ impl EditorApp {
         }
         match action {
             Err(reason) => self.editor.error(format!("{}: {reason}", drag.name)),
-            Ok(Action::OpenScene) => self.open_scene_file(drag.path.clone(), ctx),
+            Ok(Action::OpenScene | Action::OtherScene) => {
+                self.open_scene_file(drag.path.clone(), ctx)
+            }
             #[cfg(feature = "models")]
-            Ok(Action::Connect(target, model)) => self.connect_dropped(&drag.name, target, model),
-            #[cfg(feature = "models")]
-            Ok(Action::Create(point, model)) => self.create_dropped(&drag.name, point, model),
+            Ok(Action::Model(place, model)) => self.place_model(&drag.name, place, model, None),
+            #[cfg(feature = "package-manager")]
+            Ok(Action::Import(place)) => self.ask_glb_import(drag.path.clone(), place),
         }
     }
 

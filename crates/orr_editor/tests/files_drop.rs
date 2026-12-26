@@ -14,7 +14,7 @@ use orr_editor::{game::EditorGame, Editor, EditorApp, Mode};
 
 const SCENE: &str = "yard.scene.yaml";
 const OTHER_SCENE: &str = "다른 장면.scene.yaml";
-const SOURCE_GLB: &str = "원본 모형.glb";
+const SOURCE_GLTF: &str = "원본 모형.gltf";
 /// Empty floor in the authoring scene.
 const FLOOR: [f32; 3] = [2.0, 0.0, 3.0];
 
@@ -27,7 +27,7 @@ fn project(dir: &Path) -> (PathBuf, PathBuf) {
     for name in [SCENE, OTHER_SCENE] {
         std::fs::write(root.join(name), yard).unwrap();
     }
-    std::fs::write(root.join(SOURCE_GLB), b"glTF").unwrap();
+    std::fs::write(root.join(SOURCE_GLTF), b"{}").unwrap();
     let scene = root.join(SCENE);
     (root, scene)
 }
@@ -148,11 +148,11 @@ fn a_drag_that_cannot_drop_says_why_and_changes_nothing() {
     let floor = screen(&h, FLOOR);
     let camera = format!("{:?}", h.state().editor.presentation_camera3d((800, 600)));
 
-    drag(&mut h, SOURCE_GLB, floor);
-    assert!(says(&h, "Not cooked. Import it first"));
+    drag(&mut h, SOURCE_GLTF, floor);
+    assert!(says(&h, "not .gltf"));
     release(&mut h, floor);
     assert!(untouched(&h), "{}", message(&h));
-    assert!(message(&h).contains("Not cooked"));
+    assert!(message(&h).contains("not .gltf"));
 
     // Outside the viewport, and Escape before the release.
     drop_on(&mut h, OTHER_SCENE, pos2(700.0, 5.0));
@@ -219,3 +219,26 @@ fn a_dropped_scene_asks_about_unsaved_edits_before_it_opens() {
 #[cfg(feature = "models")]
 #[path = "files_drop/models.rs"]
 mod models;
+
+#[cfg(feature = "package-manager")]
+#[path = "files_drop/import.rs"]
+mod import;
+
+#[test]
+fn a_dropped_scene_of_another_game_asks_about_a_new_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, scene) = project(dir.path());
+    let arena = include_str!("../../../scenes/arena_blank.scene.yaml");
+    std::fs::write(root.join("arena.scene.yaml"), arena).unwrap();
+    let mut h = open(&scene, false);
+    wait_for_row(&mut h, OTHER_SCENE);
+    h.get_by_label_contains("Other games' scenes").click();
+    h.run_steps(3);
+    let at = screen(&h, FLOOR);
+    drag(&mut h, "arena.scene.yaml, Arena", at);
+    assert!(says(&h, "Release to open this scene in a new window"));
+    release(&mut h, at);
+    assert!(says(&h, "Open it in a new editor window?"));
+    assert!(untouched(&h) && h.state().ui.dialog.is_none());
+    assert_eq!(h.state().editor.path(), Some(scene));
+}

@@ -264,6 +264,8 @@ mod room_wall_stamp_panel;
 #[cfg(feature="package-manager")]
 pub mod package_manager;
 #[cfg(feature = "package-manager")]
+mod glb_import;
+#[cfg(feature = "package-manager")]
 mod model_package_import;
 #[cfg(feature = "package-manager")]
 mod model_package_import_panel;

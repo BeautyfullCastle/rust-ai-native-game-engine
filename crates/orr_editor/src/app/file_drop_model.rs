@@ -10,6 +10,7 @@ use orr_render::Camera3D;
 use super::{Action, EditorApp, FileDrag, Mode, Target, View};
 use crate::editor::fp_of_f64;
 use crate::model_panel::FileModel;
+use crate::viewport3d::Hit;
 use crate::viewport3d::PLANE_HALF;
 
 /// How far in front of the camera a box goes when the ray meets no ground.
@@ -22,6 +23,17 @@ const GROUND_REACH: f32 = 200.0;
 const ROWS_WAIT: Duration = Duration::from_secs(5);
 const MARK_RADIUS: f32 = 9.0;
 const MARK_ARM: f32 = 14.0;
+
+/// Where a dropped model goes.
+#[derive(Clone, Debug)]
+pub(in crate::app) enum Place {
+    Object(Target),
+    /// The center of a new box.
+    Floor([f32; 3]),
+}
+
+/// Takes back an install when the model it added cannot be connected.
+pub(in crate::app) type Undo = Option<Box<dyn FnOnce() -> Result<(), String>>>;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -47,6 +59,7 @@ struct Pending {
     model: FileModel,
     /// The drop opened the bindings, so a failure closes them again.
     opened: bool,
+    undo: Undo,
     epoch: u64,
     until: Instant,
 }
@@ -58,24 +71,76 @@ impl EditorApp {
         view: &View<'_>,
         at: Pos2,
     ) -> Result<Action, String> {
+        let model = match &drag.installed {
+            Some(installed) => {
+                self.models.can_bind(&self.editor)?;
+                installed.clone()
+            }
+            None => self.found_model(drag)?,
+        };
+        Ok(Action::Model(self.model_place(view, at)?, model))
+    }
+
+    pub(super) fn model_place(&mut self, view: &View<'_>, at: Pos2) -> Result<Place, String> {
         if !self.editor.yard_rows_coherent() {
             return Err("Wait for the scene to update".into());
         }
-        let model = self.found_model(drag)?;
-        let pixel = (at - view.rect.min) * view.ppp;
-        let pixel = [pixel.x, pixel.y];
-        let size = self.ui.viewport_px;
-        let hit = self
-            .editor
-            .yard_frame()
-            .cast(view.camera, pixel, size, self.editor.rows());
-        Ok(match hit {
-            Some(hit) if !hit.floor => Action::Connect(hit.target, model),
-            hit => {
-                let floor = hit.map(|hit| hit.distance);
-                Action::Create(box_center(view.camera, pixel, size, floor), model)
-            }
+        Ok(match self.hit(view, at) {
+            Some(hit) if !hit.floor => Place::Object(hit.target),
+            _ => self.floor_place(view, at),
         })
+    }
+
+    /// A new box at `at`, also when an object is in front.
+    pub(super) fn floor_place(&mut self, view: &View<'_>, at: Pos2) -> Place {
+        let floor = self.hit(view, at).filter(|hit| hit.floor);
+        let distance = floor.map(|hit| hit.distance);
+        Place::Floor(box_center(view.camera, pixel(view, at), self.ui.viewport_px, distance))
+    }
+
+    fn hit(&mut self, view: &View<'_>, at: Pos2) -> Option<Hit> {
+        let size = self.ui.viewport_px;
+        self.editor
+            .yard_frame()
+            .cast(view.camera, pixel(view, at), size, self.editor.rows())
+    }
+
+    pub(super) fn place_hint(&self, ui: &Ui, view: &View<'_>, place: &Place, import: bool) -> String {
+        match place {
+            Place::Object(target) => {
+                self.outline_target(ui, view, target);
+                let verb = if import { "import" } else { "connect" };
+                format!("Release to {verb} to {}", self.target_label(target))
+            }
+            Place::Floor(point) => {
+                mark_point(ui, view, *point);
+                if import {
+                    "Release to import this model into a new box here".to_owned()
+                } else {
+                    "Release to add a box with this model here".to_owned()
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn place_model(
+        &mut self,
+        name: &str,
+        place: Place,
+        model: FileModel,
+        undo: Undo,
+    ) {
+        match place {
+            Place::Object(target) => self.connect_dropped(name, target, model, undo),
+            Place::Floor(point) => self.create_dropped(name, point, model, undo),
+        }
+    }
+
+    /// The model did not reach the scene, so an install made for it goes too.
+    pub(in crate::app) fn undo_install(&mut self, undo: Undo) {
+        if let Some(Err(error)) = undo.map(|undo| undo()) {
+            self.editor.error(format!("The new package stays installed: {error}"));
+        }
     }
 
     fn found_model(&mut self, drag: &FileDrag) -> Result<FileModel, String> {
@@ -89,16 +154,20 @@ impl EditorApp {
         found
     }
 
-    pub(super) fn connect_dropped(&mut self, name: &str, target: Target, model: FileModel) {
+    fn connect_dropped(&mut self, name: &str, target: Target, model: FileModel, undo: Undo) {
         let Target::Guid(guid) = target else {
             self.editor.error("This object has no persistent id");
-            return;
+            return self.undo_install(undo);
         };
-        match self.models.open_for_drop(&self.editor) {
-            Ok(opened) => {
-                self.connect_model(name, guid, &model, opened);
+        let connected = match self.models.open_for_drop(&self.editor) {
+            Ok(opened) => self.connect_model(name, guid, &model, opened),
+            Err(error) => {
+                self.editor.error(format!("{name}: {error}"));
+                false
             }
-            Err(error) => self.editor.error(format!("{name}: {error}")),
+        };
+        if !connected {
+            self.undo_install(undo);
         }
     }
 
@@ -126,17 +195,17 @@ impl EditorApp {
         true
     }
 
-    pub(super) fn create_dropped(&mut self, name: &str, point: [f32; 3], model: FileModel) {
+    fn create_dropped(&mut self, name: &str, point: [f32; 3], model: FileModel, undo: Undo) {
         let [x, y, z] = point.map(|value| fp_of_f64(f64::from(value)));
         let (Some(x), Some(y), Some(z)) = (x, y, z) else {
             self.editor.error("The drop point is out of range");
-            return;
+            return self.undo_install(undo);
         };
         let opened = match self.models.open_for_drop(&self.editor) {
             Ok(opened) => opened,
             Err(error) => {
                 self.editor.error(format!("{name}: {error}"));
-                return;
+                return self.undo_install(undo);
             }
         };
         let spawned = self.editor.spawn_yard_body(FPVec3::new(x, y, z));
@@ -147,12 +216,17 @@ impl EditorApp {
                     name: name.to_owned(),
                     model,
                     opened,
+                    undo,
                     epoch: self.editor.scene_load_epoch(),
                     until: Instant::now() + ROWS_WAIT,
                 });
             }
-            _ if opened => self.models.close_after_drop(),
-            _ => {}
+            _ => {
+                if opened {
+                    self.models.close_after_drop();
+                }
+                self.undo_install(undo);
+            }
         }
     }
 
@@ -181,17 +255,18 @@ impl EditorApp {
             }
             self.editor
                 .error(format!("{} was not connected to the new box", pending.name));
-            return;
+            return self.undo_install(pending.undo);
         }
-        let Pending { guid, name, model, opened, .. } = pending;
+        let Pending { guid, name, model, opened, undo, .. } = pending;
         if !self.connect_model(&name, guid.clone(), &model, opened) {
             // Undo could take back an edit made after the box.
             self.editor.select(Some(Target::Guid(guid)));
             self.editor.delete_selected();
+            self.undo_install(undo);
         }
     }
 
-    pub(super) fn target_label(&self, target: &Target) -> String {
+    fn target_label(&self, target: &Target) -> String {
         let row = self
             .editor
             .rows()
@@ -200,7 +275,7 @@ impl EditorApp {
         row.map_or_else(|| "this object".to_owned(), |row| row.label())
     }
 
-    pub(super) fn outline_target(&self, ui: &Ui, view: &View<'_>, target: &Target) {
+    fn outline_target(&self, ui: &Ui, view: &View<'_>, target: &Target) {
         let row = self
             .editor
             .rows()
@@ -219,6 +294,11 @@ impl EditorApp {
             }
         }
     }
+}
+
+fn pixel(view: &View<'_>, at: Pos2) -> [f32; 2] {
+    let pixel = (at - view.rect.min) * view.ppp;
+    [pixel.x, pixel.y]
 }
 
 /// Where a new box goes: on the floor that was hit, else on the plane y = 0, else in front.
@@ -242,7 +322,7 @@ fn box_center(
         .map_or_else(|| along(FRONT_DISTANCE), lifted)
 }
 
-pub(super) fn mark_point(ui: &Ui, view: &View<'_>, point: [f32; 3]) {
+fn mark_point(ui: &Ui, view: &View<'_>, point: [f32; 3]) {
     let Some(at) = view.project(point) else {
         return;
     };
