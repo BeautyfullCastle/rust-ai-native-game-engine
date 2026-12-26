@@ -4,8 +4,9 @@ use super::*;
 use crate::cli::Args;
 
 fn scenes() -> PathBuf {
-    let scenes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes");
-    std::path::absolute(scenes).unwrap()
+    // No `..`: terrain scenes refuse it, and only Windows' `absolute` resolves it.
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    crate_dir.ancestors().nth(2).unwrap().join("scenes")
 }
 
 /// The first game listed for a scene, seen from a window of `here`.

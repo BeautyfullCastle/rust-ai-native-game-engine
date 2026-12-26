@@ -1,6 +1,7 @@
 //! Linux CPU acceptance: sampled pose -> local draft -> binding transaction and consumer.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 use super::*;
+use crate::game::EditorGame;
 use egui_kittest::{kittest::Queryable, Harness};
 use std::{
     fs,

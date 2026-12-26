@@ -100,6 +100,7 @@ fn source_model() -> AnimatedModel {
                 linear_filter: true,
                 wrap_s: Wrap::Mirror,
                 wrap_t: Wrap::Repeat,
+                scalar: None,
             },
             Material {
                 base_color: [1., 0.25, 0., 1.],
@@ -107,6 +108,7 @@ fn source_model() -> AnimatedModel {
                 linear_filter: false,
                 wrap_s: Wrap::Clamp,
                 wrap_t: Wrap::Mirror,
+                scalar: None,
             },
         ],
         nodes: vec![

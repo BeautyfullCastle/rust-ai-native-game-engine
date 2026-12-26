@@ -1,6 +1,7 @@
 //! CPU-only actual authoring controls -> ephemeral placement -> Cancel/Assign.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 use super::*;
+use crate::game::EditorGame;
 use egui_kittest::{
     kittest::{NodeT, Queryable},
     Harness,
