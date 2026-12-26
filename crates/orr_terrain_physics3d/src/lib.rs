@@ -15,6 +15,7 @@
 pub mod asset;
 mod convex;
 pub mod geometry;
+mod ridges;
 pub mod step;
 
 pub use asset::*;
