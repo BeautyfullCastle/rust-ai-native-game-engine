@@ -116,6 +116,25 @@ fn scalar_factors_are_carried_into_the_cooked_model() {
 }
 
 #[test]
+fn factors_beside_a_metallic_roughness_texture_are_not_kept() {
+    let (mut document, bin) = fixture::cube();
+    let pbr = document["materials"][0]["pbrMetallicRoughness"].as_object_mut().unwrap();
+    pbr.remove("metallicFactor");
+    pbr.remove("roughnessFactor");
+    pbr.insert("metallicRoughnessTexture".into(), json!({"index": 1}));
+    let (model, notes) = lenient(&document, &bin).unwrap();
+    let material = item(0, "Material");
+    assert_eq!(model.source().materials[0].scalar, None);
+    assert!(!notes.iter().any(|n| matches!(n, ImportNote::ScalarFactorsKept { .. })), "{notes:#?}");
+    for expected in [
+        ImportNote::MaterialMapIgnored { material: material.clone(), map: MaterialMap::MetallicRoughness },
+        ImportNote::Metallic { material: material.clone(), factor: 1.0 },
+    ] {
+        assert!(notes.contains(&expected), "{expected:?} missing in {notes:#?}");
+    }
+}
+
+#[test]
 fn shape_changes_and_unknown_fields_are_refused() {
     let required = |name: &'static str| {
         refused(move |d, _| {

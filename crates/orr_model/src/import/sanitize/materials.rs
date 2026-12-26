@@ -75,15 +75,17 @@ fn diffuse(material: &mut Map<String, Value>, item: &Item, textures: usize, note
     }
     let pbr = material.entry("pbrMetallicRoughness").or_insert_with(|| json!({}));
     let pbr = pbr.as_object_mut().ok_or_else(|| invalid("pbrMetallicRoughness must be an object"))?;
-    if let Some(info) = pbr.remove("metallicRoughnessTexture") {
-        texture_index(&info, textures)?;
+    let textured = pbr.remove("metallicRoughnessTexture");
+    if let Some(info) = &textured {
+        texture_index(info, textures)?;
         ignored(MaterialMap::MetallicRoughness);
     }
     // glTF defaults both factors to 1.
     let metallic = factor(pbr, "metallicFactor")?;
     let roughness = factor(pbr, "roughnessFactor")?;
     let mut scalar = None;
-    if (metallic, roughness) != (0.0, 1.0) && [metallic, roughness].iter().all(|v| (0.0..=1.0).contains(v)) {
+    // With a texture the factors only scale its texels, so alone they are not the surface.
+    if textured.is_none() && (metallic, roughness) != (0.0, 1.0) && [metallic, roughness].iter().all(|v| (0.0..=1.0).contains(v)) {
         scalar = Some(ScalarFactors { metallic: metallic as f32, roughness: roughness as f32 });
         notes.push(ImportNote::ScalarFactorsKept { material: item.clone(), metallic, roughness });
     } else {
