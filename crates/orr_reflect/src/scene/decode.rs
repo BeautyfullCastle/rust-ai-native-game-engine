@@ -468,7 +468,7 @@ fn decode_fields(
     for (name, ty) in fields {
         let Some((_, v)) = entries.iter().find(|(k, _)| k.key_text() == Some(name)) else {
             // A flag bit added by an opt-in is off in scenes saved without it.
-            if matches!(ty.kind, Kind::Bool { mask, .. } if mask != 0) {
+            if ty.is_bit() {
                 out.push(((*name).to_string(), Value::Bool(false)));
                 continue;
             }

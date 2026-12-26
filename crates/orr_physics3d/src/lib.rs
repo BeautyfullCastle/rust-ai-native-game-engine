@@ -148,8 +148,8 @@
 //!
 //! # Not included yet
 //!
-//! Continuous collision detection, gyroscopic torque (angular velocity is integrated as a world-frame
-//! vector, which is stable but not exact for spinning non-spherical
+//! Continuous collision detection, gyroscopic torque (angular velocity is
+//! integrated as a world-frame vector, which is stable but not exact for spinning non-spherical
 //! bodies), a circular friction cone (each tangent is clamped on its
 //! own), shape casts of boxes and capsules.
 #![deny(clippy::disallowed_types)]

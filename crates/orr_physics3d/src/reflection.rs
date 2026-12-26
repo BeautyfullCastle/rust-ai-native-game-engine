@@ -707,6 +707,8 @@ pub fn register_sensors_reflect(types: &mut TypeRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orr_ecs::{ComponentRegistryBuilder, FrameList};
+    use orr_reflect::{Scene, SceneIndex};
 
     struct NoHulls;
 
@@ -746,8 +748,6 @@ mod tests {
         info.set(&mut bytes, "sensor", Value::Bool(false)).unwrap();
         assert_eq!(bytemuck::pod_read_unaligned::<Collider>(&bytes).flags, other);
     }
-    use orr_ecs::{ComponentRegistryBuilder, FrameList};
-    use orr_reflect::{Scene, SceneIndex};
 
     fn nonempty_target() -> (TypeRegistry, Frame, u32) {
         let mut builder = ComponentRegistryBuilder::new();

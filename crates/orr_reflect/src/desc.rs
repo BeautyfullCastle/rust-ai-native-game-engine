@@ -348,6 +348,10 @@ impl TypeDesc {
     pub fn bit(width: usize, mask: u64) -> Self {
         Self::new(Kind::Bool { width, mask })
     }
+    /// True for a [`bit`](Self::bit): a scene file may leave the field out.
+    pub(crate) fn is_bit(&self) -> bool {
+        matches!(self.kind, Kind::Bool { mask, .. } if mask != 0)
+    }
     /// An integer.
     pub fn int(int: IntKind) -> Self {
         Self::new(Kind::Int { int, range: Range::default(), asset: None })

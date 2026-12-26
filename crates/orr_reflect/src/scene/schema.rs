@@ -91,7 +91,7 @@ fn desc_schema(desc: &TypeDesc) -> Json {
             Json::obj(vec![
                 ("type", Json::str("object")),
                 ("properties", Json::Obj(props)),
-                ("required", Json::Arr(fields.iter().filter(|f| !matches!(f.ty.kind, Kind::Bool { mask, .. } if mask != 0)).map(|f| Json::str(&f.name)).collect())),
+                ("required", Json::Arr(fields.iter().filter(|f| !f.ty.is_bit()).map(|f| Json::str(&f.name)).collect())),
                 ("additionalProperties", Json::Bool(false)),
             ])
         }
