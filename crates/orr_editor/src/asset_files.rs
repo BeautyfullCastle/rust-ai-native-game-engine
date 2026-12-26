@@ -1,6 +1,8 @@
 //! The asset files of the project folder that holds a scene: what they are,
 //! how the folder is scanned, and image previews. Nothing here draws.
 
+#[cfg(feature = "models")]
+mod installed;
 mod job;
 mod preview;
 mod reveal;
@@ -9,7 +11,7 @@ mod scan;
 pub(crate) use job::Job;
 pub(crate) use preview::{load_preview, Preview};
 pub(crate) use reveal::{reveal_in_explorer, CAN_REVEAL};
-pub(crate) use scan::{scan_project, Listing};
+pub(crate) use scan::{scan_project, Listing, ScanContext};
 
 use std::path::{Path, PathBuf};
 
@@ -93,6 +95,15 @@ pub(crate) struct Asset {
     pub(crate) path: PathBuf,
     pub(crate) kind: Kind,
     pub(crate) bytes: u64,
+    /// Set for a model inside an installed package, which is listed from the lock.
+    pub(crate) installed: Option<PackageAsset>,
+}
+
+/// An asset of an installed package, as a model binding names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PackageAsset {
+    pub(crate) package: String,
+    pub(crate) asset: String,
 }
 
 #[cfg(test)]

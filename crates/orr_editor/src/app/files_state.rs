@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use crate::asset_files::{load_preview, scan_project, Asset, Job, Kind, Listing, Preview};
+use crate::asset_files::{
+    load_preview, scan_project, Asset, Job, Kind, Listing, Preview, ScanContext,
+};
 
 /// One line of the list.
 pub(super) enum Row {
@@ -20,6 +22,7 @@ pub(super) enum Picture {
 pub(in crate::app) struct State {
     /// The scene whose project was last scanned.
     pub(super) scene: Option<PathBuf>,
+    pub(super) context: ScanContext,
     pub(super) scan: Option<Job<Result<Listing, String>>>,
     pub(super) listing: Listing,
     pub(super) error: Option<String>,
@@ -35,6 +38,7 @@ impl Default for State {
     fn default() -> State {
         State {
             scene: None,
+            context: ScanContext::default(),
             scan: None,
             listing: Listing::default(),
             error: None,
@@ -53,8 +57,9 @@ impl State {
             return;
         };
         let ctx = ctx.clone();
+        let context = self.context.clone();
         let job = Job::spawn(
-            move |cancel| scan_project(&scene, cancel),
+            move |cancel| scan_project(&scene, &context, cancel),
             move || ctx.request_repaint(),
         );
         self.error = job.as_ref().err().map(ToString::to_string);
@@ -104,7 +109,7 @@ impl State {
 
     pub(super) fn rebuild_rows(&mut self) {
         let wanted = self.filter.to_lowercase();
-        let mut folder = None;
+        let mut group = None;
         self.rows.clear();
         for (index, asset) in self.listing.assets.iter().enumerate() {
             if self.kind.is_some_and(|kind| kind != asset.kind)
@@ -112,12 +117,17 @@ impl State {
             {
                 continue;
             }
-            if folder != Some(&asset.folder) {
-                folder = Some(&asset.folder);
+            let next = (asset.installed.is_some(), &asset.folder);
+            if group != Some(next) {
+                group = Some(next);
                 self.rows.push(Row::Folder(asset.folder.clone()));
             }
             self.rows.push(Row::Asset(index));
         }
+    }
+
+    pub(super) fn has_installed_model(&self) -> bool {
+        self.listing.assets.iter().any(|asset| asset.installed.is_some())
     }
 
     pub(super) fn selected_asset(&self) -> Option<&Asset> {

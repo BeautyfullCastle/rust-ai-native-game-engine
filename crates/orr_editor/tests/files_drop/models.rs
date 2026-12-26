@@ -175,3 +175,56 @@ fn a_refused_model_takes_back_only_its_own_box() {
     assert!(poses.iter().any(|(_, pose)| pose.pos.y == 3.0), "the later box stays");
     assert!(message(&h).contains(MODEL), "{}", message(&h));
 }
+
+const INSTALLED: &str = "sample-imported-scene / model.orrmodel";
+
+#[test]
+fn an_installed_model_is_listed_and_dragged_to_an_object_and_to_the_floor() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, scene) = project(dir.path());
+    install(&root);
+    let mut h = open(&scene, std::env::var_os("ORR_DROP_SHOTS").is_some());
+    wait_for_row(&mut h, INSTALLED);
+    assert!(says(&h, "Installed models"));
+
+    let at = screen(&h, [-2.0, 1.0, 0.0]);
+    drag(&mut h, INSTALLED, at);
+    assert!(says(&h, "Release to connect to box_left"), "{}", message(&h));
+    release(&mut h, at);
+    assert_eq!((bound(&h), drawn(&h)), (1, 1), "{}", message(&h));
+    let app = h.state_mut();
+    app.models.undo(&app.editor).unwrap();
+    assert_eq!(bound(&h), 0);
+
+    let at = screen(&h, FLOOR);
+    drop_on(&mut h, INSTALLED, at);
+    assert_eq!((entities(&h), bound(&h), drawn(&h)), (4, 1, 1), "{}", message(&h));
+    assert!(h.state_mut().editor.undo());
+    settle(&mut h);
+    assert_eq!((entities(&h), drawn(&h)), (3, 0));
+}
+
+#[test]
+fn the_model_filter_says_how_to_get_a_model_only_without_one() {
+    const LINE: &str = "drop a .glb on the 3D viewport";
+    let dir = tempfile::tempdir().unwrap();
+    let (root, scene) = project(dir.path());
+    let mut h = open(&scene, false);
+    wait_for_row(&mut h, SOURCE_GLB);
+    assert!(!says(&h, "Installed models"));
+    choose_kind(&mut h, "Model");
+    assert_eq!(says(&h, LINE), cfg!(feature = "package-manager"));
+
+    install(&root);
+    h.get_by_label("Refresh files").click();
+    h.run_steps(2);
+    wait_for_row(&mut h, INSTALLED);
+    assert!(!says(&h, LINE));
+}
+
+fn choose_kind(h: &mut App, kind: &str) {
+    h.get_by_value("All kinds").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, kind).click();
+    h.run_steps(3);
+}

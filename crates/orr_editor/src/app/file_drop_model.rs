@@ -61,7 +61,13 @@ impl EditorApp {
         if !self.editor.yard_rows_coherent() {
             return Err("Wait for the scene to update".into());
         }
-        let model = self.found_model(drag)?;
+        let model = match &drag.installed {
+            Some(installed) => {
+                self.models.drop_root(&self.editor)?;
+                installed.clone()
+            }
+            None => self.found_model(drag)?,
+        };
         let pixel = (at - view.rect.min) * view.ppp;
         let pixel = [pixel.x, pixel.y];
         let size = self.ui.viewport_px;

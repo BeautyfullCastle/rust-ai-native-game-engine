@@ -6,7 +6,10 @@ use egui::{Align, Layout, Response, Sense, TextWrapMode, Ui};
 
 use super::close_review::SCENE_ITEM;
 use super::{Dialog, DialogKind, EditorApp};
-use crate::asset_files::{reveal_in_explorer, Asset, Kind, CAN_REVEAL};
+use crate::game::EditorGame;
+use crate::asset_files::{
+    reveal_in_explorer, Asset, Kind, PackageAsset, ScanContext, CAN_REVEAL,
+};
 use crate::theme::{self, space};
 
 const LBL_FILTER: &str = "Filter";
@@ -18,6 +21,7 @@ const FILTER_WIDTH: f32 = 180.0;
 const DETAILS_WIDTH: f32 = 300.0;
 const LEAST_LIST_WIDTH: f32 = 200.0;
 const FILE_INDENT: f32 = 16.0;
+const NO_MODEL: &str = "No installed model yet: drop a .glb on the 3D viewport.";
 
 #[path = "files_state.rs"]
 mod state;
@@ -29,6 +33,8 @@ pub(super) struct FileDrag {
     pub(super) path: PathBuf,
     pub(super) name: String,
     pub(super) kind: Kind,
+    #[cfg_attr(not(feature = "models"), allow(dead_code))]
+    pub(super) installed: Option<PackageAsset>,
 }
 use state::{Picture, Row};
 
@@ -44,6 +50,7 @@ impl EditorApp {
             ui.weak("Save the scene to list the files of its project.");
             return;
         };
+        self.ui.files.context = self.scan_context();
         let state = &mut self.ui.files;
         state.follow(scene, ui.ctx());
         state.receive(ui.ctx());
@@ -54,20 +61,43 @@ impl EditorApp {
         }
     }
 
+    fn scan_context(&self) -> ScanContext {
+        ScanContext {
+            #[cfg(feature = "models")]
+            bindings: self.models.bindings.as_ref().map(|bindings| {
+                (bindings.base().to_path_buf(), bindings.document().project.clone())
+            }),
+            #[cfg(feature = "models")]
+            project: self.models.project.clone(),
+        }
+    }
+
     /// The scene the user asked to open, if any.
     fn list_and_details(&mut self, ui: &mut Ui) -> Option<PathBuf> {
         let mut open = None;
         let list_width = (ui.available_width() - DETAILS_WIDTH).max(LEAST_LIST_WIDTH);
         let height = ui.available_height();
+        let no_model = self.no_model_line();
         ui.horizontal_top(|ui| {
             let size = egui::vec2(list_width, height);
             ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
-                open = list(ui, &mut self.ui.files);
+                open = list(ui, &mut self.ui.files, no_model);
             });
             ui.separator();
             ui.vertical(|ui| self.file_details(ui));
         });
         open
+    }
+
+    /// How to get a usable model, shown by the Model filter when there is none.
+    fn no_model_line(&self) -> Option<&'static str> {
+        let files = &self.ui.files;
+        let wanted = cfg!(feature = "package-manager")
+            && self.editor.game() == EditorGame::Yard3D
+            && files.kind == Some(Kind::Model)
+            && files.scan.is_none()
+            && !files.has_installed_model();
+        wanted.then_some(NO_MODEL)
     }
 
     fn file_details(&mut self, ui: &mut Ui) {
@@ -82,6 +112,10 @@ impl EditorApp {
                 ui.strong(&asset.name);
                 ui.label(format!("Kind: {}", asset.kind.label()));
                 ui.label(format!("Size: {}", size_text(asset.bytes)));
+                if let Some(installed) = &asset.installed {
+                    ui.label(format!("Package: {}", installed.package));
+                    ui.label(format!("Asset: {}", installed.asset));
+                }
                 if asset.kind == Kind::Scene {
                     ui.weak("Double-click to open it.");
                 }
@@ -108,6 +142,11 @@ impl EditorApp {
     pub(super) fn file_is_listed(&self, path: &std::path::Path) -> bool {
         let listing = &self.ui.files.listing;
         let plain = std::fs::symlink_metadata(path).is_ok_and(|data| data.is_file());
+        // An installed model may live in a project outside the listed folder.
+        let installed = listing
+            .assets
+            .iter()
+            .any(|asset| asset.path == path && asset.installed.is_some());
         let inside = || {
             Some(
                 path.canonicalize()
@@ -115,7 +154,9 @@ impl EditorApp {
                     .starts_with(listing.root.canonicalize().ok()?),
             )
         };
-        listing.assets.iter().any(|asset| asset.path == path) && plain && inside() == Some(true)
+        listing.assets.iter().any(|asset| asset.path == path)
+            && plain
+            && (installed || inside() == Some(true))
     }
 
     /// Opens through the File > Open scene dialog, so its checks and its
@@ -184,7 +225,10 @@ fn kind_box(ui: &mut Ui, kind: &mut Option<Kind>) -> bool {
 }
 
 /// The scene the user double-clicked, if any.
-fn list(ui: &mut Ui, state: &mut State) -> Option<PathBuf> {
+fn list(ui: &mut Ui, state: &mut State, no_model: Option<&str>) -> Option<PathBuf> {
+    if let Some(line) = no_model {
+        ui.label(line);
+    }
     if state.rows.is_empty() && state.scan.is_none() {
         ui.weak("No matching files.");
     }
@@ -213,6 +257,7 @@ fn list(ui: &mut Ui, state: &mut State) -> Option<PathBuf> {
                         path: asset.path.clone(),
                         name: asset.name.clone(),
                         kind: asset.kind,
+                        installed: asset.installed.clone(),
                     });
                 }
                 if response.clicked() && !selected {

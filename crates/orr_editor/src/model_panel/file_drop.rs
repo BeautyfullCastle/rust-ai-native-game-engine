@@ -1,6 +1,6 @@
 //! Connecting a cooked model file of the project to a body, through the normal assignment.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use orr_reflect::Guid;
 
@@ -10,31 +10,31 @@ use crate::model_bindings;
 /// The largest dropped file that is compared with installed packages.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The installed package asset that holds the same bytes as a dropped file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FileModel {
-    pub(crate) package: String,
-    pub(crate) asset: String,
-}
+pub(crate) use crate::asset_files::PackageAsset as FileModel;
 
 impl ModelPanel {
-    /// Bindings name installed package assets only, so a loose file is matched by content.
-    pub(crate) fn file_model(&self, editor: &Editor, file: &Path) -> Result<FileModel, String> {
+    /// The project whose packages a drop on this scene can bind.
+    pub(crate) fn drop_root(&self, editor: &Editor) -> Result<PathBuf, String> {
         let scene = Self::local_scene(editor)?;
         let sidecar = Self::sidecar(&scene);
-        let root = match self
+        match self
             .bindings
             .as_ref()
             .filter(|_| self.scene_matches(editor))
         {
-            Some(bindings) => bindings.project_root()?,
-            None if sidecar.exists() => Bindings::open(sidecar)?.project_root()?,
+            Some(bindings) => bindings.project_root(),
+            None if sidecar.exists() => Bindings::open(sidecar)?.project_root(),
             None => {
                 let name = scene.file_name().and_then(|name| name.to_str());
                 let name = name.ok_or("Invalid local scene filename")?;
-                Bindings::create(sidecar, name.into(), self.project.clone())?.project_root()?
+                Bindings::create(sidecar, name.into(), self.project.clone())?.project_root()
             }
-        };
+        }
+    }
+
+    /// Bindings name installed package assets only, so a loose file is matched by content.
+    pub(crate) fn file_model(&self, editor: &Editor, file: &Path) -> Result<FileModel, String> {
+        let root = self.drop_root(editor)?;
         let size = std::fs::metadata(file).map_err(|error| error.to_string())?;
         if size.len() > MAX_FILE_BYTES {
             return Err("The model file is too large".into());
