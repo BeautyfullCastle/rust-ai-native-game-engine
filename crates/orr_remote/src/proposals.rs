@@ -44,12 +44,14 @@ pub struct GameHooks {
     pub metrics: Option<Arc<dyn Metrics + Send + Sync>>,
     /// The scripted player.
     pub bot: Option<Arc<BotFn>>,
+    /// The host runs a game that tools were not compiled with, whatever its name is.
+    pub user_game: bool,
 }
 
 impl GameHooks {
     /// Hooks for a game called `name`, with no metrics and no bot.
     pub fn new(name: &str) -> Self {
-        Self { name: name.to_string(), metrics: None, bot: None }
+        Self { name: name.to_string(), metrics: None, bot: None, user_game: false }
     }
 
     /// Sets the game's metrics.
