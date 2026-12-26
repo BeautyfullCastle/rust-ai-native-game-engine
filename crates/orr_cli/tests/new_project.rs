@@ -73,7 +73,8 @@ fn writes_the_project_without_a_host() {
     }
     assert!(read("src/main.rs").contains(".title(\"my_game\")"));
     assert!(read("README.md").starts_with("# my_game"));
-    assert_eq!(read(".gitignore"), "/target\n");
+    assert_eq!(read(".gitignore"), "/target\n/dist\n");
+    assert!(read("scenes/level.scene.yaml").starts_with("schema: orr.scene/1"));
     assert_eq!(fs::read(project.join("Cargo.lock")).unwrap(), fs::read(repo().join("Cargo.lock")).unwrap());
 }
 

@@ -1,0 +1,15 @@
+schema: orr.scene/1
+# The start of the level. The field goes from -4.5 to 4.5 on both axes.
+entities:
+  e_00000001:
+    name: player
+    Pos: { x: 0, y: 0 }
+    Score: { points: 0 }
+  e_00000002:
+    name: coin_left
+    Pos: { x: -2.5, y: 1.5 }
+    Coin: { value: 1 }
+  e_00000003:
+    name: coin_right
+    Pos: { x: 2.5, y: -1.5 }
+    Coin: { value: 1 }

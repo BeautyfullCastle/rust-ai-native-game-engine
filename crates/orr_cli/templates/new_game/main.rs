@@ -1,10 +1,13 @@
 //! Move the blue square with the arrow keys or W A S D and collect the yellow coins.
 
+use std::path::PathBuf;
+
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
     fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, InputContext, InterpMode, KeyCode, RenderItem, SceneView, Shape,
     Style, Transform2, Vec2, View2D, ViewContext,
 };
+use orr_reflect::{Reflect, TypeRegistry};
 use orr_sim::{fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimContext, System, FP};
 
 // ---- Simulation: the game rules. Use FP here, never f32, so every computer gets the same result. ----
@@ -24,21 +27,21 @@ pub struct Move {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, Pod, Zeroable, Reflect)]
 pub struct Pos {
     pub x: FP,
     pub y: FP,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, Pod, Zeroable, Reflect)]
 pub struct Score {
     pub points: u32,
 }
 
 /// Marks an entity as a coin.
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, Pod, Zeroable, Reflect)]
 pub struct Coin {
     pub value: u32,
 }
@@ -57,11 +60,8 @@ impl Game for Collect {
         builder.register_component::<Coin>("Coin");
     }
 
-    fn setup(frame: &mut Frame, _config: &()) {
-        let player = frame.spawn();
-        frame.add(player, Pos { x: FP::ZERO, y: FP::ZERO });
-        frame.add(player, Score { points: 0 });
-    }
+    // The player and the first coins are in scenes/level.scene.yaml.
+    fn setup(_frame: &mut Frame, _config: &()) {}
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
         fn_systems([spawn_coins, move_player, collect_coins]) // run in this order every tick
@@ -104,6 +104,13 @@ fn collect_coins(ctx: &mut SimContext<Collect>) {
     for coin in taken {
         ctx.frame.despawn(coin);
     }
+}
+
+/// The names the scene file uses; they match `register` above.
+fn scene_types(types: &mut TypeRegistry) {
+    types.register_component::<Pos>("Pos");
+    types.register_component::<Score>("Score");
+    types.register_component::<Coin>("Coin");
 }
 
 // ---- View: draws the game state and never changes it. f32 is fine here. ----
@@ -160,6 +167,18 @@ fn read_keys(keys: &InputContext) -> Move {
     }
 }
 
+/// A data file of the game: next to the program (`orr pack`), else in the project folder (`cargo run`).
+/// `orr pack` copies the folders `scenes` and `assets`.
+fn data_file(path: &str) -> PathBuf {
+    let program_folder = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)).unwrap_or_default();
+    let beside = program_folder.join(path);
+    match std::env::var_os("CARGO_MANIFEST_DIR") {
+        Some(project) if !beside.is_file() => PathBuf::from(project).join(path),
+        _ => beside,
+    }
+}
+
 fn main() -> Result<(), orr_app::Error> {
-    App::<Collect>::new().input(|keys, _slot| read_keys(keys)).view(Look).scene_view(ScoreText).title("{{name}}").run()
+    let level = data_file("scenes/level.scene.yaml");
+    App::<Collect>::new().scene(level, scene_types).input(|keys, _slot| read_keys(keys)).view(Look).scene_view(ScoreText).title("{{name}}").run()
 }

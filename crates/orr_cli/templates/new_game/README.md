@@ -9,16 +9,25 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-`cargo run --release` builds the version to share.
-
 To save a picture of the game after 240 ticks without playing:
 
 ```sh
 cargo run --profile iterate -- --ticks 240 --screenshot shot.png
 ```
 
+## Share
+
+```sh
+orr pack
+```
+
+Builds a release version into `dist/{{name}}`: the program and the `scenes` and `assets` folders.
+Give the whole folder to the player, who double-clicks the program. `orr help pack` has the details.
+
 ## Change
 
+- `scenes/level.scene.yaml` is the start of the level: where the player and the first coins are.
 - `src/main.rs` holds the whole game: the rules first, then the drawing.
+- Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.
 - `Cargo.toml` points at the engine folder. Update the two `path` values if you move the engine.
 - The engine tutorial is in `docs/tutorial` of the engine folder.
