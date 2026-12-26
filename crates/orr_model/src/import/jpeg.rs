@@ -7,6 +7,9 @@ use zune_jpeg::JpegDecoder;
 pub(super) const SIGNATURE: [u8; 3] = [0xff, 0xd8, 0xff];
 const SOS: u8 = 0xda;
 const EOI: u8 = 0xd9;
+const APP1: u8 = 0xe1;
+const APP2: u8 = 0xe2;
+const APP14: u8 = 0xee;
 /// Bytes put after each entropy coded segment of the control copy. FF would be a marker.
 const PADDING: [u8; 8] = [0x55; 8];
 /// Every block of every scan can end a segment; far above what a 2048 square image needs.
@@ -39,10 +42,7 @@ pub(super) fn decode(bytes: &[u8], remaining: usize, image: &Item, notes: &mut V
     let mut rgba8 = vec![0; pixels * 4];
     let samples = pixels * header.channels;
     decode_samples(bytes, header.channels, &mut rgba8[..samples]).map_err(fail)?;
-    // The decoder reads zeros past the end of a short segment and reports nothing.
-    // Data that is all there never reaches the padding, so both results are equal.
-    let mut control = vec![0; samples];
-    if decode_samples(&padded(bytes, &header.ends), header.channels, &mut control).is_err() || control != rgba8[..samples] {
+    if is_short(bytes, &header, &rgba8[..samples]) {
         return Err(fail("the image data is shorter than the image".into()));
     }
     super::expand_opaque(&mut rgba8, header.channels);
@@ -53,6 +53,12 @@ pub(super) fn decode(bytes: &[u8], remaining: usize, image: &Item, notes: &mut V
         notes.push(ImportNote::ColorProfileIgnored { image: image.clone() });
     }
     Ok(Image { width, height, rgba8 })
+}
+
+/// The decoder silently reads zeros past a short segment, so only complete data ignores padding.
+fn is_short(bytes: &[u8], header: &Header, decoded: &[u8]) -> bool {
+    let mut control = vec![0; decoded.len()];
+    decode_samples(&padded(bytes, &header.ends), header.channels, &mut control).is_err() || control != decoded
 }
 
 fn decode_samples(bytes: &[u8], channels: usize, out: &mut [u8]) -> Result<(), String> {
@@ -78,8 +84,7 @@ fn padded(bytes: &[u8], ends: &[usize]) -> Vec<u8> {
     copy
 }
 
-/// Walks every marker up to the end of image. The decoder accepts some cut
-/// files and fills the rest with a flat color, so the end must be present.
+/// Walks every marker; the end of image is required because the decoder accepts some cut files.
 fn scan(bytes: &[u8]) -> Result<Header, String> {
     let cut = || "the file is truncated".to_owned();
     if !bytes.starts_with(&SIGNATURE) {
@@ -89,26 +94,11 @@ fn scan(bytes: &[u8]) -> Result<Header, String> {
     let (mut frame, mut turned, mut profile, mut ends) = (None, false, false, Vec::new());
     let (mut progressive, mut first_scan) = (false, true);
     loop {
-        match bytes.get(at) {
-            Some(0xff) => {}
-            Some(_) => return Err(format!("no marker at byte {at}")),
-            None => return Err(cut()),
-        }
-        while bytes.get(at) == Some(&0xff) {
-            at += 1;
-        }
-        let marker = *bytes.get(at).ok_or_else(cut)?;
-        at += 1;
+        let marker = next_marker(bytes, &mut at)?;
         if marker == EOI {
             break;
         }
-        if matches!(marker, 0x00..=0x01 | 0xd0..=0xd8) {
-            return Err(format!("unexpected marker {marker:#04x}"));
-        }
-        let length = bytes.get(at..at + 2).ok_or_else(cut)?;
-        let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
-        let body = bytes.get(at + 2..at + length).ok_or_else(cut)?;
-        at += length;
+        let body = segment(bytes, &mut at).ok_or_else(cut)?;
         match marker {
             0xc0..=0xc2 if frame.is_none() => {
                 progressive = marker == 0xc2;
@@ -116,16 +106,15 @@ fn scan(bytes: &[u8]) -> Result<Header, String> {
             }
             0xc4 | 0xcc => {}
             0xc0..=0xcf => return Err("only one baseline or progressive Huffman frame is supported".into()),
-            0xe1 => turned |= body.strip_prefix(b"Exif\0\0").is_some_and(is_turned),
-            0xe2 => profile |= body.starts_with(b"ICC_PROFILE\0"),
+            APP1 => turned |= body.strip_prefix(b"Exif\0\0").and_then(orientation).is_some_and(|o| (2..=8).contains(&o)),
+            APP2 => profile |= body.starts_with(b"ICC_PROFILE\0"),
             // Adobe transform 0 means the three channels are stored without a YCbCr transform.
-            0xee if body.starts_with(b"Adobe") && body.get(11) != Some(&1) => {
+            APP14 if body.starts_with(b"Adobe") && body.get(11) != Some(&1) => {
                 return Err("CMYK, YCCK and RGB-stored (Adobe marker) files are not supported".into());
             }
             SOS => {
                 at = scan_data_end(bytes, at, &mut ends)?;
-                // The decoder has to meet the marker that ends the first progressive
-                // scan while it still reads that scan, so that one is not padded.
+                // The decoder must see the marker that ends the first progressive scan inside it.
                 if progressive && first_scan {
                     ends.pop();
                 }
@@ -138,6 +127,32 @@ fn scan(bytes: &[u8]) -> Result<Header, String> {
         Some((width, height, channels)) if !first_scan => Ok(Header { width, height, channels, turned, profile, ends }),
         _ => Err("no image data".into()),
     }
+}
+
+/// Reads the marker at `at`, past any fill bytes.
+fn next_marker(bytes: &[u8], at: &mut usize) -> Result<u8, String> {
+    let cut = || "the file is truncated".to_owned();
+    if *bytes.get(*at).ok_or_else(cut)? != 0xff {
+        return Err(format!("no marker at byte {at}"));
+    }
+    while bytes.get(*at) == Some(&0xff) {
+        *at += 1;
+    }
+    let marker = *bytes.get(*at).ok_or_else(cut)?;
+    *at += 1;
+    match marker {
+        0x00..=0x01 | 0xd0..=0xd8 => Err(format!("unexpected marker {marker:#04x}")),
+        _ => Ok(marker),
+    }
+}
+
+/// The body of the length prefixed segment at `at`, `None` when it is cut.
+fn segment<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
+    let length = bytes.get(*at..*at + 2)?;
+    let length = usize::from(u16::from_be_bytes([length[0], length[1]]));
+    let body = bytes.get(*at + 2..*at + length)?;
+    *at += length;
+    Some(body)
 }
 
 /// Width, height and channel count of a start-of-frame segment.
@@ -174,11 +189,7 @@ fn scan_data_end(bytes: &[u8], mut from: usize, ends: &mut Vec<usize>) -> Result
     }
 }
 
-/// Whether the TIFF block of an EXIF segment asks for a rotation or a mirror.
-fn is_turned(tiff: &[u8]) -> bool {
-    orientation(tiff).is_some_and(|value| (2..=8).contains(&value))
-}
-
+/// The orientation tag of the first directory in an EXIF TIFF block.
 fn orientation(tiff: &[u8]) -> Option<u16> {
     let big = tiff.starts_with(b"MM");
     let short = |at: usize| {
