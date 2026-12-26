@@ -8,9 +8,6 @@
 //! On Windows it opens no terminal of its own (`console.rs`).
 use std::path::PathBuf;
 
-#[cfg(windows)]
-mod console;
-
 use orr_editor::cli::{Args, USAGE};
 use orr_editor::editor::Editor;
 use orr_editor::game::EditorGame;
@@ -20,13 +17,13 @@ use orr_remote::{Auth, ServerConfig, TokenEntry};
 fn fail(msg: &str) -> ! {
     eprintln!("{msg}");
     #[cfg(windows)]
-    console::report(msg);
+    orr_editor::console::report(msg);
     std::process::exit(2);
 }
 
 fn main() {
     #[cfg(windows)]
-    console::start();
+    orr_editor::console::start();
     let args = match Args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(m) if m == USAGE => {

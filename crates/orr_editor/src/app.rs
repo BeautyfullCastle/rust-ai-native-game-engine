@@ -274,6 +274,7 @@ pub struct UiState {
     close_review: close_review::State,
     /// The tool and the drag of the 3D viewport handles.
     gizmo: gizmo::State,
+    waiting_bodies: std::collections::VecDeque<bodies::WaitingBody>,
     /// Window-only layout preference. Does not change simulation or input ownership.
     pub viewport_focus: bool,
     /// Where the panels are, and the user's saved layouts (see [`crate::dock`]).
@@ -1361,6 +1362,8 @@ impl EditorApp {
         }
         // The host simulates and edits on its own; this takes in what it says (never waits for it).
         self.editor.pump();
+        self.add_waiting_bodies();
+        if !self.ui.waiting_bodies.is_empty() { ctx.request_repaint(); }
         #[cfg(feature="terrain-surface")]
         {
             self.terrain_surface.state.operation_blocked = self.terrain_ramp.active() || self.navigation_endpoint.armed().is_some();

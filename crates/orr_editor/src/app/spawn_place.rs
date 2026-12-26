@@ -29,12 +29,8 @@ enum Seen {
 impl EditorApp {
     /// The center for a new body with these half extents. A dynamic body that finds its place
     /// taken goes up; a `fixed` one goes along +X, so that it does not end up as a roof.
-    /// `None`, with the reason reported, while the view is behind the scene.
-    pub(super) fn spawn_place(&mut self, half: FPVec3, fixed: bool) -> Option<FPVec3> {
-        if !self.editor.yard_rows_coherent() {
-            self.editor.error("Wait for the scene to update");
-            return None;
-        }
+    /// Call only while [`crate::Editor::yard_rows_coherent`]: older rows miss bodies.
+    pub(super) fn spawn_place(&self, half: FPVec3, fixed: bool) -> FPVec3 {
         let half = [half.x.to_f32(), half.y.to_f32(), half.z.to_f32()];
         let mut solids: Vec<(Entity, Bounds)> = self.editor.yard_frame().solids().collect();
         let (mut point, seen) = self.looked_at(&solids, half);
@@ -55,7 +51,7 @@ impl EditorApp {
         center[1] = free_along(&mut solids, center, half, 1).min(LIMIT);
 
         let [x, y, z] = center.map(|value| fp_of_f64(f64::from(value)).unwrap_or(FP::ZERO));
-        Some(FPVec3::new(x, y, z))
+        FPVec3::new(x, y, z)
     }
 
     /// The point in the middle of the view, else the camera's focus point.

@@ -51,6 +51,8 @@ pub mod app;
 mod asset_files;
 pub mod backend;
 pub mod cli;
+#[cfg(windows)]
+pub mod console;
 pub mod diagnostics;
 pub mod dock;
 pub mod editor;
