@@ -140,6 +140,8 @@ cargo run -p orr_editor --release -- --game hull-yard
 - A changed shape (any kind or size) sets the body's `inv_mass` and `inv_inertia`
   from that shape at density 1, in the same undo step. Set other values afterwards.
   A shape changed during Play keeps the old mass.
+- A game that uses sensors also calls `register_sensors_reflect` after it. `Collider`
+  then has an on/off `sensor` field, off in a scene file that leaves it out.
 - The viewport gets the meshes from `EditorGame::hull_meshes`, which is empty for
   games without hulls. A new game with hulls adds its set there.
 
@@ -181,7 +183,11 @@ A composed frame draws the hulls of its `ImportedBatch::Procedural` list, after
 hidden hulls out of the main pass only, and hulls hide nothing. Each hull index in
 a list counts as one draw against the model draw and caster budgets.
 
-The sample is `HullYard` (`orr_games::hull_yard_game`):
+The sample is `HullYard` (`orr_games::hull_yard_game`). A sensor zone in its middle
+reports enter and exit as game events, and `bodies_inside` counts the dynamic bodies
+in it. A sensor is drawn as a wire in its own color by `yard3d_view::fill_list` (a hull
+as its half extent box), casts no shadow, is left out of the irradiance bake, and is
+picked only where no solid is under the pointer.
 
 ```sh
 cargo run -p orr_sample --release --bin hulls

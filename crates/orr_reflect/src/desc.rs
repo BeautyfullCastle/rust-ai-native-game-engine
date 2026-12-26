@@ -191,6 +191,8 @@ pub enum Kind {
     Bool {
         /// Storage size in bytes.
         width: usize,
+        /// When not zero, the flag is only these bits and writing keeps the others.
+        mask: u64,
     },
     /// An integer.
     Int {
@@ -339,7 +341,16 @@ impl TypeDesc {
 
     /// A flag stored in `width` bytes (1 or 4).
     pub fn bool_of_width(width: usize) -> Self {
-        Self::new(Kind::Bool { width })
+        Self::new(Kind::Bool { width, mask: 0 })
+    }
+    /// A flag held in the bits `mask` of an unsigned integer of `width` bytes. The other
+    /// bits are kept on write, and a scene file that leaves the field out means off.
+    pub fn bit(width: usize, mask: u64) -> Self {
+        Self::new(Kind::Bool { width, mask })
+    }
+    /// True for a [`bit`](Self::bit): a scene file may leave the field out.
+    pub(crate) fn is_bit(&self) -> bool {
+        matches!(self.kind, Kind::Bool { mask, .. } if mask != 0)
     }
     /// An integer.
     pub fn int(int: IntKind) -> Self {
@@ -401,7 +412,7 @@ impl TypeDesc {
     /// Size in bytes of the bytes this type covers (0 for a list).
     pub fn size(&self) -> usize {
         match &self.kind {
-            Kind::Bool { width } | Kind::Enum { width, .. } | Kind::Flags { width, .. } => *width,
+            Kind::Bool { width, .. } | Kind::Enum { width, .. } | Kind::Flags { width, .. } => *width,
             Kind::Int { int, .. } => int.size(),
             Kind::Fixed { .. } | Kind::Entity => 8,
             Kind::Fixed32 { .. } => 4,
@@ -501,7 +512,10 @@ impl TypeDesc {
     /// Reads the value from `bytes` (at least [`size`](Self::size) bytes).
     pub fn read(&self, bytes: &[u8]) -> Value {
         match &self.kind {
-            Kind::Bool { width } => Value::Bool(ne_uint(&bytes[..*width]) != 0),
+            Kind::Bool { width, mask } => {
+                let raw = ne_uint(&bytes[..*width]);
+                Value::Bool(if *mask == 0 { raw != 0 } else { raw & mask != 0 })
+            }
             Kind::Int { int, .. } => {
                 Value::Int(ne_int(&bytes[..int.size()], matches!(int, IntKind::I8 | IntKind::I16 | IntKind::I32 | IntKind::I64)))
             }
@@ -687,7 +701,15 @@ impl TypeDesc {
 
     fn write_checked(&self, bytes: &mut [u8], v: &Value) -> Result<(), ReflectError> {
         match (&self.kind, v) {
-            (Kind::Bool { width }, Value::Bool(b)) => put_ne_uint(&mut bytes[..*width], u64::from(*b)),
+            (Kind::Bool { width, mask }, Value::Bool(b)) => {
+                let field = &mut bytes[..*width];
+                let raw = match (*mask, *b) {
+                    (0, _) => u64::from(*b),
+                    (mask, true) => ne_uint(field) | mask,
+                    (mask, false) => ne_uint(field) & !mask,
+                };
+                put_ne_uint(field, raw);
+            }
             (Kind::Int { int, .. }, Value::Int(n)) => put_ne_uint(&mut bytes[..int.size()], *n as u64),
             (Kind::Fixed { .. }, Value::Fixed(x)) => bytes[..8].copy_from_slice(&x.raw().to_ne_bytes()),
             (Kind::Fixed32 { .. }, Value::Fixed32(x)) => bytes[..4].copy_from_slice(&x.raw().to_ne_bytes()),

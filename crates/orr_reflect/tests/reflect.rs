@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use orr_ecs::Entity;
 use orr_fp::{fp, FPVec2, FP};
-use orr_reflect::{Kind, ReflectError, TypeKind, Value};
+use orr_reflect::{FieldDesc, Kind, ReflectError, TypeDesc, TypeKind, Value};
 
 #[test]
 fn types_are_listed_sorted_with_kind_and_fields() {
@@ -22,7 +22,7 @@ fn types_are_listed_sorted_with_kind_and_fields() {
     let fields: Vec<&str> = health.fields().iter().map(|f| f.name.as_str()).collect();
     assert_eq!(fields, ["current", "max", "alive"]);
     assert_eq!(health.doc(), "Hit points.");
-    assert!(matches!(health.fields()[2].ty.kind, Kind::Bool { width: 4 }));
+    assert!(matches!(health.fields()[2].ty.kind, Kind::Bool { width: 4, .. }));
     let t = reg.get("Transform").unwrap();
     assert_eq!(t.fields()[0].doc, "World position.");
     assert_eq!(t.fields()[1].doc, "Heading in degrees.");
@@ -226,4 +226,16 @@ fn asset_paths_are_relative_and_end_in_an_extension_of_their_kind() {
     }
     assert_eq!(orr_reflect::asset_extensions("model"), ["glb", "gltf"]);
     assert!(orr_reflect::asset_extensions("unknown").is_empty());
+}
+
+#[test]
+fn a_bit_flag_keeps_the_other_bits_of_its_integer() {
+    let desc = TypeDesc::structure(4, vec![FieldDesc::new("ghost", 0, TypeDesc::bit(4, 2))]);
+    let mut bytes = 0b1001u32.to_ne_bytes();
+    let on = |value| Value::Struct(vec![("ghost".into(), Value::Bool(value))]);
+    assert_eq!(desc.read(&bytes), on(false));
+    desc.write(&mut bytes, &on(true)).unwrap();
+    assert_eq!((u32::from_ne_bytes(bytes), desc.read(&bytes)), (0b1011, on(true)));
+    desc.write(&mut bytes, &on(false)).unwrap();
+    assert_eq!(u32::from_ne_bytes(bytes), 0b1001);
 }

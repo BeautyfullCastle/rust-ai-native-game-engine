@@ -12,7 +12,7 @@ use orr_reflect::{
 };
 
 use crate::{
-    HullSet, SHAPE_HULL, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, Body, Collider, ContactCache, JOINT_BALL, JOINT_HINGE,
+    HullSet, SHAPE_HULL, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, Body, COLLIDER_SENSOR, Collider, ContactCache, JOINT_BALL, JOINT_HINGE,
     JOINT_LIMIT, JOINT_MOTOR, JOINT_PRISMATIC, JOINT_ROD, JOINT_ROPE, JOINT_SPRING, Joint, PhysicsConfig, PhysicsState, SHAPE_BOX,
     SHAPE_CAPSULE, SHAPE_SPHERE, Shape,
 };
@@ -695,11 +695,59 @@ pub fn register_reflect_with_hulls<C: HullCatalog>(types: &mut TypeRegistry) {
     types.override_desc("orr_physics3d::Collider", collider_desc(hull_shape_desc::<C>()), shape_mass::<C>);
 }
 
+/// Adds an on/off `sensor` field to `Collider`, for a game that calls
+/// [`crate::register_sensors`]. Call it after [`register_reflect`] or
+/// [`register_reflect_with_hulls`], which replace the descriptor. Other games keep their schema.
+pub fn register_sensors_reflect(types: &mut TypeRegistry) {
+    let field = FieldDesc::new("sensor", offset_of!(Collider, flags), TypeDesc::bit(4, u64::from(COLLIDER_SENSOR)))
+        .with_doc("Reports what overlaps it and lets everything through.");
+    types.add_field("orr_physics3d::Collider", field);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use orr_ecs::{ComponentRegistryBuilder, FrameList};
     use orr_reflect::{Scene, SceneIndex};
+
+    struct NoHulls;
+
+    impl HullCatalog for NoHulls {
+        const NAMES: &'static [&'static str] = &[];
+
+        fn hulls() -> &'static HullSet {
+            static EMPTY: std::sync::LazyLock<HullSet> = std::sync::LazyLock::new(|| HullSet::new(Vec::new()));
+            &EMPTY
+        }
+    }
+
+    #[test]
+    fn the_sensor_field_is_opt_in_and_composes_with_hulls() {
+        let collider = |types: &TypeRegistry| types.get("orr_physics3d::Collider").unwrap().clone();
+        let names = |types: &TypeRegistry| collider(types).fields().iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        let mut plain = TypeRegistry::new();
+        register_reflect(&mut plain);
+        assert_eq!(names(&plain), ["shape", "restitution", "friction", "layer", "mask"]);
+
+        let mut both = TypeRegistry::new();
+        register_reflect_with_hulls::<NoHulls>(&mut both);
+        register_sensors_reflect(&mut both);
+        assert_eq!(names(&both), ["shape", "restitution", "friction", "layer", "mask", "sensor"]);
+        assert!(collider(&both).follow_up().is_some(), "the mass follow-up of the hulls stays");
+        let kinds = |types: &TypeRegistry| format!("{:?}", collider(types).fields()[0].ty);
+        assert!(kinds(&both).contains("hull"));
+        assert!(!both.legacy_json_schema().is_empty() && both.legacy_json_schema().contains("\"sensor\""));
+        assert!(!plain.legacy_json_schema().contains("\"sensor\""));
+
+        let other = 1 << 7;
+        let mut bytes = bytemuck::bytes_of(&Collider { flags: other, ..Collider::new(Shape::sphere(FP::ONE)) }).to_vec();
+        let info = collider(&both);
+        info.set(&mut bytes, "sensor", Value::Bool(true)).unwrap();
+        assert_eq!(bytemuck::pod_read_unaligned::<Collider>(&bytes).flags, other | COLLIDER_SENSOR);
+        assert_eq!(info.get(&bytes, "sensor").unwrap(), Value::Bool(true));
+        info.set(&mut bytes, "sensor", Value::Bool(false)).unwrap();
+        assert_eq!(bytemuck::pod_read_unaligned::<Collider>(&bytes).flags, other);
+    }
 
     fn nonempty_target() -> (TypeRegistry, Frame, u32) {
         let mut builder = ComponentRegistryBuilder::new();

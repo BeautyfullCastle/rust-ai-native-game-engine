@@ -1,6 +1,6 @@
 //! `HullYard`: convex hull colliders falling on a floor, together with a box,
-//! a sphere and a capsule. A small sample of `orr_physics3d` hulls; it takes
-//! no input.
+//! a sphere and a capsule, through a sensor zone in the middle that reports who
+//! is inside. A small sample of `orr_physics3d` hulls and sensors; it takes no input.
 //!
 //! This is sim code: no floats, no wall clock, no hash maps.
 #![deny(clippy::float_arithmetic)]
@@ -8,13 +8,41 @@
 
 use std::sync::{Arc, LazyLock};
 
-use orr_ecs::{ComponentRegistryBuilder, Frame};
+use bytemuck::{Pod, Zeroable};
+use orr_ecs::{ComponentRegistryBuilder, Entity, Frame};
 use orr_fp::{fp, FPQuat, FPVec3, FrameRng, FP};
-use orr_physics3d::{init, register, spawn_body, Body, Collider, Hull, HullCatalog, HullSet, PhysicsConfig, PhysicsSystem, Shape};
+use orr_physics3d::{
+    init, overlaps, register, register_sensors, spawn_body, Body, Collider, Hull, HullCatalog, HullSet, PhysicsConfig,
+    PhysicsSystem, Shape, TriggerEvent, BODY_DYNAMIC, TRIGGER_ENTER,
+};
 use orr_reflect::TypeRegistry;
 use orr_sim::{Game, System};
 
-pub use crate::yard3d_game::{NoCommand, NoEvent};
+pub use crate::yard3d_game::NoCommand;
+
+/// A sensor overlap of the zone (or of an authored sensor) started or ended.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct ZoneEvent {
+    /// Lower-indexed entity of the pair.
+    pub a: Entity,
+    /// Higher-indexed entity of the pair.
+    pub b: Entity,
+    /// 1 on enter, 0 on exit.
+    pub entered: u32,
+    /// Explicit padding.
+    pub _pad: u32,
+}
+
+fn zone_event(t: TriggerEvent) -> ZoneEvent {
+    ZoneEvent { a: t.a, b: t.b, entered: u32::from(t.kind == TRIGGER_ENTER), _pad: 0 }
+}
+
+/// Dynamic bodies overlapping the sensor `zone` in the last step.
+pub fn bodies_inside(frame: &Frame, zone: Entity) -> u32 {
+    let dynamic = |e: Entity| frame.get::<Body>(e).is_some_and(|b| b.kind == BODY_DYNAMIC);
+    overlaps(frame).iter().filter(|p| (p.a == zone && dynamic(p.b)) || (p.b == zone && dynamic(p.a))).count() as u32
+}
 
 /// Fixed sim rate of the sample.
 pub const TICK_RATE: u32 = 60;
@@ -26,7 +54,7 @@ pub const CRATE: u32 = 2;
 pub const DROPS: u32 = 30;
 
 /// Folded with the hull hash into the build id.
-const CODE_ID: u64 = 0x4855_4C4C_5941_5244;
+const CODE_ID: u64 = 0x4855_4C4C_5941_5245;
 const LAYOUT_SEED: u64 = 0x5EED_0481;
 
 static HULLS: LazyLock<Arc<HullSet>> = LazyLock::new(|| Arc::new(HullSet::new(vec![wedge(), rock(), crate_hull()])));
@@ -46,9 +74,10 @@ impl HullCatalog for Names {
     }
 }
 
-/// Registers the types of a `HullYard` scene file. Its colliders can name a hull.
+/// Registers the types of a `HullYard` scene file. Its colliders can name a hull and be sensors.
 pub fn register_reflect(types: &mut TypeRegistry) {
     orr_physics3d::register_reflect_with_hulls::<Names>(types);
+    orr_physics3d::register_sensors_reflect(types);
 }
 
 /// The value for `SessionConfig::build_id`: peers with other hulls are refused at join.
@@ -120,11 +149,12 @@ pub struct HullYard;
 impl Game for HullYard {
     type Input = u32;
     type Command = NoCommand;
-    type Event = NoEvent;
+    type Event = ZoneEvent;
     type Config = ();
 
     fn register(builder: &mut ComponentRegistryBuilder) {
         register(builder);
+        register_sensors(builder);
     }
 
     fn setup(frame: &mut Frame, (): &()) {
@@ -151,9 +181,13 @@ impl Game for HullYard {
             let (body, collider) = drop_body(i, pos);
             spawn_body(frame, body.with_rotation(turn), collider);
         }
+        // Spawned last so the other entities keep their indices. It starts above the floor,
+        // which is static and would otherwise count as an overlap.
+        let zone = Collider::new(Shape::cuboid(fp!(3), fp!(1), fp!(3))).sensor();
+        spawn_body(frame, Body::new_static(v3(FP::ZERO, fp!(1.05), FP::ZERO)), zone);
     }
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        vec![Box::new(PhysicsSystem::<Self>::with_hulls(HULLS.clone()))]
+        vec![Box::new(PhysicsSystem::<Self>::with_hulls(HULLS.clone()).with_triggers(zone_event))]
     }
 }

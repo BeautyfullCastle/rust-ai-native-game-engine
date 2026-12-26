@@ -114,6 +114,8 @@
 //! - A sensor never wakes a body or carries one. Changing a solid collider to
 //!   a sensor does not wake what rests on it: call [`wake`].
 //! - External static geometry ([`step_with_static_contacts`]) is not sensed.
+//! - Scene files, the inspector and ERP see the `sensor` flag only in a game that
+//!   also calls [`register_sensors_reflect`].
 //!
 //! # Sleeping
 //!
@@ -146,9 +148,8 @@
 //!
 //! # Not included yet
 //!
-//! Continuous collision detection, sensors in the editor and in scene files,
-//! gyroscopic torque (angular velocity is integrated as a world-frame
-//! vector, which is stable but not exact for spinning non-spherical
+//! Continuous collision detection, gyroscopic torque (angular velocity is
+//! integrated as a world-frame vector, which is stable but not exact for spinning non-spherical
 //! bodies), a circular friction cone (each tangent is clamped on its
 //! own), shape casts of boxes and capsules.
 #![deny(clippy::disallowed_types)]
@@ -180,7 +181,7 @@ pub use hull::{
     MAX_HULL_VERTICES, MIN_HULL_THICKNESS,
 };
 pub use query::{raycast, raycast_with_hulls, sphere_cast, sphere_cast_with_hulls, QueryFilter, RayHit};
-pub use reflection::{register_joints_reflect, register_reflect, register_reflect_with_hulls, HullCatalog};
+pub use reflection::{register_joints_reflect, register_reflect, register_reflect_with_hulls, register_sensors_reflect, HullCatalog};
 pub use sensors::{overlaps, register_sensors, OverlapPair, PhysicsSensors, TriggerEvent, TRIGGER_ENTER, TRIGGER_EXIT};
 pub use sleep::{apply_impulse, is_asleep, set_velocity, wake, wake_all};
 pub use step::{step, step_probed, Phase, Scratch, StepStats};

@@ -228,6 +228,7 @@ impl YardFrame {
         rows: &[EntityRow],
     ) -> Option<Target> {
         let (origin, direction) = camera.screen_ray(pixel, size);
+        // A sensor is picked only where no solid is: what it holds stays clickable.
         self.items
             .iter()
             .filter_map(|item| {
@@ -241,10 +242,10 @@ impl YardFrame {
                 let d = orr_render::math3::quat_rotate(inv, direction);
                 let t = ray_box(o, d, half_extents(item.style.shape))?;
                 let target = rows.iter().find(|row| row.entity == item.entity)?.target();
-                Some((t, target))
+                Some((orr_sample::yard3d_view::is_sensor_style(&item.style), t, target))
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, target)| target)
+            .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+            .map(|(_, _, target)| target)
     }
 }
 fn half_extents(shape: Shape3) -> [f32; 3] {
