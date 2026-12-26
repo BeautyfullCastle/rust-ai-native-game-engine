@@ -75,14 +75,58 @@ type Offline<G> = InProc<G, PlayHost<G>>;
 enum Driver<G: Game> {
     Offline(Box<Offline<G>>),
     Net(Box<Threaded<G>>),
+    /// `--erp`: a host that tools can reach, on a thread of this process.
+    #[cfg(feature = "erp")]
+    Tools(Box<crate::erp::Tools<G>>),
 }
 
 impl<G: Game> Driver<G> {
-    /// Runs `n` ticks now. Only an offline run can: a relay client follows the clock of the server.
+    /// Runs `n` ticks now. Only an offline run can: a relay client follows the clock of the server,
+    /// and `--erp` refuses `--ticks`.
     fn step(&mut self, n: u32) {
         match self {
             Driver::Offline(bridge) => bridge.step(n),
             Driver::Net(bridge) => bridge.step(n),
+            #[cfg(feature = "erp")]
+            Driver::Tools(_) => {}
+        }
+    }
+
+    /// The game wants to stand still, or goes on. A tool host keeps the clock, so it is told.
+    /// `false`: not told yet (the game has no session), say it again.
+    fn set_paused(&self, _paused: bool) -> bool {
+        match self {
+            Driver::Offline(_) | Driver::Net(_) => true,
+            #[cfg(feature = "erp")]
+            Driver::Tools(tools) => tools.set_paused(_paused),
+        }
+    }
+
+    /// A tool paused or stopped the game: no tick will see what is pressed now.
+    fn held_by_tools(&self) -> bool {
+        match self {
+            Driver::Offline(_) | Driver::Net(_) => false,
+            #[cfg(feature = "erp")]
+            Driver::Tools(tools) => !tools.is_running(),
+        }
+    }
+
+    /// Says when the game closes over level edits of a tool that nobody saved.
+    fn warn_unsaved(&self) {
+        #[cfg(feature = "erp")]
+        if let Driver::Tools(tools) = self {
+            if tools.has_unsaved_edits() {
+                eprintln!("tools: the level was changed and not saved (`orr save --write` before closing keeps changes)");
+            }
+        }
+    }
+
+    /// Fails when the tool host of `--erp` is gone.
+    fn report(&mut self) -> Result<(), String> {
+        match self {
+            Driver::Offline(_) | Driver::Net(_) => Ok(()),
+            #[cfg(feature = "erp")]
+            Driver::Tools(tools) => tools.report(),
         }
     }
 }
@@ -92,6 +136,8 @@ macro_rules! delegate {
         match $self {
             Driver::Offline(bridge) => bridge.$method($($arg),*),
             Driver::Net(bridge) => bridge.$method($($arg),*),
+            #[cfg(feature = "erp")]
+            Driver::Tools(bridge) => bridge.$method($($arg),*),
         }
     };
 }
@@ -859,6 +905,43 @@ impl<G: Game> App<G> {
         Ok(Driver::Net(Box::new(joined.bridge)))
     }
 
+    /// `--erp`: the game runs in a host that tools can reach, and this window is its view.
+    #[cfg(feature = "erp")]
+    pub(crate) fn build_tools(&mut self, args: &Args) -> Result<crate::erp::Tools<G>, Error> {
+        self.check_player_data()?;
+        let Some(bind) = args.erp_address()? else { return Err(Error("no --erp address".to_string())) };
+        let scene = self.scene.take().ok_or_else(|| Error("--erp needs a level file: build the game with .scene(path, types)".to_string()))?;
+        if self.bot.take().is_some() {
+            eprintln!("tools: the bot does not run with --erp; its players get no input");
+        }
+        let setup = crate::erp::Setup {
+            bind,
+            tokens: args.erp_tokens.clone(),
+            scene,
+            players: self.players.max(self.local_players),
+            local_players: self.local_players,
+            seed: self.seed,
+            tick_rate: self.tick_rate,
+            player_data: std::mem::take(&mut self.player_data),
+        };
+        let tools = crate::erp::Tools::start(setup)?;
+        eprintln!("tools: serving ERP on {} (try: orr --erp {} status)", tools.url(), tools.url());
+        if !args.erp_tokens.is_empty() && !bind.ip().is_loopback() {
+            eprintln!("tools: other computers can reach this address, and the connection is not encrypted");
+        }
+        Ok(tools)
+    }
+
+    #[cfg(feature = "erp")]
+    fn tool_driver(&mut self, args: &Args) -> Result<Driver<G>, Error> {
+        Ok(Driver::Tools(Box::new(self.build_tools(args)?)))
+    }
+
+    #[cfg(not(feature = "erp"))]
+    fn tool_driver(&mut self, _args: &Args) -> Result<Driver<G>, Error> {
+        Err(Error("this build of the game has no tool host; build it with `--features orr_app/erp`".to_string()))
+    }
+
     /// The remembered keys (see [`App::remember_keys`]). A screenshot does not depend on them.
     fn resolve_keys(&mut self, screenshot: bool) -> Result<(), Error> {
         match self.keys_place.take() {
@@ -906,7 +989,9 @@ impl<G: Game> App<G> {
         self.resolve_mouse(args.screenshot.is_some())?;
         let window_mode = self.resolve_window(&args)?;
         let mode = args.mode()?;
+        let tools = args.erp.is_some();
         let (bridge, server) = match &mode {
+            RunMode::Offline if tools => (self.tool_driver(&args)?, None),
             RunMode::Offline => (Driver::Offline(Box::new(self.build_bridge()?)), None),
             RunMode::Host { bind } => {
                 let (bridge, server) = self.build_hosted(*bind)?;
@@ -917,6 +1002,7 @@ impl<G: Game> App<G> {
         let parts = self.parts.take();
         match &parts {
             Some(parts) => self.resolve_saves(parts)?,
+            None if self.saves.is_some() && tools => eprintln!("save slots: a run with --erp has none"),
             None if self.saves.is_some() => eprintln!("save slots: a networked run has none (networked games do not load saves)"),
             None => {}
         }
@@ -938,8 +1024,9 @@ impl<G: Game> App<G> {
             keys.assign(*slot, *device);
         }
         let capture = Capture::new(self.capture.take().filter(|_| args.screenshot.is_none()));
-        let leave = self.leave.take().filter(|_| is_played(&args, networked));
-        if let Some((slot, every, label)) = self.autosave.take().filter(|_| is_played(&args, networked)) {
+        // With --erp the player leaves the window to use the tools; the game must go on.
+        let leave = self.leave.take().filter(|_| is_played(&args, networked) && !tools);
+        if let Some((slot, every, label)) = self.autosave.take().filter(|_| is_played(&args, networked) && !tools) {
             self.views.autosave_keeping(&slot, every, self.keep_autosaves, label);
         }
         let mut runner = Runner {
@@ -957,10 +1044,11 @@ impl<G: Game> App<G> {
             epoch: None,
             views: self.views,
             parts,
-            hotkeys: if networked { Vec::new() } else { std::mem::take(&mut self.hotkeys) },
+            hotkeys: if networked || tools { Vec::new() } else { std::mem::take(&mut self.hotkeys) },
             hot: Vec::new(),
             capture,
             pause: self.pause.take(),
+            told_paused: false,
             leave,
             focus: Focus::default(),
             wheel_echo: WheelEcho::default(),
@@ -969,6 +1057,7 @@ impl<G: Game> App<G> {
             _server: server,
         };
         let ran = event_loop.run_app(&mut runner).map_err(|e| Error(format!("run: {e}")));
+        runner.bridge.warn_unsaved();
         runner.views.store_audio();
         if let Err(error) = runner.views.finish_autosave() {
             eprintln!("the last autosave was not written: {error}");
@@ -979,7 +1068,7 @@ impl<G: Game> App<G> {
 }
 
 /// The scene file and the types that read it, checked against the types of `G`.
-fn read_scene<G: Game>(source: &SceneSource) -> Result<(Scene, TypeRegistry), Error> {
+pub(crate) fn read_scene<G: Game>(source: &SceneSource) -> Result<(Scene, TypeRegistry), Error> {
     let text = std::fs::read_to_string(&source.path).map_err(|e| Error(format!("read {}: {e}", source.path.display())))?;
     let mut types = TypeRegistry::new();
     (source.register)(&mut types);
@@ -1331,6 +1420,8 @@ struct Runner<G: Game> {
     capture: Capture,
     /// Whether the game wants to stand still (see [`App::pause_when`]).
     pause: Option<Wanted>,
+    /// The last answer of `pause` that the tool host was told (`--erp`).
+    told_paused: bool,
     /// What to do when the player leaves (see [`App::on_leave`]).
     leave: Option<Leave>,
     focus: Focus,
@@ -1365,7 +1456,16 @@ impl<G: Game> Runner<G> {
 
         let head = self.bridge.snapshot().map_or(0, |s| s.tick());
         // After the input function: it may just have opened or closed the pause screen.
-        let advance = self.pacer.advance(head, self.pause.as_ref().is_some_and(|paused| paused()));
+        let wants_pause = self.pause.as_ref().is_some_and(|paused| paused());
+        let advance = self.pacer.advance(head, wants_pause);
+        if wants_pause != self.told_paused && self.bridge.set_paused(wants_pause) {
+            self.told_paused = wants_pause;
+        }
+        if let Err(e) = self.bridge.report() {
+            self.error = Some(e);
+            event_loop.exit();
+            return;
+        }
         self.views.game_paused(advance == Advance::Paused);
         match advance {
             Advance::Realtime => self.bridge.update(real),
@@ -1375,13 +1475,15 @@ impl<G: Game> Runner<G> {
 
         let update = self.bridge.poll_view();
         let snapshot = update.snapshot.clone();
-        if presses_seen(advance, head, snapshot.as_ref().map(|s| s.tick())) {
+        if self.bridge.held_by_tools() || presses_seen(advance, head, snapshot.as_ref().map(|s| s.tick())) {
             self.keys.ticked();
         }
         if let Some(epoch) = snapshot.as_ref().map(|s| s.timeline().map(|t| t.epoch)) {
             if epoch != self.epoch {
                 self.epoch = epoch;
                 self.display.reset();
+                // A new session (a tool stopped and started the game) knows no input yet.
+                self.local.forget();
             }
         }
         self.display.advance(self.pacer.view_dt(advance, real.as_secs_f32(), self.bridge.tick_rate()), &update);

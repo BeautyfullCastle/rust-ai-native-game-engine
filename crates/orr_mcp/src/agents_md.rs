@@ -104,6 +104,24 @@ pub fn render(discover: &J, types: &J, schema: &J, groups: ToolGroups) -> String
     line("- `orr help` lists the commands; `orr help <command>` (or `orr <command> --help`) documents one with examples.");
     line("");
 
+    if !arena {
+        line("## A running game of your own");
+        line("");
+        line("A game made with `orr new` (or any `orr_app` game with a `.scene(..)` level) is a host too, when it is built with the `erp` feature and asked for it. In the project folder:");
+        line("");
+        line("```sh");
+        line("cargo run --profile iterate --features orr_app/erp -- --erp --erp-dev   # 127.0.0.1:7777, no token");
+        line("```");
+        line("");
+        line("- `--erp [port|addr]` with `--erp-dev` (loopback only) or `--erp-token name:token:capabilities`. It is refused with `--host`, `--connect` and `--ticks`, and `orr pack` builds without it.");
+        line("- The game starts playing. The commands below work with the game's own component and singleton types (those its level file can hold).");
+        line("- `orr set`, `apply`, `undo` and `orr save --write` change the level, so stop first: `orr sim stop`. The window then shows the level as you change it. `orr sim start` and `orr sim play` run it again.");
+        line("- `orr save --write` writes the project's level file and no other. Closing the game drops unsaved changes.");
+        line("- `orr verify` and `orr apply` replay with idle input (`--idle`, `--last-play`): the game gives no metrics of its own and no scripted players. A bot of `App::bot` does not run under `--erp`, and views get no player signals.");
+        line("- The editor cannot attach to such a game yet (`orr_editor --connect` knows only the engine's own games).");
+        line("");
+    }
+
     line("## The workflow");
     line("");
     line("1. **Look first.** `orr status`; `orr scene` (entities, GUIDs, component types; `--filter <text>`, `--has <Type>`, `--components` for values); `orr get <entity> [Component.path]` (an entity is a GUID or an exact display name); `orr schema --types` and `orr schema <type>` for fields, ranges and docs. Never guess a GUID or a field name.");

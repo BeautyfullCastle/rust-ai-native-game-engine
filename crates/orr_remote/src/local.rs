@@ -55,6 +55,15 @@ impl LocalHost {
         Self::spawn_configured::<G>(setup, |_| {})
     }
 
+    /// Like [`spawn`](Self::spawn); `play_setup` runs on every play session that `sim.start`
+    /// creates, before its first tick (see [`ErpServer::set_play_setup`]).
+    pub fn spawn_with_play_setup<G: Game + 'static>(
+        setup: impl FnOnce() -> Result<(EditorDoc, ServerConfig), String> + Send + 'static,
+        play_setup: impl Fn(&mut orr_session::PlaySession<G>) + Send + 'static,
+    ) -> Result<LocalHost, String> {
+        Self::spawn_configured::<G>(setup, move |server| server.set_play_setup::<G>(play_setup))
+    }
+
     /// Starts an opt-in reflected, managed-input host. The neutral value must
     /// decode to the game's semantic default, not merely zeroed bytes.
     /// Listener, authentication and pairing settings remain those from `setup`.

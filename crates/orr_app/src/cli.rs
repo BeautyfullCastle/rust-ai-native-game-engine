@@ -20,10 +20,20 @@ pub const USAGE: &str = "options:
   --connect <addr>    play on a relay server (host:port), for example one started with --host
   --slot <n>          with --connect: ask for this slot (to take a slot back with --token)
   --token <n>         with --connect: the token a window printed, to take its slot back
+  --erp [port|addr]   let tools such as `orr` look at and change this game while it runs
+                      (default 127.0.0.1:7777; needs a build with `--features orr_app/erp`
+                      and one of the two options below; not for --host or --connect)
+  --erp-dev           with --erp: no token, every local program may do everything
+                      (loopback addresses only)
+  --erp-token <n:t:c> with --erp: a token as name:token:capabilities (repeatable)
   --help              print this text";
 
 /// Where `--host` listens when no address is given.
 pub const DEFAULT_HOST: &str = "127.0.0.1:7777";
+
+/// The default of `--erp` is the address that `orr` connects to without `--erp`.
+#[cfg(feature = "erp")]
+pub const DEFAULT_ERP: &str = DEFAULT_HOST;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Args {
@@ -41,6 +51,11 @@ pub struct Args {
     pub connect: Option<String>,
     pub slot: Option<u8>,
     pub token: u64,
+    /// `--erp`: the address text after it (empty for the default).
+    pub erp: Option<String>,
+    pub erp_dev: bool,
+    /// `--erp-token` values, as `name:token:capabilities`.
+    pub erp_tokens: Vec<String>,
 }
 
 /// How a run gets its simulation.
@@ -68,6 +83,9 @@ impl Default for Args {
             connect: None,
             slot: None,
             token: 0,
+            erp: None,
+            erp_dev: false,
+            erp_tokens: Vec::new(),
         }
     }
 }
@@ -95,6 +113,9 @@ impl Args {
                 "--connect" => out.connect = Some(value(&mut args, "--connect")?),
                 "--slot" => out.slot = Some(whole("--slot", &value(&mut args, "--slot")?)?),
                 "--token" => out.token = whole("--token", &value(&mut args, "--token")?)?,
+                "--erp" => out.erp = Some(args.next_if(|next| !next.starts_with("--")).unwrap_or_default()),
+                "--erp-dev" => out.erp_dev = true,
+                "--erp-token" => out.erp_tokens.push(value(&mut args, "--erp-token")?),
                 "--help" | "-h" => out.help = true,
                 other => return Err(format!("unknown option '{other}'
 {USAGE}")),
@@ -106,13 +127,40 @@ impl Args {
         if (out.slot.is_some() || out.token != 0) && out.connect.is_none() {
             return Err("--slot and --token need --connect".to_string());
         }
+        out.erp_options()?;
         Ok(out)
+    }
+
+    fn erp_options(&self) -> Result<(), String> {
+        if self.erp.is_none() {
+            let extra = self.erp_dev || !self.erp_tokens.is_empty();
+            return if extra { Err("--erp-dev and --erp-token need --erp".to_string()) } else { Ok(()) };
+        }
+        if self.host.is_some() || self.connect.is_some() {
+            return Err("--erp cannot be used with --host or --connect: an edit would change the game on this computer only, \
+                        and the players would no longer agree"
+                .to_string());
+        }
+        if self.ticks.is_some() {
+            return Err("--erp cannot be used with --ticks: the tools decide which ticks run (`orr sim step`)".to_string());
+        }
+        match (self.erp_dev, self.erp_tokens.is_empty()) {
+            (true, false) => Err("--erp-dev and --erp-token cannot be combined".to_string()),
+            (false, true) => Err("--erp needs --erp-token name:token:capabilities, or --erp-dev for local development".to_string()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Where `--erp` listens; `None` without it.
+    #[cfg(feature = "erp")]
+    pub fn erp_address(&self) -> Result<Option<SocketAddr>, String> {
+        self.erp.as_deref().map(|text| address("--erp", DEFAULT_ERP, text)).transpose()
     }
 
     /// Offline, hosting or connecting, as the command line says.
     pub fn mode(&self) -> Result<RunMode, String> {
         match (&self.host, &self.connect) {
-            (Some(text), _) => Ok(RunMode::Host { bind: host_address(text)? }),
+            (Some(text), _) => Ok(RunMode::Host { bind: address("--host", DEFAULT_HOST, text)? }),
             (None, Some(addr)) => Ok(RunMode::Connect { addr: addr.clone() }),
             (None, None) => Ok(RunMode::Offline),
         }
@@ -124,14 +172,14 @@ fn value(args: &mut Peekable<impl Iterator<Item = String>>, name: &str) -> Resul
 }
 
 /// `""` is the default address, `7777` a port on the loopback address, anything else `addr:port`.
-fn host_address(text: &str) -> Result<SocketAddr, String> {
+fn address(option: &str, default: &str, text: &str) -> Result<SocketAddr, String> {
     if text.is_empty() {
-        return Ok(DEFAULT_HOST.parse().expect("the default address is valid"));
+        return Ok(default.parse().expect("the default address is valid"));
     }
     if let Ok(port) = text.parse::<u16>() {
         return Ok(SocketAddr::from(([127, 0, 0, 1], port)));
     }
-    text.parse().map_err(|_| format!("--host needs a port or addr:port, got '{text}'"))
+    text.parse().map_err(|_| format!("{option} needs a port or addr:port, got '{text}'"))
 }
 
 fn whole<T: std::str::FromStr>(name: &str, text: &str) -> Result<T, String> {
@@ -199,6 +247,20 @@ mod tests {
         assert!(parse("--host --token 3").unwrap_err().contains("need --connect"));
         assert!(parse("--connect").unwrap_err().contains("needs a value"));
         assert!(parse("--host abc").unwrap().mode().unwrap_err().contains("port or addr:port"));
+    }
+
+    #[test]
+    fn the_tool_host_is_asked_for_and_never_shared_with_a_network_game() {
+        assert_eq!(parse("").unwrap().erp, None);
+        let a = parse("--erp --erp-dev").unwrap();
+        assert_eq!((a.erp.as_deref(), a.erp_dev), (Some(""), true));
+        assert_eq!(parse("--erp 9000 --erp-token me:s3cret:read").unwrap().erp_tokens, ["me:s3cret:read"]);
+        assert!(parse("--erp").unwrap_err().contains("--erp-dev"));
+        assert!(parse("--erp-dev").unwrap_err().contains("need --erp"));
+        assert!(parse("--erp --erp-dev --erp-token a:b:all").unwrap_err().contains("cannot be combined"));
+        assert!(parse("--erp --erp-dev --host").unwrap_err().contains("would no longer agree"));
+        assert!(parse("--erp --erp-dev --connect 127.0.0.1:1").unwrap_err().contains("would no longer agree"));
+        assert!(parse("--erp --erp-dev --ticks 5").unwrap_err().contains("orr sim step"));
     }
 
     #[test]
