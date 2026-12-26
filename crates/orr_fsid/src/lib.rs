@@ -25,6 +25,11 @@ pub fn file_id(file: &File) -> io::Result<FileId> {
     imp::file_id(file)
 }
 
+/// Number of directory entries that name the open file.
+pub fn link_count(file: &File) -> io::Result<u64> {
+    imp::link_count(file)
+}
+
 /// Open a folder without following a link at the end of the path.
 ///
 /// The call fails when the path is a file, a symbolic link, a junction or another reparse
@@ -265,12 +270,21 @@ mod imp {
         ) -> i32;
     }
 
-    pub fn file_id(file: &File) -> io::Result<FileId> {
+    pub fn link_count(file: &File) -> io::Result<u64> {
+        information(file).map(|info| u64::from(info.links))
+    }
+
+    fn information(file: &File) -> io::Result<ByHandleFileInformation> {
         let mut info = ByHandleFileInformation::default();
         // SAFETY: the handle is valid while `file` is borrowed and `info` has the Win32 layout.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
             return Err(io::Error::last_os_error());
         }
+        Ok(info)
+    }
+
+    pub fn file_id(file: &File) -> io::Result<FileId> {
+        let info = information(file)?;
         Ok(FileId {
             volume: u64::from(info.volume),
             index: (u64::from(info.index_high) << 32) | u64::from(info.index_low),
@@ -322,6 +336,10 @@ mod imp {
         os::unix::fs::{MetadataExt, OpenOptionsExt},
         path::Path,
     };
+
+    pub fn link_count(file: &File) -> io::Result<u64> {
+        Ok(file.metadata()?.nlink())
+    }
 
     pub fn file_id(file: &File) -> io::Result<FileId> {
         let metadata = file.metadata()?;
@@ -413,6 +431,9 @@ mod imp {
         ))
     }
     pub fn file_id(_: &File) -> io::Result<FileId> {
+        unsupported()
+    }
+    pub fn link_count(_: &File) -> io::Result<u64> {
         unsupported()
     }
     pub fn open_directory(_: &Path) -> io::Result<File> {
@@ -525,6 +546,16 @@ mod tests {
         fs::write(&path, b"x").unwrap();
         let replacement = open_file(&path).unwrap();
         assert!(!same_handle(&first, &replacement).unwrap());
+    }
+
+    #[test]
+    fn link_count_counts_every_name_of_a_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("file.txt");
+        fs::write(&path, b"x").unwrap();
+        assert_eq!(link_count(&open_file(&path).unwrap()).unwrap(), 1);
+        fs::hard_link(&path, temp.path().join("alias.txt")).unwrap();
+        assert_eq!(link_count(&open_file(&path).unwrap()).unwrap(), 2);
     }
 
     #[test]

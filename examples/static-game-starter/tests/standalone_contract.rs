@@ -701,6 +701,20 @@ fn both_games_verify_future_keyframes_against_independent_admitted_simulation() 
     forged_keyframe_contract::<SwitchGame>();
 }
 
+// The options require absolute paths, and `/tmp/x` has no drive on Windows.
+#[cfg(windows)]
+macro_rules! tmp {
+    ($name:literal) => {
+        concat!("C:/tmp/", $name)
+    };
+}
+#[cfg(not(windows))]
+macro_rules! tmp {
+    ($name:literal) => {
+        concat!("/tmp/", $name)
+    };
+}
+
 fn options(args: &[&str]) -> Result<Options, String> {
     Options::parse(args.iter().map(|arg| (*arg).to_owned()))
 }
@@ -722,18 +736,18 @@ fn options_reject_duplicate_relative_and_conflicting_output_queries() {
         "--scene",
         "game.scene.yaml",
         "--record",
-        "/tmp/contract.orrp",
+        tmp!("contract.orrp"),
         "--observe",
-        "/tmp/contract.jsonl",
+        tmp!("contract.jsonl"),
     ])
     .is_ok());
     assert!(options(&[
         "--scene",
         "game.scene.yaml",
         "--replay",
-        "/tmp/contract.orrp",
+        tmp!("contract.orrp"),
         "--observe",
-        "/tmp/contract.jsonl",
+        tmp!("contract.jsonl"),
     ])
     .is_ok());
 
@@ -749,17 +763,17 @@ fn options_reject_duplicate_relative_and_conflicting_output_queries() {
             "--scene",
             "game.scene.yaml",
             "--record",
-            "/tmp/same",
+            tmp!("same"),
             "--observe",
-            "/tmp/same",
+            tmp!("same"),
         ],
         vec![
             "--scene",
             "game.scene.yaml",
             "--record",
-            "/tmp/record",
+            tmp!("record"),
             "--replay",
-            "/tmp/replay",
+            tmp!("replay"),
         ],
     ] {
         assert!(
@@ -771,7 +785,7 @@ fn options_reject_duplicate_relative_and_conflicting_output_queries() {
         let args = if flag == "--scene" {
             vec![flag, "game.scene.yaml", flag, "another.scene.yaml"]
         } else {
-            vec!["--scene", "game.scene.yaml", flag, "/tmp/a", flag, "/tmp/b"]
+            vec!["--scene", "game.scene.yaml", flag, tmp!("a"), flag, tmp!("b")]
         };
         assert!(options(&args).is_err(), "accepted duplicate {flag}");
     }
@@ -782,10 +796,10 @@ fn options_reject_duplicate_relative_and_conflicting_output_queries() {
             "game.scene.yaml",
             "--identity",
             flag,
-            "/tmp/output"
+            tmp!("output")
         ])
         .is_err());
-        assert!(options(&["--provenance", flag, "/tmp/output"]).is_err());
+        assert!(options(&["--provenance", flag, tmp!("output")]).is_err());
         assert!(options(&["--scene", "game.scene.yaml", flag]).is_err());
     }
     assert!(options(&["--provenance", "--identity"]).is_err());
