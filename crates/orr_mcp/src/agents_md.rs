@@ -149,6 +149,7 @@ pub fn render(discover: &J, types: &J, schema: &J, groups: ToolGroups) -> String
     line("| `orr load <file> [--discard-unsaved]` | replace the scene with a file and clear the history; refused over unsaved edits without the flag | `scene_edit` |");
     line("| `orr agents-md` | this guide, generated from the host | `read` |");
     line("| `orr hull <model.gltf\\|.glb> --out <file> [--scale N] [--faces N]` | local: make a convex hull collider file from a model (`docs/physics3d-convex-hull.md`); never overwrites | no host |");
+    line("| `orr pack [<project folder>] [--out <folder>]` | local: build a game project in release into a new folder to give to players (program, `assets`, `scenes`); refuses an existing folder | no host |");
     line("");
     line("Ops (for `apply`, `propose`; `set` and friends are the same words as commands):");
     line("");
