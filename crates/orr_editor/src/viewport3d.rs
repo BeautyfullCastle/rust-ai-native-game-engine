@@ -220,6 +220,26 @@ impl YardFrame {
         }
         list
     }
+    /// The world bounds (min, max) of every collider that stops things. A ground plane is flat.
+    pub(crate) fn solids(&self) -> impl Iterator<Item = (Entity, ([f32; 3], [f32; 3]))> + '_ {
+        self.items
+            .iter()
+            .filter(|item| !orr_sample::yard3d_view::is_sensor_style(&item.style))
+            .filter(|item| !self.view_refs.iter().any(|place| place.entity == item.entity))
+            .map(|item| {
+                let mut half = half_extents(item.style.shape);
+                if matches!(item.style.shape, Shape3::Plane { .. }) {
+                    half[1] = 0.0;
+                }
+                let rot = item.transform.rot.to_array();
+                let axes: [[f32; 3]; 3] = std::array::from_fn(|axis| {
+                    orr_render::math3::quat_rotate(rot, std::array::from_fn(|i| if i == axis { half[axis] } else { 0.0 }))
+                });
+                let reach: [f32; 3] = std::array::from_fn(|i| axes.iter().map(|axis| axis[i].abs()).sum());
+                let at = item.transform.pos.to_array();
+                (item.entity, (std::array::from_fn(|i| at[i] - reach[i]), std::array::from_fn(|i| at[i] + reach[i])))
+            })
+    }
     pub fn pick(
         &self,
         camera: &Camera3D,
@@ -255,7 +275,7 @@ impl YardFrame {
                 let target = rows.iter().find(|row| row.entity == item.entity)?.target();
                 let sensor = orr_sample::yard3d_view::is_sensor_style(&item.style);
                 let floor = ground_offset(item.style.shape).filter(|_| !sensor);
-                Some((sensor, Hit { target, distance: t, floor }))
+                Some((sensor, Hit { entity: item.entity, target, distance: t, floor }))
             })
             .min_by(|a, b| a.0.cmp(&b.0).then(a.1.distance.total_cmp(&b.1.distance)))
             .map(|(_, hit)| hit)
@@ -264,6 +284,7 @@ impl YardFrame {
 
 /// One collider proxy under a screen ray.
 pub struct Hit {
+    pub entity: Entity,
     pub target: Target,
     pub distance: f32,
     /// Set on the ground: how far the face that was hit lies above the drawn surface.
