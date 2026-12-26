@@ -614,7 +614,7 @@ fn arena_viewer_widgets_disable_mutation_but_keep_inspection_and_seek() {
     assert_eq!(h.state().editor.sim().head_tick,10);
 }
 
-/// Feature panels stack above the component list and are taller than a short window.
+/// Feature panels stack below the components and are taller than a short window.
 /// Every one of them must stay reachable by scrolling the inspector.
 #[cfg(feature = "terrain-surface")]
 #[test]
@@ -625,6 +625,11 @@ fn stacked_inspector_panels_scroll_into_view_in_a_short_window() {
         .with_size([1500.0, 300.0])
         .build_eframe(move |_cc| EditorApp::new(editor, None));
     h.run_steps(3);
+    // Terrain appearance starts folded and sits below the other scene tools.
+    h.get_by_label("Terrain appearance").scroll_to_me();
+    h.run_steps(30);
+    h.get_by_label("Terrain appearance").click();
+    h.run_steps(30);
     h.get_by_label("Reload appearance").scroll_to_me();
     h.run_steps(3);
     let button = h.get_by_label("Reload appearance").rect();
@@ -633,6 +638,26 @@ fn stacked_inspector_panels_scroll_into_view_in_a_short_window() {
         button.min.y >= 0.0 && button.max.y <= bottom_panel_top,
         "Reload appearance is outside the inspector's visible area: {button:?}, bottom panel starts at {bottom_panel_top}"
     );
+}
+
+/// Selecting another entity shows its name again after the inspector was scrolled down.
+#[cfg(feature = "terrain-surface")]
+#[test]
+fn a_new_selection_starts_at_the_top_of_the_inspector() {
+    let scene = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes/yard3d_authoring.scene.yaml");
+    let editor = orr_editor::Editor::open_game(&scene, orr_editor::game::EditorGame::Yard3D).unwrap();
+    let mut h = Harness::builder().with_size([1400.0, 500.0]).build_eframe(move |_cc| EditorApp::new(editor, None));
+    settle(&mut h);
+    h.get_by_label("ground").click();
+    settle(&mut h);
+    let title = h.get_by_label("Physics body").rect();
+    h.get_by_label("Scene tools").scroll_to_me();
+    h.run_steps(30);
+    assert!(h.get_by_label("Scene tools").rect().max.y < 500.0);
+    h.get_by_label("box_left").click();
+    settle(&mut h);
+    let next = h.get_by_label("Physics body").rect();
+    assert_eq!(next.min.y, title.min.y);
 }
 
 /// Game-specific inspector panels stay hidden in a game they do not apply to.

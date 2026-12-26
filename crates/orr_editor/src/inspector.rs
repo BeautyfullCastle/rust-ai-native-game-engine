@@ -246,22 +246,16 @@ fn scalar(ui: &mut Ui, id: Id, ty: &TypeDesc, value: &Value, path: &str, label: 
             }
         }
         (Kind::Fixed { range }, Value::Fixed(f)) => {
-            fixed_field(ui, id, path, label, Num::Fp, f.raw(), range, hover, out);
+            fixed_field(ui, id, path, label, Num::Fp, f.raw(), range, hover, FIELD_WIDTH, out);
         }
         (Kind::Fixed32 { range }, Value::Fixed32(f)) => {
-            fixed_field(ui, id, path, label, Num::Fp32, i64::from(f.raw()), range, hover, out);
+            fixed_field(ui, id, path, label, Num::Fp32, i64::from(f.raw()), range, hover, FIELD_WIDTH, out);
         }
         (Kind::Vec2 { range }, Value::Vec2(v)) => {
-            for (axis, raw) in [("x", v.x.raw()), ("y", v.y.raw())] {
-                ui.label(axis);
-                fixed_field(ui, id.with(axis), &join(path, axis), &format!("{label}.{axis}"), Num::Fp, raw, range, hover, out);
-            }
+            axis_fields(ui, id, path, label, &[("x", v.x.raw()), ("y", v.y.raw())], range, hover, out);
         }
         (Kind::Vec3 { range }, Value::Vec3(v)) => {
-            for (axis, raw) in [("x", v.x.raw()), ("y", v.y.raw()), ("z", v.z.raw())] {
-                ui.label(axis);
-                fixed_field(ui, id.with(axis), &join(path, axis), &format!("{label}.{axis}"), Num::Fp, raw, range, hover, out);
-            }
+            axis_fields(ui, id, path, label, &[("x", v.x.raw()), ("y", v.y.raw()), ("z", v.z.raw())], range, hover, out);
         }
         (Kind::Text { asset: Some(kind), .. }, Value::Text(current)) => {
             if let Some(text) = number_field(ui, id, current, hover, 200.0) {
@@ -509,9 +503,29 @@ fn number_field(ui: &mut Ui, id: Id, canonical: &str, hover: &str, width: f32) -
     None
 }
 
+/// Widest and narrowest number field, and the room its axis letter and scrub handle take.
+const FIELD_WIDTH: f32 = 84.0;
+const AXIS_WIDTH: f32 = 46.0;
+const AXIS_EXTRA: f32 = 38.0;
+
+/// The axes of a vector, narrowed to share one line when they can.
 #[allow(clippy::too_many_arguments)]
-fn fixed_field(ui: &mut Ui, id: Id, path: &str, label: &str, num: Num, raw: i64, range: &Range, hover: &str, out: &mut Vec<InspEvent>) {
-    if let Some(text) = number_field(ui, id, &num.text(raw), hover, 84.0) {
+fn axis_fields(ui: &mut Ui, id: Id, path: &str, label: &str, axes: &[(&str, i64)], range: &Range, hover: &str, out: &mut Vec<InspEvent>) {
+    let share = ui.available_size_before_wrap().x / axes.len() as f32;
+    let width = (share - AXIS_EXTRA).clamp(AXIS_WIDTH, FIELD_WIDTH);
+    let size = egui::vec2(width + AXIS_EXTRA - ui.spacing().item_spacing.x, ui.spacing().interact_size.y);
+    for (axis, raw) in axes {
+        // One block per axis, so a wrap never parts the letter from its field.
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.label(*axis);
+            fixed_field(ui, id.with(axis), &join(path, axis), &format!("{label}.{axis}"), Num::Fp, *raw, range, hover, width, out);
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fixed_field(ui: &mut Ui, id: Id, path: &str, label: &str, num: Num, raw: i64, range: &Range, hover: &str, width: f32, out: &mut Vec<InspEvent>) {
+    if let Some(text) = number_field(ui, id, &num.text(raw), hover, width) {
         match num.parse(&text) {
             Ok(value) => out.push(InspEvent::Set { path: path.to_string(), value }),
             Err(e) => out.push(InspEvent::Error(format!("{label}: {e}"))),

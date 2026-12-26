@@ -306,6 +306,7 @@ pub struct UiState {
     pub pulses: Vec<Pulse>,
     body_drag: Option<BodyDrag>,
     anchor_drag: Option<AnchorDrag>,
+    inspector_target: Option<Target>,
     yard_transform_target: Option<Target>,
     yard_xyz: [String;3],
     yard_quat: [String;4],
@@ -2296,12 +2297,15 @@ impl EditorApp {
             self.inspector(ui);
             return;
         }
-        // Feature panels stack above the component list. Keep all of them reachable
-        // when they are taller than the window.
-        egui::ScrollArea::vertical()
-            .id_salt("terrain_authoring_inspector")
-            .auto_shrink([false, false])
-            .show(ui, |ui| self.inspector(ui));
+        // Components and feature panels share one scroll, so all stay reachable in a short window.
+        let mut scroll = egui::ScrollArea::vertical().id_salt("terrain_authoring_inspector").auto_shrink([false, false]);
+        let target = self.editor.selection().cloned();
+        if self.ui.inspector_target != target {
+            // A new selection starts at its name, not where the last one was left.
+            scroll = scroll.vertical_scroll_offset(0.0);
+            self.ui.inspector_target = target;
+        }
+        scroll.show(ui, |ui| self.inspector(ui));
     }
 
     fn hierarchy(&mut self, ui: &mut Ui) {
@@ -2418,11 +2422,6 @@ impl EditorApp {
             });
             return;
         }
-        #[cfg(feature = "linked-prefabs")]
-        self.linked_prefabs.show(ui, &mut self.editor);
-        #[cfg(feature = "scene-prefabs")]
-        self.prefabs.show(ui, &mut self.editor);
-        if self.editor.game().is_3d() { self.yard_transform(ui); }
         #[cfg(feature="terrain")]
         {
             self.terrain.sync_for_editor(&self.editor);
@@ -2431,80 +2430,115 @@ impl EditorApp {
             let terrain_slots = terrain_slots + usize::from(self.editor.game().is_navigation() && self.editor.admitted_navigation().admitted);
             self.models.reserve_scene_models(terrain_slots);
         }
-        #[cfg(feature="models")]
-        self.models.show(ui,&self.editor);
-        #[cfg(feature="models")]
-        self.blockout_uv_density.show(ui, &self.editor, &mut self.models);
-        #[cfg(feature="terrain")]
-        {
-            let error = if self.models.scene_matches_in_view(&self.editor) { self.models.terrain_admission_error() } else { None };
-            self.terrain.document.set_render_admission_error(error);
-            self.terrain.show_in_parent_scroll(ui, &self.editor);
-            // Local terrain authoring exists in Yard3D and the navigation scene only.
-            let local_terrain = self.editor.game() == crate::game::EditorGame::Yard3D || self.editor.game().is_navigation();
-            if local_terrain { self.terrain_ramp_show(ui); }
-            #[cfg(feature="terrain-surface")]
-            if local_terrain {
-                self.terrain_surface.show(ui, &self.editor, &self.terrain);
-                self.terrain.document.set_appearance_busy(self.terrain_surface.state.busy());
-            }
-        }
-        #[cfg(feature="navigation")]
-        {
-            #[cfg(feature="terrain-patrol")]
-            self.sync_terrain_patrol_frame(ui.ctx());
-            if let Some(endpoint) = self.navigation.show(ui, &mut self.editor, &self.terrain) {
-                let _ = self.navigation_endpoint_arm(endpoint);
-            }
-            #[cfg(feature="terrain-patrol")]
-            self.navigation_patrol_request();
-            self.navigation_endpoint_validate();
-            if !self.navigation_endpoint.status.is_empty() { ui.label(&self.navigation_endpoint.status); }
-        }
-        #[cfg(all(feature="terrain", feature="irradiance-probes"))]
-        self.irradiance.set_terrain_attached(self.terrain.attached_for_editor(&self.editor));
-        #[cfg(feature="irradiance-probes")]
-        self.irradiance.show_with_models(ui,&self.editor,&self.models);
-        #[cfg(feature = "sprites")]
-        self.sprites.show(ui, &self.editor);
-        #[cfg(feature = "tilemap")]
-        if let Some(panel) = self.tilemap.as_mut().filter(|_| self.editor.game() == crate::game::EditorGame::Arena) { panel.show(ui, &self.editor, &mut self.sprites); }
-        #[cfg(feature = "project-ui")]
-        if let Some(preview) = self.project_ui.as_ref().filter(|_| self.editor.game() == crate::game::EditorGame::Arena) { preview.show(ui); }
-        #[cfg(feature="collect-ui")]
-        if let Some(panel) = self.collect_ui.as_mut().filter(|_| self.editor.game().is_collect()) { panel.show(ui, !self.editor.is_playing_mode()); }
-        #[cfg(feature="collect-ui")]
-        if self.collect_ui.is_some() && self.editor.game().is_collect() { self.collect_ui_preview_button(ui); }
-        #[cfg(feature="collect-audio")]
-        if let Some(panel) = self.collect_audio.as_mut().filter(|_| self.editor.game().is_collect()) { panel.show(ui, &mut self.editor); }
-        #[cfg(feature="room-ui")]
-        if let Some(panel) = self.collect_ui.as_mut().filter(|_| self.editor.game().is_room()) { panel.show(ui, !self.editor.is_playing_mode()); }
-        #[cfg(feature = "animated-models")]
-        if self.editor.game() == crate::game::EditorGame::Arena && ui.add_enabled(self.editor.spec().is_local(), egui::Button::new("Animated model authoring")).on_hover_text("Presentation bindings require a local Arena scene").clicked() { self.ui.animated_window = true; }
-        #[cfg(feature="room-project")]
-        {
-            #[cfg(feature="room-character")]
+        // Overridden field marks are read while the components draw.
+        #[cfg(feature = "scene-prefabs")]
+        self.prefabs.sync(&mut self.editor);
+        // The order: the selection, its tools, singletons, then scene tools.
+        let selected = self.editor.selection().is_some();
+        self.inspector_selection(ui);
+        if selected { self.selection_tools(ui); }
+        self.inspector_singletons(ui);
+        ui.add_space(crate::theme::space::MD);
+        crate::theme::section_title(ui, "Scene tools");
+        self.scene_tools(ui);
+        if !selected { self.selection_tools(ui); }
+    }
+
+    /// Tools for the selected entity. They stay drawn with no selection so that none becomes unreachable.
+    fn selection_tools(&mut self, ui: &mut Ui) {
+        // An explicit id keeps fold state and text focus while the rows above change.
+        ui.scope_builder(egui::UiBuilder::new().id(egui::Id::new("inspector_selection_tools")), |ui| {
+            let count = self.editor.selected_guids().len();
+            if count == 1 { self.selection_actions(ui, count); }
+            if self.editor.game().is_3d() { self.yard_transform(ui); }
+            #[cfg(feature="models")]
+            self.models.show(ui,&self.editor);
+            #[cfg(feature="models")]
+            self.blockout_uv_density.show(ui, &self.editor, &mut self.models);
+            #[cfg(feature = "scene-prefabs")]
+            self.prefabs.show(ui, &mut self.editor);
+            #[cfg(feature = "linked-prefabs")]
+            self.linked_prefabs.show(ui, &mut self.editor);
+        });
+    }
+
+    // Every scene tool is behind a feature, so a default build draws none.
+    #[allow(unused_variables)]
+    fn scene_tools(&mut self, ui: &mut Ui) {
+        ui.scope_builder(egui::UiBuilder::new().id(egui::Id::new("inspector_scene_tools")), |ui| {
+            #[cfg(feature="terrain")]
             {
-                if self.editor.room_character().is_none() { self.room_character = None; }
-                if let Some(panel) = &mut self.room_character { panel.show(ui, &mut self.editor, &mut self.models); }
+                let error = if self.models.scene_matches_in_view(&self.editor) { self.models.terrain_admission_error() } else { None };
+                self.terrain.document.set_render_admission_error(error);
+                self.terrain.show_in_parent_scroll(ui, &self.editor);
+                // Local terrain authoring exists in Yard3D and the navigation scene only.
+                let local_terrain = self.editor.game() == crate::game::EditorGame::Yard3D || self.editor.game().is_navigation();
+                if local_terrain { self.terrain_ramp_show(ui); }
+                #[cfg(feature="terrain-surface")]
+                if local_terrain {
+                    self.terrain_surface.show(ui, &self.editor, &self.terrain);
+                    self.terrain.document.set_appearance_busy(self.terrain_surface.state.busy());
+                }
             }
-            if !self.editor.has_room_camera() { self.room_camera = None; }
-            if !self.room_camera_capture.owns_history() {
-            if let Some(panel) = &mut self.room_camera {
+            #[cfg(feature="navigation")]
+            {
+                #[cfg(feature="terrain-patrol")]
+                self.sync_terrain_patrol_frame(ui.ctx());
+                if let Some(endpoint) = self.navigation.show(ui, &mut self.editor, &self.terrain) {
+                    let _ = self.navigation_endpoint_arm(endpoint);
+                }
+                #[cfg(feature="terrain-patrol")]
+                self.navigation_patrol_request();
+                self.navigation_endpoint_validate();
+                if !self.navigation_endpoint.status.is_empty() { ui.label(&self.navigation_endpoint.status); }
+            }
+            #[cfg(all(feature="terrain", feature="irradiance-probes"))]
+            self.irradiance.set_terrain_attached(self.terrain.attached_for_editor(&self.editor));
+            #[cfg(feature="irradiance-probes")]
+            self.irradiance.show_with_models(ui,&self.editor,&self.models);
+            #[cfg(feature = "sprites")]
+            self.sprites.show(ui, &self.editor);
+            #[cfg(feature = "tilemap")]
+            if let Some(panel) = self.tilemap.as_mut().filter(|_| self.editor.game() == crate::game::EditorGame::Arena) { panel.show(ui, &self.editor, &mut self.sprites); }
+            #[cfg(feature = "project-ui")]
+            if let Some(preview) = self.project_ui.as_ref().filter(|_| self.editor.game() == crate::game::EditorGame::Arena) { preview.show(ui); }
+            #[cfg(feature="collect-ui")]
+            if let Some(panel) = self.collect_ui.as_mut().filter(|_| self.editor.game().is_collect()) { panel.show(ui, !self.editor.is_playing_mode()); }
+            #[cfg(feature="collect-ui")]
+            if self.collect_ui.is_some() && self.editor.game().is_collect() { self.collect_ui_preview_button(ui); }
+            #[cfg(feature="collect-audio")]
+            if let Some(panel) = self.collect_audio.as_mut().filter(|_| self.editor.game().is_collect()) { panel.show(ui, &mut self.editor); }
+            #[cfg(feature="room-ui")]
+            if let Some(panel) = self.collect_ui.as_mut().filter(|_| self.editor.game().is_room()) { panel.show(ui, !self.editor.is_playing_mode()); }
+            #[cfg(feature = "animated-models")]
+            if self.editor.game() == crate::game::EditorGame::Arena && ui.add_enabled(self.editor.spec().is_local(), egui::Button::new("Animated model authoring")).on_hover_text("Presentation bindings require a local Arena scene").clicked() { self.ui.animated_window = true; }
+            #[cfg(feature="room-project")]
+            {
+                #[cfg(feature="room-character")]
+                {
+                    if self.editor.room_character().is_none() { self.room_character = None; }
+                    if let Some(panel) = &mut self.room_character { panel.show(ui, &mut self.editor, &mut self.models); }
+                }
+                if !self.editor.has_room_camera() { self.room_camera = None; }
+                if !self.room_camera_capture.owns_history() {
+                if let Some(panel) = &mut self.room_camera {
+                    let editable = self.editor.mode()==Mode::Edit && self.editor.can_mutate()
+                        && self.editor.previewing().is_none() && self.editor.yard_rows_coherent();
+                    if panel.show(ui, editable) { self.room_camera_capture.invalidate(); let _ = self.editor.install_room_camera(panel.document().clone()); }
+                }
+                }
+                self.show_room_camera_capture(ui);
+            }
+            #[cfg(all(feature="room-checkpoint",target_os="linux"))]
+            if let Some(panel) = &mut self.room_checkpoint {
                 let editable = self.editor.mode()==Mode::Edit && self.editor.can_mutate()
                     && self.editor.previewing().is_none() && self.editor.yard_rows_coherent();
-                if panel.show(ui, editable) { self.room_camera_capture.invalidate(); let _ = self.editor.install_room_camera(panel.document().clone()); }
+                panel.show(ui, editable);
             }
-            }
-            self.show_room_camera_capture(ui);
-        }
-        #[cfg(all(feature="room-checkpoint",target_os="linux"))]
-        if let Some(panel) = &mut self.room_checkpoint {
-            let editable = self.editor.mode()==Mode::Edit && self.editor.can_mutate()
-                && self.editor.previewing().is_none() && self.editor.yard_rows_coherent();
-            panel.show(ui, editable);
-        }
-        let count = self.editor.selected_guids().len();
+        });
+    }
+
+    fn selection_actions(&mut self, ui: &mut Ui, count: usize) {
         if count>0&&self.editor.game().is_3d() {ui.label("Single 3D selection · Esc to clear");}
         if count > 0 && !self.editor.game().is_3d() {
             ui.label(format!("{count} selected · Ctrl-click to toggle · Esc to clear"));
@@ -2520,11 +2554,18 @@ impl EditorApp {
                 ui.colored_label(crate::theme::WARN, "Move result unconfirmed. Reconnect to read document and history.");
             }
         }
+    }
+
+    /// The selected entity's name and components, or the empty state.
+    fn inspector_selection(&mut self, ui: &mut Ui) {
         if self.editor.previewing().is_some() {
             ui.weak("Live document inspector · read-only during proposal preview");
         } else if self.editor.is_viewer() {
             ui.weak("Replay Viewer · read-only");
         }
+        let count = self.editor.selected_guids().len();
+        // Many selected: the move buttons act on the selection as a whole, so they head it.
+        if count > 1 { self.selection_actions(ui, count); }
         let mut events: Vec<(Owner, InspEvent)> = Vec::new();
         let mut add: Option<String> = None;
         let mut remove: Option<String> = None;
@@ -2550,8 +2591,6 @@ impl EditorApp {
         let textures = &self.textures;
         let material_gesture = &mut self.material_gesture;
         let mut material_shown = false;
-        let post_gesture = &mut self.post_gesture;
-        let mut post_shown = false;
         // Asset fields list files from the open scene's folder.
         crate::inspector::set_asset_root(ui.ctx(), self.editor.path().as_deref().and_then(std::path::Path::parent));
         // Entity fields (a joint's bodies, a scatter's terrain) pick from the scene's entities.
@@ -2560,7 +2599,7 @@ impl EditorApp {
         let editor = &self.editor;
         #[cfg(feature = "scene-prefabs")]
         let prefab_marks = &self.prefabs;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ui.scope(|ui| {
             if !(editor.can_mutate() && editor.previewing().is_none()) { ui.disable(); }
             let types = editor.types();
             match (&selection, &inspect) {
@@ -2649,6 +2688,31 @@ impl EditorApp {
             }
             #[cfg(feature = "scene-prefabs")]
             crate::inspector::set_override_marks(ui.ctx(), Default::default());
+        });
+        // A material edit whose section went away (selection changed) still ends its undo step.
+        if self.material_gesture && !material_shown {
+            self.material_gesture = false;
+            events.push((Owner::Component(orr_gfx::names::MATERIAL.into()), InspEvent::End));
+        }
+        self.apply_inspector_events(events);
+        if let Some(n) = add {
+            self.editor.add_component(&n);
+        }
+        if let Some(n) = remove {
+            self.editor.remove_component(&n);
+        }
+        self.keep_inspector_refusal(message_serial);
+    }
+
+    fn inspector_singletons(&mut self, ui: &mut Ui) {
+        let mut events: Vec<(Owner, InspEvent)> = Vec::new();
+        let message_serial = self.editor.message_serial();
+        let post_gesture = &mut self.post_gesture;
+        let mut post_shown = false;
+        let editor = &self.editor;
+        ui.scope(|ui| {
+            if !(editor.can_mutate() && editor.previewing().is_none()) { ui.disable(); }
+            let types = editor.types();
             ui.add_space(crate::theme::space::MD);
             crate::theme::section_title(ui, "Singletons");
             for (name, value) in editor.singletons() {
@@ -2685,15 +2749,15 @@ impl EditorApp {
                 });
             }
         });
-        // A material edit whose section went away (selection changed) still ends its undo step.
-        if self.material_gesture && !material_shown {
-            self.material_gesture = false;
-            events.push((Owner::Component(orr_gfx::names::MATERIAL.into()), InspEvent::End));
-        }
         if self.post_gesture && !post_shown {
             self.post_gesture = false;
             events.push((Owner::Singleton(orr_gfx::names::POST_PROCESS.into()), InspEvent::End));
         }
+        self.apply_inspector_events(events);
+        self.keep_inspector_refusal(message_serial);
+    }
+
+    fn apply_inspector_events(&mut self, events: Vec<(Owner, InspEvent)>) {
         for (owner, ev) in events {
             match ev {
                 InspEvent::Begin(label) => self.editor.begin_edit(&label),
@@ -2714,12 +2778,9 @@ impl EditorApp {
                 }
             }
         }
-        if let Some(n) = add {
-            self.editor.add_component(&n);
-        }
-        if let Some(n) = remove {
-            self.editor.remove_component(&n);
-        }
+    }
+
+    fn keep_inspector_refusal(&mut self, message_serial: u64) {
         // A refusal during this frame stays visible in the Inspector, next to the fields.
         if self.editor.message_serial() != message_serial {
             let refused = match self.editor.status() {
@@ -2727,22 +2788,16 @@ impl EditorApp {
                 _ => None,
             };
             if let Some(text) = refused {
-                self.ui.flow.refuse(selection.clone(), self.editor.message_serial(), text);
+                self.ui.flow.refuse(self.editor.selection().cloned(), self.editor.message_serial(), text);
             }
         }
     }
 
     fn yard_transform(&mut self, ui:&mut Ui) {
         let target=self.editor.selection().cloned();
-        let reset=self.ui.yard_transform_target!=target;
-        if reset || ui.button("Read 3D transform").clicked() {
-            if let Some(body)=self.editor.inspect().and_then(|inspect|inspect.components.iter().find(|(name,_)|name=="orr_physics3d::Body").map(|(_,value)|value)) {
-                if let Some(Value::Vec3(pos))=body.field("pos") { self.ui.yard_xyz=[orr_reflect::decimal::fp_to_decimal(pos.x),orr_reflect::decimal::fp_to_decimal(pos.y),orr_reflect::decimal::fp_to_decimal(pos.z)]; }
-                if let Some(rot)=body.field("rot") { for (i,key) in ["x","y","z","w"].into_iter().enumerate(){ if let Some(Value::Fixed(v))=rot.field(key){self.ui.yard_quat[i]=orr_reflect::decimal::fp_to_decimal(*v);} } }
-                self.ui.yard_transform_target=target;
-            }
-        }
+        if self.ui.yard_transform_target!=target { self.read_yard_transform(target.clone()); }
         crate::theme::collapsing(ui, "Exact 3D transform",|ui|{
+            if ui.button("Read 3D transform").clicked() { self.read_yard_transform(target); }
             ui.add_enabled_ui(self.editor.mode()==Mode::Edit && self.editor.can_mutate() && self.editor.selected_guids().len()==1,|ui|{
                 for (i,axis) in ["X","Y","Z"].into_iter().enumerate(){ui.horizontal(|ui|{let label=ui.label(format!("Position {axis}"));ui.add(egui::TextEdit::singleline(&mut self.ui.yard_xyz[i]).id(egui::Id::new(("yard_xyz",i))).hint_text(format!("Position {axis}"))).labelled_by(label.id);});}
                 ui.label("Unit quaternion (x, y, z, w)");
@@ -2754,6 +2809,14 @@ impl EditorApp {
                 }
             });
         });
+    }
+
+    fn read_yard_transform(&mut self, target: Option<Target>) {
+        if let Some(body)=self.editor.inspect().and_then(|inspect|inspect.components.iter().find(|(name,_)|name=="orr_physics3d::Body").map(|(_,value)|value)) {
+            if let Some(Value::Vec3(pos))=body.field("pos") { self.ui.yard_xyz=[orr_reflect::decimal::fp_to_decimal(pos.x),orr_reflect::decimal::fp_to_decimal(pos.y),orr_reflect::decimal::fp_to_decimal(pos.z)]; }
+            if let Some(rot)=body.field("rot") { for (i,key) in ["x","y","z","w"].into_iter().enumerate(){ if let Some(Value::Fixed(v))=rot.field(key){self.ui.yard_quat[i]=orr_reflect::decimal::fp_to_decimal(*v);} } }
+            self.ui.yard_transform_target=target;
+        }
     }
 
     fn yard_viewport(&mut self,ui:&mut Ui){

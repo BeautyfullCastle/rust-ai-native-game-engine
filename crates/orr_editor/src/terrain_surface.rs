@@ -168,6 +168,9 @@ impl State {
     pub(crate) fn busy(&self) -> bool {
         self.dirty() || self.pending.is_some() || self.uncertain
     }
+    pub(crate) fn needs_attention(&self) -> bool {
+        self.busy() || self.load_error.is_some()
+    }
     #[cfg(all(
         target_os = "linux",
         target_arch = "x86_64",

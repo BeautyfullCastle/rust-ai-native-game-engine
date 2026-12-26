@@ -141,7 +141,14 @@ fn wait_for_view_transition(
         );
     }
 }
+/// The ramp section starts folded; open it as a user would.
+fn open_ramp(h: &mut Harness<'_, EditorApp>) {
+    if h.query_by_label("Pick ramp start").is_none() {
+        click(h, "Terrain ramp");
+    }
+}
 fn prepare(h: &mut Harness<'_, EditorApp>) {
+    open_ramp(h);
     // CPU guard tests use the production arm/pick adapter, not private pin injection.
     for (label, vertex) in [("Pick ramp start", [1, 4]), ("Pick ramp end", [7, 4])] {
         eprintln!("ramp-arm {}", arm_diagnostic(h, label, "before-arm-click"));
@@ -467,6 +474,7 @@ fn capture(h: &mut Harness<'_, EditorApp>, dir: &Path, name: &str) -> Vec<u8> {
 }
 #[cfg(feature = "navigation")]
 fn pick(h: &mut Harness<'_, EditorApp>, label: &str, vertex: [u32; 2]) {
+    open_ramp(h);
     click(h, label);
     let app = h.state();
     let rect = app.ui.viewport_rect.unwrap();

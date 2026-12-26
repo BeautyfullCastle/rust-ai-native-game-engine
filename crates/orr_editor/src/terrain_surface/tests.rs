@@ -60,10 +60,13 @@ fn preview_apply(app: &mut EditorApp) {
         .unwrap();
 }
 fn panel(app: EditorApp) -> Harness<'static, EditorApp> {
-    Harness::builder().with_size([1200., 700.]).build_ui_state(
+    let mut h = Harness::builder().with_size([1200., 700.]).build_ui_state(
         |ui, app: &mut EditorApp| app.terrain_surface.show(ui, &app.editor, &app.terrain),
         app,
-    )
+    );
+    h.get_by_label("Terrain appearance").click();
+    h.run();
+    h
 }
 #[test]
 fn actual_widgets_keep_core_host_and_history_unchanged_and_noop_keeps_redo() {
@@ -468,6 +471,7 @@ fn actual_full_app_gpu_apply_undo_redo_save_hidden_png_reopen_edit_play_and_agen
     let checker = capture(&mut h, "01-checker-edit");
     let checksum = h.state().editor.checksum();
     let history = h.state().editor.history().clone();
+    click_visible(&mut h, "Terrain appearance");
     click_visible(&mut h, "Preview appearance PNG");
     assert!(h.state().terrain_surface.state.pending());
     click_visible(&mut h, "Apply appearance");

@@ -113,7 +113,7 @@ fn settle(harness: &mut Harness<'_, EditorApp>) {
 
 fn click(harness: &mut Harness<'_, EditorApp>, label: &str) {
     harness.get_by_label(label).scroll_to_me();
-    harness.run_steps(2);
+    harness.run_steps(30);
     harness.get_by_label(label).click();
     settle(harness);
 }
@@ -345,8 +345,8 @@ fn windows_room_project_bootstraps_from_clean_physics_editor() {
         .editor
         .select(Some(Target::Guid(player)));
     settle(&mut harness);
-    click(&mut harness, "Read 3D transform");
     click(&mut harness, "Exact 3D transform");
+    click(&mut harness, "Read 3D transform");
     set_field(&mut harness, "Position X", "-1");
     set_field(&mut harness, "Position Y", "0.5");
     set_field(&mut harness, "Position Z", "0");

@@ -312,6 +312,12 @@ pub fn header(text: impl Into<egui::WidgetText>) -> egui::CollapsingHeader {
     egui::CollapsingHeader::new(text).icon(fold_mark)
 }
 
+/// `Some(true)` on the frame `active` turns on, so a header opens once and the user can still close it.
+pub fn open_on_rise(ui: &Ui, id: egui::Id, active: bool) -> Option<bool> {
+    let was = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(id), active));
+    (active && !was).then_some(true)
+}
+
 /// `ui.collapsing` with the editor's section header.
 pub fn collapsing<R>(ui: &mut Ui, heading: impl Into<egui::WidgetText>, add_contents: impl FnOnce(&mut Ui) -> R) -> egui::CollapsingResponse<R> {
     header(heading).show(ui, add_contents)
