@@ -263,7 +263,7 @@ roster --connect 127.0.0.1:7777          그 서버에 접속하는 다른 창 (
 - **창 하나가 플레이어 한 명이다.** 서버는 `.players(n)`과 `.local_players(n)` 중 큰 수만큼 자리를 만들고, 자리가 다 차면 게임을 시작한다(그 전에는 창이 열리지 않는다). `--host` 창이 0번 슬롯이고, `--connect` 창은 빈 슬롯을 받는다. 접속하면 `playing as slot 1 of 2 ... --slot 1 --token ...` 줄을 출력한다. 창을 닫았다가 그 인자로 다시 열면 같은 슬롯을 되찾고, 다른 창은 `Disconnected` → `Reconnected`를 본다.
 - **입력 함수의 `slot`.** 접속한 창에서 `.input(|keys, slot| ..)`의 `slot`은 서버가 준 슬롯이 아니라 이 창의 로컬 번호(0)다. 그래서 창마다 WASD가 먹는다. 뷰의 `ctx.is_local(slot)`과 `local_players()`는 서버가 준 실제 슬롯을 쓴다.
 - **전송.** `ws://` WebSocket이다(인증서가 필요 없다). 같은 PC와 LAN용이다. 다른 PC가 접속하려면 `--host 0.0.0.0:7777`로 띄운다. 인터넷 서버는 `orr_server` 바이너리와 인증서를 쓴다. 두 쪽은 게임 타입 이름에서 만든 빌드 번호가 같아야 접속된다(`net::build_id`).
-- **봇과 씬 파일.** 서버로 실행하면 `.bot(..)`은 쓰지 않는다(다른 슬롯은 사람 창이다). `.scene(..)`은 아직 안 된다(오류로 알려 준다). `G::Config`는 `Send`다(`Game`이 이미 요구한다).
+- **봇과 씬 파일.** 서버로 실행하면 `.bot(..)`은 쓰지 않는다(다른 슬롯은 사람 창이다). `.scene(..)`은 서버로도 된다: 각 창이 자기 씬 파일로 첫 프레임을 만들고, 첫 프레임의 체크섬이 빌드 번호에 섞여서 다른 씬의 창은 "the scene files differ" 오류로 거절된다(주석, 줄바꿈, 숫자 표기 차이는 상관없다). 빌드 해시 `0`인 외부 서버는 거르지 못한다. `G::Config`는 `Send`다(`Game`이 이미 요구한다).
 - **`--ticks`, `--screenshot`.** 서버 시계를 따라가므로 시뮬레이션을 그 틱까지 돌리지 못하고, 그 틱에 닿을 때까지 기다린 뒤 프레임을 센다. 그림은 두 창이 같은 틱에서 찍히지 않을 수 있다.
 - **예제.** `examples/roster.rs`(신호로 아바타가 생기고, 자리를 비우면 흐려진다), `examples/physics2d_coop.rs`(같은 코드가 한 화면 2인과 창 두 개 모두 된다).
 
@@ -321,7 +321,7 @@ cargo run -p orr_app --release --example roster -- --connect 127.0.0.1:7777
 
 - **2단계에서 뺀 것:** `ViewContext::query`(`FrameView::iter::<T>()`, `dense::<T>()`가 이미 있어서 조합 질의는 `orr_ecs` 쪽 일이다), `ViewContext::draw()`(나중에 더했다. 아래 "글자, 선, 소리"), `App::threaded()`(위). `SceneView::on_player`는 4a단계에서 더했다.
 - **3단계에서 뺀 것:** 서버 쪽 여러 슬롯 클라이언트(릴레이·네트워크는 슬롯 하나), `Threaded`를 쓰는 `App` 경로(위), 여러 슬롯의 `Step` 입력 캡처(`Threaded::try_step`은 첫 슬롯만 고정한다).
-- **4b단계에서 뺀 것:** 플레이어별 시작 데이터(`Added`의 `data`는 서버로 실행해도 비어 있다. `Hello`에 시작 데이터가 없다. 8.3), 서버 쪽 신호 기록은 방이 사는 동안만 있다(서버를 다시 띄우면 사라진다), 시작 때의 `Added`(틱 1)는 `signal_lead_ticks` 여유가 없다, 권한 있는 서버 방은 신호가 없다, `.scene(..)`과 `.bot(..)`은 서버로 실행할 때 쓰지 않는다, `ws://`만 지원한다(QUIC·인증서 옵션 없음), 원격 뷰 스트림(`orr_viewstream`)은 신호를 아직 내보내지 않는다. 신호를 취소하는 API가 없어서 `Canceled`는 합성 업데이트 테스트로만 확인했다.
+- **4b단계에서 뺀 것:** 플레이어별 시작 데이터(`Added`의 `data`는 서버로 실행해도 비어 있다. `Hello`에 시작 데이터가 없다. 8.3), 서버 쪽 신호 기록은 방이 사는 동안만 있다(서버를 다시 띄우면 사라진다), 시작 때의 `Added`(틱 1)는 `signal_lead_ticks` 여유가 없다, 권한 있는 서버 방은 신호가 없다, `.bot(..)`은 서버로 실행할 때 쓰지 않는다, `ws://`만 지원한다(QUIC·인증서 옵션 없음), 원격 뷰 스트림(`orr_viewstream`)은 신호를 아직 내보내지 않는다. 신호를 취소하는 API가 없어서 `Canceled`는 합성 업데이트 테스트로만 확인했다.
 - **6a단계에서 뺀 것:** `Material`의 표면 셰이더(`Transform3`과 `Material`이 있는 엔티티는 단색 상자로 그린다), `SceneLook`의 후처리(블룸 등)와 하늘, 물, 지형, 흩뿌리기 그리기(조명과 데칼만 쓴다), 3D 뷰의 `ViewConfig` 바꾸기(기본값). 화면 글자 겹치기는 "글자, 선, 소리"에서 더했다.
 - **6b단계에서 뺀 것:** 뷰 에셋의 `tint`(색 입히기), `sound`, `entity_view`는 읽기만 하고 쓰지 않는다. `App::entity_view_for("종류", factory)`(뷰 에셋의 `entity_view` 이름으로 엔티티 뷰를 붙이기)는 만들지 않았다. 지금은 `entity_view::<ViewRef>(..)`처럼 컴포넌트로 붙인다. 모델이 있는 그림은 MSAA와 톤 매핑이 없다(위). 에디터 뷰포트는 `ViewRef` 모델을 그린다. 다만 `Yard3D` 같은 기존 에디터 게임은 `ViewRef`를 등록하지 않아서(등록하면 그 게임의 프레임 배치와 골든 체크섬이 바뀐다) 에디터 전용 게임 `ViewYard3D`로 연다(`orr_editor --game view-yard3d --scene scenes/view_yard3d/view_yard3d.scene.yaml`, `docs/editor-view-ref.md`). 서버로 실행할 때 `Added.data`는 아직 비어 있어서(4b) 아바타는 슬롯 번호로 정한다. 애니메이션 모델(`SkinnedModelRenderer`)은 쓰지 않는다.
 - **글자, 선, 소리에서 뺀 것:** 복합 문자 모양 잡기와 IME 입력(위 "글꼴과 글자 상자"의 "뺀 것"), 소리의 속도(재생 속도) 조절, WAV와 Ogg Vorbis 말고 다른 소리 파일 형식(Opus, MP3)과 스트리밍, 서버로 실행하는 창끼리의 소리 맞춤(각 창이 자기 이벤트로 낸다), 웹과 모바일의 소리(`audio-native`는 CPAL 장치다).

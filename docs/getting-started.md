@@ -209,7 +209,7 @@ cd C:\Games\my_game
 cargo run --profile iterate
 ```
 
-시작 배치는 `scenes/level.scene.yaml`에 있습니다. 게임을 남에게 주려면 `orr pack [<프로젝트 폴더>] [--out <폴더>]`를 씁니다. 윈도우에서는 C 런타임을 정적으로 넣어 릴리스로 빌드하고, 실행 파일과 `assets`·`scenes` 폴더만 담은 새 폴더(기본 `dist\<이름>`)를 만듭니다. 있는 폴더에는 쓰지 않습니다. 받는 사람은 실행 파일을 더블클릭합니다(콘솔 창이 함께 뜹니다). 게임이 실행 중에 읽는 파일은 `assets`나 `scenes`에 두고 `data_file`로 엽니다. 이전 `orr new`로 만든 프로젝트는 읽는 파일이 없어 그대로 묶입니다. 자세한 조건은 `orr help pack`에 있습니다.
+시작 배치는 `scenes/level.scene.yaml`에 있습니다. 게임을 남에게 주려면 `orr pack [<프로젝트 폴더>] [--out <폴더>]`를 씁니다. 윈도우에서는 C 런타임을 정적으로 넣어 릴리스로 빌드하고, 실행 파일과 `assets`·`scenes` 폴더만 담은 새 폴더(기본 `dist\<이름>`)를 만듭니다. 있는 폴더에는 쓰지 않습니다. 받는 사람은 실행 파일을 더블클릭합니다. 콘솔 창은 뜨지 않고, 시작에 실패하면 이유를 메시지 상자로 보여 줍니다(`cargo run`은 콘솔을 그대로 씁니다). 프로그램 안의 홈·cargo·프로젝트·엔진 폴더 경로는 바꿔 넣어서 사용자 이름이 남지 않습니다. 씬 파일이 있는 게임도 `--host`/`--connect`가 되며, 씬이 서로 다르면 접속이 거절됩니다. 게임이 실행 중에 읽는 파일은 `assets`나 `scenes`에 두고 `data_file`로 엽니다. 이전 `orr new`로 만든 프로젝트는 읽는 파일이 없어 그대로 묶입니다. 자세한 조건은 `orr help pack`에 있습니다.
 
 ```powershell
 target\release\orr.exe pack C:\Games\my_game

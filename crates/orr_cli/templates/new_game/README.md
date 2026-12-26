@@ -24,6 +24,13 @@ orr pack
 Builds a release version into `dist/{{name}}`: the program and the `scenes` and `assets` folders.
 Give the whole folder to the player, who double-clicks the program. `orr help pack` has the details.
 
+## Play over the network
+
+The game starts with one seat. For two windows, add `.players(2)` after `App::<Collect>::new()`, then
+run one with `--host` (or `--host 0.0.0.0:7777` for another PC) and one with `--connect <addr>`.
+Every player needs the same `scenes` folder and build. The second player moves nothing until
+`move_player` in `src/main.rs` reads `PlayerSlot(1)`.
+
 ## Change
 
 - `scenes/level.scene.yaml` is the start of the level: where the player and the first coins are.
