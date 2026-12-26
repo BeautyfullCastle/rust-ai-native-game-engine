@@ -24,7 +24,8 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
         _ => return Err(CliErr::Usage("pack takes at most one project folder".into())),
     };
     let project = absolute(folder)?;
-    let name = game_binary(&project)?;
+    let game = read_project(&project)?;
+    let name = game.program.clone();
     let dest = match p.get("--out") {
         Some(given) => absolute(given)?,
         None => project.join("dist").join(&name),
@@ -34,7 +35,7 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
         return Err(CliErr::Erp(format!("the output folder cannot be inside '{data}', which is copied into it")));
     }
     eprintln!("building '{name}' in release (a first build compiles the engine and takes several minutes)");
-    let program = build(&project, &name)?;
+    let program = build(&project, &game)?;
     let (files, bytes) = assemble(&project, &program, &dest)?;
     let program_name = program.file_name().unwrap_or_default().to_string_lossy().into_owned();
     if as_json {
@@ -79,8 +80,16 @@ fn cargo_error(e: std::io::Error) -> CliErr {
     }
 }
 
-/// The name of the program to pack: the binary of a package that uses `orr_app`.
-fn game_binary(project: &Path) -> Result<String, CliErr> {
+/// What `pack` needs to know about the project.
+struct Game {
+    program: String,
+    /// The folders of its path dependencies (the engine) and its build folder.
+    engine: Vec<PathBuf>,
+    target: Option<PathBuf>,
+}
+
+/// Reads the project: a package that uses `orr_app` and has one program to run.
+fn read_project(project: &Path) -> Result<Game, CliErr> {
     let shown = project.display();
     let not_a_game = |why: &str| CliErr::Erp(format!("{shown} is not a game project: {why}"));
     let manifest = project.join("Cargo.toml");
@@ -115,7 +124,7 @@ fn game_binary(project: &Path) -> Result<String, CliErr> {
         .filter_map(|target| target["name"].as_str())
         .collect();
     let preferred = package["default_run"].as_str().or_else(|| package["name"].as_str());
-    match binaries.as_slice() {
+    let program = match binaries.as_slice() {
         [] => Err(not_a_game("it has no program to run")),
         [only] => Ok(only.to_string()),
         several => several
@@ -123,34 +132,74 @@ fn game_binary(project: &Path) -> Result<String, CliErr> {
             .find(|name| Some(**name) == preferred)
             .map(|name| name.to_string())
             .ok_or_else(|| CliErr::Erp(format!("{shown} has several programs ({}); set default-run in its Cargo.toml", several.join(", ")))),
-    }
+    }?;
+    // `<engine>/crates/<name>` stands for the whole engine folder.
+    let engine = package["dependencies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d["path"].as_str().map(Path::new))
+        .map(|path| path.parent().filter(|p| p.ends_with("crates")).and_then(Path::parent).unwrap_or(path).to_path_buf())
+        .collect();
+    Ok(Game { program, engine, target: metadata["target_directory"].as_str().map(PathBuf::from) })
 }
 
-/// Adds the static C runtime without dropping the flags the user already has.
-fn static_crt(command: &mut Command) {
-    for (variable, separator) in [("CARGO_ENCODED_RUSTFLAGS", "\x1f"), ("RUSTFLAGS", " ")] {
-        if let Some(mut flags) = env::var_os(variable) {
-            if !flags.is_empty() {
-                flags.push(separator);
-            }
-            flags.push(STATIC_CRT);
-            command.env(variable, flags);
-            return;
-        }
-    }
-    // Cargo joins this list with the target flags of the user's config files.
-    command.arg("--config").arg(format!("target.{WINDOWS_TARGET}.rustflags=[\"{STATIC_CRT}\"]"));
+/// The builder's folders, which panic messages would carry into the program. A later entry wins.
+fn private_folders(game: &Game) -> Vec<(PathBuf, &'static str)> {
+    let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    let cargo_home = env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| Some(home.as_ref()?.join(".cargo")));
+    let mut folders = Vec::new();
+    folders.extend(home.map(|path| (path, "~")));
+    folders.extend(cargo_home.map(|path| (path, "cargo")));
+    folders.extend(game.target.clone().map(|path| (path, "target")));
+    folders.extend(game.engine.iter().map(|path| (path.clone(), "engine")));
+    folders.retain(|(path, _)| path.parent().is_some());
+    folders
+}
+
+fn remap(folder: &Path, name: &str) -> String {
+    format!("--remap-path-prefix={}={name}", folder.display())
+}
+
+/// Passes `ours` to every crate of the build without dropping the flags the user already has.
+fn add_rustflags(command: &mut Command, ours: Vec<String>) -> Result<(), CliErr> {
+    let given = [("CARGO_ENCODED_RUSTFLAGS", Some('\x1f')), ("RUSTFLAGS", None)].into_iter().find_map(|(variable, separator)| {
+        env::var_os(variable).map(|value| (variable, separator, value))
+    });
+    let Some((variable, separator, value)) = given else {
+        // Cargo joins this list with the target flags of the user's config files.
+        let key = if cfg!(windows) { WINDOWS_TARGET } else { "'cfg(not(windows))'" };
+        // A JSON list of strings is also a TOML list.
+        command.arg("--config").arg(format!("target.{key}.rustflags={}", json!(ours)));
+        return Ok(());
+    };
+    let value = value.into_string().map_err(|_| CliErr::Erp(format!("{variable} is not valid Unicode")))?;
+    let theirs: Vec<&str> = match separator {
+        Some(separator) => value.split(separator).filter(|f| !f.is_empty()).collect(),
+        None => value.split_whitespace().collect(),
+    };
+    // The encoded form keeps folders with spaces whole, and cargo prefers it over RUSTFLAGS.
+    command.env("CARGO_ENCODED_RUSTFLAGS", theirs.into_iter().chain(ours.iter().map(String::as_str)).collect::<Vec<_>>().join("\x1f"));
+    Ok(())
 }
 
 /// Builds the program and returns where cargo put it. Cargo's messages go to stderr as usual.
-fn build(project: &Path, name: &str) -> Result<PathBuf, CliErr> {
+fn build(project: &Path, game: &Game) -> Result<PathBuf, CliErr> {
+    let name = game.program.as_str();
     let mut command = cargo(project);
-    command.args(["build", "--release", "--bin", name, "--message-format=json-render-diagnostics"]);
+    // `cargo rustc` passes what follows `--` to the program only, not to its dependencies.
+    command.args(["rustc", "--release", "--bin", name, "--message-format=json-render-diagnostics"]);
+    let mut flags: Vec<String> = private_folders(game).iter().map(|(folder, name)| remap(folder, name)).collect();
+    let mut program_only = vec![remap(project, "game")];
     if cfg!(windows) {
         // With --target the build has its own folder, so `cargo run --release` stays up to date.
         command.args(["--target", WINDOWS_TARGET]);
-        static_crt(&mut command);
+        flags.push(STATIC_CRT.to_string());
+        // No console window for the player, and no folder of the .pdb in the program.
+        program_only.extend(["/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup", "/PDBALTPATH:%_PDB%"].map(|arg| format!("-Clink-arg={arg}")));
     }
+    add_rustflags(&mut command, flags)?;
+    command.arg("--").args(program_only);
     let mut child = command.stdout(Stdio::piped()).spawn().map_err(cargo_error)?;
     let mut program = None;
     for line in BufReader::new(child.stdout.take().expect("stdout is piped")).split(b'\n') {

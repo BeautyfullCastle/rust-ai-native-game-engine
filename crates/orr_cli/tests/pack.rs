@@ -36,13 +36,38 @@ fn stand_in(dir: &Path, main: &str) {
     );
     write(&dir.join("src/main.rs"), main);
     write(&dir.join("orr_app/Cargo.toml"), "[package]\nname = \"orr_app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
-    write(&dir.join("orr_app/src/lib.rs"), "");
+    // A panic location is how a folder of the builder gets into a program.
+    write(&dir.join("orr_app/src/lib.rs"), "pub fn boom(n: usize) {\n    assert!(n > 100, \"boom\");\n}\n");
 }
 
 fn names(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
     names
+}
+
+/// In any letter case, as ASCII or UTF-16.
+fn holds(bytes: &[u8], text: &str) -> bool {
+    let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    [text.as_bytes(), &wide].iter().any(|needle| bytes.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle)))
+}
+
+/// Neither the home folder, the user's name nor a folder of this build is in the program.
+fn assert_no_private_text(bytes: &[u8], folders: &[&Path]) {
+    let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
+    let user = Path::new(&home).file_name().unwrap().to_str().unwrap();
+    let mut private = vec![home.clone(), home.replace('\\', "/"), format!("\\{user}\\"), format!("/{user}/")];
+    private.extend(folders.iter().map(|f| f.to_str().unwrap().to_string()));
+    for text in private {
+        assert!(!holds(bytes, &text), "the program holds '{text}'");
+    }
+}
+
+/// The subsystem field of a PE program: 2 is a window program, 3 a console program.
+#[cfg(windows)]
+fn subsystem(bytes: &[u8]) -> u16 {
+    let header = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+    u16::from_le_bytes(bytes[header + 92..header + 94].try_into().unwrap())
 }
 
 fn program(name: &str) -> String {
@@ -54,7 +79,7 @@ fn packs_the_program_and_data_and_never_overwrites() {
     let tmp = tempfile::tempdir().unwrap();
     let game = tmp.path().join("게임 project");
     // The user's own flag must reach the build together with the one `pack` adds.
-    stand_in(&game, "#[cfg(not(my_flag))]\ncompile_error!(\"RUSTFLAGS lost\");\nfn main() {}\n");
+    stand_in(&game, "#[cfg(not(my_flag))]\ncompile_error!(\"RUSTFLAGS lost\");\nfn main() {\n    orr_app::boom(std::env::args().count());\n}\n");
     write(&game.join("scenes/level.scene.yaml"), "one");
     write(&game.join("assets/sub/sound.wav"), "two");
     write(&game.join("notes.txt"), "private");
@@ -67,10 +92,12 @@ fn packs_the_program_and_data_and_never_overwrites() {
     assert_eq!(names(&packed), ["assets".to_string(), "scenes".to_string(), program("tiny")]);
     assert_eq!(fs::read_to_string(packed.join("assets/sub/sound.wav")).unwrap(), "two");
     assert_eq!(names(&tmp.path().join("받은 폴더")), ["내 게임"], "no temporary folder is left");
+    let bytes = fs::read(packed.join(program("tiny"))).unwrap();
+    assert_no_private_text(&bytes, &[tmp.path()]);
     #[cfg(windows)]
     {
-        let bytes = fs::read(packed.join("tiny.exe")).unwrap();
-        assert!(!bytes.windows(16).any(|w| w.eq_ignore_ascii_case(b"vcruntime140.dll")), "the C runtime is not static");
+        assert!(!holds(&bytes, "vcruntime140.dll"), "the C runtime is not static");
+        assert_eq!(subsystem(&bytes), 2, "a console window would open");
     }
 
     fs::write(packed.join("scenes/level.scene.yaml"), "kept").unwrap();
@@ -138,4 +165,6 @@ fn packs_a_project_made_by_orr_new() {
         fs::read(packed.join("scenes/level.scene.yaml")).unwrap(),
         fs::read(tmp.path().join("game/scenes/level.scene.yaml")).unwrap()
     );
+    let bytes = fs::read(packed.join(program("game"))).unwrap();
+    assert_no_private_text(&bytes, &[tmp.path(), &repo]);
 }

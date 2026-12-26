@@ -77,11 +77,21 @@ while it runs under `assets` or `scenes`, and open it relative to the program's 
 Windows: an x86-64 MSVC build with a static C runtime, so the player needs neither Rust nor the
 Visual C++ runtime, only a Direct3D 12 or Vulkan graphics driver. It is built under
 target/x86_64-pc-windows-msvc, apart from `cargo run`: the first pack compiles everything, the next
-ones only what changed. RUSTFLAGS and cargo config apply, and the static runtime flag is added to
-them; without RUSTFLAGS it becomes a target flag, which makes cargo skip a `[build] rustflags`
-config entry. Put such flags in RUSTFLAGS or under [target.x86_64-pc-windows-msvc].
-Linux: the same command with a normal release build; the player needs the same or a newer glibc.
-Not tested on Linux.
+ones only what changed.
+
+The packed game opens without a console window (`cargo run` keeps its console). If an orr_app game
+fails to start or panics, a message box shows why. Started from a terminal, its text goes to that
+terminal, but the shell does not wait for it: the prompt returns at once and the text follows it.
+`start /wait` (cmd) or `Start-Process -Wait` waits.
+
+Folders of this PC (home, cargo home, project, engine, build folder) are replaced in the program,
+so panic messages do not carry your user name. A path a crate takes from env!() is not replaced.
+
+RUSTFLAGS and cargo config apply, and pack adds its flags to them; without RUSTFLAGS they become
+target flags, which makes cargo skip a `[build] rustflags` config entry. Put such flags in
+RUSTFLAGS or under [target.x86_64-pc-windows-msvc].
+Linux: the same command with a normal release build, which replaces the `cargo run --release`
+one; the player needs the same or a newer glibc. Not tested on Linux.
 
 --json prints {\"folder\", \"program\", \"files\", \"bytes\"}; cargo's progress and errors go to stderr.
 
