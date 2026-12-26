@@ -57,11 +57,11 @@ fn a_fast_landing_without_restitution_does_not_bounce() {
 }
 
 #[test]
-fn restitution_still_reaches_the_same_height() {
-    // Heights measured before the correction speed was removed.
-    for (height, before) in [(fp!(1), fp!(0.4197)), (fp!(2.5), fp!(1.4144)), (fp!(6), fp!(3.6752))] {
+fn restitution_reaches_the_ideal_height() {
+    for height in [fp!(1), fp!(2.5), fp!(6)] {
+        let ideal = fp!(0.64) * (height - fp!(0.4));
         let (rise, _) = drop_on_ground("sphere", height, fp!(0.8), 200);
-        assert!((rise - before).abs() < fp!(0.02), "from {height}: {rise}, was {before}");
+        assert!((rise - ideal).abs() < fp!(0.02), "from {height}: {rise}, ideal {ideal}");
     }
 }
 
@@ -115,10 +115,10 @@ fn a_fast_landing_on_static_contacts_does_not_bounce() {
     }
 }
 
-/// The first rebound of restitution 0.8 lies between 0.9 and `high` times `0.64 * fall height`.
-fn assert_rebound(label: &str, rise: FP, height: FP, rest: FP, high: FP) {
+/// The first rebound of restitution 0.8 relative to `0.64 * fall height` lies in `(low, high)`.
+fn assert_rebound(label: &str, rise: FP, height: FP, rest: FP, (low, high): (FP, FP)) {
     let ideal = fp!(0.64) * (height - rest);
-    assert!(rise > ideal * fp!(0.9) && rise < ideal * high, "{label} from {height} rose {rise}, ideal {ideal}");
+    assert!(rise > ideal * low && rise < ideal * high, "{label} from {height} rose {rise}, ideal {ideal}");
 }
 
 /// Highest point above the rest height of the first rebound of a body dropped onto the floor.
@@ -147,22 +147,47 @@ fn first_rebound(shape: &str, height: FP) -> FP {
 fn restitution_bounces_from_every_height() {
     for k in 100..=1200 {
         let height = FP::from_ratio(k, 100);
-        assert_rebound("sphere", first_rebound("sphere", height), height, fp!(0.4), fp!(1.12));
+        assert_rebound("sphere", first_rebound("sphere", height), height, fp!(0.4), (fp!(0.96), fp!(1.02)));
     }
-    // A flat face on four points rebounds about 1.3 times too high, with or without this fix.
-    for (shape, rest, high) in [("box", fp!(0.4), fp!(1.35)), ("capsule", fp!(0.5), fp!(1.12)), ("hull", fp!(0.5), fp!(1.4))] {
-        for height in [fp!(1), fp!(2), fp!(6), fp!(12)] {
-            assert_rebound(shape, first_rebound(shape, height), height, rest, high);
+    for (shape, rest) in [("box", fp!(0.4)), ("capsule", fp!(0.5)), ("hull", fp!(0.5))] {
+        for height in [fp!(1), fp!(1.5), fp!(2), fp!(3), fp!(6), fp!(12)] {
+            assert_rebound(shape, first_rebound(shape, height), height, rest, (fp!(0.97), fp!(1.03)));
         }
     }
 }
 
 #[test]
 fn restitution_bounces_from_every_height_on_static_contacts() {
+    // A static contact appears mid tick, so up to one tick of gravity is missing from the speed.
     for k in 100..=1200 {
         let height = FP::from_ratio(k, 100);
         let rise = drop_on_static(height, fp!(0.8), 200);
-        assert_rebound("static", rise, height, fp!(0.4), fp!(1.12));
+        assert_rebound("static", rise, height, fp!(0.4), (fp!(0.9), fp!(1)));
+    }
+}
+
+#[test]
+fn a_perfect_bounce_does_not_gain_height() {
+    for shape in SHAPES {
+        for height in [1, 3, 12] {
+            let height = FP::from_int(height);
+            let hulls = sample_hulls();
+            let mut f = new_frame();
+            ground(&mut f);
+            let (e, _) = spawn_dropped(&mut f, &hulls, shape, height, FP::ONE);
+            let mut sc = Scratch::with_hulls(hulls);
+            let (mut bounces, mut speed) = (0, FP::ZERO);
+            for _ in 0..3000 {
+                step(&mut f, &mut sc);
+                let b = body(&f, e);
+                if speed > FP::ZERO && b.vel.y <= FP::ZERO {
+                    bounces += 1;
+                    assert!(b.pos.y < height * fp!(1.03), "{shape} from {height} reached {}", b.pos.y);
+                }
+                speed = b.vel.y;
+            }
+            assert!(bounces >= 10, "{shape} from {height} bounced {bounces} times");
+        }
     }
 }
 
