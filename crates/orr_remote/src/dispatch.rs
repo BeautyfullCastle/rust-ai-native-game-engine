@@ -1056,7 +1056,7 @@ fn unsaved_changes(lim: &HostLimits, detached: bool, edits: usize, proposals: &[
         }
         let owners: Vec<String> = owners.into_iter().map(|(owner, count)| format!("{owner} {count}")).collect();
         lost.push(format!("{} open proposal(s) ({})", proposals.len(), owners.join(", ")));
-        ways.push("accept or reject the proposals");
+        ways.push(if edits > 0 { "accept or reject the proposals" } else { "Accept or reject the proposals" });
     }
     let message = format!(
         "not loaded: {} would be lost. {}, or repeat with discard_unsaved: true (`orr load <file> --discard-unsaved`)",
