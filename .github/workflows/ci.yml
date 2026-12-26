@@ -11,11 +11,7 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  # main은 병합마다 끝까지 돈다(2시간마다 병합되므로 취소하면 결과가 안 남음). PR만 취소한다.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+# 대기열은 작업마다 따로 둔다. 한 대기열이면 긴 workspace를 기다리다 golden까지 취소된다.
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
@@ -29,6 +25,10 @@ jobs:
   golden:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # main은 커밋마다 바로 돈다(기다리지도 취소되지도 않음). PR은 최신 커밋만 돈다.
+    concurrency:
+      group: ci-golden-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - name: System packages
@@ -43,8 +43,11 @@ jobs:
         run: |
           cargo test --locked --release \
             -p orr_fp --test determinism_golden --test rng_golden
-          cargo test --locked --release -p orr_games --test golden
-          cargo test --locked --release -p orr_physics3d --test golden
+          cargo test --locked --release -p orr_ecs --test serialize
+          cargo test --locked --release -p orr_physics --test physics
+          cargo test --locked --release -p orr_games --test golden --test hull_yard
+          cargo test --locked --release -p orr_physics3d \
+            --test golden --test sensors --test session_hulls
           cargo test --locked --release -p orr_terrain_physics3d --test golden
           cargo test --locked --release -p orr_wasm_bench --test checksums
           cargo test --locked --release -p orr_session --test arena
@@ -54,6 +57,15 @@ jobs:
   workspace:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    # main에서 도는 중인 것은 끝까지 돈다. 기다리는 것은 최신 커밋 하나만 남는다. PR은 취소한다.
+    concurrency:
+      group: ci-workspace-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      # 배포 설정(thin LTO, codegen-units 1)으로 시험 바이너리를 모두 링크하면 컴파일만 88분이었다.
+      # 최적화 수준은 그대로다. 배포 설정 그대로의 결과는 golden 작업이 본다.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v4
       - name: Free disk space
@@ -72,6 +84,6 @@ jobs:
         with:
           shared-key: workspace
       - name: cargo test --workspace --release
-        # 2026-12-21 리눅스 4코어(위 패키지 설치)에서 3552 통과·0 실패, 캐시 없이 77분.
+        # 2026-12-26 리눅스 4코어(위 패키지 설치)에서 4087 통과·0 실패, 캐시 없이 18분.
         # 제외하는 시험은 없다.
         run: cargo test --locked --workspace --release --no-fail-fast
