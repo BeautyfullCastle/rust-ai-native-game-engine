@@ -66,6 +66,14 @@ impl Gestures {
         !self.queue.is_empty()
     }
 
+    /// The id of the drag that new edits join.
+    pub(super) fn active(&self) -> Option<u64> {
+        match self.input {
+            Input::Active(id) => Some(id),
+            _ => None,
+        }
+    }
+
     pub(super) fn has_input(&self) -> bool {
         !matches!(self.input, Input::Idle)
     }
