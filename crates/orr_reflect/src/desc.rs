@@ -12,6 +12,7 @@ use orr_ecs::Entity;
 use orr_fp::{FPVec2, FPVec3, FP, FP32};
 
 use crate::decimal;
+use crate::unit::Unit;
 use crate::value::{PathSeg, ReflectError, Value};
 
 /// Integer field types.
@@ -115,17 +116,46 @@ pub struct FieldDesc {
     pub ty: TypeDesc,
     /// Documentation, shown in the inspector and the schema.
     pub doc: String,
+    /// Unit of the stored number; `None` for a number without one.
+    pub unit: Option<Unit>,
+    /// Values of the sibling `kind` field for which [`unit`](Self::unit) holds; empty means always.
+    pub unit_kinds: Vec<String>,
 }
 
 impl FieldDesc {
     /// A field at `offset`.
     pub fn new(name: &str, offset: usize, ty: TypeDesc) -> Self {
-        Self { name: name.to_string(), offset, ty, doc: String::new() }
+        Self { name: name.to_string(), offset, ty, doc: String::new(), unit: None, unit_kinds: Vec::new() }
     }
     /// Sets the documentation.
     pub fn with_doc(mut self, doc: &str) -> Self {
         self.doc = doc.trim().to_string();
         self
+    }
+    /// States the unit of a fixed-point number or vector.
+    ///
+    /// Panics on another type: that is a bug in the type's descriptor.
+    pub fn with_unit(mut self, unit: Unit) -> Self {
+        assert!(
+            matches!(self.ty.kind, Kind::Fixed { .. } | Kind::Vec2 { .. } | Kind::Vec3 { .. }),
+            "orr_reflect: a unit needs a fixed-point field, '{}' is not one",
+            self.name
+        );
+        self.unit = Some(unit);
+        self
+    }
+    /// Like [`with_unit`](Self::with_unit), for a number that has this unit only while the
+    /// sibling `kind` field is one of `kinds`.
+    pub fn with_unit_for(mut self, unit: Unit, kinds: &[&str]) -> Self {
+        self = self.with_unit(unit);
+        self.unit_kinds = kinds.iter().map(|k| (*k).to_string()).collect();
+        self
+    }
+    /// The unit of this field inside the struct value `siblings`.
+    pub fn unit_in(&self, siblings: &[(String, Value)]) -> Option<Unit> {
+        let holds = self.unit_kinds.is_empty()
+            || siblings.iter().any(|(n, v)| n == "kind" && matches!(v, Value::Enum(k) if self.unit_kinds.contains(k)));
+        self.unit.filter(|_| holds)
     }
 }
 

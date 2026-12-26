@@ -8,7 +8,7 @@ use core::mem::{offset_of, size_of};
 use orr_ecs::Frame;
 use orr_fp::{FP, FPQuat, FPVec3, fp};
 use orr_reflect::{
-    FieldDesc, IntKind, Reflect, TaggedDesc, TypeDesc, TypeRegistry, Value, VariantDesc, ViewField,
+    FieldDesc, IntKind, Reflect, TaggedDesc, TypeDesc, TypeRegistry, Unit, Value, VariantDesc, ViewField,
 };
 
 use crate::{
@@ -388,7 +388,8 @@ impl Reflect for Body {
                     offset_of!(Body, omega),
                     TypeDesc::vec3().with_range_str("-60..=60"),
                 )
-                .with_doc("Angular velocity in radians per second."),
+                .with_doc("Angular velocity in radians per second.")
+                .with_unit(Unit::RadiansPerSecond),
                 FieldDesc::new(
                     "inv_mass",
                     offset_of!(Body, inv_mass),
@@ -530,7 +531,8 @@ impl Reflect for PhysicsConfig {
                     "max_angular_speed",
                     offset_of!(PhysicsConfig, max_angular_speed),
                     TypeDesc::fixed().with_range_str("0..=1000"),
-                ),
+                )
+                .with_unit(Unit::RadiansPerSecond),
                 FieldDesc::new(
                     "velocity_iterations",
                     offset_of!(PhysicsConfig, velocity_iterations),
@@ -555,7 +557,8 @@ impl Reflect for PhysicsConfig {
                     "sleep_angular_speed",
                     offset_of!(PhysicsConfig, sleep_angular_speed),
                     TypeDesc::fixed().with_range_str("0..=100"),
-                ),
+                )
+                .with_unit(Unit::RadiansPerSecond),
             ],
         )
         .with_doc("Deterministic 3D solver settings stored in the simulation frame.")
@@ -642,15 +645,19 @@ impl Reflect for Joint {
                 FieldDesc::new("axis_a", offset_of!(Joint, axis_a), vec3("-1..=1"))
                     .with_doc("Hinge axis, slide axis, or a limited ball joint's axis, in a's own frame."),
                 FieldDesc::new("lower", offset_of!(Joint, lower), fixed(LIMIT_RANGE))
-                    .with_doc("Lowest hinge angle or ball joint twist in radians, or slide in meters, from the pose at the first step."),
+                    .with_doc("Lowest hinge angle or ball joint twist in radians, or slide in meters, from the pose at the first step.")
+                    .with_unit_for(Unit::Radians, &["hinge", "ball"]),
                 FieldDesc::new("upper", offset_of!(Joint, upper), fixed(LIMIT_RANGE))
-                    .with_doc("Highest hinge angle or ball joint twist in radians, or slide in meters."),
+                    .with_doc("Highest hinge angle or ball joint twist in radians, or slide in meters.")
+                    .with_unit_for(Unit::Radians, &["hinge", "ball"]),
                 FieldDesc::new("motor_speed", offset_of!(Joint, motor_speed), fixed("-100..=100"))
-                    .with_doc("Turn rate in radians per second a hinge motor aims for, or slide speed of a slide motor. A spring's frequency in hertz; 0 is rigid like a rod."),
+                    .with_doc("Turn rate in radians per second a hinge motor aims for, or slide speed of a slide motor. A spring's frequency in hertz; 0 is rigid like a rod.")
+                    .with_unit_for(Unit::RadiansPerSecond, &["hinge"]),
                 FieldDesc::new("max_motor_torque", offset_of!(Joint, max_motor_torque), fixed("0..=100000"))
                     .with_doc("Largest torque the motor applies, or force for a slide motor. A spring's damping ratio: 0 never settles, 1 settles without overshoot."),
                 FieldDesc::new("swing", offset_of!(Joint, swing), fixed("0..=3.1415"))
-                    .with_doc("Largest angle in radians between the axes of a limited ball joint."),
+                    .with_doc("Largest angle in radians between the axes of a limited ball joint.")
+                    .with_unit(Unit::Radians),
             ],
         )
         .with_doc("A joint between two bodies, on an entity of its own. The axis in b's frame and the zero angle are recorded from the poses at the first step.")

@@ -444,7 +444,14 @@ fn field_lines(def: &J, defs: &J) -> Vec<String> {
         .map(|(name, p)| {
             let doc = first_paragraph(s(&p["description"]));
             let doc = if doc.starts_with("Fixed-point number") { String::new() } else { doc };
-            if doc.is_empty() { format!("- `{name}`: {}", type_text(p, defs)) } else { format!("- `{name}`: {}. {doc}", type_text(p, defs)) }
+            let mut ty = type_text(p, defs);
+            if let Some(unit) = p["x-unit"].as_str() {
+                ty = format!("{ty} {unit}");
+                if let Some(kinds) = p["x-unit-kinds"].as_array() {
+                    ty = format!("{ty} when kind is {}", kinds.iter().map(|k| format!("`{}`", s(k))).collect::<Vec<_>>().join(" or "));
+                }
+            }
+            if doc.is_empty() { format!("- `{name}`: {ty}") } else { format!("- `{name}`: {ty}. {doc}") }
         })
         .collect()
 }

@@ -49,6 +49,7 @@ pub mod decimal;
 mod desc;
 mod reflect;
 mod registry;
+mod unit;
 mod value;
 
 #[cfg(feature = "scene")]
@@ -60,6 +61,7 @@ pub use desc::{
 };
 pub use orr_reflect_derive::Reflect;
 pub use reflect::Reflect;
+pub use unit::Unit;
 pub use registry::{FollowUp, SingletonInit, TypeInfo, TypeKind, TypeRegistry};
 pub use value::{parse_path, PathSeg, ReflectError, Value};
 

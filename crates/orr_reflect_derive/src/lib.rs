@@ -18,6 +18,9 @@
 //! - `enumeration = "name=0,other=1"`: an unsigned integer field with named values.
 //! - `flags = "sensor=1,solid=2"`: an unsigned integer field with named bits.
 //! - `range = "0.05..=1000"`: allowed values, inclusive (either end may be empty).
+//! - `unit = "rad"` or `"rad/s"`: a fixed-point number or vector that is an angle or an angular
+//!   velocity. Storage, scene files and the command line stay in that unit; the schema states it
+//!   as `x-unit` and the inspector shows degrees.
 //! - `text`: a `[u8; N]` field that holds UTF-8 text of at most N bytes, padded
 //!   with zero bytes. Scene files and the inspector show it as a string.
 //! - `asset = "texture"`: a `[u8; N]` field that holds the path of an asset of that kind.
@@ -63,6 +66,7 @@ struct FieldAttrs {
     enumeration: Option<String>,
     flags: Option<String>,
     range: Option<String>,
+    unit: Option<String>,
     text: bool,
     asset: Option<String>,
     asset_id: Option<String>,
@@ -85,6 +89,8 @@ fn field_attrs(attrs: &[syn::Attribute]) -> syn::Result<FieldAttrs> {
                 out.flags = Some(m.value()?.parse::<syn::LitStr>()?.value());
             } else if m.path.is_ident("range") {
                 out.range = Some(m.value()?.parse::<syn::LitStr>()?.value());
+            } else if m.path.is_ident("unit") {
+                out.unit = Some(m.value()?.parse::<syn::LitStr>()?.value());
             } else if m.path.is_ident("text") {
                 out.text = true;
             } else if m.path.is_ident("asset") {
@@ -92,7 +98,7 @@ fn field_attrs(attrs: &[syn::Attribute]) -> syn::Result<FieldAttrs> {
             } else if m.path.is_ident("asset_id") {
                 out.asset_id = Some(m.value()?.parse::<syn::LitStr>()?.value());
             } else {
-                return Err(m.error("unknown reflect attribute (skip, bool, enumeration, flags, range, text, asset, asset_id)"));
+                return Err(m.error("unknown reflect attribute (skip, bool, enumeration, flags, range, unit, text, asset, asset_id)"));
             }
             Ok(())
         })?;
@@ -181,8 +187,14 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
         defaults.push(quote! { v.#fname = <#fty as ::orr_reflect::Reflect>::default_value(); });
         let doc = doc_of(&f.attrs);
+        let unit = match attrs.unit.as_deref() {
+            None => quote! {},
+            Some("rad") => quote! { .with_unit(::orr_reflect::Unit::Radians) },
+            Some("rad/s") => quote! { .with_unit(::orr_reflect::Unit::RadiansPerSecond) },
+            Some(other) => return Err(syn::Error::new(span, format!("unknown unit {other:?} (rad, rad/s)"))),
+        };
         descs.push(quote! {
-            ::orr_reflect::FieldDesc::new(#fstr, ::core::mem::offset_of!(#name, #fname), #ty).with_doc(#doc)
+            ::orr_reflect::FieldDesc::new(#fstr, ::core::mem::offset_of!(#name, #fname), #ty).with_doc(#doc)#unit
         });
     }
 
