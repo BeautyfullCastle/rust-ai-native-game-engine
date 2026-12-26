@@ -388,6 +388,8 @@ fn main_inspector_exact_transform_form_applies_once_and_undo_restores_the_docume
     harness.get_by_label("box_left").click();
     settle(&mut harness);
     let target = target_named(&harness.state().editor, "box_left");
+    harness.get_by_label("Exact 3D transform").scroll_to_me();
+    harness.run_steps(30);
     harness.get_by_label("Exact 3D transform").click();
     settle(&mut harness);
     let initial = document_bytes(&mut harness.state_mut().editor);
@@ -401,6 +403,8 @@ fn main_inspector_exact_transform_form_applies_once_and_undo_restores_the_docume
     }
     assert_eq!(document_bytes(&mut harness.state_mut().editor), initial);
     assert!(harness.state().editor.history().entries.is_empty());
+    harness.get_by_label("Apply XYZ + rotation").scroll_to_me();
+    harness.run_steps(30);
     harness.get_by_label("Apply XYZ + rotation").click();
     settle(&mut harness);
     let wanted = FPVec3::new(
@@ -433,6 +437,8 @@ fn main_inspector_exact_transform_form_applies_once_and_undo_restores_the_docume
     for axis in ["x", "y", "z", "w"] {
         type_transform_field(&mut harness, &format!("Rotation {axis}"), "0");
     }
+    harness.get_by_label("Apply XYZ + rotation").scroll_to_me();
+    harness.run_steps(30);
     harness.get_by_label("Apply XYZ + rotation").click();
     settle(&mut harness);
     assert_eq!(document_bytes(&mut harness.state_mut().editor), edited);

@@ -676,6 +676,8 @@ mod tests {
             app,
         );
         h.run_steps(3);
+        h.get_by_label("Terrain ramp").click();
+        h.run_steps(30);
         let camera = camera();
         for (label, point) in [
             ("Pick ramp start", [-1.0, 0.0, 0.0]),

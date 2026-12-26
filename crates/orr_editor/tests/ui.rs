@@ -614,7 +614,7 @@ fn arena_viewer_widgets_disable_mutation_but_keep_inspection_and_seek() {
     assert_eq!(h.state().editor.sim().head_tick,10);
 }
 
-/// Feature panels stack above the component list and are taller than a short window.
+/// Feature panels stack below the components and are taller than a short window.
 /// Every one of them must stay reachable by scrolling the inspector.
 #[cfg(feature = "terrain-surface")]
 #[test]
@@ -625,6 +625,11 @@ fn stacked_inspector_panels_scroll_into_view_in_a_short_window() {
         .with_size([1500.0, 300.0])
         .build_eframe(move |_cc| EditorApp::new(editor, None));
     h.run_steps(3);
+    // Terrain appearance starts folded and sits below the other scene tools.
+    h.get_by_label("Terrain appearance").scroll_to_me();
+    h.run_steps(30);
+    h.get_by_label("Terrain appearance").click();
+    h.run_steps(30);
     h.get_by_label("Reload appearance").scroll_to_me();
     h.run_steps(3);
     let button = h.get_by_label("Reload appearance").rect();

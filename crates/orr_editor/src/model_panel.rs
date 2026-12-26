@@ -1477,8 +1477,6 @@ impl ModelPanel {
         self.sync_scene(editor);
         let preview_eligible = self.editable_in_view(editor) && editor.selected_guid().is_some()
             && self.bindings.is_some() && self.candidate.as_ref().is_some_and(|(package,asset,kind,_)|package==&self.package && asset==&self.asset && *kind==self.kind);
-        if draft_preview_start_button(ui,preview_eligible) {self.error=self.begin_draft_preview(editor).err();}
-        ui.weak("Model draft preview is temporary. Assign and Save remain explicit; colliders and game state are unchanged.");
         let blockout_editable = self.editable_in_view(editor);
         let blockout_root = if self.scene_matches_in_view(editor) {
             self.bindings
@@ -1497,6 +1495,8 @@ impl ModelPanel {
         let orphaned = self.orphaned_guids(editor).map_or(0, |guids| guids.len());
         crate::theme::collapsing(ui, "Static model binding", |ui| {
             ui.weak("Presentation only · scene and model saves/undo are separate");
+            if draft_preview_start_button(ui,preview_eligible) {self.error=self.begin_draft_preview(editor).err();}
+            ui.weak("Model draft preview is temporary. Assign and Save remain explicit; colliders and game state are unchanged.");
             if !editor.spec().is_local() { ui.label("Remote host paths are not local asset authority"); return; }
             ui.add_enabled_ui(editor.mode() == Mode::Edit && editor.can_mutate(), |ui| {
                 ui.horizontal(|ui| { ui.label("Project"); ui.text_edit_singleline(&mut self.project); });

@@ -74,6 +74,7 @@ fn actual_widget_workflow(gpu: bool) {
     if gpu {
         assert!(h.state().has_gpu());
     }
+    click(&mut h, "Linked prefabs");
     click(&mut h, "Capture selected to new source");
     let source = root.path().join("actors.prefab.yaml");
     assert!(source.is_file());
@@ -542,6 +543,7 @@ fn panel_is_hidden_for_arena_and_play() {
         .with_size([1400.0, 900.0])
         .build_eframe(|_| EditorApp::new(arena, None));
     assert!(h.query_by_label("Capture selected to new source").is_none());
+    assert!(h.query_by_label("Linked prefabs").is_none());
     drop(h);
     let (_root, editor) = project();
     let mut h = Harness::builder()
@@ -553,6 +555,7 @@ fn panel_is_hidden_for_arena_and_play() {
     h.run_steps(3);
     assert!(h.state().editor.is_playing_mode());
     assert!(h.query_by_label("Capture selected to new source").is_none());
+    assert!(h.query_by_label("Linked prefabs").is_none());
 }
 
 /// Returns only yellow actor pixels from the viewport, excluding all inspector
@@ -871,6 +874,8 @@ fn actual_widget_rejects_active_scene_with_prefab_filename() {
         .build_eframe(|_| EditorApp::new(editor, None));
     h.state_mut().linked_prefabs.source = "level.prefab.yaml".into();
     h.run_steps(2);
+    h.get_by_label("Linked prefabs").click();
+    h.run_steps(10);
     h.get_by_label("Replace source from selection").click();
     h.run_steps(3);
     assert!(h

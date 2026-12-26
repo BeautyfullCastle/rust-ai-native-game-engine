@@ -379,11 +379,11 @@ impl Panel {
         self.update(editor, source, &text, "updated from file")
     }
 
-    /// Draws the panel.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
+    /// Reads the scene's prefab state. `false` when the panel does not apply.
+    pub(crate) fn sync(&mut self, editor: &mut Editor) -> bool {
         if !self.available(editor) {
             self.marks.clear();
-            return;
+            return false;
         }
         let scene = editor.path();
         if self.scene != scene {
@@ -403,8 +403,19 @@ impl Panel {
             self.listed = self.files.as_ref().and_then(|f| f.as_ref().ok()).map(PrefabFiles::list).unwrap_or_default();
             self.listed_at = Some(Instant::now());
         }
+        true
+    }
+
+    /// Draws the panel.
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, editor: &mut Editor) {
+        if !self.sync(editor) {
+            return;
+        }
         let editable = editor.can_mutate() && editor.previewing().is_none();
-        crate::theme::header("Prefabs").default_open(true).show(ui, |ui| {
+        // A file change polled while folded must not hide its conflict or error.
+        let problem = self.error.is_some() || !self.conflicts.is_empty();
+        let open = crate::theme::open_on_rise(ui, egui::Id::new("prefabs_problem"), problem);
+        crate::theme::header("Prefabs").open(open).show(ui, |ui| {
             if let Some(Err(error)) = &self.files {
                 ui.colored_label(crate::theme::ERROR, error);
             }

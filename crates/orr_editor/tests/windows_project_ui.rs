@@ -322,8 +322,8 @@ fn windows_room_project_ui_create_guard_reopen_and_play_gpu_acceptance() {
         .editor
         .select(Some(orr_editor::Target::Guid(guid)));
     settle(&mut harness);
-    click(&mut harness, "Read 3D transform");
     click(&mut harness, "Exact 3D transform");
+    click(&mut harness, "Read 3D transform");
     set_field(&mut harness, "Position X", "-1");
     set_field(&mut harness, "Position Y", "0.5");
     set_field(&mut harness, "Position Z", "0");

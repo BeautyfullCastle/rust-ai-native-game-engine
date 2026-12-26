@@ -257,6 +257,8 @@ fn keys_are_ignored_in_a_text_field_with_a_modifier_and_in_play() {
     h.key_press_modifiers(Modifiers::CTRL, Key::E);
     h.run_steps(2);
     assert_eq!(h.state().gizmo_tool(), Tool::Move);
+    h.get_by_label("Exact 3D transform").scroll_to_me();
+    h.run_steps(30);
     h.get_by_label("Exact 3D transform").click();
     settle(&mut h);
     h.get_by_label("Position X").focus();

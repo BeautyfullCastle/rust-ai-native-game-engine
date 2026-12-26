@@ -1,6 +1,6 @@
 # Preview a model draft in the scene
 
-In a local Yard3D or Room scene, select a body and open Models. Load the intended model asset, edit its local translation, rotation and scale, then click **Preview model draft on selected object**. Animated assets use the selected clip and explicit pose seconds. This samples one pose rather than advancing the game clock.
+In a local Yard3D or Room scene, select a body and open **Static model binding** in the Inspector. Load the intended model asset, edit its local translation, rotation and scale, then click **Preview model draft on selected object**. Animated assets use the selected clip and explicit pose seconds. This samples one pose rather than advancing the game clock.
 
 The viewport temporarily replaces only that body's applied model (or its ordinary body drawing). Other objects retain their models. **Cancel model draft preview** restores the applied appearance. **Assign** remains the separate binding edit; save model bindings to persist it.
 

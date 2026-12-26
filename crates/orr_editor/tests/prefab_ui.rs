@@ -42,6 +42,7 @@ fn project(text: &str, game: EditorGame) -> (tempfile::TempDir, Editor) {
 fn app(editor: Editor) -> App {
     let mut h = Harness::builder().with_size([1500.0, 1400.0]).build_eframe(move |_| EditorApp::new(editor, None));
     settle(&mut h);
+    click(&mut h, "Prefabs");
     h
 }
 
@@ -530,6 +531,7 @@ fn screenshot_of_the_inspector_with_override_marks() {
         .build_eframe(move |cc| EditorApp::new(editor, cc.wgpu_render_state.clone()));
     settle(&mut h);
     assert!(h.state().has_gpu(), "a GPU adapter is required");
+    click(&mut h, "Prefabs");
     create_motor(&mut h, &path);
     click(&mut h, "Instantiate prefab");
     click(&mut h, "Instantiate prefab");
