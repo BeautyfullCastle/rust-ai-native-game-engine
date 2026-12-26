@@ -1,18 +1,16 @@
-//! Atomic bounded sphere/heightfield runtime adapter.
+//! Atomic bounded terrain runtime adapter.
 //!
-//! This first profile is discrete, with an explicit no-center-crossing guard:
-//! the provider path clamps every post-solve velocity before integration. For
-//! largest substep h and per-axis clamp V, each displacement has L1 length at
-//! most D = ceil(3 V h) + 3 raw units. Admission requires D <= r/4. At every
-//! substep boundary (including the final boundary), the nearest finite-mesh
-//! distance must be >= r/2. Thus a center cannot cross any finite triangle in a
-//! substep: a crossing would require a path of at least r/2 from the initial
-//! center, contradicting the r/4 displacement bound. Invalid/deep-overlap state
-//! is refused atomically rather than accepted as collision-free. This is not
-//! swept CCD and does not promise exact time of first grazing contact.
+//! No center crossing: for largest substep h and per-axis clamp V, each displacement has L1
+//! length at most D = ceil(3 V h) + 3 raw units, and contacts are gathered within at least D.
+//! Before integration the solver removes approach speed that would end a substep deeper than
+//! 3/8 of the inner radius along any contact normal. The distance to a triangle is convex, so a
+//! sphere center stays at least 5/8 of its radius away from every triangle it could reach. A fast
+//! capsule, box or hull gets the same bound from the contacts of its inner sphere.
+//! Every tick also requires r/2 at both ends; a state that fails is refused atomically.
+//! This is not swept CCD and does not promise the exact time of first contact.
 
 use crate::asset::{terrain_view, TerrainView};
-use crate::convex::{convex_contacts, hull_profile};
+use crate::convex::{convex_contacts, hull_profile, outruns, query_margin, radii};
 use crate::geometry::{sphere_contacts, GeometryError};
 use orr_ecs::{Entity, Frame};
 use orr_fp::{fp, FPQuat, FPVec3, FP};
@@ -31,10 +29,13 @@ pub const MAX_TERRAIN_BODIES: u32 = 512;
 const MAX_CACHED_CONTACTS: usize = 65536;
 /// Smallest inverse mass of a dynamic body: 65 raw units, a mass of about 1008.
 pub const MIN_TERRAIN_INV_MASS: FP = FP::from_raw(65);
-// 512 bodies of mass 1008 each changing speed by 118 in one substep press 6.1e7, below 2^26.
-const MAX_NORMAL_IMPULSE: FP = FP::from_raw((1 << 26) << 16);
-// friction is at most 2 and a world axis mixes both tangents, so below 2^28
-const MAX_TANGENT_IMPULSE: FP = FP::from_raw((1 << 28) << 16);
+// 512 bodies of mass 1008 each changing speed by 560 in one substep press 2.9e8, below 2^29.
+const MAX_NORMAL_IMPULSE: FP = FP::from_raw((1 << 29) << 16);
+// friction is at most 2 and a world axis mixes both tangents, so below 2^31
+const MAX_TANGENT_IMPULSE: FP = FP::from_raw((1 << 31) << 16);
+/// Largest admitted linear speed cap, per axis. At 60 Hz and 8 substeps a substep then
+/// displaces about 1 unit, within the 2 unit contact query margin.
+pub const MAX_TERRAIN_LINEAR_SPEED: FP = FP::from_raw(160 << 16);
 /// Maximum triangles visited for a sphere on one provider refresh.
 pub const MAX_SPHERE_CANDIDATES: u32 = 4096;
 /// Maximum contacts retained per sphere on one refresh.
@@ -58,8 +59,8 @@ fn positive(v: FP, max: FP) -> bool {
     v >= FP::ZERO && v <= max
 }
 
-/// A useful supported default for radius >= 0.5: 60 Hz, eight substeps,
-/// per-axis linear speed at most 16. Smaller spheres need more substeps.
+/// A useful supported default: 60 Hz, eight substeps, per-axis linear speed
+/// at most 16. The cap may be raised to [`MAX_TERRAIN_LINEAR_SPEED`].
 pub fn terrain_config() -> PhysicsConfig {
     PhysicsConfig {
         max_linear_speed: fp!(16),
@@ -79,7 +80,7 @@ fn validate_config(c: &PhysicsConfig) -> Result<FP, TerrainStepError> {
         || !positive(c.restitution_threshold, fp!(128))
         || !positive(c.max_correction_speed, fp!(16))
         || c.max_linear_speed <= FP::ZERO
-        || c.max_linear_speed > fp!(32)
+        || c.max_linear_speed > MAX_TERRAIN_LINEAR_SPEED
         || !positive(c.max_angular_speed, fp!(64))
         || !vec_in(c.gravity, fp!(-128), fp!(128))
         || !positive(c.sleep_linear_speed, fp!(1))
@@ -169,16 +170,11 @@ fn check_sphere(
     displacement: FP,
     margin: FP,
 ) -> Result<Vec<crate::TerrainContact>, GeometryError> {
-    if displacement > c.shape.radius / 4 {
-        return Err(GeometryError(
-            "substep displacement exceeds radius / 4; lower speed or increase substeps",
-        ));
-    }
     let contacts = sphere_contacts(
         view,
         b.pos,
         c.shape.radius,
-        margin.max(displacement),
+        query_margin(margin, displacement)?,
         MAX_SPHERE_CANDIDATES,
     )?;
     if contacts.len() > MAX_SPHERE_CONTACTS {
@@ -223,7 +219,7 @@ struct Memo(BTreeMap<Entity, Posed>);
 
 struct Posed {
     /// Everything `check_body` reads that can change within one call.
-    key: (FPVec3, FPQuat, Shape, FP),
+    key: (FPVec3, FPQuat, Shape, FP, bool),
     contacts: Vec<crate::TerrainContact>,
 }
 
@@ -240,7 +236,8 @@ impl Memo {
         displacement: FP,
         margin: FP,
     ) -> Result<&[crate::TerrainContact], GeometryError> {
-        let key = (b.pos, b.rot, c.shape, margin);
+        let fast = radii(&c.shape, hulls).is_ok_and(|(inner, _)| outruns(b.vel, inner, cfg));
+        let key = (b.pos, b.rot, c.shape, margin, fast);
         let hit = self.0.get(&entity).is_some_and(|p| p.key == key);
         if !hit {
             let contacts = check_body(view, b, c, cfg, hulls, displacement, margin)?;
@@ -387,6 +384,7 @@ fn provide(
         if !permits(view, &b.collider) {
             continue;
         }
+        let max_depth = radii(&b.collider.shape, hulls)?.0 * 3 / 8;
         let found = memo.contacts(
             b.entity,
             view,
@@ -405,6 +403,7 @@ fn provide(
                 normal: p.normal,
                 separation: p.separation,
                 feature_id: p.feature_id,
+                max_depth,
             });
         }
     }

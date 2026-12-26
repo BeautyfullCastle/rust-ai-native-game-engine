@@ -24,6 +24,7 @@ use crate::solver::{self, BodyInv, Constraint, ContactPt, Vw};
 use crate::squeeze::Squeeze;
 use crate::static_contacts::{StaticContact, StaticContactBody, StaticContactError, StaticContactObject};
 use crate::types::{
+    BODY_KINEMATIC,
     Body, Collider, ContactCache, PhysicsConfig, PhysicsState, BODY_DYNAMIC, BODY_STATIC, SHAPE_BOX, SHAPE_HULL, SHAPE_SPHERE,
     SLEEP_FLAG,
 };
@@ -44,6 +45,12 @@ const NONE: u32 = u32::MAX;
 /// A body in a contact island with one of this many times its mass or more gets a last pass over
 /// its immovable contacts, so the heavy one does not press it through.
 const HEAVY_RATIO: i32 = 16;
+
+// one pass is enough for one contact; a corner pushed by one normal can need another
+const DEPTH_SWEEPS: u32 = 4;
+
+// cosine of about 25 degrees: nearly head on, so a pusher on a slope still pushes
+const PRESS_ALIGNMENT: FP = FP::from_raw(58982);
 
 /// Bounding box in sweep order, raw `FP` units.
 #[derive(Clone, Copy, Default)]
@@ -131,6 +138,8 @@ pub struct Scratch {
     asleep_end: u32,
     /// External geometry scratch, rebuilt from admitted frame-bound objects.
     static_slots: Vec<bool>,
+    /// (dynamic body, surface normal) of the depth-limited contacts it touches.
+    ground: Vec<(u32, FPVec3)>,
     static_bodies: Vec<StaticContactBody>,
     static_points: Vec<StaticContact>,
     static_cache: Vec<ContactCache>,
@@ -787,6 +796,7 @@ impl Scratch {
             self.cons.sort_by_key(|constraint| (constraint.a, constraint.b, pool[constraint.first as usize].id));
             // only now are the external supports known
             if sub == 0 {
+                self.yield_to_ground(bd, cfg);
                 self.squeeze.find_hits(&mut self.cons, &self.pool, &self.start_vw, cfg);
             }
             let h = FP::from_raw(base + i64::from(i64::from(sub) < rem));
@@ -810,6 +820,12 @@ impl Scratch {
             // Optional geometry adapters may admit movement using this bound;
             // the convex-only path retains its original end-of-tick clamp.
             self.clamp_velocities(cfg);
+            for _ in 0..DEPTH_SWEEPS {
+                if !crate::checked_solver::limit_depth(&self.cons, &self.pool, &mut self.vw, &self.static_slots, h).map_err(|_| StaticContactError::NumericOverflow)? {
+                    break;
+                }
+                self.clamp_velocities(cfg);
+            }
             for &i in &self.movers {
                 let i = i as usize;
                 let (v, w) = (self.vw[i].v, self.vw[i].w);
@@ -862,6 +878,38 @@ impl Scratch {
         self.cons.sort_by_key(|constraint| (constraint.a, constraint.b, pool[constraint.first as usize].id));
         self.build_static_sleep_support(cfg)?;
         Ok(())
+    }
+
+    /// Drops for this tick the kinematic contacts that press a dynamic body into a depth-limited
+    /// surface it touches: neither can give way, so they overlap instead.
+    fn yield_to_ground(&mut self, bd: &[Body], cfg: &PhysicsConfig) {
+        let kinematic = |i: u32| bd[self.bslot[i as usize] as usize].kind == BODY_KINEMATIC;
+        // the dynamic side and the normal into it, for a contact with exactly one dynamic body
+        let into = |c: &Constraint| {
+            let a_dynamic = self.flags[c.a as usize] & F_DYN != 0;
+            let b_dynamic = self.flags[c.b as usize] & F_DYN != 0;
+            (a_dynamic != b_dynamic).then(|| if a_dynamic { (c.a, c.b, -c.normal) } else { (c.b, c.a, c.normal) })
+        };
+        self.ground.clear();
+        for c in self.cons.iter().filter(|c| c.refreshed && c.max_depth != FP::MAX) {
+            let Some((body, _, normal)) = into(c) else { continue };
+            // a body that is leaving the surface is not pinned to it
+            if self.pool[c.first as usize].sep <= cfg.linear_slop && self.vw[body as usize].v.dot(normal) <= cfg.sleep_linear_speed {
+                self.ground.push((body, normal));
+            }
+        }
+        if self.ground.is_empty() {
+            return;
+        }
+        let ground = &self.ground;
+        let opposed = |c: &Constraint| {
+            into(c).is_some_and(|(body, other, normal)| {
+                kinematic(other) && ground.iter().any(|&(b, up)| b == body && normal.dot(up) < -PRESS_ALIGNMENT)
+            })
+        };
+        let mut cons = std::mem::take(&mut self.cons);
+        cons.retain(|c| c.refreshed || !opposed(c));
+        self.cons = cons;
     }
 
     /// Fills `weighed` from the islands of the contacts between dynamic bodies.
@@ -1018,6 +1066,7 @@ impl Scratch {
                 friction: mix_friction(collider.friction, object.friction),
                 restitution: collider.restitution.max(object.restitution),
                 refreshed: true,
+                max_depth: point.max_depth,
                 ..Constraint::default()
             };
             self.pool.push(contact);
@@ -1162,6 +1211,7 @@ fn valid_static_point(point: &StaticContact) -> bool {
     let norm_squared = point.normal.length_sq();
     point.separation >= -coordinate_limit
         && point.separation <= coordinate_limit
+        && point.max_depth >= FP::ZERO
         && (norm_squared - FP::ONE).abs() <= FP::from_ratio(1, 100)
 }
 

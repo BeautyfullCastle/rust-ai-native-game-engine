@@ -3,8 +3,9 @@
 This is a **static-heightfield slice of #102** for dynamic spheres, capsules,
 boxes and convex hulls, with static and kinematic bodies beside them. The wider
 terrain collision issue remains open. It does not implement a moving terrain
-mesh, editable collision geometry during play, or continuous collision detection
-(CCD).
+mesh, editable collision geometry during play, or swept continuous collision
+detection (CCD). Fast bodies are stopped by speculative contacts and a depth
+limit, described under "Fast bodies and presses".
 
 The optional `orr_terrain_physics3d` crate joins `orr_terrain`, `orr_ecs`, and
 `orr_physics3d`. Core ECS does not depend on terrain. Existing convex physics and
@@ -67,8 +68,8 @@ into the ground. Dynamic bodies collide with the terrain and with them.
 - Speed limits of the configuration apply to the authored velocity of every
   body, and every body center stays within -1024 to +1024. A kinematic body that
   drifts out of that range refuses the step
-- A kinematic body that presses a dynamic body deep into the terrain refuses the
-  step like any other deep overlap, and `TerrainYard3D` then halts physics
+- A kinematic body that presses a dynamic body into the terrain overlaps it. The
+  dynamic body stays on the ground (see below)
 - As for every body in a terrain world, call `wake` after moving a support by
   writing its position. A restored sleeper without support refuses the step
 
@@ -197,12 +198,11 @@ rims, not the underside of a valley.
 The heightfield is one asset with no chunks, so there is no chunk border.
 
 The inner radius is the smallest half extent of a box, the capsule radius, or the
-distance from a hull's center of mass to its nearest face. The displacement test
-and the depth guard of the next section apply to a sphere of that radius at the
-body center, and to both capsule end spheres. With `terrain_config()` a box
-needs half extents of 0.5 or more; thinner ones (at least 0.25) need up to 16
-substeps. A capsule longer than its radius needs more substeps too, because its
-ends also move by rotation.
+distance from a hull's center of mass to its nearest face. The depth guard applies
+to a sphere of that radius at the body center, and to both capsule end spheres.
+That center sphere also gives contacts when the body moves more than a quarter of
+the inner radius per substep, or when the terrain is already an eighth of it
+inside the sphere.
 
 Hulls need the hull set: step with `Scratch::with_hulls` and validate a restored
 frame with `validate_frame_with_hulls`. A hull must have an inner radius of
@@ -292,7 +292,7 @@ the host validates that runtime profile before publication.
 | Dynamic inverse mass | 65 raw units (mass about 1008) to 64 |
 | Principal inverse inertia | Each axis 0–1024 |
 | Linear/angular damping | 0–64 |
-| Linear speed cap | Greater than 0, at most 32 per axis |
+| Linear speed cap | Greater than 0, at most 160 per axis |
 | Angular speed cap | 0–64 per axis |
 | Gravity | Each axis −128 to +128 |
 | Collider friction / restitution | 0–2 / 0–1 |
@@ -308,10 +308,11 @@ the host validates that runtime profile before publication.
 | Candidate triangles per query | At most 4096, counting hole cells |
 | Retained contacts per body refresh | At most 64 |
 | Persistent cache entries | At most 65536; sorted unique live-entity keys |
-| Cached normal / per-axis tangent impulse | 0 to 2^26 / −2^28 to +2^28 |
+| Cached normal / per-axis tangent impulse | 0 to 2^29 / −2^31 to +2^31 |
+| Substep reach (speed cap, plus spin times the shape's outer radius) | At most the 2 unit contact query margin |
 
-The impulse bounds cover 512 bodies of the largest mass changing speed by 118
-in one substep (6.1e7). Every narrow conversion of the solver is checked, so an
+The impulse bounds cover 512 bodies of the largest mass changing speed by 560
+in one substep (2.9e8). Every narrow conversion of the solver is checked, so an
 intermediate outside the Q48.16 product range refuses the step and never wraps.
 
 A large mass ratio is a solver question, not an arithmetic one. With the default
@@ -345,15 +346,15 @@ A tick costs, on the machine used for this work (release code, several runs,
 varying by about two times with other load): 100 bodies about 2 to 4 ms, 512
 bodies about 3 to 33 ms depending on shape and packing, capsules highest.
 
-These independent bounds are necessary but not sufficient: the displacement
-and penetration checks below must also pass. Large spheres over finely spaced
-terrain can exceed the candidate budget even when both inputs individually fit
-the table; that step is explicitly refused.
+These independent bounds are necessary but not sufficient: the reach and depth
+checks must also pass. Large or long bodies over finely spaced terrain can
+exceed the candidate budget or the 64 contacts even when every input fits the
+table; that step is explicitly refused.
 
 `terrain_config()` uses the ordinary 60 Hz/eight-substep configuration with
-linear and angular caps of 16. It satisfies the displacement test for radius
-0.5 or larger. A radius-0.25 sphere needs a lower speed cap or more substeps.
-Do not reuse ordinary physics' default speed cap of 500 for terrain.
+linear and angular caps of 16. Raise `max_linear_speed` (up to 160) for faster
+bodies; no extra substeps are needed. Do not reuse ordinary physics' default
+speed cap of 500 for terrain.
 
 At the crate adapter boundary, a body whose two-way collision filter excludes
 terrain can continue using ordinary convex physics within the numeric profile. A
@@ -361,32 +362,47 @@ static or kinematic hull needs the hull set when its filter permits terrain. The
 `TerrainYard3D` host is stricter: authored physics objects must be spheres,
 capsules or boxes, of any body kind.
 
-## Discrete motion guard; no CCD claim
+## Fast bodies and presses
 
-The solver refreshes contacts every substep and clamps post-solve linear
-velocity before integration. For raw per-axis speed cap `V_raw` and maximum raw
-substep duration `h_raw = ceil(dt_raw / substeps)`, the adapter bounds the
-substep's L1 displacement by:
+The solver refreshes contacts every substep and clamps velocities before
+integration. For raw per-axis speed cap `V_raw` and maximum raw substep duration
+`h_raw = ceil(dt_raw / substeps)`, a substep displaces a center by at most
+`D_raw = ceil(3 * V_raw * h_raw / 65536) + 3` in L1 length. Contacts are gathered
+within `D` or more (the contact margin, at most 2), so a substep cannot reach
+terrain that has no contact.
 
-```text
-D_raw = ceil(3 * V_raw * h_raw / 65536) + 3
-D <= radius / 4
-```
+After the velocity solve, and before integration, approach speed that would end
+the substep deeper than 3/8 of the inner radius along a contact normal is removed
+from the dynamic body (`StaticContact::max_depth`). The solver's few sweeps leave
+such speed when a heavy body lands on the one below, and the pass also covers
+fast rotation. It never asks for a separating speed, so it throws nothing; the
+ordinary position correction removes the remaining overlap. Shallow contacts are
+not touched, so scenes without deep contacts or very fast bodies step bit for bit
+as before.
 
-The extra three raw units conservatively cover coordinate quantization. At the
-initial boundary, every substep boundary, and the final integrated boundary,
-the nearest finite-mesh distance must be at least `radius / 2 + 8 raw units`.
-The extra distance guard covers closest-point rounding. A center crossing a
-finite triangle would require travel of at least approximately `radius / 2`
-from the initial guarded state, while accepted substep displacement is at most
-`radius / 4`. An invalid configuration, unsafe body state, deep starting overlap,
-or failed final boundary check is rejected atomically.
+At the initial boundary, every substep and the final boundary, the nearest
+distance from the center sphere and the capsule end spheres to the terrain must
+be at least half their radius plus 8 raw units. A state that fails is refused
+atomically. A body spawned or teleported that deep is still an error.
 
-This bounded no-center-crossing argument is **not swept CCD**. It does not find
-the exact time of impact, promise first grazing-contact detection, allow
-arbitrary speeds, or rescue deep initial penetration. Ordinary shallow overlap
-is handled by the contact solver. A sphere that leaves the permitted world
-range or violates another bound later can cause a future tick to be refused.
+A kinematic body cannot give way. When a dynamic body touches the terrain and a
+kinematic body presses it into that surface nearly head on (within about 25
+degrees of the contact normal), the pair's contact is dropped for that tick: the
+dynamic body stays where it is and the two overlap. Pushing along the ground is
+unchanged.
+
+This is **not swept CCD**. It does not find the exact time of impact or promise
+first grazing contact. What it does not cover:
+
+- A kinematic body pressing a stack is not dropped for the upper body, so the
+  bodies can be squirted out sideways, up to the speed cap, as between two solid
+  boxes in ordinary physics. The step is not refused
+- A kinematic press at more than about 25 degrees from the surface normal is an
+  ordinary contact and can squirt the body out in the same way
+- Contacts between dynamic bodies have no such limit: fast bodies can pass
+  through each other as in ordinary physics
+- Above a cap of 32, long or thin bodies on terrain spaced 0.25 can exceed the
+  64 contacts of one body and refuse the step
 
 `terrain_step` leaves the entire frame unchanged on a returned error, including
 errors detected after solving. The host then records a bounded diagnostic in
@@ -412,8 +428,8 @@ edges, byte-for-byte atomic failures, every authoritative checksum field,
 snapshot reconstruction without the original asset object, and rejection of
 semantically invalid restored Pod state. Geometry/runtime tests exercise actual
 falling and resting spheres, slopes, friction, sleeping/wake-up, ridge/rim
-response, seams, holes, finite boundaries, filtering, guarded high-speed
-refusal, candidate budgets, and deterministic rollback with fresh scratch.
+response, seams, holes, finite boundaries, filtering, fast landings and
+kinematic presses, candidate budgets, and deterministic rollback with fresh scratch.
 Admission tests cover history, proposals, GUID preservation, and asset loss
 between operations. These tests do not substitute for measuring performance,
 cross-target checksum testing, or interactive native-window verification.
@@ -421,7 +437,7 @@ cross-target checksum testing, or interactive native-window verification.
 Still outside this slice, and therefore **#102 remains open**:
 
 - Terrain contacts for arbitrary meshes
-- Swept CCD, unrestricted high-speed contact, and deep-overlap recovery
+- Swept CCD and recovery of bodies that start deep inside the terrain
 - Multiple terrain assets, streaming/chunking, rotated/scaled/moving terrain
 - Live terrain deformation or replacement with explicit cache invalidation
 - A general play-capture policy for derived asset entities

@@ -45,6 +45,7 @@ fn planes(
                 normal,
                 separation,
                 feature_id,
+                max_depth: FP::MAX,
             });
         }
     }
@@ -762,6 +763,7 @@ fn wall_and_ceiling_impulses_do_not_ground_a_body_against_downward_gravity() {
                     normal,
                     separation: current.body.pos.dot(normal) - initial_projection,
                     feature_id: 3,
+                    max_depth: FP::MAX,
                 });
                 Ok::<_, ()>(())
             },

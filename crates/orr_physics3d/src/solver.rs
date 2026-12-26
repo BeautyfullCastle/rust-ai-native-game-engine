@@ -77,6 +77,8 @@ pub(crate) struct Constraint {
     pub refreshed: bool,
     /// The contact carries a hit (see [`crate::squeeze`]).
     pub squeezed: bool,
+    /// External contacts only: see `StaticContact::max_depth`.
+    pub max_depth: FP,
     // Derived by `prepare`.
     pub(crate) t1: FPVec3,
     pub(crate) t2: FPVec3,
