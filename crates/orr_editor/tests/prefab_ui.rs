@@ -266,6 +266,7 @@ fn a_changed_prefab_file_updates_instances_and_reports_conflicts_without_a_dialo
     changed = changed.replace("e_00000003:", "e_00000004:\n    name: extra\n    orr_physics::Body:\n      pos: [1, 1]\n      angle: 0\n      vel: [0, 0]\n      omega: 0\n      inv_mass: 1\n      inv_inertia: 1\n      linear_damping: 0\n      angular_damping: 0\n      kind: dynamic\n  e_00000003:");
     std::fs::write(&file, &changed).unwrap();
     wait(&mut h, "the instances to update", |h| h.query_all_by_label_contains("both changed it").count() == 1);
+    settle(&mut h); // the panel shows the conflict before the history arrives from the host
     assert_eq!(h.state().editor.history().entries.len(), history + 1, "one undo step for all instances");
     // A (no overrides) follows; B keeps its two overrides.
     assert_eq!(read(&mut h, &prop_a, COLLIDER, "friction"), Value::Fixed("7.5".parse().unwrap()));
