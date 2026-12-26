@@ -21,6 +21,7 @@ use orr_physics3d::{
     StaticContactBody, StaticContactObject, BODY_DYNAMIC, BODY_KINEMATIC, BODY_STATIC, SHAPE_BOX,
     SHAPE_CAPSULE, SHAPE_HULL, SHAPE_SPHERE, HullSet, Shape,
 };
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -217,11 +218,11 @@ fn check_body(
 /// The last contacts of each body within one call. Validation, the first substep and the
 /// endpoint ask for the same pose again, and a resting body keeps one pose all tick.
 #[derive(Default)]
-struct Memo(Vec<Option<Posed>>);
+struct Memo(BTreeMap<Entity, Posed>);
 
 struct Posed {
     /// Everything `check_body` reads that can change within one call.
-    key: (Entity, FPVec3, FPQuat, Shape, FP),
+    key: (FPVec3, FPQuat, Shape, FP),
     contacts: Vec<crate::TerrainContact>,
 }
 
@@ -238,18 +239,14 @@ impl Memo {
         displacement: FP,
         margin: FP,
     ) -> Result<&[crate::TerrainContact], GeometryError> {
-        let slot = entity.index as usize;
-        if slot >= self.0.len() {
-            self.0.resize_with(slot + 1, || None);
-        }
-        let key = (entity, b.pos, b.rot, c.shape, margin);
-        let hit = self.0[slot].as_ref().is_some_and(|p| p.key == key);
+        let key = (b.pos, b.rot, c.shape, margin);
+        let hit = self.0.get(&entity).is_some_and(|p| p.key == key);
         // the kind is not part of the key, so a body that may not be here never hits
         if !hit || b.kind != BODY_DYNAMIC {
             let contacts = check_body(view, b, c, cfg, hulls, displacement, margin)?;
-            self.0[slot] = Some(Posed { key, contacts });
+            self.0.insert(entity, Posed { key, contacts });
         }
-        Ok(self.0[slot].as_ref().map_or(&[], |p| &p.contacts))
+        Ok(self.0.get(&entity).map_or(&[], |p| &p.contacts))
     }
 }
 
