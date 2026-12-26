@@ -1,6 +1,6 @@
 # Orrery 현재 상태
 
-갱신: 2026-12-25 · [설계 v2](design-v2.md) · [상위 추적 #2](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/2) · [게임 제작 #94](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/94)
+갱신: 2026-12-26 · [설계 v2](design-v2.md) · [상위 추적 #2](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/2) · [게임 제작 #94](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/94)
 
 ## 지금 되는 것
 
@@ -139,6 +139,8 @@
 
 ## 작업 규칙
 
-CI (2026-12-21): `.github/workflows/ci.yml` 하나만 둔다. 리눅스(ubuntu-24.04)에서 골든 체크섬 시험(`orr_fp`·`orr_games`·`orr_physics3d`·`orr_terrain_physics3d`·`orr_wasm_bench`·`orr_session` arena)과 `cargo test --locked --workspace --release --no-fail-fast`를 `Swatinem/rust-cache` 캐시와 함께 돈다. `mesa-vulkan-drivers`(Lavapipe)와 `fonts-nanum`을 깔면 이 컨테이너에서 예전 환경 실패(`hdr`, `flow_clarity`)까지 3552 통과·0 실패여서 제외하는 시험은 없다(캐시 없이 이 컨테이너 4코어 77분, GitHub 러너 첫 성공 실행 2시간·잡 제한 240분). 윈도우·GPU 실기·브라우저·`full` 기능은 CI가 보지 않는다. 첫 main 실행에서 러너의 Rust 1.100.1이 시험 실행 파일을 새 배치(`target/<profile>/build/<pkg>/<hash>/…`)에 두어 `orr_ffi`·`orr_tui`의 FFI 시험 5개가 `orr_ffi` cdylib을 못 찾았다. 실행 파일의 가장 가까운 `release`/`debug` 조상을 프로필 폴더로 쓰게 고쳐 1.97·1.100.1 둘 다 통과한다. main 실행은 취소하지 않는다(PR만 `cancel-in-progress`).
+CI (2026-12-21): `.github/workflows/ci.yml` 하나만 둔다. 리눅스(ubuntu-24.04)에서 골든 체크섬 시험(`orr_fp`·`orr_games`·`orr_physics3d`·`orr_terrain_physics3d`·`orr_wasm_bench`·`orr_session` arena)과 `cargo test --locked --workspace --release --no-fail-fast`를 `Swatinem/rust-cache` 캐시와 함께 돈다. `mesa-vulkan-drivers`(Lavapipe)와 `fonts-nanum`을 깔면 이 컨테이너에서 예전 환경 실패(`hdr`, `flow_clarity`)까지 3552 통과·0 실패여서 제외하는 시험은 없다(캐시 없이 이 컨테이너 4코어 77분, GitHub 러너 첫 성공 실행 2시간·잡 제한 240분). 윈도우·GPU 실기·브라우저·`full` 기능은 CI가 보지 않는다. 첫 main 실행에서 러너의 Rust 1.100.1이 시험 실행 파일을 새 배치(`target/<profile>/build/<pkg>/<hash>/…`)에 두어 `orr_ffi`·`orr_tui`의 FFI 시험 5개가 `orr_ffi` cdylib을 못 찾았다. 실행 파일의 가장 가까운 `release`/`debug` 조상을 프로필 폴더로 쓰게 고쳐 1.97·1.100.1 둘 다 통과한다. main에서 도는 중인 실행은 취소하지 않는다(PR만 `cancel-in-progress`).
+
+CI 대기열과 빌드 시간 (2026-12-26): 두 작업이 한 대기열을 써서, 90분짜리 `workspace`를 기다리는 사이 다음 병합이 오면 3분짜리 `golden`까지 취소됐다(최근 60회 중 14회 취소). 이제 `golden`은 main 커밋마다 기다리지 않고 돌고, `workspace`는 기다리는 것 중 최신 커밋만 남긴다. `workspace`의 95분 중 88분은 시험 바이너리를 thin LTO로 링크하는 시간이어서, 이 작업만 LTO를 끄고 `codegen-units = 16`으로 빌드한다(이 컨테이너 4코어에서 캐시 없이 컴파일 11분 23초와 시험 6분 12초, 4087 통과·0 실패. 예전 설정은 2026-12-21에 합쳐 77분). 배포 설정 그대로 보는 것은 `golden`이며, 빠져 있던 `orr_ecs` `serialize`, `orr_physics` `physics`, `orr_games` `hull_yard`, `orr_physics3d` `sensors`·`session_hulls`를 더했다. 그래서 LTO를 켤 때만 나는 결함은 골든 묶음 밖에서는 CI가 잡지 못한다.
 
 `main`만 오래 유지한다. 작업마다 짧은 브랜치 하나를 만들고, 빌드와 테스트가 통과하면 바로 `main`에 합친 뒤 브랜치를 지운다. 자세한 규칙은 [AGENTS.md](../AGENTS.md)의 Delivery rules에 있다.
