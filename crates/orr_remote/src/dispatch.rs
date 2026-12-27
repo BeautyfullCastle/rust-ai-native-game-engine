@@ -658,13 +658,14 @@ fn singleton_get<G: Game>(t: &ErpTarget<'_, G>, p: &P<'_>) -> Result<J, RpcError
             Ok(json!({"value": value_to_json(&v.singleton(n, p.opt_str("path")?.unwrap_or(""))?)}))
         }
         None => {
-            let mut o = Map::new();
-            for (name, val) in v.singletons() {
-                o.insert(name, value_to_json(&val));
-            }
-            Ok(json!({"singletons": o}))
+            Ok(json!({"singletons": singletons_json(&v)}))
         }
     }
+}
+
+/// Every singleton of a view, by type name.
+pub(crate) fn singletons_json(v: &View<'_>) -> J {
+    J::Object(v.singletons().into_iter().map(|(name, value)| (name, value_to_json(&value))).collect())
 }
 
 // ---- world edits ----

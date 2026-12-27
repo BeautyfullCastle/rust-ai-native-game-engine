@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value as J};
 use crate::activity::VerifyDetail;
 use crate::codec::b64_decode_cancellable;
 use crate::dispatch::{
-    component_type, get_view, overlay, query_view, scene_form, singleton_type, CallCtx, Effects, ErpTarget, HostLimits, P,
+    component_type, get_view, overlay, query_view, scene_form, singleton_type, singletons_json, CallCtx, Effects, ErpTarget, HostLimits, P,
 };
 use crate::error::*;
 use crate::json::{desc_at_path, json_to_value, value_to_json};
@@ -419,8 +419,13 @@ pub(crate) fn get<G: Game>(t: &ErpTarget<'_, G>, p: &P<'_>) -> Result<J, RpcErro
 pub(crate) fn preview<G: Game>(t: &ErpTarget<'_, G>, p: &P<'_>) -> Result<J, RpcError> {
     let id = proposal_id(p)?;
     let v = t.doc.proposal_preview(id)?;
-    let mut out = if p.raw("entity").is_some_and(|e| !e.is_null()) { get_view(&v, p)? } else { query_view(&v, p, true)? };
+    let list = p.raw("entity").is_none_or(J::is_null);
+    let singletons = p.opt_bool("singletons")?.unwrap_or(false);
+    let mut out = if list { query_view(&v, p, true)? } else { get_view(&v, p)? };
     if let J::Object(m) = &mut out {
+        if list && singletons {
+            m.insert("singletons".into(), singletons_json(&v));
+        }
         m.insert("proposal".into(), json!(id.to_string()));
     }
     Ok(out)

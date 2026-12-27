@@ -583,6 +583,22 @@ pub struct EditorApp {
     pub animated_models: crate::animated_panel::AnimatedPanel,
 }
 
+/// Says over the viewport `rect` that it shows the staged scene of proposal `id`, and what the colors mean.
+fn preview_label(ui: &Ui, rect: Rect, id: &str) {
+    let font = egui::FontId::monospace(15.0);
+    let text = format!("PREVIEW {id} · read-only");
+    let galley = ui.painter().layout_no_wrap(text, font, Color32::BLACK);
+    let box_rect = Rect::from_min_size(rect.min + egui::vec2(8.0, 26.0), galley.size() + egui::vec2(14.0, 6.0));
+    ui.painter().rect_filled(box_rect, 3.0, Color32::from_rgb(90, 200, 240));
+    ui.painter().galley(box_rect.min + egui::vec2(7.0, 3.0), galley, Color32::BLACK);
+    let hint = "cyan = changed, green = added, ghost = removed / old place";
+    let hint_galley = ui.painter().layout_no_wrap(hint.to_string(), egui::FontId::monospace(11.0), Color32::from_gray(210));
+    let hint_rect = Rect::from_min_size(box_rect.left_bottom() + egui::vec2(0.0, 4.0), hint_galley.size() + egui::vec2(8.0, 4.0));
+    ui.painter().rect_filled(hint_rect, 3.0, Color32::from_rgba_unmultiplied(10, 10, 16, 200));
+    ui.painter().galley(hint_rect.min + egui::vec2(4.0, 2.0), hint_galley, Color32::from_gray(210));
+    ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(2.0, Color32::from_rgb(90, 200, 240)), egui::StrokeKind::Inside);
+}
+
 impl EditorApp {
     /// The model placements of the entities with an `orr_gfx::ViewRef`, next to the `existing`
     /// ones: the viewport draws them in place of the marker boxes of these entities. They stay
@@ -590,9 +606,9 @@ impl EditorApp {
     /// other model-bound entities of the frame that are not in `existing`.
     #[cfg(feature="models")]
     pub fn view_ref_placements(&mut self, existing: &[crate::viewport3d::ModelPlacement], other_entities: usize) -> Vec<crate::viewport3d::ModelPlacement> {
-        let budget = orr_render::imported_scene::model_draw_budget(&self.editor.yard_frame().list(&[], None));
+        let budget = orr_render::imported_scene::model_draw_budget(&self.editor.shown_yard_frame().list(&[], None));
         let scene = self.editor.path();
-        self.view_models.placements(scene.as_deref(), &self.editor.yard_frame().view_refs, existing, other_entities, budget, std::time::Instant::now())
+        self.view_models.placements(scene.as_deref(), &self.editor.shown_yard_frame().view_refs, existing, other_entities, budget, std::time::Instant::now())
     }
     #[cfg(feature="models")]
     fn point_light_settings_for_frame(&mut self) -> Result<orr_render::PointLightSettings, String> {
@@ -616,7 +632,7 @@ impl EditorApp {
     /// Before the viewport exists, every entity keeps the built-in material.
     fn surface_choices(&mut self) -> Vec<(orr_ecs::Entity, crate::viewport3d::SurfaceChoice)> {
         use crate::viewport3d::SurfaceChoice;
-        let materials = &self.editor.yard_frame().materials;
+        let materials = &self.editor.shown_yard_frame().materials;
         if materials.iter().all(|m| m.shader.is_empty()) {
             return Vec::new();
         }
@@ -677,7 +693,7 @@ impl EditorApp {
         }
         // Effects turned on in the scene's orr_gfx::PostProcess are saved with the scene and win
         // over the view-only choice of the Viewport effects menu.
-        if let Some(look) = self.editor.yard_frame().look.as_ref().filter(|look| look.bloom.is_some() || !look.effects.is_empty()) {
+        if let Some(look) = self.editor.shown_yard_frame().look.as_ref().filter(|look| look.bloom.is_some() || !look.effects.is_empty()) {
             let mut settings = orr_render::PostProcessSettings { enabled: true, bloom: false, ..Default::default() };
             if let Some(bloom) = look.bloom {
                 settings.bloom = true;
@@ -3200,7 +3216,7 @@ impl EditorApp {
         };
         #[cfg(not(feature="mesh-navigation"))]
         let prop_pointer_consumed = false;
-        let marked = self.editor.marked_entity();
+        let marked = if self.editor.staged_yard().is_some() { None } else { self.editor.marked_entity() };
         #[cfg(feature="models")]
         let model_draft = self.models.draft_placement(&self.editor);
         #[cfg(feature="models")]
@@ -3303,7 +3319,7 @@ impl EditorApp {
             models
         };
         #[cfg(feature="models")]
-        let (terrain_models, terrain_problem) = self.terrain_models.refresh(self.editor.path().as_deref(), &self.editor.yard_frame().terrains);
+        let (terrain_models, terrain_problem) = self.terrain_models.refresh(self.editor.path().as_deref(), &self.editor.shown_yard_frame().terrains);
         #[cfg(feature="models")]
         let other_entities = {
             let count = terrain_models.len();
@@ -3338,7 +3354,7 @@ impl EditorApp {
         #[cfg(all(feature="models", not(feature="outdoor")))]
         let _ = &terrain_heights;
         // Looking through the scene's camera hides what its layers do not draw.
-        let camera_view = self.ui.camera_view.then(|| self.editor.yard_frame().camera.clone()).flatten();
+        let camera_view = self.ui.camera_view.then(|| self.editor.shown_yard_frame().camera.clone()).flatten();
         let mut hidden = hidden;
         if let Some((_, unseen)) = &camera_view {
             hidden.extend(unseen.iter().copied());
@@ -3347,20 +3363,22 @@ impl EditorApp {
         }
         let camera = camera_view.as_ref().map_or(camera, |(look, _)| look.camera);
         let choices = self.surface_choices();
-        let frame_now = self.editor.yard_frame();
+        let frame_now = self.editor.shown_yard_frame();
         if !choices.is_empty() || frame_now.sky.is_some() || !frame_now.waters.is_empty() || !frame_now.dragons.is_empty() {
             // Surface shaders, clouds, water and dragons move with time.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
         }
-        let mut list=self.editor.yard_frame().list_with_surfaces(&hidden,None,&|entity| {
+        let mut list=self.editor.shown_yard_frame().list_with_surfaces(&hidden,None,&|entity| {
             choices.binary_search_by_key(&(entity.index, entity.version), |(e, _)| (e.index, e.version)).map_or(crate::viewport3d::SurfaceChoice::BuiltIn, |i| choices[i].1)
         });
         list.time = ui.input(|input| input.time) as f32;
         // A sun with its own shadow range keeps the shadow area in front of the view.
-        if let Some(look) = &self.editor.yard_frame().look {
+        if let Some(look) = &self.editor.shown_yard_frame().look {
             look.follow_view(&mut list.lighting, camera.eye, camera.target);
         }
-        if let Some(item) = self.editor.selected_item() {
+        if self.editor.staged_yard().is_some() {
+            selection_outline::append_marks(&mut list, &self.editor.preview_marks3d());
+        } else if let Some(item) = self.editor.selected_item() {
             selection_outline::append(&mut list, &item);
         }
         #[cfg(feature="models")]
@@ -3368,7 +3386,7 @@ impl EditorApp {
             ui.painter().text(rect.left_bottom() + egui::vec2(8.0, -8.0), egui::Align2::LEFT_BOTTOM, problem, egui::FontId::proportional(13.0), crate::theme::WARN);
         }
         // Lights have no body to draw: a marker shows where each one is and where it points.
-        if let Some(look) = &self.editor.yard_frame().look {
+        if let Some(look) = &self.editor.shown_yard_frame().look {
             look.draw_markers(&mut list, marked);
             if look.dropped_lights > 0 {
                 ui.painter().text(
@@ -3416,14 +3434,14 @@ impl EditorApp {
             #[cfg(feature = "models")]
             gpu.set_model_surfaces(choices.clone(), list.time);
             #[cfg(feature = "outdoor")]
-            gpu.set_outdoor(crate::outdoor_scene::scene(self.editor.yard_frame(), &terrain_heights), list.time);
+            gpu.set_outdoor(crate::outdoor_scene::scene(self.editor.shown_yard_frame(), &terrain_heights), list.time);
             #[cfg(feature = "outdoor")]
-            gpu.set_dragons(self.editor.yard_frame().dragons.iter().map(|(path, bank)| orr_scenery::dragon::DragonLook { path: path.clone(), bank: *bank, time: list.time }).collect());
+            gpu.set_dragons(self.editor.shown_yard_frame().dragons.iter().map(|(path, bank)| orr_scenery::dragon::DragonLook { path: path.clone(), bank: *bank, time: list.time }).collect());
             #[cfg(feature = "models")]
-            gpu.set_shadow_cascades(self.editor.yard_frame().look.as_ref().map_or(1, |look| look.shadow_cascades));
+            gpu.set_shadow_cascades(self.editor.shown_yard_frame().look.as_ref().map_or(1, |look| look.shadow_cascades));
             #[cfg(feature = "models")]
             {
-                let look = self.editor.yard_frame().look.as_ref();
+                let look = self.editor.shown_yard_frame().look.as_ref();
                 gpu.set_shadow_tuning(look.map_or(1.0, |look| look.shadow_softness), look.map_or(0.0, |look| look.shadow_sharp_range));
             }
             #[cfg(feature = "models")]
@@ -3605,7 +3623,13 @@ impl EditorApp {
         if !mesh_hud_visible {
         ui.painter().text(rect.left_top()+egui::vec2(10.0,10.0),egui::Align2::LEFT_TOP,viewport_hint,egui::FontId::proportional(12.0),Color32::WHITE);
         }
-        if self.editor.previewing().is_some(){ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,"3D proposal preview unavailable; displaying live host snapshot",egui::FontId::proportional(14.0),crate::theme::WARN);}
+        if let Some(id) = self.editor.previewing() {
+            if self.editor.staged_yard().is_some() {
+                preview_label(ui, rect, id);
+            } else if !self.editor.game().is_hosted() {
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "3D proposal preview unavailable; displaying live host snapshot", egui::FontId::proportional(14.0), crate::theme::WARN);
+            }
+        }
         self.file_drop_viewport(ui, &resp, &camera);
     }
 
@@ -3864,18 +3888,7 @@ impl EditorApp {
         };
         ui.painter().text(rect.min + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, label, egui::FontId::monospace(13.0), Color32::from_gray(200));
         if let Some(id) = previewing {
-            let font = egui::FontId::monospace(15.0);
-            let text = format!("PREVIEW {id} · read-only");
-            let galley = ui.painter().layout_no_wrap(text, font, Color32::BLACK);
-            let box_rect = Rect::from_min_size(rect.min + egui::vec2(8.0, 26.0), galley.size() + egui::vec2(14.0, 6.0));
-            ui.painter().rect_filled(box_rect, 3.0, Color32::from_rgb(90, 200, 240));
-            ui.painter().galley(box_rect.min + egui::vec2(7.0, 3.0), galley, Color32::BLACK);
-            let hint = "cyan = changed, green = added, ghost = removed / old place";
-            let hint_galley = ui.painter().layout_no_wrap(hint.to_string(), egui::FontId::monospace(11.0), Color32::from_gray(210));
-            let hint_rect = Rect::from_min_size(box_rect.left_bottom() + egui::vec2(0.0, 4.0), hint_galley.size() + egui::vec2(8.0, 4.0));
-            ui.painter().rect_filled(hint_rect, 3.0, Color32::from_rgba_unmultiplied(10, 10, 16, 200));
-            ui.painter().galley(hint_rect.min + egui::vec2(4.0, 2.0), hint_galley, Color32::from_gray(210));
-            ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(2.0, Color32::from_rgb(90, 200, 240)), egui::StrokeKind::Inside);
+            preview_label(ui, rect, &id);
         }
         if self.editor.is_playing_mode() {
             ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(2.0, Color32::from_rgb(255, 150, 60)), egui::StrokeKind::Inside);

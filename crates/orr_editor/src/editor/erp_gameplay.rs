@@ -573,6 +573,7 @@ mod tests {
             generation: 0,
             rows_dirty: true,
             bodies: Vec::new(),
+            yard: None,
             rows: Vec::new(),
         });
         assert!(!editor.can_submit_gameplay());

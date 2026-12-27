@@ -73,6 +73,11 @@ fn propose_diff_verify_accept_and_undo_over_a_socket() {
     let pq = c.call("proposal.preview", json!({"id": id, "name": "hero"})).unwrap();
     assert_eq!(pq["total"], 1);
     assert!(pq["entities"][0]["values"][BODY].is_object(), "the list includes values by default");
+    assert!(pq.get("singletons").is_none(), "singletons only on request");
+    let live = c.call("world.singleton.get", J::Null).unwrap()["singletons"].clone();
+    let staged = c.call("proposal.preview", json!({"id": id, "limit": 0, "singletons": true})).unwrap();
+    assert!(live.as_object().is_some_and(|all| !all.is_empty()));
+    assert_eq!(staged["singletons"], live, "this proposal changes none");
     let live = c.call("world.get", json!({"entity": body, "component": BODY, "path": "pos"})).unwrap();
     assert_ne!(live["value"], json!([0, 12.5]));
 
