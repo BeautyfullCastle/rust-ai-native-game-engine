@@ -211,12 +211,12 @@ fn proposal_previews_drain_events_even_when_the_snapshot_sequence_is_unchanged()
         let seq = stream.snapshot().unwrap().seq();
         {
             let p = ed.preview.as_mut().unwrap();
-            p.stream = EditorStream::Phys(stream);
+            p.stream = Some(EditorStream::Phys(stream));
             p.seq = seq;
         }
         ed.refresh_preview();
         let p = ed.preview.as_mut().unwrap();
-        let remaining = p.stream.poll_view();
+        let remaining = p.stream.as_mut().unwrap().poll_view();
         assert!(remaining.events.is_empty(), "preview must drain lifecycle events even for an unchanged frame");
         assert!(remaining.resync.is_none(), "preview must consume its negotiated recovery baseline");
     }
@@ -235,7 +235,7 @@ fn main_and_preview_stream_errors_are_visible_without_losing_the_healthy_connect
     let id = ed.call("proposal.begin", json!({"label": "preview error regression"})).unwrap()["id"].as_str().unwrap().to_string();
     ed.read_proposals().unwrap();
     assert!(ed.set_preview(Some(id)));
-    ed.preview.as_ref().unwrap().stream.request("test.unknown_preview_method", J::Null).unwrap();
+    ed.preview.as_ref().unwrap().stream.as_ref().unwrap().request("test.unknown_preview_method", J::Null).unwrap();
     wait_until("the preview stream refusal", || {
         ed.refresh_preview();
         ed.log.iter().any(|m| m.error && m.text.starts_with("preview frame stream:"))
@@ -257,7 +257,7 @@ fn preview_tombstones_clear_rows_and_reject_responses_from_the_previous_baseline
     ed.inflight.preview_rows = Some(old_generation);
 
     assert!(ed.start_play());
-    wait_until("the inactive proposal tombstone", || ed.preview.as_ref().unwrap().stream.snapshot().is_none());
+    wait_until("the inactive proposal tombstone", || ed.preview.as_ref().unwrap().stream.as_ref().unwrap().snapshot().is_none());
     ed.refresh_preview();
     let p = ed.preview.as_ref().unwrap();
     assert_eq!(p.seq, 0);

@@ -189,9 +189,9 @@ impl EditorApp {
             ui.weak("none");
             return;
         }
-        let frames = !self.editor.game().is_hosted();
-        let editing = self.editor.mode() == Mode::Edit && frames;
-        let no_preview = if frames { "Preview needs edit mode" } else { crate::editor::NO_PREVIEW };
+        let drawn = self.editor.has_preview();
+        let editing = self.editor.mode() == Mode::Edit && drawn;
+        let no_preview = if drawn { "Preview needs edit mode" } else { crate::editor::NO_PREVIEW };
         let mut toggle: Option<(String, bool)> = None;
         egui::ScrollArea::vertical().id_salt("agent_open_scroll").auto_shrink([false, false]).show(ui, |ui| {
             for info in infos {
