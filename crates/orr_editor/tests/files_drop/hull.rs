@@ -240,6 +240,10 @@ fn a_glb_dropped_on_a_hull_body_and_the_floor_is_imported_and_connected() {
         super::import::finish(&mut h);
         assert_eq!((entities(&h), bound(&h)), expected, "{}", message(&h));
         assert_eq!(drawn(&h), expected.1);
+        // The rescan puts the installed model on top and moves the other rows.
+        let names = packages(&root);
+        let added = names.iter().find(|name| !installed.contains(name)).unwrap();
+        wait_for_row(&mut h, &format!("{added} / model.glb"));
     }
     assert_eq!(packages(&root).len(), installed.len() + 1, "the same file is reused");
     shot(&mut h, "hull_after_glb.png");

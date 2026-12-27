@@ -177,6 +177,28 @@ fn a_refused_model_takes_back_only_its_own_box() {
     assert!(message(&h).contains(MODEL), "{}", message(&h));
 }
 
+/// A change notice can arrive just before the release. The objects are then unknown for a few
+/// frames, and the drop waits for them.
+#[test]
+fn a_model_released_during_a_scene_refresh_is_still_placed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, scene) = project(dir.path());
+    install(&root);
+    let mut h = open(&scene, false);
+    for (world, expected) in [([-2.0, 1.0, 0.0], (3, 1)), (FLOOR, (4, 2))] {
+        let at = screen(&h, world);
+        drag(&mut h, MODEL, at);
+        let topics = serde_json::json!({"topics": ["history"]});
+        h.state_mut().editor.host_call("watch.subscribe", topics).unwrap();
+        assert!(!h.state().editor.yard_rows_coherent());
+        h.drop_at(at);
+        h.step();
+        settle(&mut h);
+        settle(&mut h);
+        assert_eq!((entities(&h), bound(&h)), expected, "{}", message(&h));
+    }
+}
+
 const INSTALLED: &str = "sample-imported-scene / model.orrmodel";
 
 #[test]

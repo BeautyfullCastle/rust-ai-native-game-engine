@@ -107,7 +107,10 @@ fn found_files_are_listed_and_a_click_chooses_one() {
     review(&mut h);
     click(&mut h, "Import and place");
     finish(&mut h);
-    assert_eq!(packages(&root).len(), 1, "{}", message(&h));
+    let names = packages(&root);
+    assert_eq!(names.len(), 1, "{}", message(&h));
+    // The rescan puts the installed model on top and moves the other rows.
+    wait_for_row(&mut h, &format!("{} / model.glb", names[0]));
 
     // The license of the installed package is offered to the next model.
     ask(&mut h);
@@ -126,6 +129,11 @@ fn one_file_dialog_at_a_time_and_a_late_answer_is_dropped() {
     click(&mut h, CHOOSE);
     click(&mut h, CHOOSE);
     assert!(says(&h, "Close the file dialog to go on"));
+    // The dialog runs on its own thread, which may start late.
+    let end = Instant::now() + Duration::from_secs(10);
+    while calls.load(Ordering::SeqCst) == 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     answer.send(None).unwrap();
     wait_until_gone(&mut h, "Close the file dialog");
