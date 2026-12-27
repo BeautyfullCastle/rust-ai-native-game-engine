@@ -108,6 +108,34 @@ fn a_dropped_glb_is_imported_after_the_acknowledgement_and_connected() {
 }
 
 #[test]
+fn an_installed_glb_connects_without_another_import() {
+    let (_dir, root, mut h) = fixture();
+    let at = screen(&h, [-2.0, 1.0, 0.0]);
+    drop_on(&mut h, RED, at);
+    accept(&mut h);
+    let names = packages(&root);
+    let row = format!("{} / model.glb", names[0]);
+
+    let floor = screen(&h, FLOOR);
+    drag(&mut h, &row, floor);
+    assert!(says(&h, "Release to add a box with this model here"), "{}", message(&h));
+    release(&mut h, floor);
+    assert!(!says(&h, "Import model"));
+    assert_eq!((entities(&h), bound(&h), drawn(&h)), (4, 2, 2), "{}", message(&h));
+
+    let app = h.state_mut();
+    app.models.undo(&app.editor).unwrap();
+    app.models.undo(&app.editor).unwrap();
+    assert_eq!(bound(&h), 0);
+    drag(&mut h, &row, at);
+    assert!(says(&h, "Release to connect to box_left"), "{}", message(&h));
+    release(&mut h, at);
+    assert!(!says(&h, "Import model"));
+    assert_eq!((entities(&h), bound(&h)), (4, 1), "{}", message(&h));
+    assert_eq!(packages(&root), names);
+}
+
+#[test]
 fn cancel_and_failures_change_nothing() {
     let (_dir, root, mut h) = fixture();
     let at = screen(&h, FLOOR);

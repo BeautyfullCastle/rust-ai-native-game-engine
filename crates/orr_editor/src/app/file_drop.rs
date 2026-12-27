@@ -102,6 +102,8 @@ impl EditorApp {
         let extension = extension.unwrap_or_default().to_ascii_lowercase();
         match (drag.kind, extension.as_str()) {
             (Kind::Scene, _) => self.scene_action(drag),
+            // An installed `.glb` was imported before, so it only needs a place.
+            (Kind::Model, _) if drag.installed.is_some() => self.model_action(drag, view, at),
             (Kind::Model, "orrmodel") => self.model_action(drag, view, at),
             (Kind::Model, "glb") => self.import_action(view, at),
             (Kind::Model, "gltf") => Err(GLTF_REFUSED.into()),

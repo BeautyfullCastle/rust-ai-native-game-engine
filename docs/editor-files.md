@@ -77,7 +77,7 @@ file name and what a release would do (or why it cannot drop) are shown at the p
 | Scene | anywhere in the viewport | The same as a double-click, with the same question. |
 | Installed model or `.orrmodel` | an object (outlined) | The model is connected to it, like assigning in the Inspector. |
 | Installed model or `.orrmodel` | the floor or nothing (marked) | A box is made there, as **+ 3D Box** does, and gets the model. |
-| `.glb` | object or floor | The import dialog, then the same as a model (see below). |
+| `.glb` that is not in **Installed models** | object or floor | The import dialog, then the same as a model (see below). |
 | `.gltf` | | Refused: only a self-contained `.glb` is imported. |
 | other | | Refused. |
 

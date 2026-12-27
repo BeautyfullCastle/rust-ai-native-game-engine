@@ -81,6 +81,56 @@ fn an_open_transaction_refuses_drops() {
     unchanged(&h, &root);
 }
 
+/// The editor closes an edit when the button is up, so each one opens while a file is held.
+#[test]
+fn a_running_edit_refuses_drops_until_it_ends() {
+    let (_dir, root, _, mut h) = fixture();
+    let at = screen(&h, FLOOR);
+    let reason = "Wait for the running edit to finish";
+    for (name, outside) in [(RED, false), (OTHER_SCENE, false), (OTHER_SCENE, true)] {
+        clear_message(&mut h);
+        drag(&mut h, name, at);
+        h.state_mut().editor.begin_edit("drag a field");
+        h.run_steps(2);
+        assert!(h.state().editor.in_gesture() && says(&h, reason), "{name}");
+        if outside {
+            drop_outside(&mut h, &[&root.join(RED)]);
+            assert!(message(&h).contains(reason), "outside: {}", message(&h));
+            clear_message(&mut h);
+        }
+        release(&mut h, at);
+        assert!(message(&h).contains(reason), "{name}: {}", message(&h));
+        assert!(!says(&h, "Import model") && h.state().ui.dialog.is_none());
+        let end = Instant::now() + Duration::from_secs(5);
+        while h.state().editor.in_gesture() && Instant::now() < end {
+            settle(&mut h);
+        }
+        assert_eq!(h.state().editor.path(), Some(root.join(SCENE)));
+        unchanged(&h, &root);
+    }
+    drop_on(&mut h, RED, at);
+    assert!(says(&h, "Import model"), "{}", message(&h));
+}
+
+#[test]
+fn play_mode_refuses_models() {
+    let (_dir, root, _, mut h) = fixture();
+    h.state_mut().editor.play();
+    let end = Instant::now() + Duration::from_secs(5);
+    while h.state().editor.mode() != Mode::Play && Instant::now() < end {
+        settle(&mut h);
+    }
+    let at = screen(&h, FLOOR);
+    refuses(&mut h, &root, at, "Stop Play first");
+    assert!(!says(&h, "Import model"));
+    h.state_mut().editor.stop();
+    let end = Instant::now() + Duration::from_secs(5);
+    while h.state().editor.mode() != Mode::Edit && Instant::now() < end {
+        settle(&mut h);
+    }
+    unchanged(&h, &root);
+}
+
 #[test]
 fn another_open_dialog_refuses_drops() {
     let (_dir, root, _, mut h) = fixture();
@@ -94,8 +144,12 @@ fn another_open_dialog_refuses_drops() {
     let arena = include_str!("../../../../scenes/arena_blank.scene.yaml");
     std::fs::write(root.join(ARENA), arena).unwrap();
     h.get_by_label("Refresh files").click();
-    h.run_steps(2);
-    wait_for_row(&mut h, OTHER_SCENE);
+    // The rows of the last scan stay until the new one is done.
+    let end = Instant::now() + Duration::from_secs(10);
+    while !says(&h, "Other games' scenes") && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+        h.step();
+    }
     h.get_by_label_contains("Other games' scenes").click();
     h.run_steps(3);
     drop_on(&mut h, &format!("{ARENA}, Arena"), at);
