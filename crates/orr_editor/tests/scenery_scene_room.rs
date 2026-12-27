@@ -302,3 +302,26 @@ fn the_viewport_draws_the_room_point_light_once_as_the_player_does() {
     // The markers still show both lights.
     assert_eq!(editor.yard_frame().look.as_ref().unwrap().lights.len(), 2);
 }
+
+/// `+ Light` follows the view in a Room too. A Room takes one point light, so there is no second.
+#[test]
+fn a_light_added_to_a_room_hangs_where_the_view_looks() {
+    let root = tempfile::tempdir().unwrap();
+    let editor = room_editor(root.path(), str::to_owned);
+    let mut h = Harness::builder().with_size([1500.0, 1000.0]).build_eframe(move |_| EditorApp::new(editor, None));
+    h.run_steps(3);
+    h.state_mut().editor.camera3d = orr_render::OrbitCamera::new([-1.0, 0.0, 1.0], 0.55, 1.2, 10.0);
+    h.run_steps(2);
+    let before = h.state().editor.selection().cloned();
+    h.get_by_label("+ Light").click();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.state().editor.selection() == before.as_ref() {
+        assert!(std::time::Instant::now() < end, "no light: {:?}", h.state().editor.status());
+        h.state_mut().editor.sync();
+        h.run_steps(2);
+    }
+    let owner = Owner::Component("orr_gfx::Transform3".into());
+    let Value::Vec3(at) = h.state_mut().editor.read_field(&owner, "position").unwrap() else { panic!("position") };
+    let at = [at.x.to_f32(), at.y.to_f32(), at.z.to_f32()];
+    assert!((at[0] + 1.0).abs() < 0.3 && (at[2] - 1.0).abs() < 0.3 && at[1] > 1.0 && at[1] < 6.0, "{at:?}");
+}

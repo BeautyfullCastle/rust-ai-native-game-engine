@@ -1,4 +1,4 @@
-//! Where a new 3D body goes: on what the middle of the view looks at, clear of other bodies.
+//! Where a new 3D body or light goes: on or above what the middle of the view looks at.
 
 use orr_ecs::Entity;
 use orr_fp::{FPVec3, FP};
@@ -15,6 +15,14 @@ const REACH: f32 = 200.0;
 const LIMIT: f32 = 1000.0;
 /// Boxes that only touch do not count as inside each other.
 const TOUCH: f32 = 0.001;
+/// A new light hangs this far above the surface, or halfway to a ceiling that is nearer than twice this.
+const LIGHT_HEIGHT: f32 = 4.0;
+/// A solid that begins closer than this above the surface is no ceiling: the light goes above it.
+const LIGHT_ROOM: f32 = 0.5;
+/// A new light this near to another one would be hidden by its marker.
+const LIGHT_GAP: f32 = 0.5;
+/// How far along +X such a light moves at a time.
+const LIGHT_STEP: f32 = 1.0;
 
 type Bounds = ([f32; 3], [f32; 3]);
 
@@ -50,8 +58,39 @@ impl EditorApp {
         }
         center[1] = free_along(&mut solids, center, half, 1).min(LIMIT);
 
-        let [x, y, z] = center.map(|value| fp_of_f64(f64::from(value)).unwrap_or(FP::ZERO));
-        FPVec3::new(x, y, z)
+        fixed_point(center)
+    }
+
+    /// The position for a new light: above what the view looks at, else the camera's focus point,
+    /// and beside the lights that are already there.
+    /// Call only while [`crate::Editor::yard_rows_coherent`]: older rows miss bodies and lights.
+    pub(super) fn light_place(&self) -> FPVec3 {
+        let frame = self.editor.yard_frame();
+        let mut solids: Vec<(Entity, Bounds)> = frame.solids().collect();
+        solids.sort_by(|a, b| a.1 .0[1].total_cmp(&b.1 .0[1]));
+        let lights = frame.look.as_ref().map_or(&[][..], |look| &look.lights);
+        let (looked, seen) = self.looked_at(&solids, [0.0; 3]);
+
+        let mut at = looked;
+        // The steps are wider than the gap, so each light takes at most one of these places.
+        for n in 0..=lights.len() {
+            at = looked;
+            at[0] += LIGHT_STEP * n as f32;
+            for axis in [0, 2] {
+                at[axis] = nearest(at[axis].clamp(-LIMIT, LIMIT));
+            }
+            self.keep_on_terrain(&mut at, [0.0; 3]);
+            let surface = self.underside(at, [0.0; 3], seen, false);
+            at[1] = match seen {
+                Seen::Nothing => surface,
+                Seen::Collider(_) | Seen::Ground(_) => above(&solids, [at[0], surface, at[2]]),
+            };
+            at[1] = nearest(at[1].min(LIMIT));
+            if !lights.iter().any(|light| (0..3).all(|i| (light.light.position[i] - at[i]).abs() < LIGHT_GAP)) {
+                break;
+            }
+        }
+        fixed_point(at)
     }
 
     /// The point in the middle of the view, else the camera's focus point.
@@ -157,6 +196,28 @@ impl EditorApp {
             None
         }
     }
+}
+
+fn fixed_point(at: [f32; 3]) -> FPVec3 {
+    let [x, y, z] = at.map(|value| fp_of_f64(f64::from(value)).unwrap_or(FP::ZERO));
+    FPVec3::new(x, y, z)
+}
+
+/// The height of a light over the surface at `point`: above what stands there, below a ceiling.
+/// `solids` are in the order of where they begin.
+fn above(solids: &[(Entity, Bounds)], point: [f32; 3]) -> f32 {
+    let mut surface = point[1];
+    for (_, (min, max)) in solids {
+        if [0, 2].iter().any(|&i| point[i] <= min[i] || point[i] >= max[i]) || max[1] <= surface {
+            continue;
+        }
+        let room = min[1] - surface;
+        if room >= LIGHT_ROOM {
+            return surface + LIGHT_HEIGHT.min(room * 0.5);
+        }
+        surface = max[1];
+    }
+    surface + LIGHT_HEIGHT
 }
 
 /// `value` kept between `low` and `high`, or their middle when there is no room.
