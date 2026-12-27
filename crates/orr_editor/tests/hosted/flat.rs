@@ -1,4 +1,6 @@
 //! A connected 2D game: a marker per entity with a position, picked and dragged in the viewport.
+// Screen positions are view code.
+#![allow(clippy::float_arithmetic)]
 
 use super::*;
 use egui_kittest::Harness;
