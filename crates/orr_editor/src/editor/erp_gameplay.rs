@@ -568,7 +568,7 @@ mod tests {
         let stream = editor.backend.frame_stream("view").unwrap();
         editor.preview = Some(Preview {
             id: "readonly-fixture".into(),
-            stream,
+            stream: Some(stream),
             seq: 0,
             generation: 0,
             rows_dirty: true,

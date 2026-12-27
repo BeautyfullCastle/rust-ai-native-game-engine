@@ -217,3 +217,98 @@ fn a_game_without_positions_has_no_2d_view() {
     use egui_kittest::kittest::Queryable;
     assert!(h.query_by_label_contains("no component with a 2D position").is_some());
 }
+
+/// Where the preview draws its markers, from left to right. `None` without a preview.
+fn staged(h: &Harness<'_, EditorApp>) -> Option<Vec<[f32; 2]>> {
+    let mut at: Vec<[f32; 2]> = h.state().editor.preview_bodies()?.iter().map(|body| body.pos).collect();
+    at.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    Some(at)
+}
+
+#[test]
+fn a_proposal_is_previewed_as_markers_and_follows_the_agent() {
+    use egui_kittest::kittest::Queryable;
+    use orr_editor::agent_ui::LBL_PREVIEW;
+    let (_host, url, _scene) = serve::<Board>("Board", LEVEL, types, "hosted_flat_preview.scene.yaml");
+    let mut agent = ErpClient::connect(&url, None).unwrap();
+    let mut h = window(&url);
+    // The Agent tab of a lower window cuts the button off.
+    h.set_size(egui::vec2(1500.0, 1400.0));
+    settle(&mut h);
+    let guid = |h: &Harness<'_, EditorApp>, name: &str| common::guid_named(&h.state().editor, name).to_string();
+    let (hero, coin) = (guid(&h, "hero"), guid(&h, "coin"));
+    let id = agent.call("proposal.begin", json!({"label": "tidy"})).unwrap()["id"].as_str().unwrap().to_string();
+    let mut stage = |op: J| agent.call("proposal.apply", json!({"id": id, "ops": [op]})).unwrap();
+    stage(json!({"op": "patch", "entity": hero, "component": "Pos", "path": "x", "value": 4}));
+    settle(&mut h);
+    h.get_by_label("Agent").click();
+    h.run_steps(3);
+    h.get_by_label(LBL_PREVIEW).click();
+    settle(&mut h);
+    assert_eq!(h.state().editor.previewing(), Some(id.as_str()), "{:?}", errors(&h.state().editor));
+    assert_eq!(staged(&h), Some(vec![[-3.0, 2.0], [2.0, 1.0], [4.0, 0.0]]));
+    assert_eq!(place(&h, "hero"), Some([0.0, 0.0]), "the level itself is unchanged");
+
+    // The change is marked: more lines than the same markers without a preview.
+    let lines = |h: &Harness<'_, EditorApp>| h.state().editor.viewport_list(h.state().ui.viewport_px, &[]).lines.len();
+    let shown = lines(&h);
+
+    // The markers of the preview keep their size on screen too.
+    let radius = |h: &Harness<'_, EditorApp>| h.state().editor.preview_bodies().unwrap()[0].style.size;
+    let before = radius(&h);
+    h.state_mut().editor.camera.half_extent *= 4.0;
+    h.run_steps(2);
+    assert!((radius(&h) / before - 4.0).abs() < 0.01);
+
+    // A drag in the viewport edits nothing while the picture is not the level.
+    drag(&mut h, [2.0, 1.0], [0.0, -2.0]);
+    assert_eq!(place(&h, "coin"), Some([2.0, 1.0]));
+    assert!(h.state().editor.history().entries.is_empty());
+
+    // The agent goes on: the picture follows without another click.
+    stage(json!({"op": "despawn", "entity": coin}));
+    settle(&mut h);
+    assert_eq!(staged(&h), Some(vec![[-3.0, 2.0], [4.0, 0.0]]));
+
+    h.get_by_label(LBL_PREVIEW).click();
+    settle(&mut h);
+    assert_eq!(staged(&h), None);
+    assert!(lines(&h) < shown);
+
+    // Accepting it takes the preview away and leaves its result in the level.
+    h.get_by_label(LBL_PREVIEW).click();
+    settle(&mut h);
+    assert!(staged(&h).is_some());
+    agent.call("proposal.accept", json!({"id": id})).unwrap();
+    settle(&mut h);
+    assert_eq!(h.state().editor.previewing(), None);
+    assert_eq!(place(&h, "hero"), Some([4.0, 0.0]));
+    assert!(h.state().editor.rows().iter().all(|row| row.name.as_deref() != Some("coin")));
+    assert_eq!(errors(&h.state().editor), Vec::<&str>::new());
+}
+
+/// Play hides the preview; a change made meanwhile is in the picture after Stop.
+#[test]
+fn a_preview_comes_back_after_play() {
+    let (_host, url, _scene) = serve::<Board>("Board", LEVEL, types, "hosted_flat_preview_play.scene.yaml");
+    let mut agent = ErpClient::connect(&url, None).unwrap();
+    let mut h = window(&url);
+    let hero = common::guid_named(&h.state().editor, "hero").to_string();
+    let id = agent.call("proposal.begin", json!({"label": "lift"})).unwrap()["id"].as_str().unwrap().to_string();
+    let mut stage = |y: i32| agent.call("proposal.apply", json!({"id": id, "ops": [{"op": "patch", "entity": hero, "component": "Pos", "path": "y", "value": y}]})).unwrap();
+    stage(3);
+    settle(&mut h);
+    assert!(h.state_mut().editor.set_preview(Some(id.clone())), "{:?}", errors(&h.state().editor));
+    settle(&mut h);
+    assert!(staged(&h).unwrap().contains(&[0.0, 3.0]));
+    h.state_mut().editor.step(1);
+    settle(&mut h);
+    assert_eq!(h.state().editor.previewing(), None);
+    stage(4);
+    settle(&mut h);
+    h.state_mut().editor.stop();
+    settle(&mut h);
+    assert_eq!(h.state().editor.previewing(), Some(id.as_str()));
+    assert!(staged(&h).unwrap().contains(&[0.0, 4.0]));
+    assert_eq!(errors(&h.state().editor), Vec::<&str>::new());
+}

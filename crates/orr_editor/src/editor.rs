@@ -82,8 +82,8 @@ const SYNC_ASK_EVERY: Duration = Duration::from_millis(50);
 const CLICK_WAIT: Duration = Duration::from_secs(2);
 /// Why some hosted games open and save no other file: an older engine, or a game on another machine.
 pub(crate) const ONE_LEVEL: &str = "This game reads and writes its own level file. Use Save";
-/// Why a hosted game has no proposal preview.
-pub(crate) const NO_PREVIEW: &str = "This game sends no frames, so a proposal cannot be previewed";
+/// Why a hosted game without a 2D view has no proposal preview.
+pub(crate) const NO_PREVIEW: &str = "A connected game shows a proposal only in the 2D view of markers";
 /// Most messages the log keeps.
 const LOG_LIMIT: usize = 200;
 
@@ -211,7 +211,9 @@ struct ScreenshotValidation {
 /// The proposal whose staged frame the viewport shows.
 struct Preview {
     id: String,
-    stream: EditorStream,
+    /// `None` for a hosted game: its staged scene is drawn from the values of `proposal.preview`.
+    stream: Option<EditorStream>,
+    /// Zero until the staged scene has arrived.
     seq: u64,
     generation: u64,
     rows_dirty: bool,
@@ -647,17 +649,32 @@ impl Editor {
         if self.draws_markers() {
             self.marker_viewport = viewport;
             flat::resize(&mut self.bodies, &self.camera, viewport);
+            if let Some(p) = &mut self.preview {
+                flat::resize(&mut p.bodies, &self.camera, viewport);
+            }
         }
     }
 
-    /// The names of the entities with a marker, and where they are.
+    /// Whether a proposal can be drawn in the viewport.
+    pub(crate) fn has_preview(&self) -> bool {
+        !self.game().is_hosted() || self.draws_markers()
+    }
+
+    /// The previewed proposal, once its staged scene has arrived.
+    fn staged(&self) -> Option<&Preview> {
+        let previewing = self.previewing();
+        self.preview.as_ref().filter(|p| Some(p.id.as_str()) == previewing && p.seq > 0)
+    }
+
+    /// The names of the entities with a marker on screen, and where they are.
     pub(crate) fn marker_names(&self) -> impl Iterator<Item = ([f32; 2], &str)> {
+        let (bodies, rows) = self.staged().map_or((&self.bodies, &self.rows), |p| (&p.bodies, &p.rows));
         let names: BTreeMap<Entity, &str> = if self.draws_markers() {
-            self.rows.iter().filter_map(|row| Some((row.entity, row.name.as_deref()?))).collect()
+            rows.iter().filter_map(|row| Some((row.entity, row.name.as_deref()?))).collect()
         } else {
             BTreeMap::new()
         };
-        self.bodies.iter().filter_map(move |body| Some((body.pos, *names.get(&body.entity)?)))
+        bodies.iter().filter_map(move |body| Some((body.pos, *names.get(&body.entity)?)))
     }
 
     /// Moves the selected entity of the 2D view. Inside a drag the move joins its undo step.
@@ -724,7 +741,8 @@ impl Editor {
     pub(crate) fn screenshot_waiting_for(&self) -> Option<&'static str> {
         if self.down.is_some() { return Some("host connection"); }
         if self.game().is_hosted() {
-            return (!self.pending.is_empty() || self.dirty.rows || self.dirty.inspect).then_some("model refresh");
+            let staging = self.previewing().is_some() && self.preview.as_ref().is_some_and(|p| p.seq == 0 || p.rows_dirty);
+            return (!self.pending.is_empty() || self.dirty.rows || self.dirty.inspect || staging).then_some("model refresh");
         }
         let Some(snapshot) = &self.snapshot else { return Some("frame snapshot") };
         if self.sim.playing || snapshot.timeline().is_some_and(|t| t.playing) { return Some("paused playback"); }
@@ -1390,6 +1408,10 @@ impl Editor {
                     self.proposals = open.iter().filter_map(ProposalInfo::from_json).collect();
                     let ids: Vec<String> = self.proposals.iter().map(|p| p.id.clone()).collect();
                     self.details.retain(|id, d| ids.contains(id) && self.proposals.iter().any(|p| p.id == *id && p.op_count == d.info.op_count && p.stale == d.info.stale));
+                    // Without a frame stream this is the only sign that the staged scene moved on.
+                    if let Some(p) = self.preview.as_mut().filter(|p| p.stream.is_none()) {
+                        p.rows_dirty = true;
+                    }
                     self.sanitize_selection();
                 }
             }
@@ -1488,12 +1510,37 @@ impl Editor {
                 if self.inflight.preview_rows == Some(generation) {
                     self.inflight.preview_rows = None;
                 }
-                if let (Ok(v), Some(p)) = (r, self.preview.as_mut()) {
-                    if p.id == id && p.generation == generation {
-                        p.rows = rows_of(&v, self.backend.game);
-                    }
+                if self.preview.as_ref().is_some_and(|p| p.id == id && p.generation == generation) {
+                    self.take_preview_rows(r);
                 }
             }
+        }
+    }
+
+    fn take_preview_rows(&mut self, r: Result<J, orr_remote::RpcError>) {
+        let hosted = self.preview.as_ref().is_some_and(|p| p.stream.is_none());
+        match r {
+            Ok(v) => {
+                let mut bodies = Vec::new();
+                if hosted {
+                    bodies = flat::markers(&v, self.places(), &self.types);
+                    flat::resize(&mut bodies, &self.camera, self.marker_viewport);
+                }
+                let Some(p) = &mut self.preview else { return };
+                p.rows = rows_of(&v, self.backend.game);
+                if hosted {
+                    p.bodies = bodies;
+                    p.seq += 1;
+                }
+            }
+            Err(e) if hosted => {
+                self.set_preview(None);
+                // A proposal that was just accepted or rejected is no error.
+                if e.code != orr_remote::NOT_FOUND {
+                    self.error(format!("preview: {e}"));
+                }
+            }
+            Err(_) => {}
         }
     }
 
@@ -1814,10 +1861,18 @@ impl Editor {
 
     fn refresh_preview(&mut self) {
         let Some(p) = self.preview.as_mut() else { return };
+        let Some(stream) = p.stream.as_mut() else {
+            if p.rows_dirty && self.inflight.preview_rows.is_none() && self.sim.mode == Mode::Edit {
+                p.rows_dirty = false;
+                let (id, generation) = (p.id.clone(), p.generation);
+                self.request_preview_rows(id, generation, true);
+            }
+            return;
+        };
         // Preview streams receive lifecycle notifications too. Drain them on
         // every render, even when the proposal's paused snapshot is unchanged.
-        let update = p.stream.poll_view();
-        let errors = p.stream.take_errors();
+        let update = stream.poll_view();
+        let errors = stream.take_errors();
         let mut messages = update.resync.as_ref().map(|r| recovery_messages("preview", r)).unwrap_or_default();
         let had_error = !errors.is_empty();
         messages.extend(errors.into_iter().map(|e| Message { text: format!("preview frame stream: {e}"), error: true }));
@@ -1826,7 +1881,7 @@ impl Editor {
                 messages.push(Message { text: format!("preview frame stream diagnostic: {life:?}"), error: true });
             }
         }
-        let disconnected = !p.stream.is_alive()
+        let disconnected = !stream.is_alive()
             || update.resync.as_ref().is_some_and(|r| r.disconnected)
             || update.events.iter().any(|e| matches!(e, BridgeEvent::Lifecycle(Lifecycle::Disconnected)));
         if disconnected {
@@ -1871,9 +1926,13 @@ impl Editor {
             self.push_message(message);
         }
         if refresh_rows {
-            self.inflight.preview_rows = Some(generation);
-            self.post("proposal.preview", json!({"id": id, "values": false, "limit": ROWS_LIMIT}), Pend::PreviewRows(id, generation));
+            self.request_preview_rows(id, generation, false);
         }
+    }
+
+    fn request_preview_rows(&mut self, id: String, generation: u64, values: bool) {
+        self.inflight.preview_rows = Some(generation);
+        self.post("proposal.preview", json!({"id": id, "values": values, "limit": ROWS_LIMIT}), Pend::PreviewRows(id, generation));
     }
 
     fn send_refreshes(&mut self) {
@@ -2081,7 +2140,10 @@ impl Editor {
         let end = Instant::now() + Duration::from_secs(3);
         while self.down.is_none()
             && self.previewing().is_some()
-            && self.preview.as_ref().is_some_and(|p| p.seq == 0 || p.rows.is_empty() || self.inflight.preview_rows.is_some())
+            && self.preview.as_ref().is_some_and(|p| {
+                let staging = if p.stream.is_some() { p.rows.is_empty() } else { p.rows_dirty };
+                p.seq == 0 || staging || self.inflight.preview_rows.is_some()
+            })
         {
             if Instant::now() > end {
                 break;
@@ -3260,11 +3322,12 @@ impl Editor {
 
     /// Turns the preview of a proposal on (`Some`) or off (`None`). Refused in
     /// play mode. The staged frame reaches the viewport through a second frame
-    /// stream of the host (`watch.subscribe` source `proposal:<id>`).
+    /// stream of the host (`watch.subscribe` source `proposal:<id>`); a hosted
+    /// game sends no frames, so its staged scene is read with `proposal.preview`.
     pub fn set_preview(&mut self, id: Option<String>) -> bool {
         self.release_control();
         match id {
-            Some(_) if self.game().is_hosted() => {
+            Some(_) if !self.has_preview() => {
                 self.error(NO_PREVIEW);
                 false
             }
@@ -3280,7 +3343,8 @@ impl Editor {
                 if self.preview.as_ref().is_some_and(|p| p.id == i) {
                     return true;
                 }
-                match self.backend.frame_stream(&format!("proposal:{i}")) {
+                let stream = if self.game().is_hosted() { Ok(None) } else { self.backend.frame_stream(&format!("proposal:{i}")).map(Some) };
+                match stream {
                     Ok(stream) => {
                         self.preview_generation += 1;
                         self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), rows: Vec::new() });
@@ -3318,9 +3382,7 @@ impl Editor {
     /// the pulses (`(entity, fade)`) of entities an agent just edited.
     pub fn viewport_list(&self, vp: (u32, u32), pulses: &[(Target, f32)]) -> RenderList {
         let selected = self.selection.as_ref().and_then(|t| self.entity_of(t));
-        let previewing = self.previewing();
-        let staged = self.preview.as_ref().filter(|p| Some(p.id.as_str()) == previewing && p.seq > 0);
-        let (mut list, bodies, rows): (RenderList, &[Drawable], &[EntityRow]) = match staged {
+        let (mut list, bodies, rows): (RenderList, &[Drawable], &[EntityRow]) = match self.staged() {
             Some(p) => {
                 let scene = Scene { bodies: &p.bodies, rows: &p.rows };
                 let base = Scene { bodies: &self.bodies, rows: &self.rows };
