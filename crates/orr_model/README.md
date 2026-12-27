@@ -37,9 +37,9 @@ network policy; no third-party code was vendored or downloaded around that block
 ## Common exporter files
 
 The rules above are the strict path. Two further paths read files with the
-defaults of common tools. They are built for what glTF 2.0 allows and what
-Blender is known to write. No file from Blender or another exporter was tried;
-the tests use hand-written files.
+defaults of common tools. Files that Blender 4.0.2 and 5.3.1 exported on Linux
+are part of the tests (`tests/fixtures/blender`, made by its `generate.py`). No
+other exporter was tried.
 
 ```mermaid
 flowchart LR
@@ -76,14 +76,19 @@ single-sided surfaces, so the rest is kept, approximated or ignored:
 | EXIF orientation of that JPEG (glTF says to ignore it) | pixels used as stored, noted |
 | ICC color profile of that JPEG | pixels read as sRGB, noted |
 | Attributes other than POSITION, NORMAL, TEXCOORD_0 | ignored |
+| `KHR_lights_punctual`, also when it is required (Blender requires it whenever it exports a light) | ignored |
 | Cameras, animations, extensions that are only in `extensionsUsed` | ignored |
 | Morph targets whose default weights are all 0 | ignored |
 
 Still refused: skins, morph targets with a nonzero default weight, alpha mode
-MASK or BLEND, a required extension other than `KHR_texture_transform`,
+MASK or BLEND, any other required extension except `KHR_texture_transform`,
 `EXT_mesh_gpu_instancing`, a base color image that is neither PNG nor JPEG, a
 base color texture on another UV set, missing normals, missing UVs on a textured
 primitive, and non-triangle primitives.
+
+In Blender this means: export `.glb`; connect no Alpha; give a textured mesh a
+UV map and use its first one; keep the image format on Automatic or JPEG, not
+WebP; leave Loose Edges and Loose Points off; set shape keys to 0 or apply them.
 
 #### JPEG base color images
 

@@ -92,8 +92,10 @@ ambient sky and ground colors.
 
 Only the plain static import does this. The variant actions (such as the GLB
 subtree and its node inspection) stay strict, and a `.gltf` with separate files
-is still not accepted by this panel. No file from Blender or another exporter
-has been tried; the tests use hand-written files.
+is still not accepted by this panel. **Animated model** is strict too: a skinned
+model with Blender's default material settings is refused. Static files from
+Blender 4.0.2 and 5.3.1 are part of the tests; the model crate README lists what
+to avoid when exporting.
 
 ## Windows UI acceptance
 

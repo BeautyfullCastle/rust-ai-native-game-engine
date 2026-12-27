@@ -76,6 +76,9 @@ fn diffuse(material: &mut Map<String, Value>, item: &Item, textures: usize, note
     }
     let pbr = material.entry("pbrMetallicRoughness").or_insert_with(|| json!({}));
     let pbr = pbr.as_object_mut().ok_or_else(|| invalid("pbrMetallicRoughness must be an object"))?;
+    if let Some(info) = pbr.get("baseColorTexture") {
+        base_color_uv_set(info, item)?;
+    }
     let textured = pbr.remove("metallicRoughnessTexture");
     if let Some(info) = &textured {
         texture_index(info, textures)?;
@@ -100,6 +103,30 @@ fn diffuse(material: &mut Map<String, Value>, item: &Item, textures: usize, note
     pbr.insert("metallicFactor".into(), json!(0));
     pbr.insert("roughnessFactor".into(), json!(1));
     Ok(scalar)
+}
+
+/// Names the material, which the strict check of the same rule does not.
+/// A value of another type is left for the schema to refuse.
+fn base_color_uv_set(info: &Value, item: &Item) -> Result<(), Error> {
+    let transform = info.pointer("/extensions/KHR_texture_transform/texCoord");
+    match transform.or_else(|| info.get("texCoord")).and_then(Value::as_i64) {
+        // Blender 5 writes -1 when the mesh has no UV map.
+        Some(set) if set < 0 => Err(invalid(format!("material {item} has a base color texture but its mesh has no UV map"))),
+        Some(set) if set > 0 => Err(invalid(format!(
+            "material {item}: the base color texture uses UV map {set}, only the first one (TEXCOORD_0) is supported"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// The materials with a base color texture. Empty for the geometry reader, which removed them.
+pub(super) fn textured(root: &Map<String, Value>) -> BTreeMap<usize, Item> {
+    let materials = root.get("materials").and_then(Value::as_array);
+    let materials = materials.into_iter().flatten().enumerate();
+    materials
+        .filter(|(_, material)| material.pointer("/pbrMetallicRoughness/baseColorTexture").is_some())
+        .map(|(index, material)| (index, Item::new(index, material)))
+        .collect()
 }
 
 fn factor(pbr: &Map<String, Value>, key: &str) -> Result<f64, Error> {

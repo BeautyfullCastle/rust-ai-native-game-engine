@@ -114,6 +114,23 @@ fn a_jpeg_base_color_is_published_as_decoded_pixels() {
     assert!(red[0] > 200 && red[1] < 50 && red[2] < 50 && red[3] == 255, "{red:?}");
 }
 
+/// Files Blender exported, with a light and with a textured material.
+#[test]
+fn blender_files_are_published_and_load_again() {
+    for source in [
+        include_bytes!("../../../orr_model/tests/fixtures/blender/lights-5.3.glb").as_slice(),
+        include_bytes!("../../../orr_model/tests/fixtures/blender/textured-4.0.glb").as_slice(),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let report = import_package(request(&root, source)).unwrap();
+        let published = fs::read(report.root.join("model.orrmodel")).unwrap();
+        let model = orr_model::StaticModel::from_bytes(&published).unwrap();
+        assert_eq!(model.source().primitives[0].vertices.len(), 24);
+        assert!(!report.notes.is_empty());
+    }
+}
+
 #[test]
 fn a_refused_file_leaves_nothing_behind() {
     let temporary = tempfile::tempdir().unwrap();
