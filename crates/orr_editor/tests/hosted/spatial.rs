@@ -1,4 +1,6 @@
 //! A connected 3D game: the proposals of an agent are drawn in the 3D viewport before anyone accepts them.
+// Positions on screen are view code.
+#![allow(clippy::float_arithmetic)]
 
 use super::*;
 use egui_kittest::kittest::Queryable;
