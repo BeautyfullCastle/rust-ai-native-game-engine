@@ -28,7 +28,7 @@ cargo run --release -p orr_editor -- --connect ws://127.0.0.1:7777
 ```
 
 It shows your entities and components. Press `Stop` to change the level, then `File > Save`.
-It does not draw a 2D game of your own: watch the game window.
+The viewport shows a marker where each entity is, which you can pick and drag. The shapes and colors are in the game window.
 
 The game runs as usual and also answers `orr` from another terminal (`orr` is the engine tool that made this project):
 

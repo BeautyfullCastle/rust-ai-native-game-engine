@@ -3,6 +3,8 @@
 #![allow(clippy::disallowed_types)]
 
 mod common;
+#[path = "hosted/flat.rs"]
+mod flat;
 
 use std::path::PathBuf;
 

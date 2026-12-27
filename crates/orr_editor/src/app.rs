@@ -14,7 +14,7 @@ use orr_fp::{FPVec2, FP};
 use orr_reflect::Value;
 use orr_remote::{CaptureError, CaptureRequest, CapturedImage, ViewState};
 
-use crate::editor::{fp_of_f64, Editor, Message, Mode, Owner};
+use crate::editor::{Editor, Message, Mode, Owner};
 use crate::icons::{Icon, IconButton};
 use crate::inspector::{show_component, InspEvent};
 use crate::model::{EntityRow, Target};
@@ -44,6 +44,8 @@ mod export_guide;
 mod profiler;
 #[path = "app/files.rs"]
 mod files;
+#[path = "app/marker_labels.rs"]
+mod marker_labels;
 #[path = "app/open_review.rs"]
 mod open_review;
 #[path = "app/file_drop.rs"]
@@ -2266,8 +2268,8 @@ impl EditorApp {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let gpu = self.gpu3d.as_ref().map(|g|g.gpu().adapter_name()).or_else(||self.gpu.as_ref().map(|g|g.gpu().adapter_name())).unwrap_or_else(||"no GPU".to_string());
-                // The editor draws nothing of a hosted game without bodies, so it has no GPU to name.
-                if self.editor.game() != (crate::game::EditorGame::Hosted { bodies: false }) { ui.weak(gpu); }
+                // The editor draws nothing of a hosted game without positions, so it has no GPU to name.
+                if self.editor.game() != (crate::game::EditorGame::Hosted { bodies: false }) || self.editor.draws_markers() { ui.weak(gpu); }
                 ui.weak(format!("checksum {:#018x}", self.editor.checksum()));
                 if let Some((url, clients)) = self.editor.erp_status() {
                     ui.weak(format!("ERP {url} ({clients} connected)"));
@@ -3628,8 +3630,8 @@ impl EditorApp {
 
     fn legacy_viewport(&mut self, ui: &mut Ui) {
         if self.editor.game().is_3d() { self.yard_viewport(ui);return; }
-        if self.editor.game().is_hosted() {
-            ui.centered_and_justified(|ui| ui.weak("The editor cannot draw this game: it has no orr_physics3d bodies.\nThe game's own window shows the picture. Edit here with the Hierarchy and the Inspector."));
+        if self.editor.game().is_hosted() && !self.editor.draws_markers() {
+            ui.centered_and_justified(|ui| ui.weak("The editor cannot draw this game: it has no orr_physics3d bodies and no component with a 2D position.\nThe game's own window shows the picture. Edit here with the Hierarchy and the Inspector."));
             return;
         }
         let (rect, resp) = if self.editor.game().has_keyboard() {
@@ -3756,6 +3758,7 @@ impl EditorApp {
                 self.editor.camera.zoom_at((scroll * 0.0015).exp(), to_px(at), px);
             }
         }
+        self.editor.fit_markers(px);
 
         #[cfg(feature = "tilemap")]
         let tile_pointer_owned = self.tilemap.as_mut().is_some_and(|panel| panel.paint_viewport(ui, &self.editor, &self.sprites, rect, px));
@@ -3805,11 +3808,7 @@ impl EditorApp {
             if let Some(at) = resp.interact_pointer_pos() {
                 let w = self.editor.camera.screen_to_world(to_px(at), px);
                 let p = [w[0] + drag.offset[0], w[1] + drag.offset[1]];
-                if let (Some(x), Some(y)) = (fp_of_f64(f64::from(p[0])), fp_of_f64(f64::from(p[1]))) {
-                    if let Some(owner) = self.editor.movement_owner() {
-                        self.editor.set_field(&owner, self.editor.game().position_field(), Value::Vec2(FPVec2::new(x, y)));
-                    }
-                }
+                self.editor.move_selected(p);
             }
         }
         if resp.drag_stopped() && self.ui.body_drag.take().is_some() {
@@ -3855,6 +3854,7 @@ impl EditorApp {
         self.sprites.paint(ui, &self.editor, rect, px);
         #[cfg(feature = "tilemap")]
         if let Some(panel) = &self.tilemap { panel.paint_grid(ui, &self.editor, rect, px); }
+        self.marker_labels(ui, rect, px);
         if !live {
             ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
         }

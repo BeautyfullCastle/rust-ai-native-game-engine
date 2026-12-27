@@ -46,6 +46,7 @@ use orr_remote::json::{json_to_value, value_to_json};
 use orr_remote::{CaptureError, CaptureRequest, CapturedImage, ClientError, ErpClient, RemoteViewDelivery, ViewMode, ViewState};
 use orr_render::{Camera, RenderList};
 use crate::game::{Drawable, EditorGame, EditorStream, JointView};
+use crate::hosted::flat;
 use serde_json::{json, Value as J};
 
 use crate::agent::{AgentState, Feed, FeedEntry};
@@ -324,6 +325,8 @@ pub struct Editor {
     #[cfg(all(test, feature = "terrain"))]
     view_recovery_generation: u64,
     bodies: Vec<Drawable>,
+    /// The viewport size the markers of a hosted game were sized for.
+    marker_viewport: (u32, u32),
     joints: Vec<JointView>,
     checksum: u64,
     snap_entities: u32,
@@ -491,6 +494,7 @@ impl Editor {
             #[cfg(all(test, feature = "terrain"))]
             view_recovery_generation: 0,
             bodies: Vec::new(),
+            marker_viewport: (800, 600),
             joints: Vec::new(),
             checksum: 0,
             snap_entities: 0,
@@ -551,7 +555,7 @@ impl Editor {
     }
 
     fn read_rows(&mut self) -> Result<(), String> {
-        let r = self.timed_erp_call("world.query", rows_params(self.backend.game)).map_err(|e| format!("world.query: {e}"))?;
+        let r = self.timed_erp_call("world.query", rows_params(&self.backend)).map_err(|e| format!("world.query: {e}"))?;
         self.rows = rows_of(&r, self.backend.game);
         self.draw_hosted(&r);
         self.rows_version += 1;
@@ -561,10 +565,13 @@ impl Editor {
         Ok(())
     }
 
-    /// A hosted game sends no frames: the 3D view is drawn from the values of a query.
+    /// A hosted game sends no frames: its picture is drawn from the values of a query.
     fn draw_hosted(&mut self, query: &J) {
         if self.game() == (EditorGame::Hosted { bodies: true }) {
             self.yard_frame = crate::hosted::bodies_frame(query, &self.singletons, &self.types);
+        } else if self.draws_markers() {
+            self.bodies = flat::markers(query, self.places(), &self.types);
+            flat::resize(&mut self.bodies, &self.camera, self.marker_viewport);
         }
     }
 
@@ -616,9 +623,59 @@ impl Editor {
 
     /// Field moved by the viewport, only when selected entity has it.
     pub fn movement_owner(&self) -> Option<Owner> {
-        let component = self.game().spatial_position()?.component;
         let row = self.selection.as_ref().and_then(|t| self.row_of(t))?;
+        if self.draws_markers() {
+            let place = self.places().iter().find(|place| row.components.contains(&place.component))?;
+            return Some(Owner::Component(place.component.clone()));
+        }
+        let component = self.game().spatial_position()?.component;
         row.components.iter().any(|c| c == component).then(|| Owner::Component(component.to_string()))
+    }
+
+    /// The components that place the entities of a hosted game in the 2D view.
+    fn places(&self) -> &[flat::Place] {
+        self.backend.hosted.as_ref().map_or(&[], |hosted| &hosted.places)
+    }
+
+    /// The 2D view shows a marker per entity instead of the shapes of the game.
+    pub(crate) fn draws_markers(&self) -> bool {
+        !self.places().is_empty()
+    }
+
+    /// Keeps the markers at one size on screen while the camera zooms.
+    pub(crate) fn fit_markers(&mut self, viewport: (u32, u32)) {
+        if self.draws_markers() {
+            self.marker_viewport = viewport;
+            flat::resize(&mut self.bodies, &self.camera, viewport);
+        }
+    }
+
+    /// The names of the entities with a marker, and where they are.
+    pub(crate) fn marker_names(&self) -> impl Iterator<Item = ([f32; 2], &str)> {
+        let names: BTreeMap<Entity, &str> = if self.draws_markers() {
+            self.rows.iter().filter_map(|row| Some((row.entity, row.name.as_deref()?))).collect()
+        } else {
+            BTreeMap::new()
+        };
+        self.bodies.iter().filter_map(move |body| Some((body.pos, *names.get(&body.entity)?)))
+    }
+
+    /// Moves the selected entity of the 2D view. Inside a drag the move joins its undo step.
+    pub fn move_selected(&mut self, to: [f32; 2]) -> bool {
+        let (Some(x), Some(y)) = (fp_of_f64(f64::from(to[0])), fp_of_f64(f64::from(to[1]))) else { return false };
+        let to = FPVec2::new(x, y);
+        let (Some(Owner::Component(component)), Some(target)) = (self.movement_owner(), self.selection.clone()) else { return false };
+        let writes = match self.places().iter().find(|place| place.component == component) {
+            Some(place) => place.writes(to),
+            None => vec![(self.game().position_field().to_string(), Value::Vec2(to))],
+        };
+        // Several fields are one undo step; a running game takes them as separate debug edits.
+        if writes.len() > 1 && self.sim.mode == Mode::Edit {
+            let writes = writes.into_iter().map(|(field, value)| (component.as_str(), field, value)).collect();
+            return self.write_fields("move entity", &target, writes);
+        }
+        let owner = Owner::Component(component);
+        writes.into_iter().fold(false, |moved, (field, value)| self.set_field(&owner, &field, value) || moved)
     }
 
     /// The type registry the inspector draws its widgets from.
@@ -1093,6 +1150,11 @@ impl Editor {
 
     /// Frames the camera on the scene box (`Scene` singleton), like the sample does.
     pub fn fit_camera(&mut self) {
+        if self.draws_markers() {
+            self.camera = flat::camera(&self.bodies);
+            flat::resize(&mut self.bodies, &self.camera, self.marker_viewport);
+            return;
+        }
         #[cfg(feature = "static-games")]
         if self.game().is_registered() || self.game().is_gameplay() {
             // Static primitive games have no builtin Scene singleton or world size.
@@ -1369,6 +1431,7 @@ impl Editor {
                     self.yard_rows_generation=gen;
                     if gen != self.change_gen { self.dirty.rows=true; }
                     if gen == self.change_gen {
+                        if self.draws_markers() && std::mem::take(&mut self.refit) { self.fit_camera(); }
                         self.sanitize_selection();
                     }
                 } else { self.dirty.rows=true; }
@@ -1829,7 +1892,7 @@ impl Editor {
             self.dirty.rows = false;
             self.inflight.rows = true;
             let gen = self.change_gen;
-            self.post("world.query", rows_params(self.backend.game), Pend::Rows(gen));
+            self.post("world.query", rows_params(&self.backend), Pend::Rows(gen));
         }
         let due = self.last_inspect.is_none_or(|t| now.duration_since(t) >= INSPECT_EVERY);
         if due && self.dirty.inspect {
@@ -3637,9 +3700,11 @@ fn parse_capture_view(value: &J) -> Option<(u64, u64)> {
     ))
 }
 
-/// Room rows need component values to name unnamed actors; other games read names only.
-fn rows_params(game: EditorGame) -> J {
-    if game.is_room() || game == (EditorGame::Hosted { bodies: true }) { json!({"limit": ROWS_LIMIT, "values": true}) } else { json!({"limit": ROWS_LIMIT}) }
+/// Room rows need component values to name unnamed actors, and a hosted game is drawn from them;
+/// other games read names only.
+fn rows_params(backend: &Backend) -> J {
+    let drawn = backend.hosted.as_ref().is_some_and(|hosted| hosted.bodies || !hosted.places.is_empty());
+    if backend.game.is_room() || drawn { json!({"limit": ROWS_LIMIT, "values": true}) } else { json!({"limit": ROWS_LIMIT}) }
 }
 
 fn rows_of(v: &J, game: EditorGame) -> Vec<EntityRow> {
