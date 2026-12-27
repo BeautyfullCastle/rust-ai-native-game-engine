@@ -155,7 +155,7 @@ fn blender_skinned_files_are_published_installed_and_posed() {
         let runtime = orr_sample::room_project::compiled_runtime();
         let project_root = root.join("project");
         fs::create_dir(&project_root).unwrap();
-        orr_package::Project::open_for_install(&project_root, runtime.engine_version).unwrap();
+        orr_package::Project::open_for_install(&project_root, runtime.engine_version.clone()).unwrap();
         let project = orr_package::Project::open(&project_root, runtime).unwrap();
         project.install(std::slice::from_ref(&report.root)).unwrap();
         let loaded =
