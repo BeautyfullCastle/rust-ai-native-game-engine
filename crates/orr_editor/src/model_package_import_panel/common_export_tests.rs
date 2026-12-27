@@ -26,8 +26,8 @@ fn text(h: &mut Harness<'_, State>, label: &str, value: &str) {
     h.run_steps(3);
 }
 
-fn import_through_widgets(root: &Path) -> PathBuf {
-    fs::write(root.join("cube.glb"), common_glb(|_| {})).unwrap();
+fn import_through_widgets(root: &Path, source: &[u8], kind: &str) -> (Harness<'static, State>, PathBuf) {
+    fs::write(root.join("cube.glb"), source).unwrap();
     fs::write(root.join("cube-license.txt"), b"Example license text\n").unwrap();
     let destination = root.join("cube package");
     let mut h = Harness::builder().with_size([900.0, 1600.0]).build_ui_state(
@@ -39,6 +39,7 @@ fn import_through_widgets(root: &Path) -> PathBuf {
     );
     h.run_steps(3);
     click(&mut h, "Import a model package");
+    click(&mut h, kind);
     for (label, value) in [
         ("Raw GLB file", root.join("cube.glb")),
         ("License file", root.join("cube-license.txt")),
@@ -59,17 +60,21 @@ fn import_through_widgets(root: &Path) -> PathBuf {
     h.run_steps(3);
     assert!(h.query_by_label_contains("Ignored or approximated in").is_some(), "{}", h.state().0.status());
     assert!(h.query_by_label_contains("read as").is_none());
+    (h, destination)
+}
+
+fn assert_kept_factors(h: &Harness<'_, State>) {
     // The kept factors are a note only when this build cannot draw them.
     let kept = h.query_by_label_contains("roughness 0.5 kept, only scalar shading draws them");
     assert_eq!(kept.is_none(), orr_render::SCALAR_SHADING);
-    destination
 }
 
 #[test]
 fn a_common_export_imported_by_widgets_can_be_assigned_to_an_object() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().canonicalize().unwrap();
-    let package = import_through_widgets(&root);
+    let (h, package) = import_through_widgets(&root, &common_glb(|_| {}), "Static model");
+    assert_kept_factors(&h);
     let project = root.join("project");
     fs::create_dir(&project).unwrap();
     orr_package::Project::open_for_install(&project, orr_package::Runtime::content_only().engine_version)
@@ -98,4 +103,17 @@ fn a_common_export_imported_by_widgets_can_be_assigned_to_an_object() {
     assert_eq!(models.placements(&editor).len(), 1);
     editor.sync();
     assert_eq!(editor.checksum(), checksum);
+}
+
+#[cfg(feature = "room-animated-models")]
+#[test]
+fn a_blender_skinned_model_imported_by_widgets_lists_its_notes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let source = crate::model_package_import::common_export_tests::SKINNED;
+    let (h, package) = import_through_widgets(&root, source, "Animated model");
+    assert_kept_factors(&h);
+    assert!(h.query_by_label_contains("double-sided, back faces are not drawn").is_some());
+    assert!(h.state().0.status().contains("model.animated.json"), "{}", h.state().0.status());
+    assert!(package.join("model.animated.json").is_file());
 }

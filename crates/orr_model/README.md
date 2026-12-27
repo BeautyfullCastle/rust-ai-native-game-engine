@@ -36,7 +36,7 @@ network policy; no third-party code was vendored or downloaded around that block
 
 ## Common exporter files
 
-The rules above are the strict path. Two further paths read files with the
+The rules above are the strict path. Three further paths read files with the
 defaults of common tools. Files that Blender 4.0.2 and 5.3.1 exported on Linux
 are part of the tests (`tests/fixtures/blender`, made by its `generate.py`). No
 other exporter was tried.
@@ -47,7 +47,9 @@ flowchart LR
     file --> sanitize[rewrite JSON and record notes]
     sanitize --> common[import::common: StaticModel and notes]
     sanitize --> geometry[import::geometry: positions and notes]
+    sanitize --> animated[animation_import::common: AnimatedModel and notes]
     common --> strict
+    animated --> strict
     geometry --> loader[shared buffer and accessor checks]
     strict --> loader
 ```
@@ -59,7 +61,7 @@ rejects, and so does a repeated JSON key.
 ### `import::common` (renderable static model)
 
 The editor uses it when a static GLB fails the strict import; see
-[the editor guide](../../docs/editor-model-import.md#static-files-with-common-export-settings).
+[the editor guide](../../docs/editor-model-import.md#files-with-common-export-settings).
 Returns a `StaticModel` and a `Vec<ImportNote>`. The renderer draws opaque,
 single-sided surfaces, so the rest is kept, approximated or ignored:
 
@@ -105,6 +107,24 @@ a second time with padding after each scan and both results must match. Not
 caught: scan data missing from the first scan of a progressive file whose end
 marker is still there. JPEG has no checksum, so other changed bytes can also
 decode to wrong pixels.
+
+### `animation_import::common` (renderable skeletal model)
+
+Needs the `animation` feature. Returns an `AnimatedModel` and notes. Materials,
+textures, lights and cameras follow the table above. Skins, clips and morph
+targets are kept under the rules of the strict `animation_import`. Attributes
+other than POSITION, NORMAL, TEXCOORD_0, JOINTS_0 and WEIGHTS_0 are ignored, and
+so are morph target offsets other than POSITION and NORMAL.
+
+The editor uses it for **Animated model** in Content packages. Skinned files from
+Blender 4.0.2 and 5.3.1 are part of the tests: one plain, one with a JPEG
+texture, a normal map, a second UV map, a shape key action and a light.
+
+Still refused, besides the material and mesh rules above: more than 4 joint
+influences per vertex, more than 64 joints in a skin, more than 32 clips, zero or
+negative node scale, and `KHR_animation_pointer`. A file may hold 1024 accessors.
+Blender writes about three per bone and action, so 20 bones with 20 actions are
+too many; 20 bones with 8 actions are read.
 
 ### `import::geometry` (shape only)
 
