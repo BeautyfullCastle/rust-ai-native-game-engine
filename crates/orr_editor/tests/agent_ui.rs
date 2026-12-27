@@ -17,6 +17,7 @@ use egui_kittest::Harness;
 use orr_editor::agent_ui::{LBL_PREVIEW, TXT_NO_AGENT, TXT_PASSED};
 use orr_editor::app::BottomTab;
 use orr_editor::editor::Editor;
+use orr_editor::flow::MIN_WINDOW_SIZE;
 use orr_editor::layout::{Child, Dir, Layout, Node, Panel};
 use orr_editor::model::format_json;
 use orr_editor::{EditorApp, HostSpec, Target};
@@ -261,6 +262,34 @@ fn an_open_proposal_lists_with_a_view_only_preview_toggle() {
     settle(&mut h);
     assert!(h.state().editor.previewing().is_none());
     assert!(shows(&h, "Open proposals (0)"));
+}
+
+/// The preview button is in reach without making the bottom panel larger, in the default layout.
+#[test]
+fn the_preview_button_is_in_reach_in_the_default_layout() {
+    for (size, reset, count) in [([1500.0, 900.0], false, 1), (MIN_WINDOW_SIZE, false, 1), (MIN_WINDOW_SIZE, true, 1), (MIN_WINDOW_SIZE, false, 3)] {
+        let what = format!("{size:?}, reset {reset}, {count} proposals");
+        let (mut h, agent) = with_agent();
+        h.set_size(size.into());
+        if reset {
+            h.state_mut().ui.dock.reset();
+        }
+        settle(&mut h);
+        let label = "a long label that does not fit in one line of the list of open proposals";
+        let ids: Vec<String> = (0..count).map(|_| agent.ok(&mut h, "proposal.begin", json!({ "label": label }))["id"].as_str().unwrap().to_string()).collect();
+        for id in &ids {
+            agent.ok(&mut h, "proposal.apply", json!({"id": id, "ops": [{"op": "spawn", "name": "extra", "components": {}}]}));
+        }
+        h.get_by_label("Agent").click();
+        settle(&mut h);
+        let status = h.get_by_label_contains("Unsaved: ").rect().top();
+        let button = h.get_all_by_label(LBL_PREVIEW).next().unwrap().rect();
+        assert!(button.bottom() <= status && button.right() <= size[0], "{what}: {button:?}, status bar at {status}");
+        h.get_all_by_label(LBL_PREVIEW).next().unwrap().click();
+        settle(&mut h);
+        let shown = h.state().editor.previewing().map(str::to_string);
+        assert!(shown.is_some_and(|id| ids.contains(&id)), "{what}: the click did not reach the button");
+    }
 }
 
 #[test]
