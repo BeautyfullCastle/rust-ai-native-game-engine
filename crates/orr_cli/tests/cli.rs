@@ -778,4 +778,9 @@ fn load_refuses_to_drop_unsaved_edits_without_the_flag() {
     assert_ne!(host.yaml(), edited);
     assert_eq!(host.orr(&["load"]).code, 2);
     assert_eq!(host.orr(&["save", "--overwrite"]).code, 2);
+    assert_eq!(host.orr(&["save", "--as", "other"]).code, 2);
+    // A host that would ignore the name and write its own file.
+    let named = host.orr(&["save", "--write", "--as", "other"]);
+    assert_eq!(named.code, 1, "{}", named.out);
+    assert!(named.err.contains("its own scene file only"), "{}", named.err);
 }

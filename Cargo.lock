@@ -3713,6 +3713,7 @@ dependencies = [
  "orr_viewstream",
  "rustix 1.1.5",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tungstenite",

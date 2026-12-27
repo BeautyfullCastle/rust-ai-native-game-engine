@@ -153,6 +153,35 @@ fn a_running_game_is_read_changed_saved_and_reopened() {
 }
 
 #[test]
+fn a_tool_saves_a_second_level_and_the_game_runs_it() {
+    let (folder, path) = level();
+    let mut tools = start(&path, "--erp 127.0.0.1:0 --erp-dev").unwrap();
+    wait(&mut tools, playing);
+    let mut c = client(&tools);
+    c.call("sim.stop", J::Null).unwrap();
+    c.call("world.patch", json!({"entity": "e_00000001", "component": "Walker", "path": "x", "value": 500})).unwrap();
+    c.call("scene.save", json!({"write": true, "path": "second.scene.yaml"})).unwrap();
+    assert!(!tools.has_unsaved_edits());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), LEVEL);
+    let second = folder.path().join("second.scene.yaml");
+    let text = std::fs::read_to_string(&second).unwrap();
+    assert!(text.contains("x: 500"), "{text}");
+
+    c.call("scene.load", json!({"text": LEVEL, "path": path.display().to_string()})).unwrap();
+    assert_eq!(walker_x(&mut c), 10);
+    c.call("scene.load", json!({"text": text, "path": second.display().to_string()})).unwrap();
+    c.call("sim.start", json!({"run": true})).unwrap();
+    wait(&mut tools, |s| playing(s) && s.tick() > 2);
+    assert!(walker_x(&mut c) > 500);
+
+    // Not for a client that cannot edit, and not at all for a host other machines reach.
+    let open = start(&path, "--erp 0.0.0.0:0 --erp-token bob:s3cret:all").unwrap();
+    let port = open.url().rsplit(':').next().unwrap().to_string();
+    let mut bob = ErpClient::connect(&format!("ws://127.0.0.1:{port}"), Some("s3cret")).unwrap();
+    assert!(bob.call("sim.state", J::Null).unwrap().get("scene_folder").is_none());
+}
+
+#[test]
 fn play_pause_and_step_run_the_same_game_as_an_offline_run() {
     let (_folder, path) = level();
     let mut tools = start(&path, "--erp 127.0.0.1:0 --erp-dev").unwrap();

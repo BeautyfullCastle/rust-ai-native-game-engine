@@ -70,6 +70,10 @@ pub struct HostLimits {
     /// embedding editor, whose person owns the machine; false (default) for
     /// a headless host, where only the configured scene file is written.
     pub allow_scene_paths: bool,
+    /// `scene.save` / `scene.load` may name another level (`*.scene.yaml`) in the folder of
+    /// `scene_path`, and no other file: for a running game of one's own. `sim.state` then has
+    /// `scene_folder`. Default false.
+    pub allow_scene_folder: bool,
     /// Refuse an explicit scene path rather than ignoring it. Asset-backed
     /// hosts use this to keep their resolver root and save destination aligned.
     /// Default false preserves the legacy fixed-path host behavior.
@@ -96,6 +100,7 @@ impl Default for HostLimits {
             build_id: 0,
             game: GameHooks::default(),
             allow_scene_paths: false,
+            allow_scene_folder: false,
             reject_scene_path_overrides: false,
             debug_hooks: false,
             view_stream: None,
@@ -303,7 +308,11 @@ pub(crate) fn call<G: Game>(
         "scene.load" => {
             require_edit_mode(t, "scene.load")?;
             let text = p.str("text")?;
-            let path = scene_path_param(lim, &p)?;
+            // Text from outside the folder of the levels may be loaded; its file is not written.
+            let path = match scene_path_param(lim, &p) {
+                Err(e) if e.kind() == Some(NOT_A_LEVEL) => None,
+                other => other?,
+            };
             let discard = p.opt_bool("discard_unsaved")?.unwrap_or(false);
             // An open transaction has its own refusal (`tx_open`).
             let unsaved = if t.doc.in_tx() { 0 } else { t.doc.unsaved_edits() };
@@ -1072,7 +1081,7 @@ fn unsaved_changes(lim: &HostLimits, detached: bool, edits: usize, proposals: &[
 
 fn not_from_scene_file(lim: &HostLimits, path: &Path) -> RpcError {
     let file = file_label(Some(path));
-    let other = if lim.allow_scene_paths && !lim.reject_scene_path_overrides { ", name a file with `path` (editor: Save As)" } else { "" };
+    let other = if (lim.allow_scene_paths || lim.allow_scene_folder) && !lim.reject_scene_path_overrides { ", name a file with `path` (editor: Save As)" } else { "" };
     let message = format!(
         "not written: the loaded scene did not come from {file}, which would be overwritten. Load that file again with `scene.load`{other}, \
          or repeat with overwrite: true (`orr save --write --overwrite`)"
@@ -1085,9 +1094,50 @@ fn scene_path_param(lim: &HostLimits, p: &P<'_>) -> Result<Option<PathBuf>, RpcE
     match p.opt_str("path")? {
         Some(_) if lim.reject_scene_path_overrides => Err(RpcError::state("scene_path_fixed", "this asset-backed host is bound to its original scene path; start another host to change it")),
         Some(path) if lim.allow_scene_paths => Ok(Some(PathBuf::from(path))),
+        Some(path) if lim.allow_scene_folder => level_in_folder(lim, path).map(Some),
         // A host that does not let clients pick files ignores the parameter (the configured file is used).
         _ => Ok(None),
     }
+}
+
+/// The error kind of a `path` outside the folder of the levels.
+const NOT_A_LEVEL: &str = "not_a_level_file";
+
+/// The folder whose levels a client may name, if the host allows that.
+fn scene_folder(lim: &HostLimits) -> Option<&Path> {
+    let folder = lim.scene_path.as_deref()?.parent()?;
+    (lim.allow_scene_folder && !lim.reject_scene_path_overrides).then_some(folder)
+}
+
+/// `named` (a file name, or a path) as a level next to the host's scene file.
+fn level_in_folder(lim: &HostLimits, named: &str) -> Result<PathBuf, RpcError> {
+    let folder = scene_folder(lim).ok_or_else(|| RpcError::state("no_scene_path", "the server was started without a scene file, so it has no folder of levels"))?;
+    let refused = || {
+        let message = format!("'{named}' is not a level of this game: name a *.scene.yaml file in {}", folder.display());
+        RpcError::state(NOT_A_LEVEL, message)
+    };
+    let path = Path::new(named);
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(refused)?;
+    // A colon would name a stream of another file, or a drive, on Windows.
+    if !name.strip_suffix(".scene.yaml").is_some_and(|stem| !stem.is_empty()) || name.contains(':') {
+        return Err(refused());
+    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let same = |p: &Path| p.canonicalize().ok().is_some_and(|p| folder.canonicalize().is_ok_and(|f| f == p));
+    if !parent.is_none_or(same) {
+        return Err(refused());
+    }
+    let level = folder.join(name);
+    // A link could lead out of the folder, and a folder or device is no level.
+    match std::fs::symlink_metadata(&level) {
+        Ok(data) if !data.is_file() => Err(refused()),
+        _ => Ok(level),
+    }
+}
+
+/// True if `a` and `b` name one file, or would.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
 }
 
 fn scene_save<G: Game>(t: &mut ErpTarget<'_, G>, lim: &HostLimits, p: &P<'_>, fx: &mut Effects) -> Result<J, RpcError> {
@@ -1115,8 +1165,14 @@ fn scene_save<G: Game>(t: &mut ErpTarget<'_, G>, lim: &HostLimits, p: &P<'_>, fx
     if t.doc.in_tx() {
         return Err(RpcError::state("tx_open", "a transaction is open; commit or roll it back before saving"));
     }
-    if named.is_none() && t.doc.is_detached() && !p.opt_bool("overwrite")?.unwrap_or(false) {
+    let overwrite = p.opt_bool("overwrite")?.unwrap_or(false);
+    let current = named.is_none() || (lim.allow_scene_folder && lim.scene_path.as_deref().is_some_and(|own| same_file(own, path)));
+    if current && t.doc.is_detached() && !overwrite {
         return Err(not_from_scene_file(lim, path));
+    }
+    if !current && !lim.allow_scene_paths && !overwrite && path.exists() {
+        let message = format!("not written: {} is another level of this game. Choose a new name, or repeat with overwrite: true", file_label(Some(path)));
+        return Err(RpcError::state("scene_file_exists", message));
     }
     let text = t.doc.to_yaml();
     scene_save_file::write_atomic(path, text.as_bytes()).map_err(|e| {
@@ -1194,6 +1250,9 @@ pub(crate) fn state_json<G: Game>(t: &ErpTarget<'_, G>, lim: &HostLimits) -> J {
     if let J::Object(m) = &mut o {
         m.insert("entities".into(), json!(view(t).frame().alive_count()));
         m.insert("scene_path".into(), lim.scene_path.as_ref().map_or(J::Null, |p| json!(p.display().to_string())));
+        if let Some(folder) = scene_folder(lim) {
+            m.insert("scene_folder".into(), json!(folder.display().to_string()));
+        }
     }
     o
 }

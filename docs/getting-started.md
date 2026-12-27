@@ -238,6 +238,7 @@ target\release\orr.exe scene --components      # 개체와 내 컴포넌트
 target\release\orr.exe sim stop                # 레벨을 고치려면 먼저 멈춥니다. 창은 레벨을 그립니다
 target\release\orr.exe set player Pos.x=3
 target\release\orr.exe save --write            # scenes/level.scene.yaml에 저장
+target\release\orr.exe save --write --as level2  # 옆에 새 레벨로 저장. 여는 것은 load <파일>
 target\release\orr.exe sim start
 target\release\orr.exe sim play
 ```
@@ -250,7 +251,7 @@ target\release\orr.exe sim play
 cargo run --release -p orr_editor -- --connect ws://127.0.0.1:7777
 ```
 
-에디터는 게임이 알려 준 자기 컴포넌트를 Hierarchy와 Inspector에 보여 줍니다. 게임이 실행 중이면 고친 값은 임시이므로, `Stop`을 누르고 고친 뒤 `File > Save`를 누릅니다. 저장되는 파일은 그 게임의 레벨 파일입니다. `orr_physics3d` 물체가 있는 게임은 3D 화면에서 고르고 옮길 수 있습니다. 그 밖의 게임은 에디터가 그리지 않으므로 옆의 게임 창에서 봅니다. 다른 장면 열기, 다른 이름으로 저장, 제안 미리보기는 되지 않습니다. 게임을 닫으면 에디터가 알려 주고, 다시 실행한 뒤 `Reconnect`를 누릅니다.
+에디터는 게임이 알려 준 자기 컴포넌트를 Hierarchy와 Inspector에 보여 줍니다. 게임이 실행 중이면 고친 값은 임시이므로, `Stop`을 누르고 고친 뒤 `File > Save`를 누릅니다. 저장되는 파일은 그 게임의 레벨 파일입니다. `orr_physics3d` 물체가 있는 게임은 3D 화면에서 고르고 옮길 수 있습니다. 그 밖의 게임은 에디터가 그리지 않으므로 옆의 게임 창에서 봅니다. `File > Save As…`에 `level2.scene.yaml`처럼 이름만 적으면 레벨 파일 옆에 새 레벨을 저장하고, `File > Open scene…`은 그 폴더의 다른 레벨을 엽니다. 연 뒤 `Play`를 누르면 게임이 그 레벨로 돕니다. 이미 있는 다른 레벨은 덮어쓰지 않습니다. 게임이 이 컴퓨터에서만 접속을 받을 때(루프백 주소) 됩니다. 게임을 다시 실행하면 코드에 적힌 원래 레벨에서 시작합니다. 제안 미리보기는 되지 않습니다. 게임을 닫으면 에디터가 알려 주고, 다시 실행한 뒤 `Reconnect`를 누릅니다.
 
 3D 템플릿의 레벨(바닥, 벽, 상자, 보석, 공, 해)은 물리와 조명 컴포넌트만 써서 에디터에서 그대로 열립니다. 엔진 폴더에서 실행하고, 고친 뒤 `File > Save`를 누르고 게임을 다시 실행합니다.
 

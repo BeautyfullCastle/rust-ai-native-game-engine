@@ -222,6 +222,8 @@ pub struct SimState {
     pub in_tx: bool,
     /// The scene file of the host, if it has one.
     pub scene_path: Option<String>,
+    /// The folder whose levels a connected game lets its clients open and save, if it does.
+    pub scene_folder: Option<String>,
     /// Live entities of the frame.
     pub entities: u32,
 }
@@ -246,6 +248,7 @@ impl SimState {
             dirty: b("dirty"),
             in_tx: b("in_tx"),
             scene_path: j.get("scene_path").and_then(J::as_str).map(str::to_string),
+            scene_folder: j.get("scene_folder").and_then(J::as_str).map(str::to_string),
             entities: u("entities") as u32,
         }
     }

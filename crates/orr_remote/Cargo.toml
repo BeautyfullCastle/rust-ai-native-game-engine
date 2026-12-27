@@ -56,6 +56,7 @@ orr_testgame = { path = "../orr_testgame", optional = true }
 orr_relay_net = { path = "../orr_relay_net", optional = true }
 
 [dev-dependencies]
+tempfile = "3"
 orr_testgame = { path = "../orr_testgame" }
 orr_gfx = { path = "../orr_gfx" }
 orr_sample = { path = "../orr_sample" }

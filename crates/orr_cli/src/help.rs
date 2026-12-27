@@ -393,8 +393,8 @@ See docs/profiler.md for what is measured.",
     ),
     (
         "save",
-        "orr save [--write [--overwrite]]",
-        "orr save [--write [--overwrite]]\n\nPrints the scene as YAML. With --write the host writes its scene file and marks the document saved (needs scene_edit).\nRefused (exit 1, nothing is written) after a load of a scene the file does not hold:\nload the file again, or add --overwrite to replace it.\n\nExamples:\n  orr save > backup.scene.yaml\n  orr save --write\n  orr save --write --overwrite",
+        "orr save [--write [--as <level>] [--overwrite]]",
+        "orr save [--write [--as <level>] [--overwrite]]\n\nPrints the scene as YAML. With --write the host writes its scene file and marks the document saved (needs scene_edit).\nRefused (exit 1, nothing is written) after a load of a scene the file does not hold:\nload the file again, or add --overwrite to replace it.\n--as writes another level in the folder of the scene file and goes on with it (a running game of your own,\non this machine). A level that exists needs --overwrite.\n\nExamples:\n  orr save > backup.scene.yaml\n  orr save --write\n  orr save --write --overwrite\n  orr save --write --as level2",
     ),
     (
         "load",
