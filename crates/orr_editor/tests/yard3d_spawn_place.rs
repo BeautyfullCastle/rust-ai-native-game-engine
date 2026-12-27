@@ -1,4 +1,4 @@
-//! Where the add buttons of 3D scenes put a new body, driven through the real UI against the real
+//! Where the add buttons of 3D scenes put a new body or light, driven through the real UI against the real
 //! local host. Screenshots skip without a GPU and are kept when `ORR_SHOTS` names a folder.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::{doc_checksum, field, gpu, temp_path};
 use egui_kittest::{kittest::Queryable, Harness};
+use orr_editor::editor::NewBody;
 use orr_editor::game::EditorGame;
 use orr_editor::{Editor, EditorApp, Mode, Target};
 use orr_fp::{fp, FPVec3, FP};
@@ -65,6 +66,17 @@ fn look(h: &mut Harness<'_, EditorApp>, target: [f32; 3], pitch: f32) {
 fn position(h: &mut Harness<'_, EditorApp>, target: &Target) -> FPVec3 {
     let Value::Vec3(value) = field(&mut h.state_mut().editor, target, BODY, "pos") else { panic!("pos") };
     value
+}
+
+/// Clicks `+ Light` and returns the position of the new light.
+fn light(h: &mut Harness<'_, EditorApp>) -> FPVec3 {
+    let rows = h.state().editor.rows().len();
+    click(h, "+ Light");
+    assert_eq!(h.state().editor.rows().len(), rows + 1, "{:?}", h.state().editor.status());
+    let light = h.state().editor.selection().expect("the new light is selected").clone();
+    let Value::Vec3(at) = field(&mut h.state_mut().editor, &light, "orr_gfx::Transform3", "position") else { panic!("position") };
+    tidy(at);
+    at
 }
 
 /// Clicks `label` and returns the new body and its position.
@@ -192,6 +204,90 @@ fn a_camera_on_the_sky_or_far_away_still_makes_a_body() {
     near(shape(&mut h, "Floor (static)").1, -6.0, 0.25, -6.0);
     look(&mut h, [90_000.0, 40.0, -90_000.0], -0.5);
     near(add(&mut h, "+ 3D Box").1, 1000.0, 40.0, -1000.0);
+}
+
+#[test]
+fn a_light_hangs_above_what_the_camera_looks_at() {
+    let mut h = app("light-look.scene.yaml");
+    let before = doc_checksum(&mut h.state_mut().editor);
+    look(&mut h, [6.0, 0.0, -4.0], 0.6);
+    near(light(&mut h), 6.0, 4.0, -4.0);
+    assert_eq!(h.state().editor.history().entries.len(), 1);
+    assert!(h.state_mut().editor.undo());
+    settle(&mut h);
+    assert_eq!(doc_checksum(&mut h.state_mut().editor), before);
+
+    // Above the top of box_left (y 1.5), not above the floor.
+    look(&mut h, [-2.0, 1.5, 0.0], 0.9);
+    near(light(&mut h), -2.0, 5.5, 0.0);
+    // Nothing to hang above: the focus point.
+    look(&mut h, [3.0, 30.0, 2.0], -0.5);
+    near(light(&mut h), 3.0, 30.0, 2.0);
+}
+
+#[test]
+fn a_light_stays_below_a_near_ceiling() {
+    let mut h = app("light-ceiling.scene.yaml");
+    assert!(h.state_mut().editor.spawn_shape(NewBody::Floor, FPVec3::new(FP::from_int(8), fp!(3.25), FP::from_int(8))));
+    settle(&mut h);
+    // From below its edge the camera sees the ground under the slab (y 3 to 3.5).
+    h.state_mut().editor.camera3d = OrbitCamera::new([8.0, 0.0, 8.0], 0.55, 0.15, 8.0);
+    h.run_steps(2);
+    let at = light(&mut h);
+    // Such a flat ray ends some centimeters off.
+    assert!((at.x.to_f64() - 8.0).abs() < 0.3 && (at.z.to_f64() - 8.0).abs() < 0.3, "{at:?}");
+    assert_eq!(at.y.to_f64(), 1.5);
+}
+
+/// Two lights in one place could not be told apart or picked.
+#[test]
+fn lights_added_in_a_row_stand_side_by_side() {
+    let mut h = app("light-row.scene.yaml");
+    look(&mut h, [6.0, 0.0, -4.0], 0.6);
+    for x in [6.0, 7.0, 8.0] {
+        near(light(&mut h), x, 4.0, -4.0);
+    }
+    // The same for presses that come while the scene is read again.
+    let rows = h.state().editor.rows().len();
+    for _ in 0..2 {
+        h.state_mut().editor.host_call("watch.subscribe", serde_json::json!({"topics": ["history"]})).unwrap();
+        assert!(!h.state().editor.yard_rows_coherent());
+        h.get_by_label("+ Light").click();
+        h.step();
+    }
+    settle(&mut h);
+    assert_eq!(h.state().editor.rows().len(), rows + 2, "{:?}", h.state().editor.status());
+    near(light(&mut h), 11.0, 4.0, -4.0);
+}
+
+/// A scene without bodies: the ground is the plane y = 0.
+#[cfg(feature = "navigation")]
+#[test]
+fn a_light_in_a_navigation_scene_follows_the_view() {
+    let path = temp_path("light-navigation.scene.yaml");
+    std::fs::write(&path, include_str!("../../../scenes/navigation_blank.scene.yaml")).unwrap();
+    let mut h = harness(open(&path, EditorGame::NavigationYard3D));
+    look(&mut h, [3.0, 0.0, -2.0], 0.9);
+    near(light(&mut h), 3.0, 4.0, -2.0);
+    near(light(&mut h), 4.0, 4.0, -2.0);
+}
+
+#[cfg(feature = "terrain-physics")]
+#[test]
+fn a_light_hangs_above_the_terrain() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = harness(terrain(root.path(), include_str!("../../../scenes/terrain_sphere.scene.yaml")));
+    look(&mut h, [-2.0, 0.0, 2.0], 1.2);
+    let lamp = light(&mut h);
+    // A sphere on the same spot has its center half a meter above the ground.
+    let (_, sphere) = add(&mut h, "+ Terrain Sphere");
+    assert!((lamp.x - sphere.x).abs() < fp!(0.1) && (lamp.z - sphere.z).abs() < fp!(0.1), "{lamp:?} {sphere:?}");
+    let above = lamp.y - (sphere.y - FP::HALF);
+    assert!(above > fp!(3.5) && above < fp!(4.1), "{lamp:?} {sphere:?}");
+    // Past the edge of the terrain the light stays over it.
+    look(&mut h, [500.0, 5.0, -500.0], -0.5);
+    let far = light(&mut h);
+    assert!(far.x.abs() <= fp!(64) && far.z.abs() <= fp!(64), "{far:?}");
 }
 
 #[cfg(feature = "terrain-physics")]

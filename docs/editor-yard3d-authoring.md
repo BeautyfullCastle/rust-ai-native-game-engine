@@ -52,8 +52,11 @@ The one-click button and the menu use the same rule.
 5. Positions are multiples of 0.05 and stay within 1000 m of the origin.
 
 Bodies added one after another without moving the camera make a stack. Taken places
-are judged by the upright boxes around the colliders. `+ Light` does not use this
-rule: it adds the light at (0, 4, 0).
+are judged by the upright boxes around the colliders.
+
+`+ Light` uses the same point. The light hangs 4 m above that surface, or halfway to
+a ceiling that is nearer than 8 m; seeing nothing, it is at the camera's focus point.
+If another light is within 0.5 m, it goes 1 m along +X. A Room takes one point light.
 
 ### Mass
 

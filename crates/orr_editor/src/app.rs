@@ -274,7 +274,7 @@ pub struct UiState {
     close_review: close_review::State,
     /// The tool and the drag of the 3D viewport handles.
     gizmo: gizmo::State,
-    waiting_bodies: std::collections::VecDeque<bodies::WaitingBody>,
+    waiting_adds: std::collections::VecDeque<bodies::WaitingAdd>,
     /// Window-only layout preference. Does not change simulation or input ownership.
     pub viewport_focus: bool,
     /// Where the panels are, and the user's saved layouts (see [`crate::dock`]).
@@ -1362,8 +1362,8 @@ impl EditorApp {
         }
         // The host simulates and edits on its own; this takes in what it says (never waits for it).
         self.editor.pump();
-        self.add_waiting_bodies();
-        if !self.ui.waiting_bodies.is_empty() { ctx.request_repaint(); }
+        self.add_waiting_adds();
+        if !self.ui.waiting_adds.is_empty() { ctx.request_repaint(); }
         #[cfg(feature="terrain-surface")]
         {
             self.terrain_surface.state.operation_blocked = self.terrain_ramp.active() || self.navigation_endpoint.armed().is_some();
@@ -2335,9 +2335,7 @@ impl EditorApp {
                 self.editor.spawn_entity();
             }
             self.add_body_buttons(ui);
-            if self.editor.supports_scene_lights() && ui.add_enabled(self.editor.mode()==Mode::Edit, egui::Button::new("+ Light")).on_hover_text("Add an entity with a point light (orr_gfx::Light) above the scene center. Change its kind, color, range, shadows and layers in the inspector.").clicked() {
-                self.editor.spawn_light(orr_fp::FPVec3::new(FP::ZERO,FP::from_int(4),FP::ZERO));
-            }
+            self.add_light_button(ui);
         });
         ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let deletable = editable && !self.editor.game().is_room() && self.editor.selection().is_some() && self.editor.selected_guids().len() <= 1;

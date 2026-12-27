@@ -52,6 +52,8 @@ fn a_light_added_with_the_button_is_an_entity_with_components_in_the_scene_file(
     assert!(h.state().editor.supports_scene_lights());
     assert!(light_rows(&h).is_empty());
 
+    h.state_mut().editor.camera3d = orr_render::OrbitCamera::new([6.0, 0.0, -4.0], 0.55, 0.6, 16.0);
+    h.run_steps(2);
     click(&mut h, "+ Light");
     assert_eq!(light_rows(&h), ["light_1"]);
     let row = h.state().editor.rows().iter().find(|row| row.name.as_deref() == Some("light_1")).unwrap().clone();
@@ -71,7 +73,7 @@ fn a_light_added_with_the_button_is_an_entity_with_components_in_the_scene_file(
     settle(&mut h);
     assert!(h.state_mut().editor.save());
     let text = std::fs::read_to_string(&scene).unwrap();
-    for needle in ["name: light_1", "orr_gfx::Light:", "kind: spot", "cast_shadows: true", "orr_gfx::Transform3:", "position: [0, 4, 0]"] {
+    for needle in ["name: light_1", "orr_gfx::Light:", "kind: spot", "cast_shadows: true", "orr_gfx::Transform3:", "position: [6, 4, "] {
         assert!(text.contains(needle), "the scene file lacks {needle:?}");
     }
 
