@@ -6,7 +6,7 @@ A read-only list of the asset files of the open scene's project, in the editor's
 
 The nearest folder at or above the scene file that has `orr.project.json` (up to 16 levels). Without
 one, the folder of the scene file. A remote host's paths are not local files, so the tab shows one
-line saying so instead.
+line saying so instead. A connected game of your own that runs on this computer is listed (see below).
 
 ## What is listed
 
@@ -49,6 +49,14 @@ and stays listed.
 - Collect Dodge and Room Escape scenes open only as the entry scene of a project folder
   (`--collect-project`, `--room-project`).
 - A terrain or navigation window stays on its own scene, so every other scene counts as elsewhere.
+
+## Levels of a connected game
+
+With `orr_editor --connect` to a game started with `--erp` on a loopback address, scenes are checked
+against the types the game reports. The game opens only `*.scene.yaml` files directly in the folder of
+its level. Another scene of the game is listed as "not a level" and does not open. If the editor cannot
+read all types of the game, its levels are listed without the check. After **Reconnect** to a game with
+other types the folder is scanned again.
 
 ```mermaid
 flowchart LR

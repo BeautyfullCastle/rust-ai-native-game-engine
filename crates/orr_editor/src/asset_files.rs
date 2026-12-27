@@ -13,7 +13,7 @@ mod scan;
 
 #[cfg(all(windows, feature = "package-manager"))]
 pub(crate) use choose::{active_window, choose_text_file};
-pub(crate) use games::{window_args, SceneUse};
+pub(crate) use games::{window_args, Levels, SceneUse};
 pub(crate) use job::Job;
 pub(crate) use preview::{load_preview, Preview};
 pub(crate) use reveal::{reveal_in_explorer, CAN_REVEAL};

@@ -208,6 +208,9 @@ fn a_remote_host_has_no_file_list() {
     assert!(h.query_by_label("Refresh files").is_none());
 }
 
+#[path = "files_ui/hosted_levels.rs"]
+mod hosted_levels;
+
 #[cfg(all(feature = "terrain-physics", feature = "navigation", feature = "collect-dodge"))]
 #[path = "files_ui/other_games.rs"]
 mod other_games;

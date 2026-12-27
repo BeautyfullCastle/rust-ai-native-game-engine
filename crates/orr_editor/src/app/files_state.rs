@@ -1,6 +1,7 @@
 //! What the Files tab holds between frames.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::asset_files::{
     load_preview, scan_project, Asset, Job, Kind, Listing, Preview, ScanContext, SceneUse,
@@ -70,8 +71,14 @@ impl State {
         self.scan = job.ok();
     }
 
-    pub(super) fn follow(&mut self, scene: PathBuf, ctx: &egui::Context) {
-        if self.scene.as_ref() == Some(&scene) {
+    pub(super) fn follow(&mut self, scene: PathBuf, context: ScanContext, ctx: &egui::Context) {
+        // A game that was built again may read other levels than before.
+        let types = |context: &ScanContext| {
+            context.levels.as_ref().map(|levels| levels.types.as_ref().map(Arc::as_ptr))
+        };
+        let same_types = types(&self.context) == types(&context);
+        self.context = context;
+        if self.scene.as_ref() == Some(&scene) && same_types {
             return;
         }
         self.scene = Some(scene);
@@ -167,7 +174,7 @@ impl State {
 }
 
 fn is_other(asset: &Asset) -> bool {
-    !matches!(asset.scene_use, None | Some(SceneUse::Here))
+    matches!(asset.scene_use, Some(SceneUse::Elsewhere(_) | SceneUse::Unreadable(_)))
 }
 
 fn texture(ctx: &egui::Context, preview: Preview) -> Picture {

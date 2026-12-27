@@ -41,7 +41,7 @@ use state::{Picture, Row};
 
 impl EditorApp {
     pub(super) fn files_tab(&mut self, ui: &mut Ui) {
-        if !self.editor.spec().is_local() {
+        if !self.editor.lists_scene_files() {
             ui.weak(
                 "Files are not listed for a remote host: its paths are not files on this computer.",
             );
@@ -51,9 +51,9 @@ impl EditorApp {
             ui.weak("Save the scene to list the files of its project.");
             return;
         };
-        self.ui.files.context = self.scan_context();
+        let context = self.scan_context();
         let state = &mut self.ui.files;
-        state.follow(scene, ui.ctx());
+        state.follow(scene, context, ui.ctx());
         state.receive(ui.ctx());
         toolbar(ui, state);
         ui.add_space(space::SM);
@@ -65,6 +65,7 @@ impl EditorApp {
     fn scan_context(&self) -> ScanContext {
         ScanContext {
             game: Some(self.editor.game()),
+            levels: self.editor.hosted_levels(),
             #[cfg(feature = "models")]
             bindings: self.models.bindings.as_ref().map(|bindings| {
                 (bindings.base().to_path_buf(), bindings.document().project.clone())
@@ -187,6 +188,10 @@ impl EditorApp {
                 let message = format!("{} cannot be read: {error}", path.display());
                 return self.editor.error(message);
             }
+            Some(SceneUse::NotALevel(folder)) => {
+                let message = format!("{} is not opened: {}", path.display(), not_a_level(folder));
+                return self.editor.error(message);
+            }
             None | Some(SceneUse::Here) => {}
         }
         if let Some(reason) = self.files_open_blocker() {
@@ -202,8 +207,8 @@ impl EditorApp {
     }
 
     pub(super) fn files_open_blocker(&self) -> Option<&'static str> {
-        if self.editor.game().is_hosted() {
-            return Some("Use File > Open scene for a level of the connected game");
+        if !self.editor.picks_scene_file() {
+            return Some(crate::editor::ONE_LEVEL);
         }
         if !self.can_open_scene() || self.ui.dialog.is_some() {
             return Some("Finish the current operation before opening a scene from Files");
@@ -214,6 +219,11 @@ impl EditorApp {
             .any(|item| !item.last_close && item.name != SCENE_ITEM);
         other_work.then_some("Not opened: there is unsaved or running work. Save or undo it first (see Unsaved work details)")
     }
+}
+
+/// Why a scene of the connected game cannot be opened.
+pub(super) fn not_a_level(folder: &std::path::Path) -> String {
+    format!("the connected game opens only *.scene.yaml files in {}", folder.display())
 }
 
 fn toolbar(ui: &mut Ui, state: &mut State) {
@@ -340,6 +350,7 @@ fn row_label(asset: &Asset) -> Cow<'_, str> {
     match &asset.scene_use {
         Some(SceneUse::Elsewhere(games)) => format!("{}, {}", asset.name, games[0].name()).into(),
         Some(SceneUse::Unreadable(_)) => format!("{}, cannot be read", asset.name).into(),
+        Some(SceneUse::NotALevel(_)) => format!("{}, not a level", asset.name).into(),
         None | Some(SceneUse::Here) => Cow::Borrowed(&asset.name),
     }
 }
@@ -352,6 +363,9 @@ fn scene_details(ui: &mut Ui, asset: &Asset) {
         }
         Some(SceneUse::Unreadable(error)) => {
             ui.colored_label(theme::WARN, format!("Cannot be read: {error}"));
+        }
+        Some(SceneUse::NotALevel(folder)) => {
+            ui.colored_label(theme::WARN, format!("Cannot be opened: {}", not_a_level(folder)));
         }
         None | Some(SceneUse::Here) => {
             ui.weak("Double-click to open it.");

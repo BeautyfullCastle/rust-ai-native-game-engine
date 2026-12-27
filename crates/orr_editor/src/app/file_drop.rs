@@ -136,6 +136,7 @@ impl EditorApp {
         match self.scene_use(&drag.path) {
             Some(SceneUse::Elsewhere(_)) => Ok(Action::OtherScene),
             Some(SceneUse::Unreadable(error)) => Err(format!("Cannot be read: {error}")),
+            Some(SceneUse::NotALevel(folder)) => Err(super::files::not_a_level(folder)),
             None | Some(SceneUse::Here) => match self.files_open_blocker() {
                 Some(reason) => Err(reason.into()),
                 None => Ok(Action::OpenScene),
