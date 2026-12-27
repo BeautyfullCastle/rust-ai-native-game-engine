@@ -189,7 +189,7 @@ pub(crate) struct Report {
     /// SHA-256 of the published model payload (the cooked variant when authored).
     pub source_sha256: String,
     pub license_sha256: String,
-    /// What the conversion of a raw static GLB ignored or approximated.
+    /// What the conversion of a raw GLB ignored or approximated.
     pub notes: Vec<ImportNote>,
 }
 
@@ -538,14 +538,18 @@ fn import_package_inner(
     let mut notes = Vec::new();
     if !creating_cylinder {
         match request.source_format {
-            SourceFormat::RawGlb if variant.is_none() && request.kind == ModelKind::Static => {
-                if let Some((cooked, found)) = convert_static_glb(&source.bytes)? {
+            SourceFormat::RawGlb if variant.is_none() => {
+                if let Some((format, cooked, found)) = convert_glb(&source.bytes, request.kind)? {
                     source = InputBytes { digest: digest(&cooked), bytes: cooked };
-                    asset_name = SourceFormat::CookedStatic.asset_name();
+                    asset_name = format.asset_name();
                     notes = found;
                 }
             }
-            SourceFormat::RawGlb => validate_glb(&source.bytes, request.kind)?,
+            // The only variant of a raw file is the static subtree.
+            SourceFormat::RawGlb => {
+                orr_model::import::import_with_resolver("model.glb", &source.bytes, refuse_external)
+                    .map_err(|error| format!("static GLB import: {error}"))?;
+            }
             SourceFormat::CookedAnimated => validate_cooked_animated(&source.bytes)?,
             SourceFormat::CookedStatic => {
                 // Validate the cooked payload directly. Dependency digests describe its
@@ -696,9 +700,19 @@ fn refuse_external(_: &str) -> Result<Vec<u8>, orr_model::Error> {
     Err(orr_model::Error::message("external resources are unsupported for raw model package import"))
 }
 
-type Converted = (Vec<u8>, Vec<ImportNote>);
+type Converted = (SourceFormat, Vec<u8>, Vec<ImportNote>);
 
 /// `None` keeps a file the strict importer reads; any other one is cooked with its notes.
+fn convert_glb(bytes: &[u8], kind: ModelKind) -> Result<Option<Converted>, String> {
+    match kind {
+        ModelKind::Static => convert_static_glb(bytes),
+        #[cfg(feature = "room-animated-models")]
+        ModelKind::Animated => convert_animated_glb(bytes),
+        #[cfg(not(feature = "room-animated-models"))]
+        ModelKind::Animated => Err("animated model package import requires room-animated-models".into()),
+    }
+}
+
 fn convert_static_glb(bytes: &[u8]) -> Result<Option<Converted>, String> {
     if orr_model::import::import_with_resolver("model.glb", bytes, refuse_external).is_ok() {
         return Ok(None);
@@ -707,39 +721,30 @@ fn convert_static_glb(bytes: &[u8]) -> Result<Option<Converted>, String> {
     let (model, mut notes) = orr_model::import::common::import_with_resolver("model.glb", bytes, refuse_external)
         .map_err(failed)?;
     listed_notes(&mut notes, orr_render::SCALAR_SHADING);
-    Ok(Some((model.to_bytes().map_err(failed)?, notes)))
+    Ok(Some((SourceFormat::CookedStatic, model.to_bytes().map_err(failed)?, notes)))
+}
+
+#[cfg(feature = "room-animated-models")]
+fn convert_animated_glb(bytes: &[u8]) -> Result<Option<Converted>, String> {
+    use orr_model::{animation::AnimatedModel, animation_import};
+    let with_clips = |model: AnimatedModel| match model.source().clips.is_empty() {
+        true => Err("animated GLB must contain at least one animation clip".to_owned()),
+        false => Ok(model),
+    };
+    if let Ok(model) = animation_import::import_with_resolver("model.glb", bytes, refuse_external) {
+        return with_clips(model).map(|_| None);
+    }
+    let failed = |error| format!("animated GLB import: {error}");
+    let (model, mut notes) =
+        animation_import::common::import_with_resolver("model.glb", bytes, refuse_external).map_err(failed)?;
+    let model = with_clips(model)?;
+    listed_notes(&mut notes, orr_render::SCALAR_SHADING);
+    Ok(Some((SourceFormat::CookedAnimated, model.to_bytes().map_err(failed)?, notes)))
 }
 
 /// Kept factors that this build draws are neither ignored nor approximated.
 fn listed_notes(notes: &mut Vec<ImportNote>, scalar_shading: bool) {
     notes.retain(|note| !(scalar_shading && matches!(note, ImportNote::ScalarFactorsKept { .. })));
-}
-
-fn validate_glb(bytes: &[u8], kind: ModelKind) -> Result<(), String> {
-    match kind {
-        ModelKind::Static => {
-            orr_model::import::import_with_resolver("model.glb", bytes, refuse_external)
-                .map_err(|error| format!("static GLB import: {error}"))?;
-        }
-        ModelKind::Animated => {
-            #[cfg(feature = "room-animated-models")]
-            {
-                let model =
-                    orr_model::animation_import::import_with_resolver("model.glb", bytes, |_| {
-                        Err(orr_model::Error::message(
-                            "external resources are unsupported for raw model package import",
-                        ))
-                    })
-                    .map_err(|error| format!("animated GLB import: {error}"))?;
-                if model.source().clips.is_empty() {
-                    return Err("animated GLB must contain at least one animation clip".into());
-                }
-            }
-            #[cfg(not(feature = "room-animated-models"))]
-            return Err("animated model package import requires room-animated-models".into());
-        }
-    }
-    Ok(())
 }
 
 fn checked_file_path(path: &Path, label: &str) -> Result<PathBuf, String> {

@@ -15,13 +15,23 @@ mod unique;
 pub(super) enum Target {
     /// A renderable static model.
     Model,
+    /// A renderable model with its skins, morph targets and clips.
+    #[cfg_attr(not(feature = "animation"), allow(dead_code))]
+    Animated,
     /// Positions only: no material, image, normal or UV is read.
     Geometry,
 }
+impl Target {
+    /// Whether materials, images and UVs are read.
+    fn renders(self) -> bool {
+        self != Self::Geometry
+    }
+}
 
 const SINGLE_PARTS: [&str; 1] = ["asset"];
-const ARRAY_PARTS: [&str; 11] =
-    ["buffers", "bufferViews", "accessors", "images", "textures", "samplers", "materials", "meshes", "nodes", "scenes", "skins"];
+const ARRAY_PARTS: [&str; 12] = [
+    "buffers", "bufferViews", "accessors", "images", "textures", "samplers", "materials", "meshes", "nodes", "scenes", "skins", "animations",
+];
 const INSTANCING: &str = "EXT_mesh_gpu_instancing";
 const LIGHTS: &str = "KHR_lights_punctual";
 
@@ -35,9 +45,9 @@ struct Sanitizer {
 pub(super) struct Sanitized {
     pub document: Document,
     pub notes: Vec<ImportNote>,
-    /// For [`Target::Model`], the carried factors per material.
+    /// Unless for [`Target::Geometry`], the carried factors per material.
     pub factors: Vec<Option<ScalarFactors>>,
-    /// For [`Target::Model`], the source entry of every image that is left.
+    /// Unless for [`Target::Geometry`], the source entry of every image that is left.
     pub images: Vec<Item>,
 }
 
@@ -47,11 +57,13 @@ pub(super) fn sanitize(json: &[u8], target: Target) -> Result<Sanitized, Error> 
     let object = root.as_object_mut().ok_or_else(|| invalid("glTF JSON must be an object"))?;
     state.extension_lists(object)?;
     state.cameras(object)?;
-    for (index, animation) in take_array(object, "animations")?.iter().enumerate() {
-        state.notes.push(ImportNote::AnimationIgnored { animation: Item::new(index, animation) });
+    if target != Target::Animated {
+        for (index, animation) in take_array(object, "animations")?.iter().enumerate() {
+            state.notes.push(ImportNote::AnimationIgnored { animation: Item::new(index, animation) });
+        }
     }
     let (factors, images) = match target {
-        Target::Model => materials::approximate(object, &mut state.notes)?,
+        Target::Model | Target::Animated => materials::approximate(object, &mut state.notes)?,
         Target::Geometry => {
             materials::remove(object, &mut state.notes)?;
             Default::default()
@@ -60,7 +72,7 @@ pub(super) fn sanitize(json: &[u8], target: Target) -> Result<Sanitized, Error> 
     state.extensions(object)?;
     state.primitives(object)?;
     reject_encoded_uris(object, "buffers")?;
-    if target == Target::Model {
+    if target.renders() {
         reject_encoded_uris(object, "images")?;
     }
     let document = Document::deserialize(root).map_err(|e| invalid(format!("glTF: {e}")))?;
@@ -73,7 +85,7 @@ impl Sanitizer {
         let required = names(root, "extensionsRequired")?;
         for name in &required {
             // Blender lists the lights as required whenever it exports one.
-            let harmless = name == LIGHTS || self.target == Target::Geometry && is_appearance_extension(name);
+            let harmless = name == LIGHTS || !self.target.renders() && is_appearance_extension(name);
             if !harmless && name != TEXTURE_TRANSFORM {
                 return Err(invalid(format!("unsupported required glTF extension {:?}", short(name))));
             }
@@ -81,8 +93,8 @@ impl Sanitizer {
                 return Err(invalid("unsupported or inconsistent glTF extensions"));
             }
         }
-        // Only the model path keeps the one extension the strict schema knows.
-        if self.target == Target::Model && used.contains(TEXTURE_TRANSFORM) {
+        // The model paths keep the one extension the strict schema knows.
+        if self.target.renders() && used.contains(TEXTURE_TRANSFORM) {
             root.insert("extensionsUsed".into(), json!([TEXTURE_TRANSFORM]));
             if required.contains(TEXTURE_TRANSFORM) {
                 root.insert("extensionsRequired".into(), json!([TEXTURE_TRANSFORM]));
@@ -175,12 +187,14 @@ impl Sanitizer {
                     }
                 }
                 let mode = primitive.get("mode").and_then(Value::as_u64).unwrap_or(4);
-                if self.target == Target::Model && matches!(mode, 0..=3) {
+                if self.target.renders() && matches!(mode, 0..=3) {
                     return Err(invalid(format!(
                         "mesh {item}, primitive {slot}: points and lines are not supported, only triangles"
                     )));
                 }
-                if let Some(targets) = primitive.get("targets") {
+                if self.target == Target::Animated {
+                    self.target_attributes(primitive, &item, slot, accessors)?;
+                } else if let Some(targets) = primitive.get("targets") {
                     has_targets = true;
                     let targets = targets.as_array().ok_or_else(|| invalid("morph targets must be an array"))?;
                     for index in targets.iter().filter_map(Value::as_object).flat_map(Map::values) {
@@ -200,6 +214,27 @@ impl Sanitizer {
                 node.remove("weights");
             }
         }
+        Ok(())
+    }
+
+    /// Keeps the offsets of the attributes that the animated model has.
+    fn target_attributes(&mut self, primitive: &mut Map<String, Value>, mesh: &Item, slot: usize, accessors: usize) -> Result<(), Error> {
+        let mut dropped = BTreeSet::new();
+        for target in array_mut(primitive, "targets")?.iter_mut().filter_map(Value::as_object_mut) {
+            let extra: Vec<String> = target.keys().filter(|name| !matches!(name.as_str(), "POSITION" | "NORMAL")).cloned().collect();
+            for name in extra {
+                if let Some(index) = target.remove(&name) {
+                    index_below(&index, accessors, "morph target")?;
+                }
+                dropped.insert(name);
+            }
+        }
+        let notes = dropped.into_iter().map(|name| ImportNote::AttributeIgnored {
+            mesh: mesh.clone(),
+            primitive: slot,
+            attribute: format!("morph target {}", short(&name)),
+        });
+        self.notes.extend(notes);
         Ok(())
     }
 
@@ -229,6 +264,7 @@ impl Sanitizer {
     ) -> Result<(), Error> {
         let kept: &[&str] = match self.target {
             Target::Model => &["POSITION", "NORMAL", "TEXCOORD_0"],
+            Target::Animated => &["POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"],
             Target::Geometry => &["POSITION", "JOINTS_0", "WEIGHTS_0"],
         };
         // Geometry never reads these, so they are not worth a note.
@@ -239,7 +275,7 @@ impl Sanitizer {
                 index_below(&index, accessors, "vertex attribute")?;
             }
             let more_influences = name.starts_with("JOINTS_") || name.starts_with("WEIGHTS_");
-            if self.target == Target::Geometry && skinned && more_influences && !kept.contains(&name.as_str()) {
+            if self.target != Target::Model && skinned && more_influences && !kept.contains(&name.as_str()) {
                 return Err(invalid(format!(
                     "mesh {mesh}: more than 4 joint influences ({:?}) are not supported",
                     short(&name)

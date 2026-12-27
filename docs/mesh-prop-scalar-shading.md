@@ -18,7 +18,7 @@ The optional `shading` record lives on each prop in the existing scene-local
 contains a nonempty bounded list of `{material, metallic, roughness}` overrides.
 Only used existing material indices are accepted. Omitted slots keep the model's
 own factors (diffuse when it has none; see
-[model import](editor-model-import.md#static-files-with-common-export-settings)), and omitting the entire record preserves legacy serialized bytes and
+[model import](editor-model-import.md#files-with-common-export-settings)), and omitting the entire record preserves legacy serialized bytes and
 appearance. Present null/empty, unknown fields/versions, duplicate slots and
 invalid numeric values fail admission. Signed zero is canonicalized; slot order
 has no meaning. Builds without this feature reject authored shading rather than

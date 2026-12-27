@@ -47,8 +47,7 @@ steps below are for Room projects and for choosing the package folder yourself.
    remain separate; reopen the project to confirm the saved binding.
 
 The importer validates the source as a GLB before publishing a new package
-folder. A file the strict static importer reads, and every animated file, is
-copied unchanged as `model.glb`. External buffer/image resources
+folder. A file the strict importer reads is copied unchanged as `model.glb`. External buffer/image resources
 are rejected, even if a neighboring file exists. Inputs and output paths are
 bounded and checked for Windows filename/path hazards; existing destinations
 are refused rather than overwritten. A supplied license file is metadata, not
@@ -56,24 +55,26 @@ a rights determination or legal review. Import does not establish that the
 package's claimed capabilities are supported by every consumer; installed
 package verification and model loading perform their own checks.
 
-## Static files with common export settings
+## Files with common export settings
 
-A static GLB that the strict importer refuses is read again with
-`orr_model::import::common` (double-sided, other metallic or roughness values,
+A GLB that the strict importer refuses is read again with
+`orr_model::import::common`, or `orr_model::animation_import::common` for
+**Animated model** (double-sided, other metallic or roughness values,
 extra vertex attributes, JPEG base color textures, no material and so on; the
 table is in
 [the model crate README](../crates/orr_model/README.md#common-exporter-files)).
 
 ```mermaid
 flowchart LR
-    glb[static .glb] --> strict{strict import}
+    glb[.glb] --> strict{strict import}
     strict -- reads it --> copy[model.glb, unchanged]
     strict -- refuses it --> common{common import}
-    common -- reads it --> cooked[model.orrmodel and notes]
+    common -- reads it --> cooked[cooked model and notes]
     common -- refuses it --> error[error, no package]
 ```
 
-The package then holds the cooked model `model.orrmodel` instead of the GLB, so
+The package then holds the cooked model, `model.orrmodel` or
+`model.animated.json`, instead of the GLB, so
 installed package loading and packaged games stay on the strict rules. The
 panel lists everything ignored or approximated under the import button, and the
 package status gives the count. The list is not stored in the package: it stays
@@ -90,10 +91,10 @@ diffuse, because its factors only scale the texture, which is not read. There ar
 no environment reflections: a metal reflects the sun, the point light and the
 ambient sky and ground colors.
 
-Only the plain static import does this. The variant actions (such as the GLB
+Only the plain import does this. The variant actions (such as the GLB
 subtree and its node inspection) stay strict, and a `.gltf` with separate files
-is still not accepted by this panel. **Animated model** is strict too: a skinned
-model with Blender's default material settings is refused. Static files from
+is still not accepted by this panel. The separate **Mesh agent animation**
+import stays strict. Static and skinned files from
 Blender 4.0.2 and 5.3.1 are part of the tests; the model crate README lists what
 to avoid when exporting.
 

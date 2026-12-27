@@ -16,6 +16,7 @@ use crate::{
 };
 use std::{collections::BTreeSet, path::Path};
 
+pub mod common;
 mod matrix;
 
 /// Import from an immutable package snapshot, rejecting escaping symlinks/FIFOs.
@@ -32,6 +33,10 @@ pub fn import_with_resolver(
     bytes: &[u8],
     resolver: impl FnMut(&str) -> Result<Vec<u8>, Error>,
 ) -> Result<AnimatedModel, Error> {
+    build(asset_id, import::load_resources(asset_id, bytes, resolver, true)?)
+}
+
+fn build(asset_id: &str, loaded: Loaded) -> Result<AnimatedModel, Error> {
     let Loaded {
         doc,
         buffers,
@@ -39,7 +44,7 @@ pub fn import_with_resolver(
         materials,
         images,
         ..
-    } = import::load_resources(asset_id, bytes, resolver, true)?;
+    } = loaded;
     validate_document_limits(&doc)?;
     let (nodes, parents, active) = hierarchy(&doc)?;
     let skins = read_skins(&doc, &buffers, &parents, &active)?;

@@ -7,6 +7,11 @@ use std::{fs, path::Path};
 #[path = "../../../orr_model/tests/common/export_fixture.rs"]
 mod export_fixture;
 
+#[cfg(feature = "room-animated-models")]
+pub(crate) const SKINNED: &[u8] = include_bytes!("../../../orr_model/tests/fixtures/blender/skinned-5.3.glb");
+#[cfg(feature = "room-animated-models")]
+const SKINNED_TEXTURED: &[u8] = include_bytes!("../../../orr_model/tests/fixtures/blender/skinned-textured-4.0.glb");
+
 /// The strict importer refuses it; `edit` changes the document before packing.
 pub(crate) fn common_glb(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
     glb_with_color(export_fixture::PNG, "image/png", edit)
@@ -129,6 +134,53 @@ fn blender_files_are_published_and_load_again() {
         assert_eq!(model.source().primitives[0].vertices.len(), 24);
         assert!(!report.notes.is_empty());
     }
+}
+
+/// Skinned files that Blender exported: cooked with notes, installed, loaded and posed.
+#[cfg(feature = "room-animated-models")]
+#[test]
+fn blender_skinned_files_are_published_installed_and_posed() {
+    for (source, clips) in [(SKINNED, 1), (SKINNED_TEXTURED, 2)] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let mut request = request(&root, source);
+        request.kind = ModelKind::Animated;
+
+        let report = import_package(request).unwrap();
+
+        assert_eq!((report.asset.as_str(), report.kind), ("model.animated.json", ModelKind::Animated));
+        assert!(!report.root.join("model.glb").exists());
+        let texts: Vec<_> = report.notes.iter().map(ToString::to_string).collect();
+        assert!(texts.iter().any(|text| text.contains("double-sided")), "{texts:#?}");
+        let runtime = orr_sample::room_project::compiled_runtime();
+        let project_root = root.join("project");
+        fs::create_dir(&project_root).unwrap();
+        orr_package::Project::open_for_install(&project_root, runtime.engine_version).unwrap();
+        let project = orr_package::Project::open(&project_root, runtime).unwrap();
+        project.install(std::slice::from_ref(&report.root)).unwrap();
+        let loaded =
+            crate::model_bindings::load_asset_from_project(&project, "common-export", &report.asset, ModelKind::Animated)
+                .unwrap();
+        assert_eq!(loaded.source_hash(), report.source_sha256);
+        let model = loaded.animated_model().unwrap();
+        assert_eq!(model.source().clips.len(), clips);
+        model.bounds(&model.sample_clip(0, 0.5).unwrap()).unwrap();
+    }
+}
+
+#[cfg(feature = "room-animated-models")]
+#[test]
+fn a_common_file_without_clips_is_not_an_animated_model() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    let mut request = request(&root, include_bytes!("../../../orr_model/tests/fixtures/blender/startup-5.3.glb"));
+    request.kind = ModelKind::Animated;
+    let before = entries(&root);
+
+    let error = import_package(request).err().expect("no clip");
+
+    assert!(error.contains("at least one animation clip"), "{error}");
+    assert_eq!(entries(&root), before);
 }
 
 #[test]
