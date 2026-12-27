@@ -23,6 +23,7 @@ const SINGLE_PARTS: [&str; 1] = ["asset"];
 const ARRAY_PARTS: [&str; 11] =
     ["buffers", "bufferViews", "accessors", "images", "textures", "samplers", "materials", "meshes", "nodes", "scenes", "skins"];
 const INSTANCING: &str = "EXT_mesh_gpu_instancing";
+const LIGHTS: &str = "KHR_lights_punctual";
 
 struct Sanitizer {
     target: Target,
@@ -71,7 +72,8 @@ impl Sanitizer {
         let used = names(root, "extensionsUsed")?;
         let required = names(root, "extensionsRequired")?;
         for name in &required {
-            let harmless = self.target == Target::Geometry && is_appearance_extension(name);
+            // Blender lists the lights as required whenever it exports one.
+            let harmless = name == LIGHTS || self.target == Target::Geometry && is_appearance_extension(name);
             if !harmless && name != TEXTURE_TRANSFORM {
                 return Err(invalid(format!("unsupported required glTF extension {:?}", short(name))));
             }
@@ -154,6 +156,7 @@ impl Sanitizer {
         let accessors = root.get("accessors").and_then(Value::as_array).map_or(0, Vec::len);
         let skinned = root.contains_key("skins");
         let default_weights = node_weights(root);
+        let textured = materials::textured(root);
         for (mesh_index, mesh) in array_mut(root, "meshes")?.iter_mut().enumerate() {
             let item = Item::new(mesh_index, mesh);
             let Some(mesh) = mesh.as_object_mut() else { continue };
@@ -163,6 +166,19 @@ impl Sanitizer {
                 let Some(primitive) = primitive.as_object_mut() else { continue };
                 if let Some(attributes) = primitive.get_mut("attributes").and_then(Value::as_object_mut) {
                     self.attributes(attributes, &item, slot, accessors, skinned)?;
+                    let material = primitive.get("material").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok());
+                    let has_uv = primitive["attributes"].get("TEXCOORD_0").is_some();
+                    if let Some(material) = material.and_then(|i| textured.get(&i)).filter(|_| !has_uv) {
+                        return Err(invalid(format!(
+                            "mesh {item}, primitive {slot}: material {material} has a base color texture but the mesh has no UV map"
+                        )));
+                    }
+                }
+                let mode = primitive.get("mode").and_then(Value::as_u64).unwrap_or(4);
+                if self.target == Target::Model && matches!(mode, 0..=3) {
+                    return Err(invalid(format!(
+                        "mesh {item}, primitive {slot}: points and lines are not supported, only triangles"
+                    )));
                 }
                 if let Some(targets) = primitive.get("targets") {
                     has_targets = true;

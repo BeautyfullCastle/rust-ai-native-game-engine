@@ -145,6 +145,10 @@ fn shape_changes_and_unknown_fields_are_refused() {
     for name in ["KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_unlit"] {
         assert!(required(name).contains(name));
     }
+    let second_uv = refused(|d, _| d["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] = json!(1));
+    assert!(second_uv.contains("\"Material\"") && second_uv.contains("UV map 1"), "{second_uv}");
+    let lines = refused(|d, _| d["meshes"][0]["primitives"][0]["mode"] = json!(1));
+    assert!(lines.contains("\"Cube\"") && lines.contains("points and lines"), "{lines}");
     let mask = refused(|d, _| d["materials"][0]["alphaMode"] = json!("MASK"));
     assert!(mask.contains("\"Material\"") && mask.contains("MASK"), "{mask}");
     let morph = refused(|d, _| {
