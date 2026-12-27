@@ -5,6 +5,8 @@
 mod common;
 #[path = "hosted/flat.rs"]
 mod flat;
+#[path = "hosted/spatial.rs"]
+mod spatial;
 
 use std::path::PathBuf;
 

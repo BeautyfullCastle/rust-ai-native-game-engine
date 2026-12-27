@@ -82,8 +82,8 @@ const SYNC_ASK_EVERY: Duration = Duration::from_millis(50);
 const CLICK_WAIT: Duration = Duration::from_secs(2);
 /// Why some hosted games open and save no other file: an older engine, or a game on another machine.
 pub(crate) const ONE_LEVEL: &str = "This game reads and writes its own level file. Use Save";
-/// Why a hosted game without a 2D view has no proposal preview.
-pub(crate) const NO_PREVIEW: &str = "A connected game shows a proposal only in the 2D view of markers";
+/// Why some hosted games have no proposal preview.
+pub(crate) const NO_PREVIEW: &str = "The viewport draws nothing of this game, so it cannot show a proposal";
 /// Most messages the log keeps.
 const LOG_LIMIT: usize = 200;
 
@@ -150,6 +150,8 @@ mod body;
 pub use add_body::NewBody;
 pub use body::{BodyMass, MassState};
 mod held_rows;
+mod preview3d;
+pub use preview3d::Mark3d;
 mod profile;
 pub(crate) use profile::{POLL_EVERY, WINDOW};
 pub use profile::{SimProfile, SystemRow, Times};
@@ -218,6 +220,8 @@ struct Preview {
     generation: u64,
     rows_dirty: bool,
     bodies: Vec<Drawable>,
+    /// The staged scene in 3D, of a hosted game with bodies.
+    yard: Option<crate::viewport3d::YardFrame>,
     rows: Vec<EntityRow>,
 }
 
@@ -657,7 +661,7 @@ impl Editor {
 
     /// Whether a proposal can be drawn in the viewport.
     pub(crate) fn has_preview(&self) -> bool {
-        !self.game().is_hosted() || self.draws_markers()
+        !self.game().is_hosted() || self.game().is_3d() || self.draws_markers()
     }
 
     /// The previewed proposal, once its staged scene has arrived.
@@ -1522,7 +1526,13 @@ impl Editor {
         match r {
             Ok(v) => {
                 let mut bodies = Vec::new();
-                if hosted {
+                let mut yard = None;
+                if hosted && self.game().is_3d() {
+                    // A host of an older engine leaves the staged singletons out.
+                    let staged = v.get("singletons").map(|_| singletons_of(&self.types, &v));
+                    let singletons = staged.as_ref().unwrap_or(&self.singletons);
+                    yard = Some(crate::hosted::bodies_frame(&v, singletons, &self.types));
+                } else if hosted {
                     bodies = flat::markers(&v, self.places(), &self.types);
                     flat::resize(&mut bodies, &self.camera, self.marker_viewport);
                 }
@@ -1530,6 +1540,7 @@ impl Editor {
                 p.rows = rows_of(&v, self.backend.game);
                 if hosted {
                     p.bodies = bodies;
+                    p.yard = yard;
                     p.seq += 1;
                 }
             }
@@ -1932,7 +1943,7 @@ impl Editor {
 
     fn request_preview_rows(&mut self, id: String, generation: u64, values: bool) {
         self.inflight.preview_rows = Some(generation);
-        self.post("proposal.preview", json!({"id": id, "values": values, "limit": ROWS_LIMIT}), Pend::PreviewRows(id, generation));
+        self.post("proposal.preview", json!({"id": id, "values": values, "singletons": values, "limit": ROWS_LIMIT}), Pend::PreviewRows(id, generation));
     }
 
     fn send_refreshes(&mut self) {
@@ -3347,7 +3358,7 @@ impl Editor {
                 match stream {
                     Ok(stream) => {
                         self.preview_generation += 1;
-                        self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), rows: Vec::new() });
+                        self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), yard: None, rows: Vec::new() });
                         self.agent.preview = Some(i);
                         true
                     }
