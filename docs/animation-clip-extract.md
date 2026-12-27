@@ -74,7 +74,7 @@ motion, retargeting or animation graph is added.
 The original and generated GLBs both pass the unchanged production animation
 importer. Generated output also cooks and reloads through `AnimatedModel` before
 any output file is published. Existing source limits remain: 64 MiB file,
-4 MiB GLB JSON, 32 clips, 256 channels per clip, 262,144 aggregate animation keys,
+4 MiB GLB JSON, 32 clips, 512 channels per clip, 262,144 aggregate animation keys,
 16 MiB animation data and 1,024 accessor/buffer-view entries. The tool checks
 original plus appended counts, including unused original samplers, before
 allocating generated keys. Interior times must be strictly positive, strictly

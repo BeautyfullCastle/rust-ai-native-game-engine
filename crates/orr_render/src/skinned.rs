@@ -15,7 +15,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 use orr_model::{
     IDENTITY, Wrap,
-    animation::{morph_vertex, AnimatedModel, AnimatedPrimitive, Matrix4, MorphWeights, Pose, SkinnedVertex},
+    animation::{morph_vertex, AnimatedModel, AnimatedPrimitive, Matrix4, MorphWeights, Pose, SkinnedVertex, MAX_JOINTS},
 };
 use orr_rhi::{
     Binding, Blend, BufferDesc, BufferUsage, ColorAttachment, Command, Cull, DepthAttachment,
@@ -112,7 +112,7 @@ struct Object {
     sampling: [u32; 4],
     #[cfg(feature = "metallic-roughness")]
     material: [f32; 4],
-    joints: [Matrix4; 64],
+    joints: [Matrix4; MAX_JOINTS],
 }
 struct Geometry<B: Rhi> {
     vertices: B::Buffer,
@@ -188,6 +188,13 @@ fn gpu_vertex(p: &AnimatedPrimitive, v: &SkinnedVertex, vertex: orr_model::Verte
         joints: if p.skin.is_some() { v.joints } else { [0; 4] },
         weights: if p.skin.is_some() { v.weights } else { [1.0, 0.0, 0.0, 0.0] },
     }
+}
+
+/// Bytes of the palette that draw `index` reads. Its vertices reach no joint past them, so the rest is not uploaded.
+fn palette_bytes(model: &AnimatedModel, index: usize) -> usize {
+    let source = model.source();
+    let skin = source.primitives[index % source.primitives.len()].skin;
+    skin.map_or(1, |skin| source.skins[skin as usize].joints.len()) * std::mem::size_of::<Matrix4>()
 }
 
 struct Depth<B: Rhi> {
@@ -514,7 +521,7 @@ impl<B: Rhi> SkinnedModelRenderer<B> {
                     Wrap::Repeat => 1,
                     Wrap::Mirror => 2,
                 };
-                let mut joints = [IDENTITY; 64];
+                let mut joints = [IDENTITY; MAX_JOINTS];
                 if let Some(skin) = p.skin {
                     let palette = &instance.pose.skin_matrices()[skin as usize];
                     joints[..palette.len()].copy_from_slice(palette);
@@ -589,9 +596,9 @@ impl<B: Rhi> SkinnedModelRenderer<B> {
         }
         self.rhi
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(globals));
-        for (draw, object) in self.draws.iter().zip(&prepared.objects) {
-            self.rhi
-                .write_buffer(&draw.uniform, 0, bytemuck::bytes_of(object));
+        for (index, (draw, object)) in self.draws.iter().zip(&prepared.objects).enumerate() {
+            let used = std::mem::offset_of!(Object, joints) + palette_bytes(&self.model, index);
+            self.rhi.write_buffer(&draw.uniform, 0, &bytemuck::bytes_of(object)[..used]);
         }
         self.morph_buffers.resize_with(self.morph_buffers.len().max(count), || None);
         for (buffer, vertices) in self.morph_buffers.iter_mut().zip(&prepared.morphed) {

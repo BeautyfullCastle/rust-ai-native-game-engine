@@ -74,22 +74,20 @@ pub(crate) fn validate_document_limits(doc: &Document) -> Result<(), Error> {
     }
     let skins = doc.skins.as_deref().unwrap_or_default();
     let clips = doc.animations.as_deref().unwrap_or_default();
-    if skins.len() > MAX_SKINS || clips.len() > MAX_CLIPS {
-        return Err(invalid("skin/clip collection budget exceeded"));
-    }
-    for skin in skins {
-        if skin.joints.is_empty() || skin.joints.len() > MAX_JOINTS {
-            return Err(invalid("skin joint budget exceeded"));
+    at_most("skin", skins.len(), MAX_SKINS)?;
+    at_most("animation", clips.len(), MAX_CLIPS)?;
+    for (index, skin) in skins.iter().enumerate() {
+        if skin.joints.is_empty() {
+            return Err(invalid(format!("skin {index} has no joints")));
         }
+        at_most(format_args!("skin {index} joint"), skin.joints.len(), MAX_JOINTS)?;
     }
-    for clip in clips {
-        if clip.channels.is_empty()
-            || clip.samplers.is_empty()
-            || clip.channels.len() > MAX_CHANNELS
-            || clip.samplers.len() > MAX_CHANNELS
-        {
-            return Err(invalid("animation channel/sampler budget exceeded"));
+    for (index, clip) in clips.iter().enumerate() {
+        if clip.channels.is_empty() || clip.samplers.is_empty() {
+            return Err(invalid(format!("animation {index} has no channels or samplers")));
         }
+        at_most(format_args!("animation {index} channel"), clip.channels.len(), MAX_CHANNELS)?;
+        at_most(format_args!("animation {index} sampler"), clip.samplers.len(), MAX_CHANNELS)?;
     }
     Ok(())
 }
@@ -153,9 +151,7 @@ fn hierarchy(doc: &Document) -> Result<Hierarchy, Error> {
         });
     }
     fn visit(i: usize, doc: &Document, state: &mut [u8], depth: usize) -> Result<(), Error> {
-        if depth > import::MAX_DEPTH {
-            return Err(invalid("node depth exceeded"));
-        }
+        at_most("node depth", depth, MAX_HIERARCHY_DEPTH)?;
         if state[i] == 1 {
             return Err(invalid("node cycle"));
         }
@@ -324,8 +320,8 @@ fn read_clips(doc: &Document, buffers: &[Vec<u8>]) -> Result<(Vec<AnimationClip>
             // Morph weights: a scalar per target per key, checked against the target count per channel.
             let keyed = input.count.saturating_mul(if cubic { 3 } else { 1 });
             let scalar = output.kind == "SCALAR" && keyed > 0 && output.count % keyed == 0;
-            if sampler_keys > MAX_ANIMATION_KEYS
-                || input.component_type != 5126
+            at_most("animation sampler key", sampler_keys, MAX_ANIMATION_KEYS)?;
+            if input.component_type != 5126
                 || input.normalized
                 || input.kind != "SCALAR"
                 || output.component_type != 5126
@@ -335,7 +331,7 @@ fn read_clips(doc: &Document, buffers: &[Vec<u8>]) -> Result<(Vec<AnimationClip>
                 || (!scalar && input.count.checked_mul(if cubic { 3 } else { 1 }) != Some(output.count))
             {
                 return Err(invalid(
-                    "animation sampler count/type/key budget mismatch; only f32 output supported",
+                    "animation sampler count/type mismatch; only f32 output supported",
                 ));
             }
             if input.min.as_ref().is_none_or(|b| b.len() != 1)
@@ -383,9 +379,8 @@ fn read_clips(doc: &Document, buffers: &[Vec<u8>]) -> Result<(Vec<AnimationClip>
                 }
                 aggregate_keys = aggregate_keys.saturating_add(output.count);
                 aggregate_bytes = aggregate_bytes.saturating_add(input.count.saturating_mul(4)).saturating_add(output.count.saturating_mul(4));
-                if aggregate_keys > MAX_ANIMATION_KEYS || aggregate_bytes > MAX_ANIMATION_BYTES {
-                    return Err(invalid("animation output shape/aggregate key budget mismatch"));
-                }
+                at_most("aggregate animation key", aggregate_keys, MAX_ANIMATION_KEYS)?;
+                at_most("aggregate animation byte", aggregate_bytes, MAX_ANIMATION_BYTES)?;
                 morph_channels.push(MorphChannel {
                     clip: clips.len() as u32,
                     node: channel.target.node as u32,
@@ -408,13 +403,10 @@ fn read_clips(doc: &Document, buffers: &[Vec<u8>]) -> Result<(Vec<AnimationClip>
                         .count
                         .saturating_mul(if kind == "VEC4" { 16 } else { 12 }),
                 );
-            if aggregate_keys > MAX_ANIMATION_KEYS
-                || aggregate_bytes > MAX_ANIMATION_BYTES
-                || output.kind != kind
-            {
-                return Err(invalid(
-                    "animation output shape/aggregate key budget mismatch",
-                ));
+            at_most("aggregate animation key", aggregate_keys, MAX_ANIMATION_KEYS)?;
+            at_most("aggregate animation byte", aggregate_bytes, MAX_ANIMATION_BYTES)?;
+            if output.kind != kind {
+                return Err(invalid("animation output shape mismatch"));
             }
             let values = match path {
                 "translation" => ChannelValues::Translation(
@@ -513,9 +505,7 @@ fn validate_primitive(doc: &Document, p: &PrimitiveDef) -> Result<bool, Error> {
     validate_targets(doc, p, at(&doc.accessors, p.attributes["POSITION"], "POSITION")?.count)?;
     crate::import::material_index(doc, p)?;
     let pos = at(&doc.accessors, p.attributes["POSITION"], "POSITION")?;
-    if pos.count > MAX_VERTICES {
-        return Err(invalid("vertex budget exceeded"));
-    }
+    at_most("vertex", pos.count, MAX_VERTICES)?;
     for (name, kind) in [
         ("POSITION", "VEC3"),
         ("NORMAL", "VEC3"),
@@ -690,9 +680,10 @@ fn read_primitives(
     let (mut count, mut source_vertices, mut source_indices) = (0usize, 0usize, 0usize);
     for mesh in &doc.meshes {
         count = count.saturating_add(mesh.primitives.len());
-        if mesh.primitives.is_empty() || count > MAX_PRIMITIVES {
-            return Err(invalid("primitive budget exceeded"));
+        if mesh.primitives.is_empty() {
+            return Err(invalid("mesh has no primitives"));
         }
+        at_most("primitive", count, MAX_PRIMITIVES)?;
         if mesh.weights.as_ref().is_some_and(|w| mesh.primitives.iter().any(|p| p.morph_targets().len() != w.len())) {
             return Err(invalid("mesh weights need one morph target per weight on every primitive"));
         }
@@ -707,9 +698,8 @@ fn read_primitives(
             let index_count = import::primitive_index_count(doc, primitive);
             source_vertices = source_vertices.saturating_add(pos.count);
             source_indices = source_indices.saturating_add(index_count);
-            if source_vertices > MAX_VERTICES || source_indices > MAX_INDICES {
-                return Err(invalid("source geometry aggregate budget exceeded"));
-            }
+            at_most("source vertex", source_vertices, MAX_VERTICES)?;
+            at_most("source index", source_indices, MAX_INDICES)?;
             // Validate values even for meshes unused by the selected scene.
             for i in 0..pos.count {
                 let position = pos.floats::<3>(doc, buffers, i);
@@ -766,12 +756,9 @@ fn read_primitives(
             let index_count = import::primitive_index_count(doc, primitive);
             vertices_total = vertices_total.saturating_add(pos.count);
             indices_total = indices_total.saturating_add(index_count);
-            if vertices_total > MAX_VERTICES
-                || indices_total > MAX_INDICES
-                || primitives.len() >= MAX_PRIMITIVES
-            {
-                return Err(invalid("expanded animated geometry budget exceeded"));
-            }
+            at_most("instanced vertex", vertices_total, MAX_VERTICES)?;
+            at_most("instanced index", indices_total, MAX_INDICES)?;
+            at_most("instanced primitive", primitives.len() + 1, MAX_PRIMITIVES)?;
             // Joint references are validated against every instantiated skin,
             // including nodes outside the chosen scene; no large allocation.
             if !active[node_id] {

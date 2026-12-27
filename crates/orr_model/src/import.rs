@@ -12,8 +12,12 @@ use std::{
     path::Path,
 };
 const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
-pub(crate) const MAX_DEPTH: usize = 64;
+const MAX_DEPTH: usize = 64;
 const MAX_RESOURCES: usize = 256;
+const MAX_ACCESSORS: usize = MAX_RESOURCES * 4;
+/// Exporters write an accessor and a view for every track of every clip: about three per
+/// joint and clip. The JSON, file and animation key budgets bound the work behind them.
+const MAX_ANIMATED_ACCESSORS: usize = 16 * 1024;
 
 pub mod common;
 pub mod geometry;
@@ -592,19 +596,23 @@ fn load_document(
     if doc.asset.version != "2.0" || doc.asset.min_version.as_deref().is_some_and(|s| s != "2.0") {
         return Err(invalid("unsupported glTF version/extensions"));
     }
-    if doc.nodes.len() > MAX_NODES
-        || doc.images.len() > MAX_IMAGES
-        || doc.materials.len() > MAX_MATERIALS
-        || doc.buffers.len() > MAX_RESOURCES
-        || doc.buffer_views.len() > MAX_RESOURCES * 4
-        || doc.accessors.len() > MAX_RESOURCES * 4
-        || doc.meshes.len() > MAX_PRIMITIVES
-        || doc.textures.len() > MAX_MATERIALS
-        || doc.samplers.len() > MAX_MATERIALS
-        || doc.scenes.is_empty()
-        || doc.scenes.len() > MAX_NODES
-    {
-        return Err(invalid("glTF collection budget exceeded"));
+    let max_accessors = if animated { MAX_ANIMATED_ACCESSORS } else { MAX_ACCESSORS };
+    for (what, count, max) in [
+        ("glTF node", doc.nodes.len(), MAX_NODES),
+        ("glTF image", doc.images.len(), MAX_IMAGES),
+        ("glTF material", doc.materials.len(), MAX_MATERIALS),
+        ("glTF buffer", doc.buffers.len(), MAX_RESOURCES),
+        ("glTF buffer view", doc.buffer_views.len(), max_accessors),
+        ("glTF accessor", doc.accessors.len(), max_accessors),
+        ("glTF mesh", doc.meshes.len(), MAX_PRIMITIVES),
+        ("glTF texture", doc.textures.len(), MAX_MATERIALS),
+        ("glTF sampler", doc.samplers.len(), MAX_MATERIALS),
+        ("glTF scene", doc.scenes.len(), MAX_NODES),
+    ] {
+        at_most(what, count, max)?;
+    }
+    if doc.scenes.is_empty() {
+        return Err(invalid("glTF has no scene"));
     }
     // Admit the entire document before any caller-provided resource resolver.
     validate_texture_extensions(&doc)?;

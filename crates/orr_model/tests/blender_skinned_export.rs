@@ -174,3 +174,83 @@ fn a_file_without_clips_is_read() {
     let (model, _) = read(&file).unwrap();
     assert!(model.source().clips.is_empty());
 }
+
+/// The file with one chain of `bones` and `clips`, each with the three tracks per bone that Blender writes.
+fn rig(bones: usize, clips: usize) -> Vec<u8> {
+    edited(PLAIN[0], |document| {
+        // Node 0 is the upper bone and node 1 the lower one; the chain goes on from the upper.
+        let mut joints = vec![1, 0];
+        let nodes = document["nodes"].as_array_mut().unwrap();
+        while joints.len() < bones {
+            let next = nodes.len();
+            nodes[*joints.last().unwrap()]["children"] = json!([next]);
+            nodes.push(json!({"name": format!("Bone {next}"), "translation": [0, 0.01, 0]}));
+            joints.push(next);
+        }
+        document["skins"][0].as_object_mut().unwrap().remove("inverseBindMatrices");
+        document["skins"][0]["joints"] = json!(joints);
+        let accessors = document["accessors"].as_array_mut().unwrap();
+        let mut animations = Vec::new();
+        for clip in 0..clips {
+            let (mut channels, mut samplers) = (Vec::new(), Vec::new());
+            for joint in &joints {
+                for (path, output) in [("translation", 8), ("rotation", 9), ("scale", 10)] {
+                    channels.push(json!({"sampler": samplers.len(), "target": {"node": joint, "path": path}}));
+                    samplers.push(json!({"input": 7, "output": accessors.len(), "interpolation": "STEP"}));
+                    accessors.push(accessors[output].clone());
+                }
+            }
+            animations.push(json!({"name": format!("Clip {clip}"), "channels": channels, "samplers": samplers}));
+        }
+        document["animations"] = json!(animations);
+    })
+}
+
+#[test]
+fn characters_with_many_bones_and_clips_are_read() {
+    for (bones, clips) in [(20, 20), (65, 1), (65, 32), (128, 32)] {
+        let (model, _) = read(&rig(bones, clips)).unwrap_or_else(|error| panic!("{bones} bones, {clips} clips: {error}"));
+        let source = model.source();
+        assert_eq!((source.skins[0].joints.len(), source.clips.len()), (bones, clips));
+        assert!(source.clips.iter().all(|clip| clip.channels.len() == bones * 3));
+        assert_eq!(model.sample_clip(clips as u32 - 1, 0.5).unwrap().skin_matrices()[0].len(), bones);
+        let cooked = AnimatedModel::from_bytes(&model.to_bytes().unwrap()).unwrap();
+        assert_eq!(cooked.source(), source);
+    }
+}
+
+#[test]
+fn a_file_over_a_limit_names_the_count_and_the_limit() {
+    let refused = |file: Vec<u8>, expected: &str| {
+        let message = read(&file).unwrap_err().to_string();
+        assert!(message.contains(expected), "{message}");
+    };
+    refused(rig(129, 1), "skin 0 joint budget exceeded: 129, the limit is 128");
+    refused(rig(2, 33), "animation budget exceeded: 33, the limit is 32");
+    let with_accessors = |count: usize| {
+        edited(PLAIN[0], |document| {
+            let accessors = document["accessors"].as_array_mut().unwrap();
+            let extra = accessors[8].clone();
+            accessors.resize(count, extra);
+        })
+    };
+    assert!(read(&with_accessors(16 * 1024)).is_ok());
+    refused(with_accessors(16 * 1024 + 1), "glTF accessor budget exceeded: 16385, the limit is 16384");
+    // Track data is what needs the room; a static model keeps the smaller limit.
+    let error = orr_model::import::import_with_resolver("model.glb", &with_static_accessors(1025), no_files).unwrap_err().to_string();
+    assert!(error.contains("glTF accessor budget exceeded: 1025, the limit is 1024"), "{error}");
+}
+
+fn with_static_accessors(count: usize) -> Vec<u8> {
+    edited(PLAIN[0], |document| {
+        for key in ["skins", "animations"] {
+            document.as_object_mut().unwrap().remove(key);
+        }
+        for node in document["nodes"].as_array_mut().unwrap() {
+            node.as_object_mut().unwrap().remove("skin");
+        }
+        let accessors = document["accessors"].as_array_mut().unwrap();
+        let extra = accessors[8].clone();
+        accessors.resize(count, extra);
+    })
+}

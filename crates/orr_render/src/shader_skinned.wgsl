@@ -14,7 +14,7 @@ struct Globals {
 struct Object {
     world: mat4x4<f32>, normal: mat4x4<f32>, color: vec4<f32>, sampling: vec4<u32>,
     // MATERIAL_OBJECT
-    joints: array<mat4x4<f32>, 64>,
+    joints: array<mat4x4<f32>, 128>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var base_color: texture_2d<f32>;

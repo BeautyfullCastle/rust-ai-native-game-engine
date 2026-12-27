@@ -21,7 +21,7 @@ original local mesh vertices, four influences, clip channels and source hashes.
 - Translation, rotation (xyzw quaternion), and scale tracks; STEP and LINEAR
 - Rotation keys: finite unit float quaternions, shortest-path normalized slerp
 - Positive, nonzero scale; finite/invertible transforms and blend linear parts
-- At most 64 joints per skin, 16 skins, 32 clips, 256 channels per clip,
+- At most 128 joints per skin, 16 skins, 32 clips, 512 channels per clip,
   262,144 aggregate keys and 16 MiB aggregate key bytes
 - Existing geometry/image/source limits continue; cooked input is at most 64 MiB
   and animated accessor scanning is capped at 64 MiB of aggregate elements
@@ -59,7 +59,7 @@ its blended linear matrix, and computes current bounds. The GPU uploads the
 original vertices and applies the same blended matrix, including inverse-
 transpose normal transformation. It does not upload CPU-deformed positions.
 Degenerate/reversed blends reject before submission. Each draw has its own
-64-matrix uniform palette, and all submitted instances share one clear/pass.
+128-matrix uniform palette (only the skin's joints are uploaded), and all submitted instances share one clear/pass.
 The renderer reports current world-space bounds. This correctness-first slice
 performs no bind-pose culling and makes no crowd/performance claim.
 

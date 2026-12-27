@@ -103,6 +103,14 @@ pub(crate) fn invalid(s: impl Into<String>) -> Error {
     Error(s.into())
 }
 
+/// Refuses more than `max` of `what`, naming both numbers.
+pub(crate) fn at_most(what: impl std::fmt::Display, count: usize, max: usize) -> Result<(), Error> {
+    if count > max {
+        return Err(invalid(format!("{what} budget exceeded: {count}, the limit is {max}")));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Vertex {

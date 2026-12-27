@@ -3,7 +3,7 @@
 #![cfg(feature = "animation")]
 #![allow(clippy::float_arithmetic)]
 use orr_model::{
-    animation::{AnimatedModel, ChannelValues, Matrix4},
+    animation::{AnimatedModel, AnimatedNode, ChannelValues, Matrix4, Trs, MAX_JOINTS},
     animation_import, IDENTITY,
 };
 use orr_render::orr_rhi::{Rhi, TextureDesc, TextureFormat, TextureUsage, Wgpu, WgpuOptions};
@@ -45,6 +45,49 @@ fn fixture() -> AnimatedModel {
         include_bytes!("../../orr_model/tests/fixtures/animated_strip.glb"),
         "fixtures/animated_strip.glb",
     )
+}
+/// The fixture with a full palette: unused joints lie between its two, so its bending joint is the last one.
+fn full_palette(model: &AnimatedModel) -> AnimatedModel {
+    let mut source = model.source().clone();
+    let last = MAX_JOINTS as u32 - 1;
+    let root = source.skins[0].joints[0] as usize;
+    let moved = source.skins[0].joints.split_off(1);
+    let moved_bind = source.skins[0].inverse_bind_matrices.split_off(1);
+    for _ in 1..last {
+        let node = source.nodes.len() as u32;
+        source.nodes[root].children.push(node);
+        source.nodes.push(AnimatedNode { name: String::new(), children: vec![], rest: Trs::default() });
+        source.skins[0].joints.push(node);
+        // A wrong index shows: these joints move the vertex away.
+        source.skins[0].inverse_bind_matrices.push(placement(50.0));
+    }
+    source.skins[0].joints.extend(moved);
+    source.skins[0].inverse_bind_matrices.extend(moved_bind);
+    for joint in source.primitives[0].vertices.iter_mut().flat_map(|v| &mut v.joints) {
+        *joint = if *joint == 1 { last } else { *joint };
+    }
+    AnimatedModel::new(source).unwrap()
+}
+#[test]
+fn a_full_palette_draws_the_same_picture() {
+    let Some(g) = gpu() else { return };
+    let small = fixture();
+    let full = full_palette(&small);
+    assert_eq!(full.source().skins[0].joints.len(), MAX_JOINTS);
+    let [small, full] = [small, full].map(|model| {
+        let t = target(&g, TextureFormat::Rgba8UnormSrgb);
+        let mut renderer = SkinnedModelRenderer::new(g.clone(), TextureFormat::Rgba8UnormSrgb, model.clone()).unwrap();
+        renderer.clear = [0.0, 0.0, 0.0, 1.0];
+        let (rest, key) = (model.rest_pose().unwrap(), model.sample_clip(0, 1.0).unwrap());
+        let instances = [
+            SkinnedInstance { pose: &rest, transform: placement(-1.0) },
+            SkinnedInstance { pose: &key, transform: placement(1.6) },
+        ];
+        renderer.draw(&g.create_texture_view(&t, None), (SIZE, SIZE), &camera(), &light(), &instances).unwrap();
+        g.read_texture(&t)
+    });
+    assert!(small.chunks_exact(4).any(|pixel| pixel != [0, 0, 0, 255]), "the model shows");
+    assert!(small == full, "the pictures differ");
 }
 fn camera() -> Camera3D {
     Camera3D::orthographic([0.0, 1.5, 5.0], [0.0, 1.5, 0.0], 3.0)

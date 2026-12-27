@@ -121,10 +121,11 @@ Blender 4.0.2 and 5.3.1 are part of the tests: one plain, one with a JPEG
 texture, a normal map, a second UV map, a shape key action and a light.
 
 Still refused, besides the material and mesh rules above: more than 4 joint
-influences per vertex, more than 64 joints in a skin, more than 32 clips, zero or
-negative node scale, and `KHR_animation_pointer`. A file may hold 1024 accessors.
-Blender writes about three per bone and action, so 20 bones with 20 actions are
-too many; 20 bones with 8 actions are read.
+influences per vertex, more than 128 joints in a skin, more than 32 clips, zero or
+negative node scale, and `KHR_animation_pointer`. An animated file may hold
+16,384 accessors; Blender writes about three per bone and action, so 128 bones
+with 32 actions fit. The aggregate animation key and byte budgets still apply.
+A refused file names what was too many, the count and the limit.
 
 ### `import::geometry` (shape only)
 

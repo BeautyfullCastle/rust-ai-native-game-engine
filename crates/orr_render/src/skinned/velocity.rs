@@ -7,21 +7,14 @@ use crate::velocity;
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Pose {
     world: Matrix4,
-    joints: [Matrix4; 64],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Poses {
-    now: Pose,
-    before: Pose,
+    joints: [Matrix4; MAX_JOINTS],
 }
 
 /// What the renderer keeps to draw motion vectors, made when a frame first asks for them.
 pub(crate) struct PoseVelocity<B: Rhi> {
     gpu: velocity::Gpu<B>,
-    /// The pose uniform of each draw with the bind group that reads it.
-    draws: Vec<(B::Buffer, B::BindGroup)>,
+    /// The current and last pose uniforms of each draw with the bind group that reads them.
+    draws: Vec<([B::Buffer; 2], B::BindGroup)>,
     trail: velocity::Trail<Pose>,
 }
 
@@ -40,17 +33,25 @@ impl<B: Rhi> SkinnedModelRenderer<B> {
         let now: Vec<Pose> = prepared.objects.iter().map(|object| Pose { world: object.world, joints: object.joints }).collect();
         let before = state.trail.advance(frame.number, &now);
         while state.draws.len() < now.len() {
-            let buffer = rhi.create_buffer(&BufferDesc { label: "skinned model poses", size: std::mem::size_of::<Poses>() as u64, usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST });
+            let poses = ["skinned model pose", "skinned model last pose"]
+                .map(|label| rhi.create_buffer(&BufferDesc { label, size: std::mem::size_of::<Pose>() as u64, usage: BufferUsage::UNIFORM | BufferUsage::COPY_DST }));
             let bind = rhi.create_bind_group(
                 &state.gpu.pipeline,
                 0,
-                &[Binding::Uniform { binding: 0, buffer: &state.gpu.camera }, Binding::Uniform { binding: 2, buffer: &buffer }],
+                &[
+                    Binding::Uniform { binding: 0, buffer: &state.gpu.camera },
+                    Binding::Uniform { binding: 2, buffer: &poses[0] },
+                    Binding::Uniform { binding: 3, buffer: &poses[1] },
+                ],
             );
-            state.draws.push((buffer, bind));
+            state.draws.push((poses, bind));
         }
         state.gpu.write_camera(rhi, frame);
-        for ((buffer, _), (&now, &before)) in state.draws.iter().zip(now.iter().zip(&before)) {
-            rhi.write_buffer(buffer, 0, bytemuck::bytes_of(&Poses { now, before }));
+        for (index, ((buffers, _), poses)) in state.draws.iter().zip(now.iter().zip(&before)).enumerate() {
+            let used = std::mem::offset_of!(Pose, joints) + palette_bytes(&self.model, index);
+            for (buffer, pose) in buffers.iter().zip([poses.0, poses.1]) {
+                rhi.write_buffer(buffer, 0, &bytemuck::bytes_of(pose)[..used]);
+            }
         }
     }
 

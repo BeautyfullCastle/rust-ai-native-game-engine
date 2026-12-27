@@ -1,7 +1,7 @@
 //! Materials, textures and images of a common exporter file.
 use super::super::notes::{short, ImportNote, Item, MaterialMap};
 use super::{array_mut, index_below, take_array};
-use crate::{invalid, Error, ScalarFactors, MAX_IMAGES, MAX_MATERIALS};
+use crate::{at_most, invalid, Error, ScalarFactors, MAX_IMAGES, MAX_MATERIALS};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -34,9 +34,7 @@ pub(super) fn remove(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>)
 pub(super) fn approximate(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>) -> Result<(Vec<Option<ScalarFactors>>, Vec<Item>), Error> {
     let texture_count = root.get("textures").and_then(Value::as_array).map_or(0, Vec::len);
     let materials = array_mut(root, "materials")?;
-    if materials.len() > MAX_MATERIALS {
-        return Err(invalid("glTF collection budget exceeded"));
-    }
+    at_most("glTF material", materials.len(), MAX_MATERIALS)?;
     let mut factors = Vec::new();
     for (index, material) in materials.iter_mut().enumerate() {
         let item = Item::new(index, material);
@@ -164,9 +162,7 @@ fn default_material(root: &mut Map<String, Value>, notes: &mut Vec<ImportNote>) 
 /// Removes unused textures, renumbers the references and returns the kept ones.
 fn keep_base_color_textures(root: &mut Map<String, Value>) -> Result<Vec<Value>, Error> {
     let textures = take_array(root, "textures")?;
-    if textures.len() > MAX_MATERIALS {
-        return Err(invalid("glTF collection budget exceeded"));
-    }
+    at_most("glTF texture", textures.len(), MAX_MATERIALS)?;
     let mut kept = BTreeMap::new();
     let mut list = Vec::new();
     for material in array_mut(root, "materials")? {
@@ -184,9 +180,7 @@ fn keep_base_color_textures(root: &mut Map<String, Value>) -> Result<Vec<Value>,
 /// Keeps the images of `textures`, so no other image is read.
 fn keep_images(root: &mut Map<String, Value>, textures: &[Value], notes: &mut Vec<ImportNote>) -> Result<Vec<Item>, Error> {
     let images = take_array(root, "images")?;
-    if images.len() > MAX_IMAGES {
-        return Err(invalid("glTF collection budget exceeded"));
-    }
+    at_most("glTF image", images.len(), MAX_IMAGES)?;
     let mut kept = BTreeMap::new();
     let mut list = Vec::new();
     let mut items = Vec::new();
