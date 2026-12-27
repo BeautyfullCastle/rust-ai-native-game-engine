@@ -268,3 +268,40 @@ fn tokens_and_the_loopback_rule_are_those_of_the_other_hosts() {
     assert_eq!(reader.call_err("sim.stop", J::Null).data.as_ref().unwrap()["required"], "sim_control");
     assert_eq!(reader.call_err("scene.save", json!({"write": true})).data.as_ref().unwrap()["required"], "scene_edit");
 }
+
+/// A key held while a tool stops and starts the game still moves the player of the new session.
+#[test]
+fn a_held_input_reaches_the_session_that_a_tool_starts_again() {
+    // The level's walker does not move by itself, so that every step is the input.
+    let (_folder, path) = write_level(&LEVEL.replace("step: 1", "step: 0"));
+    let mut tools = start(&path, "--erp 127.0.0.1:0 --erp-dev").unwrap();
+    wait(&mut tools, playing);
+    let mut c = client(&tools);
+    tools.set_input(PlayerSlot(0), Push { dx: 5 }).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while walker_x(&mut c) == 10 {
+        assert!(Instant::now() < end, "the first input did not arrive");
+    }
+
+    // At once, as a script does: the window may see no frame of the stopped game.
+    c.call("sim.pause", J::Null).unwrap();
+    wait(&mut tools, |s| !playing(s) && s.tick() > 0);
+    let before = tools.sessions();
+    c.call("sim.stop", J::Null).unwrap();
+    c.call("sim.start", J::Null).unwrap();
+    assert_eq!(walker_x(&mut c), 10);
+    let end = Instant::now() + Duration::from_secs(10);
+    while tools.sessions() == before || !tools.snapshot().is_some_and(|s| s.timeline().is_some_and(|t| t.tick == 0)) {
+        assert!(Instant::now() < end, "the window did not notice the new session");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    // What the window does then: it sends the held input again.
+    tools.set_input(PlayerSlot(0), Push { dx: 5 }).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while walker_x(&mut c) == 10 {
+        c.call("sim.step", J::Null).unwrap();
+        assert!(Instant::now() < end, "the held input did not reach the new session");
+    }
+    tools.report().unwrap();
+}

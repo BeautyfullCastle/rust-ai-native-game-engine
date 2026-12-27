@@ -111,6 +111,15 @@ impl<G: Game> Driver<G> {
         }
     }
 
+    /// Changes when a tool stopped or started the game (its epochs start again).
+    fn sessions(&self) -> u64 {
+        match self {
+            Driver::Offline(_) | Driver::Net(_) => 0,
+            #[cfg(feature = "erp")]
+            Driver::Tools(tools) => tools.sessions(),
+        }
+    }
+
     /// Says when the game closes over level edits of a tool that nobody saved.
     fn warn_unsaved(&self) {
         #[cfg(feature = "erp")]
@@ -1409,8 +1418,8 @@ struct Runner<G: Game> {
     title: String,
     window: Option<Arc<Window>>,
     window_mode: WindowMode,
-    /// The last timeline epoch shown (a change means a jump, not a movement).
-    epoch: Option<u64>,
+    /// The last session and timeline epoch shown (a change means a jump, not a movement).
+    epoch: Option<(u64, u64)>,
     views: Views<G>,
     /// What a load needs to start a session again; `None` in a networked run.
     parts: Option<Parts<G>>,
@@ -1473,12 +1482,14 @@ impl<G: Game> Runner<G> {
             Advance::Frozen | Advance::Paused => {}
         }
 
+        // Before the snapshot: a number that is late is seen in the next frame, one that is early is not.
+        let sessions = self.bridge.sessions();
         let update = self.bridge.poll_view();
         let snapshot = update.snapshot.clone();
         if self.bridge.held_by_tools() || presses_seen(advance, head, snapshot.as_ref().map(|s| s.tick())) {
             self.keys.ticked();
         }
-        if let Some(epoch) = snapshot.as_ref().map(|s| s.timeline().map(|t| t.epoch)) {
+        if let Some(epoch) = snapshot.as_ref().map(|s| s.timeline().map(|t| (sessions, t.epoch))) {
             if epoch != self.epoch {
                 self.epoch = epoch;
                 self.display.reset();

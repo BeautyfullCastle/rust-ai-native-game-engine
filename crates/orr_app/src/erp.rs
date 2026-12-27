@@ -108,6 +108,11 @@ impl<G: Game> Tools<G> {
         self.bridge.snapshot().is_some_and(|s| s.timeline().is_some_and(|t| t.mode == PlayMode::Record))
     }
 
+    /// Changes when a tool stopped or started the game; see [`RemoteBridge::sessions`].
+    pub(crate) fn sessions(&self) -> u64 {
+        self.bridge.sessions()
+    }
+
     /// Whether ticks run now.
     pub(crate) fn is_running(&self) -> bool {
         self.bridge.snapshot().is_some_and(|s| s.timeline().is_some_and(|t| t.playing))
