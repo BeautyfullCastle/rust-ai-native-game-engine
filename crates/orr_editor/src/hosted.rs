@@ -3,7 +3,10 @@
 //! Its types come from the host (`registry.types`, `registry.schema`) and its entities from
 //! `world.query`; no `Frame` of it is decoded. A type that reads like one of the engine's own is
 //! taken over from the compiled registry, with its hooks. Bodies of `orr_physics3d` are copied into
-//! a frame of Yard3D types, so that the 3D view draws them as it draws Yard3D.
+//! a frame of Yard3D types, so that the 3D view draws them as it draws Yard3D. A game without them
+//! gets a 2D view of markers (see [`flat`]).
+
+pub(crate) mod flat;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -30,6 +33,8 @@ pub(crate) struct Hosted {
     pub(crate) types: TypeRegistry,
     /// It has `orr_physics3d` bodies the 3D view can draw.
     pub(crate) bodies: bool,
+    /// Without those bodies: the components that place an entity in the 2D view.
+    pub(crate) places: Vec<flat::Place>,
     /// Types that cannot be shown, with the reason.
     pub(crate) skipped: Vec<String>,
 }
@@ -95,7 +100,8 @@ pub(crate) fn types(listed: &J, schema: &J) -> Result<Hosted, String> {
         }
     }
     let bodies = shared.contains(BODY) && shared.contains(COLLIDER);
-    Ok(Hosted { types, bodies, skipped })
+    let places = if bodies { Vec::new() } else { flat::places(&types) };
+    Ok(Hosted { types, bodies, places, skipped })
 }
 
 /// The descriptor behind one node of a scene schema (the reverse of `orr_reflect`'s emitter).
