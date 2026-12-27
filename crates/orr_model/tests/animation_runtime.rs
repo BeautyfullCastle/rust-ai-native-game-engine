@@ -778,7 +778,7 @@ fn all_collection_and_aggregate_key_budgets_apply_to_cooked_data() {
             s.skins[0].joints = vec![0; MAX_JOINTS + 1];
             s.skins[0].inverse_bind_matrices = vec![IDENTITY; MAX_JOINTS + 1];
         },
-        "joint/inverse bind count",
+        "skin joint budget",
     );
     rejected(
         |s| {

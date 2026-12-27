@@ -215,9 +215,9 @@ fn morph_channels_count_against_the_clip_channel_limit() {
     let clip = s.morph.channels[0].clip as usize;
     let mut template = s.nodes[0].clone();
     template.children.clear();
-    s.nodes.resize(100, template);
+    s.nodes.resize(200, template);
     let track = |node: u32, values| AnimationChannel { node, interpolation: Interpolation::Step, times: vec![0.0], values };
-    s.clips[clip].channels = (0..100u32)
+    s.clips[clip].channels = (0..200u32)
         .flat_map(|n| {
             [
                 track(n, ChannelValues::Translation(vec![[0.0; 3]])),
@@ -228,7 +228,7 @@ fn morph_channels_count_against_the_clip_channel_limit() {
         .take(MAX_CHANNELS - 1)
         .collect();
     assert!(AnimatedModel::new(s.clone()).is_ok(), "joint tracks and one weights track fill the limit");
-    s.clips[clip].channels.push(track(99, ChannelValues::Translation(vec![[0.0; 3]])));
+    s.clips[clip].channels.push(track(199, ChannelValues::Translation(vec![[0.0; 3]])));
     assert!(AnimatedModel::new(s).is_err(), "one track past the limit");
 }
 

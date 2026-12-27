@@ -88,7 +88,7 @@ count. Its name must be distinct from all original clip names.
 - Name: nonblank, no control characters, at most 128 UTF-8 bytes.
 - Transition: finite `(0, 60]` seconds, remaining positive when narrowed to f32.
 - Total duration: at most 3600 seconds, checked before and after f32 narrowing.
-- At most 32 clips, 256 channels per clip, 262144 aggregate channel keys,
+- At most 32 clips, 512 channels per clip, 262144 aggregate channel keys,
   and 16 MiB aggregate animation time/value bytes, including retained clips.
 - Existing production cooked-model validation and round-trip validation apply.
 

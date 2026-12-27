@@ -5,7 +5,7 @@
 //! space after palette application: do not apply their mesh node a second time.
 //! World/entity placement belongs to the caller and never enters simulation.
 use crate::{
-    determinant, invalid, normal_matrix, Dependency, Error, Image, Material, ModelSource,
+    at_most, determinant, invalid, normal_matrix, Dependency, Error, Image, Material, ModelSource,
     Primitive, StaticModel, Vertex, IDENTITY, MAX_DECODED_BYTES, MAX_FILE_BYTES, MAX_IMAGES,
     MAX_INDICES, MAX_MATERIALS, MAX_NODES, MAX_PRIMITIVES, MAX_VERTICES,
 };
@@ -22,11 +22,15 @@ pub use graph::{
 };
 
 pub type Matrix4 = [[f32; 4]; 4];
-pub const MAX_JOINTS: usize = 64;
+/// Joints per skin. The skinned shaders declare palettes of this size; 128 matrices with the
+/// other draw data fit in the 16 KiB uniform binding that WebGL2 guarantees.
+pub const MAX_JOINTS: usize = 128;
 pub const MAX_SKINS: usize = 16;
 pub const MAX_CLIPS: usize = 32;
-pub const MAX_CHANNELS: usize = 256;
-pub const MAX_HIERARCHY_DEPTH: usize = 64;
+/// Channels per clip: translation, rotation and scale of every joint, and room for other nodes.
+pub const MAX_CHANNELS: usize = 512;
+/// Room for one chain of [`MAX_JOINTS`] joints below other nodes.
+pub const MAX_HIERARCHY_DEPTH: usize = 160;
 /// Aggregate output elements across clips/channels; cubic tangents count too.
 pub const MAX_ANIMATION_KEYS: usize = 262_144;
 pub const MAX_ANIMATION_BYTES: usize = 16 * 1024 * 1024;
@@ -228,20 +232,19 @@ impl AnimatedModel {
         if source.format != "orr_animated_model" || source.version != 1 {
             return Err(invalid("unsupported animated model format/version"));
         }
-        if source.nodes.is_empty()
-            || source.nodes.len() > MAX_NODES
-            || source.skins.len() > MAX_SKINS
-            || source.clips.len() > MAX_CLIPS
-            || source.primitives.is_empty()
-            || source.primitives.len() > MAX_PRIMITIVES
-            || source.materials.is_empty()
-            || source.materials.len() > MAX_MATERIALS
-            || source.images.is_empty()
-            || source.images.len() > MAX_IMAGES
-            || source.dependencies.is_empty()
-            || source.dependencies.len() > 256
-        {
-            return Err(invalid("animated model collection limit"));
+        for (what, count, required, max) in [
+            ("node", source.nodes.len(), true, MAX_NODES),
+            ("skin", source.skins.len(), false, MAX_SKINS),
+            ("clip", source.clips.len(), false, MAX_CLIPS),
+            ("primitive", source.primitives.len(), true, MAX_PRIMITIVES),
+            ("material", source.materials.len(), true, MAX_MATERIALS),
+            ("image", source.images.len(), true, MAX_IMAGES),
+            ("dependency", source.dependencies.len(), true, 256),
+        ] {
+            if required && count == 0 {
+                return Err(invalid(format!("animated model {what} collection is empty")));
+            }
+            at_most(format_args!("animated model {what} collection"), count, max)?;
         }
         let mut decoded_bytes =
             source.asset_id.len() + source.format.len() + source.materials.len() * 32;
@@ -284,9 +287,7 @@ impl AnimatedModel {
             .filter_map(|(i, p)| p.is_none().then_some((i, 0)))
             .collect();
         while let Some((index, depth)) = stack.pop() {
-            if depth > MAX_HIERARCHY_DEPTH {
-                return Err(invalid("hierarchy depth exceeds limit"));
-            }
+            at_most("hierarchy depth", depth, MAX_HIERARCHY_DEPTH)?;
             order.push(index);
             stack.extend(
                 source.nodes[index]
@@ -300,8 +301,8 @@ impl AnimatedModel {
         }
         for skin in &source.skins {
             validate_name(&skin.name)?;
+            at_most("skin joint", skin.joints.len(), MAX_JOINTS)?;
             if skin.joints.is_empty()
-                || skin.joints.len() > MAX_JOINTS
                 || skin.joints.len() != skin.inverse_bind_matrices.len()
             {
                 return Err(invalid("skin joint/inverse bind count"));
@@ -335,9 +336,10 @@ impl AnimatedModel {
             // A clip of only morph weights has no joint channels.
             let morph_channels = source.morph.channels.iter().filter(|c| c.clip as usize == index).count();
             let total = clip.channels.len() + morph_channels;
-            if total == 0 || total > MAX_CHANNELS {
-                return Err(invalid("clip channel count exceeds limit or is empty"));
+            if total == 0 {
+                return Err(invalid("clip has no channels"));
             }
+            at_most("clip channel count", total, MAX_CHANNELS)?;
             let mut targets = BTreeSet::new();
             add_budget(
                 &mut decoded_bytes,
@@ -897,10 +899,7 @@ fn add_budget(total: &mut usize, amount: usize, max: usize, label: &str) -> Resu
     *total = total
         .checked_add(amount)
         .ok_or_else(|| invalid(format!("{label} count overflow")))?;
-    if *total > max {
-        return Err(invalid(format!("{label} budget exceeded")));
-    }
-    Ok(())
+    at_most(label, *total, max)
 }
 fn validate_name(name: &str) -> Result<(), Error> {
     if name.len() > 1024 || name.contains('\0') {

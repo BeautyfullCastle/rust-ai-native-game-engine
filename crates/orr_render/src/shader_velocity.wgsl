@@ -83,30 +83,27 @@ struct Placement {
 // Skinned models: the model placement and joint palette of the draw, now and before.
 struct Pose {
     world: mat4x4<f32>,
-    joints: array<mat4x4<f32>, 64>,
+    joints: array<mat4x4<f32>, 128>,
 };
 
-struct Poses {
-    now: Pose,
-    before: Pose,
-};
-
-@group(0) @binding(2) var<uniform> poses: Poses;
+// Two bindings: both palettes in one would pass the 16 KiB that WebGL2 guarantees.
+@group(0) @binding(2) var<uniform> pose_now: Pose;
+@group(0) @binding(3) var<uniform> pose_before: Pose;
 
 fn skinned_now(position: vec3<f32>, j: vec4<u32>, w: vec4<f32>) -> vec3<f32> {
     let weight = w / dot(w, vec4<f32>(1.0));
-    var skin = poses.now.joints[j.x] * weight.x + poses.now.joints[j.y] * weight.y
-        + poses.now.joints[j.z] * weight.z + poses.now.joints[j.w] * weight.w;
+    var skin = pose_now.joints[j.x] * weight.x + pose_now.joints[j.y] * weight.y
+        + pose_now.joints[j.z] * weight.z + pose_now.joints[j.w] * weight.w;
     skin[0][3] = 0.0; skin[1][3] = 0.0; skin[2][3] = 0.0; skin[3][3] = 1.0;
-    return (poses.now.world * skin * vec4<f32>(position, 1.0)).xyz;
+    return (pose_now.world * skin * vec4<f32>(position, 1.0)).xyz;
 }
 
 fn skinned_before(position: vec3<f32>, j: vec4<u32>, w: vec4<f32>) -> vec3<f32> {
     let weight = w / dot(w, vec4<f32>(1.0));
-    var skin = poses.before.joints[j.x] * weight.x + poses.before.joints[j.y] * weight.y
-        + poses.before.joints[j.z] * weight.z + poses.before.joints[j.w] * weight.w;
+    var skin = pose_before.joints[j.x] * weight.x + pose_before.joints[j.y] * weight.y
+        + pose_before.joints[j.z] * weight.z + pose_before.joints[j.w] * weight.w;
     skin[0][3] = 0.0; skin[1][3] = 0.0; skin[2][3] = 0.0; skin[3][3] = 1.0;
-    return (poses.before.world * skin * vec4<f32>(position, 1.0)).xyz;
+    return (pose_before.world * skin * vec4<f32>(position, 1.0)).xyz;
 }
 
 @vertex fn vs_skinned(

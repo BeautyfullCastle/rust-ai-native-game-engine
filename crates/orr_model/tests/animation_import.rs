@@ -423,7 +423,7 @@ fn malformed_skin_hierarchy_references_and_scene_membership_reject() {
     let mut value = source();
     let nodes = value["nodes"].as_array_mut().unwrap();
     nodes.push(json!({}));
-    for i in 5..72 {
+    for i in 5..orr_model::animation::MAX_HIERARCHY_DEPTH + 8 {
         nodes.push(json!({"children":[i-1]}));
     }
     assert!(import(&value).unwrap_err().to_string().contains("depth"));
@@ -586,11 +586,11 @@ fn collection_and_aggregate_key_budgets_reject() {
         assert!(import(&value).is_err());
     }
     let mut value = source();
-    value["skins"][0]["joints"] = json!((0..65).collect::<Vec<_>>());
+    value["skins"][0]["joints"] = json!((0..=orr_model::animation::MAX_JOINTS).collect::<Vec<_>>());
     assert!(import(&value).is_err());
     let mut value = source();
     value["animations"][0]["channels"] =
-        Value::Array(vec![value["animations"][0]["channels"][0].clone(); 257]);
+        Value::Array(vec![value["animations"][0]["channels"][0].clone(); orr_model::animation::MAX_CHANNELS + 1]);
     assert!(import(&value).is_err());
     let mut value = source();
     value["accessors"][7]["count"] = json!(MAX_ANIMATION_KEYS + 1);
