@@ -93,6 +93,8 @@ file name and what a release would do (or why it cannot drop) are shown at the p
   plane y = 0, or 10 m ahead.
 - Dropping is refused in Play mode, on a read-only host, and while an edit, transaction, preview,
   dialog or unconfirmed edit is pending.
+- A model released while the editor reads the scene again after an edit waits for it, at most two
+  seconds.
 - Escape, a release outside the viewport or a file that is gone changes nothing.
 - If the model is refused after the new box was made, that box is deleted. Undo brings it back.
 

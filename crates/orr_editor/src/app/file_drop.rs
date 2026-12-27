@@ -1,6 +1,8 @@
 //! Files dragged from the Files tab onto the plain 3D viewports.
 
-use egui::{Color32, DragAndDrop, Pos2, Ui};
+use std::time::{Duration, Instant};
+
+use egui::{Color32, DragAndDrop, Pos2, Rect, Ui};
 use orr_render::Camera3D;
 
 use super::files::FileDrag;
@@ -20,15 +22,31 @@ pub(super) use model::{Place, Undo};
 
 const LABEL_OFFSET: egui::Vec2 = egui::vec2(16.0, 12.0);
 const NOT_HERE: &str = "Drop it on the 3D viewport of a Yard3D or HullYard scene";
+const UNFINISHED: &str = "The last drop is not finished yet";
 const GLTF_REFUSED: &str =
     "Only a self-contained .glb can be imported here, not .gltf. Export the model as .glb";
+
+/// How long a released model may wait for a scene that is being read again.
+const ROWS_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(super) struct State {
     /// What a release at the pointer would do, in words.
     hint: Option<String>,
+    held: Option<Held>,
     #[cfg(feature = "models")]
     model: model::State,
+}
+
+/// A model released while the objects of the scene were unknown.
+struct Held {
+    drag: FileDrag,
+    at: Pos2,
+    /// The view at the release, because the camera can move meanwhile.
+    camera: Camera3D,
+    rect: Rect,
+    scene: u64,
+    until: Instant,
 }
 
 enum Action {
@@ -49,9 +67,12 @@ impl EditorApp {
         } else if self.ui.glb_import.is_open() {
             return Some("Finish or cancel the model import first");
         }
+        if self.ui.file_drop.held.is_some() {
+            return Some(UNFINISHED);
+        }
         #[cfg(feature = "models")]
         if self.ui.file_drop.model.is_pending() {
-            return Some("The last drop is not finished yet");
+            return Some(UNFINISHED);
         }
         let asking = self.ui.dialog.is_some() || self.ui.other_game.is_some();
         let dialog = asking.then_some("Close the dialog first");
@@ -190,6 +211,7 @@ impl EditorApp {
         response: &egui::Response,
         camera: &Camera3D,
     ) {
+        self.finish_held_drop(ui.ctx());
         let Some(drag) = DragAndDrop::payload::<FileDrag>(ui.ctx()) else {
             return;
         };
@@ -205,8 +227,24 @@ impl EditorApp {
             ppp: ui.ctx().pixels_per_point(),
         };
         let action = self.drop_action(&drag, &view, at);
+        // After any edit, also one of another client, the objects are unknown for a few frames.
+        let waits = drag.kind == Kind::Model
+            && self.drop_blocker().is_none()
+            && !self.editor.yard_rows_coherent();
         if ui.input(|i| i.pointer.primary_released()) {
             DragAndDrop::clear_payload(ui.ctx());
+            if waits {
+                self.ui.file_drop.held = Some(Held {
+                    drag: (*drag).clone(),
+                    at,
+                    camera: *camera,
+                    rect: response.rect,
+                    scene: self.editor.scene_load_epoch(),
+                    until: Instant::now() + ROWS_WAIT,
+                });
+                ui.ctx().request_repaint();
+                return;
+            }
             self.finish_release(&drag, action, ui.ctx());
             return;
         }
@@ -220,6 +258,29 @@ impl EditorApp {
             Err(reason) => reason.clone(),
         };
         self.ui.file_drop.hint = Some(hint);
+    }
+
+    /// Finishes a release that waited for the scene, with the checks made anew.
+    fn finish_held_drop(&mut self, ctx: &egui::Context) {
+        let Some(held) = self.ui.file_drop.held.take() else {
+            return;
+        };
+        if held.scene != self.editor.scene_load_epoch() {
+            let name = &held.drag.name;
+            return self.editor.error(format!("{name}: another scene was opened"));
+        }
+        let waits = self.edit_blocker().is_none() && !self.editor.yard_rows_coherent();
+        if waits && Instant::now() < held.until {
+            self.ui.file_drop.held = Some(held);
+            return ctx.request_repaint();
+        }
+        let view = View {
+            camera: &held.camera,
+            rect: held.rect,
+            ppp: ctx.pixels_per_point(),
+        };
+        let action = self.drop_action(&held.drag, &view, held.at);
+        self.finish_release(&held.drag, action, ctx);
     }
 
     fn finish_release(

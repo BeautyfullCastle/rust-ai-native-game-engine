@@ -171,6 +171,8 @@ fn the_same_content_is_reused_and_a_taken_name_is_refused() {
     accept(&mut h);
     assert_eq!((entities(&h), bound(&h)), (4, 1), "{}", message(&h));
     let first = packages(&root);
+    // The rescan puts the installed model on top and moves the other rows.
+    wait_for_row(&mut h, &format!("{} / model.glb", first[0]));
 
     let at = screen(&h, [-2.0, 1.0, 0.0]);
     drop_on(&mut h, RED, at);

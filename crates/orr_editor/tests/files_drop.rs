@@ -98,6 +98,8 @@ fn drag(h: &mut App, name: &str, to: Pos2) {
     h.step();
     h.hover_at(to);
     h.run_steps(3);
+    // The hint names an object only while the objects are known.
+    settle(h);
 }
 
 fn release(h: &mut App, at: Pos2) {
