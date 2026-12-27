@@ -10,10 +10,11 @@
 //! `watch.activity`, `proposal.get`, `watch.proposals`); the tab has no
 //! access to a document.
 //!
-//! Layout: a header (connected agents, or how to connect one), filter
-//! toggles, the feed (newest at the bottom, follows new entries unless the
-//! person scrolled up; a row expands to its detail) and, on the right, the
-//! open proposals.
+//! Layout: on the right, over the full height of the tab, the open proposals;
+//! beside them a header (connected agents, or how to connect one), filter
+//! toggles and the feed (newest at the bottom, follows new entries unless the
+//! person scrolled up; a row expands to its detail). The default bottom panel
+//! is low, so the proposals must not start below the header.
 
 use egui::text::LayoutJob;
 use egui::{Color32, RichText, TextFormat, Ui};
@@ -102,14 +103,14 @@ fn dot(ui: &mut Ui, color: Color32, filled: bool) {
 impl EditorApp {
     /// The Agent tab.
     pub(crate) fn agent_tab(&mut self, ui: &mut Ui) {
-        self.agent_header(ui);
-        self.agent_toolbar(ui);
-        ui.separator();
         let infos = self.editor.proposals().to_vec();
         egui::Panel::right("agent_open").resizable(true).default_size(290.0).show_separator_line(true).show(ui, |ui| {
             self.open_proposals(ui, &infos);
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            self.agent_header(ui);
+            self.agent_toolbar(ui);
+            ui.separator();
             feed_ui(ui, &self.editor);
         });
     }
@@ -178,7 +179,7 @@ impl EditorApp {
             ui.toggle_value(&mut f.sim, "sim");
             ui.toggle_value(&mut f.reads, format!("reads ({unseen_reads})"));
             ui.toggle_value(&mut f.sessions, "connections");
-            ui.weak("\u{b7} read-only view: Undo (Ctrl+Z) takes an agent edit back");
+            ui.add(egui::Label::new(RichText::new("\u{b7} read-only view: Undo (Ctrl+Z) takes an agent edit back").weak()).truncate());
         });
     }
 
@@ -196,19 +197,21 @@ impl EditorApp {
         egui::ScrollArea::vertical().id_salt("agent_open_scroll").auto_shrink([false, false]).show(ui, |ui| {
             for info in infos {
                 let previewing = self.editor.previewing() == Some(info.id.as_str());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{}  {}", info.id, info.label)).strong());
-                    if info.stale {
-                        ui.label(RichText::new("stale").color(AMBER)).on_hover_text("The document changed since this proposal was made.");
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.weak(format!("{} \u{b7} {} op{}", info.origin, info.op_count, if info.op_count == 1 { "" } else { "s" }));
+                // The button is in the first line, so that a low panel shows it. A long label is cut, not the button.
+                let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let b = ui.add_enabled(editing, egui::Button::new(LBL_PREVIEW).selected(previewing));
                     if b.on_hover_text("Draw the proposal's staged scene in the viewport (view only)").on_disabled_hover_text(no_preview).clicked() {
                         toggle = Some((info.id.clone(), !previewing));
                     }
+                    if info.stale {
+                        ui.label(RichText::new("stale").color(AMBER)).on_hover_text("The document changed since this proposal was made.");
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(format!("{}  {}", info.id, info.label)).strong()).truncate());
+                    });
                 });
+                ui.weak(format!("{} \u{b7} {} op{}", info.origin, info.op_count, if info.op_count == 1 { "" } else { "s" }));
                 let line = self.editor.proposal_detail(&info.id).map_or_else(|| "?".to_string(), |d| summary_line(&d.summary));
                 ui.label(RichText::new(line).monospace().small());
                 ui.separator();

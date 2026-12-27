@@ -232,9 +232,6 @@ fn a_proposal_is_previewed_as_markers_and_follows_the_agent() {
     let (_host, url, _scene) = serve::<Board>("Board", LEVEL, types, "hosted_flat_preview.scene.yaml");
     let mut agent = ErpClient::connect(&url, None).unwrap();
     let mut h = window(&url);
-    // The Agent tab of a lower window cuts the button off.
-    h.set_size(egui::vec2(1500.0, 1400.0));
-    settle(&mut h);
     let guid = |h: &Harness<'_, EditorApp>, name: &str| common::guid_named(&h.state().editor, name).to_string();
     let (hero, coin) = (guid(&h, "hero"), guid(&h, "coin"));
     let id = agent.call("proposal.begin", json!({"label": "tidy"})).unwrap()["id"].as_str().unwrap().to_string();
