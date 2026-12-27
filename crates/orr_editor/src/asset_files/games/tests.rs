@@ -13,10 +13,11 @@ fn scenes() -> PathBuf {
 #[cfg(all(feature = "terrain-physics", feature = "navigation", feature = "collect-dodge"))]
 fn game_of(here: EditorGame, scene: &str) -> EditorGame {
     let scene = scenes().join(scene);
-    match Readers::new(here, Path::new("")).classify(&scene, 0) {
+    match Readers::new(here, Path::new(""), None).classify(&scene, 0) {
         SceneUse::Here => here,
         SceneUse::Elsewhere(games) => games[0],
         SceneUse::Unreadable(error) => panic!("{}: {error}", scene.display()),
+        SceneUse::NotALevel(_) => panic!("{}: no game is connected", scene.display()),
     }
 }
 
@@ -48,7 +49,7 @@ fn every_sample_scene_is_classified_for_a_game_that_opens_it() {
         }
     }
     for blank in ["navigation_blank.scene.yaml", "mesh_navigation_blank.scene.yaml"] {
-        let games = Readers::new(EditorGame::Arena, Path::new(""));
+        let games = Readers::new(EditorGame::Arena, Path::new(""), None);
         assert_eq!(games.classify(&scenes().join(blank), 0), SceneUse::Here, "{blank}");
     }
     // No sample scene is left out of the table above.
@@ -70,7 +71,7 @@ fn a_broken_scene_gives_its_first_error_and_a_large_one_is_not_checked() {
     let dir = tempfile::tempdir().unwrap();
     let scene = dir.path().join("broken.scene.yaml");
     std::fs::write(&scene, "schema: orr.scene/1\nsingletons:\n  Nope: {}\nentities: {}\n").unwrap();
-    let games = Readers::new(EditorGame::Yard3D, Path::new(""));
+    let games = Readers::new(EditorGame::Yard3D, Path::new(""), None);
     let SceneUse::Unreadable(error) = games.classify(&scene, 10) else {
         panic!("not unreadable");
     };
@@ -113,10 +114,41 @@ fn a_project_game_opens_only_from_its_project_folder() {
 #[cfg(feature = "terrain-physics")]
 #[test]
 fn a_pinned_window_offers_its_own_game_for_another_scene() {
-    let games = Readers::new(EditorGame::TerrainYard3D, Path::new(""));
+    let games = Readers::new(EditorGame::TerrainYard3D, Path::new(""), None);
     let other = games.classify(&scenes().join("terrain_sphere.scene.yaml"), 0);
     let SceneUse::Elsewhere(offered) = other else {
         panic!("{other:?}");
     };
     assert_eq!(offered[0], EditorGame::TerrainYard3D);
+}
+
+#[test]
+fn levels_of_a_connected_game_are_the_scene_files_of_one_folder() {
+    let here = EditorGame::Hosted { bodies: true };
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().to_path_buf();
+    let level = std::fs::read(scenes().join("yard3d_authoring.scene.yaml")).unwrap();
+    std::fs::create_dir(folder.join("old")).unwrap();
+    for name in ["level.scene.yaml", "level.yaml", "old/level.scene.yaml"] {
+        std::fs::write(folder.join(name), &level).unwrap();
+    }
+    std::fs::write(folder.join("bad.scene.yaml"), "nothing").unwrap();
+    let uses = |types: Option<Arc<TypeRegistry>>| {
+        let levels = Levels { folder: folder.clone(), types };
+        let readers = Readers::new(here, &folder.join("level.scene.yaml"), Some(levels));
+        let folder = folder.clone();
+        move |name: &str, bytes| readers.classify(&folder.join(name), bytes)
+    };
+    let refused = SceneUse::NotALevel(dir.path().to_path_buf());
+
+    let known = uses(Some(Arc::new(EditorGame::Yard3D.types())));
+    assert_eq!(known("level.scene.yaml", 0), SceneUse::Here);
+    assert_eq!(known("level.yaml", 0), refused);
+    assert_eq!(known("old/level.scene.yaml", 0), refused);
+    assert_eq!(known("old/level.scene.yaml", PARSE_LIMIT + 1), refused);
+    assert!(matches!(known("bad.scene.yaml", 0), SceneUse::Unreadable(_)));
+
+    // Types the editor could not read: only the host can tell, so nothing is refused here.
+    let unknown = uses(None);
+    assert_eq!(unknown("bad.scene.yaml", 0), SceneUse::Here);
 }

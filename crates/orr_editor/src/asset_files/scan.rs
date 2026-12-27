@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::games::Readers;
+use super::games::{Levels, Readers};
 use super::{find_project_root, Asset, Kind};
 use crate::game::EditorGame;
 
@@ -72,10 +72,12 @@ impl Listing {
 }
 
 /// What the scan needs to know about the editor.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ScanContext {
     /// The game of this window. Scenes are not checked without it.
     pub(crate) game: Option<EditorGame>,
+    /// Set when a connected game runs the scene.
+    pub(crate) levels: Option<Levels>,
     /// Folder and project entry of the open model bindings.
     #[cfg(feature = "models")]
     pub(crate) bindings: Option<(PathBuf, String)>,
@@ -97,7 +99,7 @@ pub(crate) fn scan_project(
         .ok_or("the scene path has no folder")?;
     let mut listing = scan_folder(root, LIMITS, cancel)?;
     if let Some(game) = context.game {
-        let readers = Readers::new(game, &scene);
+        let readers = Readers::new(game, &scene, context.levels.clone());
         let scenes = listing.assets.iter_mut().filter(|asset| asset.kind == Kind::Scene);
         for asset in scenes {
             if cancel.load(Ordering::Relaxed) {

@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use orr_reflect::{Scene, TypeRegistry};
 
@@ -20,6 +21,26 @@ pub(crate) enum SceneUse {
     Elsewhere(Vec<EditorGame>),
     /// No game of this build reads it, with the first error.
     Unreadable(String),
+    /// The connected game reads it, but its host opens only the levels of this folder.
+    NotALevel(PathBuf),
+}
+
+/// The levels a connected game lets this window open.
+#[derive(Clone)]
+pub(crate) struct Levels {
+    pub(crate) folder: PathBuf,
+    /// The types of the game. `None` when the editor could not read all of them: its levels are
+    /// then not checked, because the host may read what the editor cannot.
+    pub(crate) types: Option<Arc<TypeRegistry>>,
+}
+
+impl Levels {
+    /// The rule of the host for a `path` of `scene.load`.
+    fn contains(&self, path: &Path) -> bool {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let is_level = name.strip_suffix(".scene.yaml").is_some_and(|stem| !stem.is_empty());
+        is_level && path.parent() == Some(&self.folder)
+    }
 }
 
 /// The games `--game` or a project option can start. Project games come last.
@@ -49,25 +70,38 @@ fn known_games() -> Vec<EditorGame> {
 pub(super) struct Readers {
     here: EditorGame,
     open_scene: PathBuf,
-    games: Vec<(EditorGame, TypeRegistry)>,
+    games: Vec<(EditorGame, Arc<TypeRegistry>)>,
+    levels: Option<Levels>,
 }
 
 impl Readers {
-    pub(super) fn new(here: EditorGame, open_scene: &Path) -> Readers {
+    pub(super) fn new(here: EditorGame, open_scene: &Path, levels: Option<Levels>) -> Readers {
         let mut games = known_games();
-        if !games.contains(&here) {
+        if !games.contains(&here) && !here.is_hosted() {
             games.push(here);
+        }
+        let mut games: Vec<_> =
+            games.into_iter().map(|game| (game, Arc::new(game.types()))).collect();
+        if let Some(types) = levels.as_ref().and_then(|levels| levels.types.clone()) {
+            games.push((here, types));
         }
         Readers {
             here,
             open_scene: open_scene.to_path_buf(),
-            games: games.into_iter().map(|game| (game, game.types())).collect(),
+            games,
+            levels,
         }
     }
 
     pub(super) fn classify(&self, path: &Path, bytes: u64) -> SceneUse {
-        if bytes > PARSE_LIMIT {
-            return SceneUse::Here;
+        let outside = self.levels.as_ref().filter(|levels| !levels.contains(path));
+        let here = || match outside {
+            Some(levels) => SceneUse::NotALevel(levels.folder.clone()),
+            None => SceneUse::Here,
+        };
+        let unchecked = self.levels.as_ref().is_some_and(|levels| levels.types.is_none());
+        if bytes > PARSE_LIMIT || (unchecked && outside.is_none()) {
+            return here();
         }
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
@@ -79,6 +113,8 @@ impl Readers {
         for (game, types) in &self.games {
             match reads(*game, types, &text) {
                 Ok(()) => readers.push(*game),
+                // The error of the connected game says more than one of a game it is not.
+                Err((_, error)) if game.is_hosted() => closest = Some((0, error)),
                 Err(error) if closest.as_ref().is_none_or(|best| error.0 < best.0) => {
                     closest = Some(error);
                 }
@@ -92,7 +128,7 @@ impl Readers {
             readers.swap(0, at);
         }
         if readers.first() == Some(&self.here) && !pinned {
-            SceneUse::Here
+            here()
         } else if readers.is_empty() {
             SceneUse::Unreadable(closest.map_or_else(String::new, |(_, error)| error))
         } else {

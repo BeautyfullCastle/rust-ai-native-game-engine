@@ -2126,6 +2126,20 @@ impl Editor {
         !self.game().is_hosted() || self.sim.scene_folder.is_some()
     }
 
+    /// Whether the scene file and its folder are files of this computer. A hosted game names its
+    /// folder of levels only to clients on its own computer.
+    pub(crate) fn lists_scene_files(&self) -> bool {
+        self.spec().is_local() || self.hosted_levels().is_some()
+    }
+
+    /// The levels a hosted game lets this editor open, if it does.
+    pub(crate) fn hosted_levels(&self) -> Option<crate::asset_files::Levels> {
+        let hosted = self.backend.hosted.as_ref()?;
+        let folder = PathBuf::from(self.sim.scene_folder.as_ref()?);
+        let types = hosted.skipped.is_empty().then(|| self.types.clone());
+        Some(crate::asset_files::Levels { folder, types })
+    }
+
     /// A name without a folder means a level next to the hosted game's own.
     fn level_path(&self, path: &Path) -> PathBuf {
         match &self.sim.scene_folder {
