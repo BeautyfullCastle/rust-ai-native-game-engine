@@ -150,6 +150,8 @@
 - TAA와 `motion_blur`의 물체별 움직임 벡터는 절차 도형, 정적 모델 인스턴스, 스키닝 모델에만 있다. 표면 셰이더 인스턴스, 렌더 패스(지형, 식생, 수면), 입자는 카메라 움직임만 재투영한다. 자세한 한계는 [rendering-architecture.md](rendering-architecture.md) 1.14절에 있다.
 - 리눅스 제작 기능 컴파일 (#563 §3, 2026-12-26): 윈도우로 옮기며 리눅스 코드를 파일로 나눈 뒤 `orr_package`의 `coop-web-authoring`·`coop-native-authoring`과 `static-game-starter`의 `bundle`이 리눅스에서 컴파일되지 않았다. CI는 기본 기능만 빌드해 잡지 못했다. 경로와 공개 범위를 고치고, 뒤처진 `examples/collect-delivery-game/Cargo.lock`도 맞췄다. 이런 파일을 고친 뒤에는 리눅스에서 `tools/check_linux_authoring_features.sh`(약 2분)를 돌린다. 묶은 Delivery 예제를 옮긴 폴더에서 Xvfb·Lavapipe 창으로 실행해 확인했다.
 
+- 도구가 게임을 다시 시작하면 누르고 있던 키가 먹지 않던 결함 (#104, 2026-12-27): `--erp`로 실행한 게임에서 키를 누른 채 `orr sim stop`과 `sim start`를 하면, 뗐다 다시 누를 때까지 새 판에 입력이 가지 않았다. `RemoteBridge`가 같은 입력을 두 번 보내지 않으려고 둔 기억이 세션이 바뀌어도 남았기 때문이다. 이제 받은 화면에서 세션이 바뀐 것을 세고(`RemoteBridge::sessions`) 세션마다 입력을 다시 보낸다. 창도 이 번호로 보간을 끊으므로, 두 화면 사이에 끝난 재시작도 안다. 단, 새 판이 다음 화면을 받기 전에 전보다 뒤의 tick까지 가 버리면 모른다.
+
 ## 다음 작업
 
 0. 뷰 프레임워크(`orr_app`)와 그 위의 튜토리얼([tutorial/README.md](tutorial/README.md), 5단계)을 [view-framework.md](view-framework.md)의 12장 순서로 만들었다. 남은 것은 12장의 "아직 정하지 않은 것"(웹과 모바일, 서버 직접 시뮬레이션 모드 등)이다.

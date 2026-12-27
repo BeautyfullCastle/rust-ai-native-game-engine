@@ -384,6 +384,8 @@ impl ErrorQueue {
 struct Shared<E> {
     view: Mutex<ViewMailbox<E>>,
     snapshot: ArcSwapOption<Snapshot>,
+    /// See [`RemoteBridge::sessions`]. Written before the snapshot that shows the change.
+    sessions: AtomicU64,
     alive: AtomicBool,
     stop: AtomicBool,
     metrics: Mutex<RemoteMetrics>,
@@ -406,9 +408,13 @@ pub struct RemoteBridge<G: Game> {
     tick_rate: u32,
     player_count: u8,
     local: PlayerSlot,
-    last_input: Arc<Mutex<Option<G::Input>>>,
+    last_input: LastInput<G::Input>,
     thread: Option<JoinHandle<()>>,
 }
+
+/// The input the host holds for this client, and the play session ([`RemoteBridge::sessions`]) it was
+/// sent to: a new session holds none.
+type LastInput<I> = Arc<Mutex<Option<(u64, I)>>>;
 
 fn clear_last_input<I>(last_input: &Mutex<Option<I>>) {
     *last_input.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -959,6 +965,7 @@ impl<G: Game> RemoteBridge<G> {
         let shared = Arc::new(Shared {
             view: Mutex::new(ViewMailbox::new(cfg.view_event_capacity)),
             snapshot: ArcSwapOption::empty(),
+            sessions: AtomicU64::new(0),
             alive: AtomicBool::new(true),
             stop: AtomicBool::new(false),
             metrics: Mutex::new(RemoteMetrics::default()),
@@ -1038,6 +1045,14 @@ impl<G: Game> RemoteBridge<G> {
         let (snapshot, stamp, origin) = self.shared.view.lock()
             .unwrap_or_else(|p| p.into_inner()).frame_evidence()?;
         Some(RemoteFrameEvidence { snapshot, stamp, origin, identity })
+    }
+
+    /// How often the received frames showed another play session than before: one started, stopped
+    /// or replaced, by any client. [`Timeline::epoch`](orr_bridge::Timeline) starts again with each
+    /// session, so it cannot tell a session that was stopped and started between two frames.
+    /// A replacement that is already past the last tick seen, with no frame in between, is not noticed.
+    pub fn sessions(&self) -> u64 {
+        self.shared.sessions.load(Ordering::Acquire)
     }
 
     /// Sends any ERP request without waiting for the answer (for example
@@ -1128,13 +1143,15 @@ impl<G: Game> Bridge<G> for RemoteBridge<G> {
         }
         // Inputs are held until changed: send only changes. This cache is
         // optimistic because RPC replies are asynchronous, so the receiver
-        // clears it on any RPC error or a received Branch note.
+        // clears it on any RPC error or a received Branch note. A new play
+        // session (maybe another client's) has a new number.
         {
             let mut last_input = self.last_input.lock().unwrap_or_else(|p| p.into_inner());
-            if last_input.as_ref() == Some(&input) {
+            let held = Some((self.sessions(), input));
+            if *last_input == held {
                 return Ok(());
             }
-            *last_input = Some(input);
+            *last_input = held;
         }
         if let Err(e) = self.request(
             "sim.input",
@@ -1219,6 +1236,10 @@ struct StreamState {
     last: Option<(u64, u64, Arc<Frame>)>,
     seq: u64,
     frames: u64,
+    /// Epoch and tick of the last timeline; `None` without a play session.
+    head: Option<(u64, u64)>,
+    /// See [`RemoteBridge::sessions`].
+    sessions: u64,
 }
 
 /// How often the connection thread looks at `stop` while nothing arrives.
@@ -1231,7 +1252,7 @@ fn run<G: Game>(
     shared: &Shared<G::Event>,
     events: &Sender<BridgeEvent<G::Event>>,
     ready: Sender<Result<Info, String>>,
-    last_input: Arc<Mutex<Option<G::Input>>>,
+    last_input: LastInput<G::Input>,
     frame_codec_policy: Option<FrameCodecPolicy>,
     expected_input: Option<crate::ExpectedInputDescriptor>,
 ) {
@@ -1242,6 +1263,8 @@ fn run<G: Game>(
         last: None,
         seq: 0,
         frames: 0,
+        head: None,
+        sessions: 0,
     };
     let mut info: Option<Info> = None;
     let mut delivery = None;
@@ -2163,7 +2186,21 @@ fn commit_snapshot(state: &mut StreamState, prepared: PreparedSnapshot) -> Snaps
     state.last = Some(prepared.last);
     state.seq = prepared.seq;
     state.frames = prepared.frames;
+    let head = prepared.snapshot.timeline().map(|t| (t.epoch, t.tick));
+    if is_other_session(state.head, head) {
+        state.sessions += 1;
+    }
+    state.head = head;
     prepared.snapshot
+}
+
+/// Whether `new` (epoch and tick of a timeline, `None` without a play session) cannot follow `old` in
+/// one session: there the epoch never falls, and the tick falls only with a new epoch (a seek).
+fn is_other_session(old: Option<(u64, u64)>, new: Option<(u64, u64)>) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) => new < old,
+        (old, new) => old.is_some() != new.is_some(),
+    }
 }
 
 fn prepare_gameplay_frame<E>(
@@ -2225,6 +2262,7 @@ fn on_frame<E>(
     if let Some(mailbox_frame) = mailbox_frame {
         view.commit_frame(mailbox_frame);
     }
+    shared.sessions.store(st.sessions, Ordering::Release);
     shared.snapshot.store(Some(Arc::new(snap)));
     drop(view);
     let sent = meta.get("sent_at_us").and_then(J::as_u64).unwrap_or(0);
@@ -2293,6 +2331,7 @@ fn on_codec_frame<E>(
     drop(committed_frame);
     view.commit_frame(prepared_view);
     let snapshot = commit_snapshot(state, prepared_snapshot);
+    shared.sessions.store(state.sessions, Ordering::Release);
     shared.snapshot.store(Some(Arc::new(snapshot)));
     codec.commit_record_identity(identity, target);
     drop(view);
@@ -2325,7 +2364,7 @@ mod frame_evidence_tests {
                 "playing":true,"speed_permille":1000,"checksum":crate::wire::checksum_text(frame.checksum()),
                 "keyframes":[],"recent_checksums":[],"pending_edits":0,"branches":0,"epoch":0}
         });
-        let state = StreamState { last: None, seq: 0, frames: 0 };
+        let state = StreamState { last: None, seq: 0, frames: 0, head: None, sessions: 0 };
         let snapshot = prepare_snapshot(&metadata, frame, 60, &state, true, None, false).unwrap().snapshot;
         (metadata, snapshot)
     }
@@ -2356,6 +2395,14 @@ mod frame_evidence_tests {
         assert_eq!(actual, target);
         assert_eq!(origin, FrameEvidenceOrigin::FrameCodec);
         assert_ne!(origin, FrameEvidenceOrigin::FencedFull);
+    }
+
+    #[test]
+    fn another_session_is_told_from_a_seek_and_a_pause() {
+        let same = [(None, None), (Some((0, 5)), Some((0, 5))), (Some((0, 5)), Some((0, 9))), (Some((0, 9)), Some((1, 2)))];
+        assert!(same.iter().all(|(old, new)| !is_other_session(*old, *new)));
+        let other = [(None, Some((0, 0))), (Some((0, 5)), None), (Some((0, 5)), Some((0, 0))), (Some((2, 5)), Some((0, 9)))];
+        assert!(other.iter().all(|(old, new)| is_other_session(*old, *new)));
     }
 
     #[test]
@@ -2391,7 +2438,7 @@ mod frame_evidence_tests {
         let tx: Arc<dyn TxHandle> = Arc::new(UnusedSender);
         let (_, events) = channel();
         let shared = Arc::new(Shared {
-            view:Mutex::new(view),snapshot:ArcSwapOption::empty(),alive:AtomicBool::new(true),
+            view:Mutex::new(view),snapshot:ArcSwapOption::empty(),sessions:AtomicU64::new(0),alive:AtomicBool::new(true),
             stop:AtomicBool::new(false),metrics:Mutex::new(RemoteMetrics::default()),
             errors:ErrorQueue::new(DEFAULT_ERROR_QUEUE_LIMITS),tx:tx.clone(),
         });
