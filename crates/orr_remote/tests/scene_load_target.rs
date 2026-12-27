@@ -144,3 +144,84 @@ fn reloading_the_same_scene_drops_proposals_only_when_asked() {
     host.call("scene.load", json!({"text": SCENE, "discard_unsaved": true})).unwrap();
     assert!(host.doc.list_proposals().is_empty());
 }
+
+/// A host whose level `a.scene.yaml` lies in a folder of its own, next to `b.scene.yaml`.
+fn host_with_folder() -> (Host, tempfile::TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = Host::new();
+    let own = folder.path().join("a.scene.yaml");
+    std::fs::rename(&host.file, &own).unwrap();
+    std::fs::write(folder.path().join("b.scene.yaml"), OTHER).unwrap();
+    host.file = own.clone();
+    host.limits.scene_path = Some(own);
+    host.limits.allow_scene_folder = true;
+    (host, folder)
+}
+
+#[test]
+fn a_level_of_the_folder_can_be_saved_and_no_other_file() {
+    let (mut host, folder) = host_with_folder();
+    assert_eq!(host.call("sim.state", json!({})).unwrap()["scene_folder"], json!(folder.path().display().to_string()));
+
+    let saved = host.call("scene.save", json!({"write": true, "path": "c.scene.yaml"})).unwrap();
+    let new = folder.path().join("c.scene.yaml");
+    assert_eq!(saved["written"], json!(new.display().to_string()));
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), SCENE);
+
+    std::fs::create_dir(folder.path().join("d.scene.yaml")).unwrap();
+    std::fs::create_dir(folder.path().join("sub")).unwrap();
+    let up = folder.path().join("sub").join("..").join("e.scene.yaml");
+    host.call("scene.save", json!({"write": true, "path": up.display().to_string()})).unwrap();
+    assert!(folder.path().join("e.scene.yaml").exists());
+
+    let outside = tempfile::tempdir().unwrap();
+    let mut names: Vec<String> = ["", ".", "..", ".scene.yaml", "main.rs", "x.yaml", "sub/x.scene.yaml", "../x.scene.yaml", "a:b.scene.yaml", "d.scene.yaml"].map(String::from).to_vec();
+    names.push(outside.path().join("x.scene.yaml").display().to_string());
+    for name in names {
+        let error = host.call("scene.save", json!({"write": true, "path": name, "overwrite": true})).unwrap_err();
+        assert_eq!(error.kind(), Some("not_a_level_file"), "{name}");
+    }
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_not_a_level() {
+    let (mut host, folder) = host_with_folder();
+    std::os::unix::fs::symlink("b.scene.yaml", folder.path().join("link.scene.yaml")).unwrap();
+    let error = host.call("scene.save", json!({"write": true, "path": "link.scene.yaml", "overwrite": true})).unwrap_err();
+    assert_eq!(error.kind(), Some("not_a_level_file"));
+}
+
+#[test]
+fn another_level_is_not_replaced_unasked() {
+    let (mut host, folder) = host_with_folder();
+    let other = || std::fs::read_to_string(folder.path().join("b.scene.yaml")).unwrap();
+    let error = host.call("scene.save", json!({"write": true, "path": "b.scene.yaml"})).unwrap_err();
+    assert_eq!(error.kind(), Some("scene_file_exists"));
+    assert_eq!(other(), OTHER);
+    host.call("scene.save", json!({"write": true, "path": "b.scene.yaml", "overwrite": true})).unwrap();
+    assert_eq!(other(), SCENE);
+
+    // Its own file needs no permission, unless the scene did not come from it.
+    host.call("scene.save", json!({"write": true, "path": "a.scene.yaml"})).unwrap();
+    host.call("scene.load", json!({"text": OTHER})).unwrap();
+    let error = host.call("scene.save", json!({"write": true, "path": "a.scene.yaml"})).unwrap_err();
+    assert_eq!(error.kind(), Some("not_from_scene_file"));
+    assert_eq!(host.disk(), SCENE);
+}
+
+#[test]
+fn a_scene_from_outside_the_folder_loads_without_its_file() {
+    let (mut host, _folder) = host_with_folder();
+    let loaded = host.call("scene.load", json!({"text": OTHER, "path": "/elsewhere/x.scene.yaml"})).unwrap();
+    assert_eq!(loaded["not_from_scene_file"], true);
+    let loaded = host.call("scene.load", json!({"text": OTHER, "path": "b.scene.yaml", "discard_unsaved": true})).unwrap();
+    assert!(loaded.get("not_from_scene_file").is_none(), "{loaded}");
+}
+
+#[test]
+fn a_host_that_does_not_offer_its_folder_does_not_say_so() {
+    let mut host = Host::new();
+    assert!(host.call("sim.state", json!({})).unwrap().get("scene_folder").is_none());
+}

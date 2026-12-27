@@ -79,7 +79,7 @@ const CLIENTS_EVERY: Duration = Duration::from_millis(500);
 const SYNC_ASK_EVERY: Duration = Duration::from_millis(50);
 /// How long a click in the 3D view waits for the entity map before it is dropped.
 const CLICK_WAIT: Duration = Duration::from_secs(2);
-/// Why a hosted game opens and saves no other file.
+/// Why some hosted games open and save no other file: an older engine, or a game on another machine.
 pub(crate) const ONE_LEVEL: &str = "This game reads and writes its own level file. Use Save";
 /// Why a hosted game has no proposal preview.
 pub(crate) const NO_PREVIEW: &str = "This game sends no frames, so a proposal cannot be previewed";
@@ -2121,6 +2121,19 @@ impl Editor {
         self.open_path(path)
     }
 
+    /// Whether Open scene and Save As can name a file. A hosted game says so, or keeps to one level.
+    pub(crate) fn picks_scene_file(&self) -> bool {
+        !self.game().is_hosted() || self.sim.scene_folder.is_some()
+    }
+
+    /// A name without a folder means a level next to the hosted game's own.
+    fn level_path(&self, path: &Path) -> PathBuf {
+        match &self.sim.scene_folder {
+            Some(folder) if self.game().is_hosted() => Path::new(folder).join(path),
+            _ => path.to_path_buf(),
+        }
+    }
+
     /// Replaces the document with a scene file. Refused in play mode and over unsaved edits.
     pub fn open_path(&mut self, path: &Path) -> bool {
         self.load_path(path, false)
@@ -2140,10 +2153,11 @@ impl Editor {
             self.error("clear the proposal preview before opening a scene");
             return false;
         }
-        if self.game().is_hosted() {
+        if !self.picks_scene_file() {
             self.error(ONE_LEVEL);
             return false;
         }
+        let path = &self.level_path(path);
         if self.game().has_pinned_scene() && self.path().as_deref() != Some(path) {
             self.error("Pinned terrain/navigation hosts are bound to their original scene directory. Open the other scene in a new local host");
             return false;
@@ -2206,10 +2220,11 @@ impl Editor {
 
     /// Saves the scene text to `path` and makes it the current path.
     pub fn save_as(&mut self, path: &Path) -> bool {
-        if self.game().is_hosted() {
+        if !self.picks_scene_file() {
             self.error(ONE_LEVEL);
             return false;
         }
+        let path = &self.level_path(path);
         if self.game().has_pinned_scene() {
             self.error("Pinned terrain/navigation scene paths are fixed for this host; use Save to preserve its pinned source directory");
             return false;

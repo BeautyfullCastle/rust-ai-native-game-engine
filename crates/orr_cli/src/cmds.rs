@@ -960,15 +960,23 @@ fn activity(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
 // ---- save, agents-md ----
 
 fn save(ctx: &mut Ctx, args: &[String]) -> Result<(), CliErr> {
-    let p = parse(args, &[("--write", false), ("--overwrite", false)], false)?;
+    let p = parse(args, &[("--write", false), ("--overwrite", false), ("--as", true)], false)?;
     no_operands(&p)?;
-    if p.has("--overwrite") && !p.has("--write") {
-        return Err(CliErr::Usage("usage: orr save [--write [--overwrite]]".into()));
+    if (p.has("--overwrite") || p.get("--as").is_some()) && !p.has("--write") {
+        return Err(CliErr::Usage("usage: orr save [--write [--as <level>] [--overwrite]]".into()));
     }
     if p.has("--write") {
         let mut params = json!({"write": true});
         if p.has("--overwrite") {
             params["overwrite"] = json!(true);
+        }
+        if let Some(name) = p.get("--as") {
+            // Other hosts would ignore the name and write their own file.
+            if ctx.call("sim.state", json!({}))?["scene_folder"].is_null() {
+                return Err(CliErr::Erp("this host writes its own scene file only; use `orr save > file.scene.yaml`".into()));
+            }
+            let name = if name.ends_with(".scene.yaml") { name.to_string() } else { format!("{name}.scene.yaml") };
+            params["path"] = json!(name);
         }
         let r = ctx.call("scene.save", params)?;
         let text = match r["written"].as_str() {

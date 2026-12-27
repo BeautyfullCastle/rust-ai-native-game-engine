@@ -203,7 +203,7 @@ impl EditorApp {
 
     pub(super) fn files_open_blocker(&self) -> Option<&'static str> {
         if self.editor.game().is_hosted() {
-            return Some(crate::editor::ONE_LEVEL);
+            return Some("Use File > Open scene for a level of the connected game");
         }
         if !self.can_open_scene() || self.ui.dialog.is_some() {
             return Some("Finish the current operation before opening a scene from Files");

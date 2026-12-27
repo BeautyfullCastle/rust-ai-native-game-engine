@@ -140,12 +140,17 @@ entities:
 
 /// A host like the one of `--erp`: it says it runs its user's own game, under the given name.
 fn serve<G: Game + 'static>(name: &'static str, level: &str, types: fn() -> TypeRegistry, file: &str) -> (LocalHost, String, PathBuf) {
-    let scene = common::temp_path(file);
+    serve_file::<G>(name, level, types, common::temp_path(file), false)
+}
+
+/// `folder`: clients may name the other levels next to `scene`.
+fn serve_file<G: Game + 'static>(name: &'static str, level: &str, types: fn() -> TypeRegistry, scene: PathBuf, folder: bool) -> (LocalHost, String, PathBuf) {
     std::fs::write(&scene, level).unwrap();
     let path = scene.clone();
     let host = LocalHost::spawn::<G>(move || {
         let mut cfg = ServerConfig::new(Auth::DevNoAuth);
         cfg.limits.scene_path = Some(path.clone());
+        cfg.limits.allow_scene_folder = folder;
         cfg.limits.game = GameHooks { user_game: true, ..GameHooks::new(name) };
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let doc = EditorDoc::from_yaml(&text, types(), Simulation::<G>::build_registry(), 1).map_err(|e| e.to_string())?;
@@ -245,7 +250,7 @@ fn a_game_of_ones_own_is_read_edited_undone_and_saved() {
     ed.sync();
     assert_eq!(ed.rows().len(), 2);
 
-    // Only its own level file, by name too.
+    // This host keeps to its own level file (an older engine, or a game on another machine).
     assert!(!ed.save_as(&scene.with_extension("other.yaml")));
     assert!(!ed.open_path(&scene.with_extension("other.yaml")));
     assert!(ed.is_dirty());
@@ -257,6 +262,60 @@ fn a_game_of_ones_own_is_read_edited_undone_and_saved() {
     // A second start reads the saved level.
     let types = custom_types();
     EditorDoc::from_yaml(&text, types, Simulation::<Custom>::build_registry(), 1).expect("the saved level loads");
+}
+
+#[test]
+fn another_level_of_the_game_is_saved_and_opened() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = folder.path().join("level.scene.yaml");
+    let second = folder.path().join("second.scene.yaml");
+    let (_host, url, _) = serve_file::<Custom>("Custom", CUSTOM_LEVEL, custom_types, first.clone(), true);
+    let mut ed = attach(&url);
+    let stats_of = Owner::Component("Stats".into());
+    let hero = target_named(&ed, "hero");
+    assert!(ed.select_named("hero"));
+    ed.sync();
+    assert!(ed.set_field(&stats_of, "hp", Value::Int(55)));
+
+    // A bare name is a level next to the game's own, and Save goes on with it.
+    assert!(ed.save_as(std::path::Path::new("second.scene.yaml")), "{:?}", errors(&ed));
+    ed.sync();
+    assert_eq!(ed.path(), Some(second.clone()));
+    assert!(!ed.is_dirty());
+    assert!(ed.select_named("hero"));
+    ed.sync();
+    assert!(ed.set_field(&stats_of, "hp", Value::Int(56)));
+    assert!(ed.save(), "{:?}", errors(&ed));
+    assert!(std::fs::read_to_string(&second).unwrap().contains("hp: 56"));
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), CUSTOM_LEVEL);
+
+    // The first level again: refused over an unsaved edit, then read and written as itself.
+    assert!(ed.spawn_entity());
+    ed.sync();
+    assert!(!ed.open_path(&first));
+    assert!(ed.open_path_discarding(&first), "{:?}", errors(&ed));
+    ed.sync();
+    assert_eq!((ed.path(), ed.rows().len(), ed.is_dirty()), (Some(first.clone()), 2, false));
+    assert_eq!(field(&mut ed, &hero, "Stats", "hp"), Value::Int(10));
+    assert!(!ed.save_as(&second), "another level is not replaced");
+    assert!(std::fs::read_to_string(&second).unwrap().contains("hp: 56"));
+
+    // The game plays the level that is open.
+    assert!(ed.open_path(&second), "{:?}", errors(&ed));
+    ed.step(3);
+    ed.sync();
+    assert_eq!(ed.mode(), Mode::Play);
+    assert_eq!(field(&mut ed, &hero, "Stats", "hp"), Value::Int(56));
+    assert!(!ed.open_path(&first), "not while it plays");
+    ed.stop();
+
+    // A file that is no level of this game changes nothing.
+    let bad = folder.path().join("bad.scene.yaml");
+    std::fs::write(&bad, CUSTOM_LEVEL.replace("Stats:", "Unknown:")).unwrap();
+    ed.sync();
+    assert!(!ed.open_path(&bad));
+    ed.sync();
+    assert_eq!((ed.path(), ed.rows().len()), (Some(second), 2));
 }
 
 #[test]

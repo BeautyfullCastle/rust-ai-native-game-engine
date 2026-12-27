@@ -1964,7 +1964,7 @@ impl EditorApp {
                     self.ui.dialog = Some(Dialog { kind: DialogKind::OpenMesh, text: String::new() });
                     ui.close();
                 }
-                let own_file = !self.editor.game().is_hosted();
+                let own_file = self.editor.picks_scene_file();
                 if ui.add_enabled(own_file && !self.package_work_pending() && !self.hazard_export_busy(), IconButton::new(Icon::Folder, "Open scene\u{2026}").menu()).on_disabled_hover_text(crate::editor::ONE_LEVEL).clicked() {
                     let text = self.editor.path().map(|p| p.display().to_string()).unwrap_or_default();
                     self.ui.dialog = Some(Dialog { kind: DialogKind::Open, text });
@@ -2054,7 +2054,7 @@ impl EditorApp {
                 #[cfg(feature="scenery")]
                 {
                     ui.separator();
-                    if ui.add_enabled(!self.editor.game().is_hosted(), IconButton::plain("Forest Valley scene\u{2026}")).on_disabled_hover_text(crate::editor::ONE_LEVEL).clicked() {
+                    if ui.add_enabled(!self.editor.game().is_hosted(), IconButton::plain("Forest Valley scene\u{2026}")).on_disabled_hover_text("Not available for a connected game").clicked() {
                         self.scenery.open = true;
                         ui.close();
                     }

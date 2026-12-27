@@ -51,8 +51,10 @@ fn config(setup: &Setup, game: &str, scene: PathBuf) -> Result<ServerConfig, Str
     cfg.bind = setup.bind;
     cfg.limits.player_count = setup.players;
     cfg.limits.tick_rate = setup.tick_rate;
-    // The only file `orr save --write` can write; clients cannot name another one.
-    cfg.limits.scene_path = Some(scene);
+    // What `orr save --write` writes. Clients on this machine may name another level next to it.
+    // Absolute, because such a client may run in another folder.
+    cfg.limits.scene_path = Some(std::path::absolute(&scene).unwrap_or(scene));
+    cfg.limits.allow_scene_folder = setup.bind.ip().is_loopback();
     cfg.limits.game = GameHooks { user_game: true, ..GameHooks::new(game) };
     Ok(cfg)
 }
