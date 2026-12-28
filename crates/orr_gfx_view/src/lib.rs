@@ -72,6 +72,25 @@ pub struct PlacedJoint {
     pub axis: Option<[f32; 3]>,
 }
 
+impl PlacedJoint {
+    /// Draws the marker of the joint: a line between its anchors with a cross at the first one
+    /// and, for a joint with an axis, a line along it.
+    pub fn draw(&self, list: &mut RenderList3D, width: f32, color: [f32; 4], axis_color: [f32; 4]) {
+        let p = self.anchor_a;
+        list.line(p, self.anchor_b, width, color);
+        for axis in 0..3 {
+            let mut offset = [0.0; 3];
+            offset[axis] = 0.12;
+            list.line([p[0] - offset[0], p[1] - offset[1], p[2] - offset[2]], [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]], width, color);
+        }
+        if let Some(axis) = self.axis {
+            let length = axis.iter().map(|c| c * c).sum::<f32>().sqrt().max(1.0e-6);
+            let end = |s: f32| std::array::from_fn(|i| p[i] + axis[i] / length * s);
+            list.line(end(-0.6), end(0.6), width, axis_color);
+        }
+    }
+}
+
 /// What a scene says about its lighting and its final picture, in renderer terms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneLook {
@@ -604,23 +623,12 @@ impl SceneLook {
     fn draw_joint_markers(&self, list: &mut RenderList3D, selected: Option<Entity>) {
         for joint in &self.joints {
             let width = if selected == Some(joint.entity) { 3.0 } else { 1.5 };
-            let color = [0.2, 0.9, 1.0, 1.0];
-            let p = joint.anchor_a;
-            list.line(p, joint.anchor_b, width, color);
-            for axis in 0..3 {
-                let mut offset = [0.0; 3];
-                offset[axis] = 0.12;
-                list.line([p[0] - offset[0], p[1] - offset[1], p[2] - offset[2]], [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]], width, color);
-            }
-            if let Some(axis) = joint.axis {
-                let length = axis.iter().map(|c| c * c).sum::<f32>().sqrt().max(1.0e-6);
-                let end = |s: f32| std::array::from_fn(|i| p[i] + axis[i] / length * s);
-                list.line(end(-0.6), end(0.6), width, [1.0, 0.5, 0.1, 1.0]);
-            }
+            joint.draw(list, width, [0.2, 0.9, 1.0, 1.0], [1.0, 0.5, 0.1, 1.0]);
         }
     }
 
-    fn draw_light_markers(&self, list: &mut RenderList3D, selected: Option<Entity>) {
+    /// The light part of [`SceneLook::draw_markers`], for a view that draws the joints itself.
+    pub fn draw_light_markers(&self, list: &mut RenderList3D, selected: Option<Entity>) {
         for placed in &self.lights {
             let light = &placed.light;
             let highlight = selected == Some(placed.entity);

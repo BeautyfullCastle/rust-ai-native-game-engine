@@ -23,6 +23,7 @@ use crate::viewport3d::YardFrame;
 
 const BODY: &str = "orr_physics3d::Body";
 const COLLIDER: &str = "orr_physics3d::Collider";
+const JOINT: &str = "orr_physics3d::Joint";
 const MAX_ARRAY_BYTES: usize = 1 << 20;
 const MAX_ELEMENTS: usize = 4096;
 /// The limit of a text field whose schema states none.
@@ -248,6 +249,32 @@ fn tagged(variants: &[J]) -> Result<TypeDesc, String> {
     }))
 }
 
+/// The joints of a `world.query` result, added once every body they may name is in the frame. A host
+/// names a body by GUID, or by handle when it has none; the frame of the editor knows neither.
+#[derive(Default)]
+struct Joints<'a> {
+    names: BTreeMap<&'a str, Entity>,
+    found: Vec<(Entity, Value, &'a J)>,
+}
+
+impl<'a> Joints<'a> {
+    /// Notes the names a host gives an entity.
+    fn name(&mut self, entity: &'a J, local: Entity) {
+        self.names.extend(["handle", "guid"].into_iter().filter_map(|key| Some((entity[key].as_str()?, local))));
+    }
+
+    fn add_to(self, frame: &mut Frame, types: &TypeRegistry, component: &str) {
+        for (local, mut joint, json) in self.found {
+            let Value::Struct(fields) = &mut joint else { continue };
+            for (name, value) in fields.iter_mut().filter(|(name, _)| name == "a" || name == "b") {
+                let body = json[name.as_str()].as_str().and_then(|body| self.names.get(body));
+                *value = Value::Entity(body.copied().unwrap_or(Entity::NONE));
+            }
+            let _ = types.add_component_value(frame, local, component, &joint);
+        }
+    }
+}
+
 /// The bodies of a `world.query` result (with values), as the 3D view draws them. Entities keep the
 /// handles of the host, so picking and selection name the host's entities.
 pub(crate) fn bodies_frame(query: &J, singletons: &[(String, Value)], types: &TypeRegistry) -> YardFrame {
@@ -258,23 +285,36 @@ pub(crate) fn bodies_frame(query: &J, singletons: &[(String, Value)], types: &Ty
         let _ = types.set_singleton_field(&mut frame, name, "", value.clone());
     }
     let mut hosts: BTreeMap<Entity, Entity> = BTreeMap::new();
+    let mut joints = Joints::default();
     for entity in query["entities"].as_array().into_iter().flatten() {
         let Some(host) = entity["handle"].as_str().and_then(orr_remote::json::parse_handle) else { continue };
         let Some(values) = entity["values"].as_object() else { continue };
         let local = frame.spawn();
         hosts.insert(local, host);
-        for (name, value) in values {
+        joints.name(entity, local);
+        for (name, json) in values {
             let Some(info) = types.get(name) else { continue };
-            let Ok(value) = json_to_value(info.desc(), value, false) else { continue };
+            let Ok(value) = json_to_value(info.desc(), json, false) else { continue };
+            if name == JOINT {
+                joints.found.push((local, value, json));
+                continue;
+            }
             // Components of the user's own types are not in this frame and are not drawn.
             let _ = types.add_component_value(&mut frame, local, name, &value);
         }
     }
+    joints.add_to(&mut frame, types, JOINT);
     let mut yard = YardFrame::extract(FrameView::of(&frame));
     let host = |local: Entity| hosts.get(&local).copied().unwrap_or(local);
     yard.items.iter_mut().for_each(|item| item.entity = host(item.entity));
     yard.poses.iter_mut().for_each(|pose| pose.0 = host(pose.0));
     yard.view_refs.iter_mut().for_each(|place| place.entity = host(place.entity));
+    yard.waters.iter_mut().for_each(|water| water.entity = host(water.entity));
+    yard.scatters.iter_mut().for_each(|scatter| scatter.entity = host(scatter.entity));
+    if let Some(look) = &mut yard.look {
+        look.lights.iter_mut().for_each(|light| light.entity = host(light.entity));
+        look.joints.iter_mut().for_each(|joint| joint.entity = host(joint.entity));
+    }
     if let Some((camera, unseen)) = &mut yard.camera {
         camera.entity = host(camera.entity);
         unseen.iter_mut().for_each(|e| *e = host(*e));

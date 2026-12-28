@@ -224,3 +224,70 @@ fn a_preview_draws_and_marks_the_staged_joints() {
     assert_eq!(drawn(&list, pin.a, pin.b), [viewport::JOINT_COLOR]);
     assert_eq!(count(&list, viewport::PREVIEW_GHOST), 0);
 }
+
+/// The colors of the lines from `a` to `b`.
+#[allow(clippy::float_arithmetic)]
+fn lines_between(list: &orr_render::RenderList3D, a: [f32; 3], b: [f32; 3]) -> Vec<[f32; 4]> {
+    let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+    list.lines.iter().filter(|line| near(line.a, a) && near(line.b, b)).map(|line| line.color).collect()
+}
+
+/// The 3D view marks the joints of a proposal like the 2D view does.
+#[test]
+fn a_3d_preview_marks_the_staged_joints() {
+    use orr_editor::game::EditorGame;
+    let scene = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/joints_demo.scene.yaml");
+    let mut ed = Editor::open_game(std::path::Path::new(scene), EditorGame::Yard3D).unwrap();
+    ed.sync();
+    let guid = |ed: &Editor, name: &str| guid_named(ed, name).to_string();
+    let base = |name: &str| {
+        let entity = ed.entity_of(&Target::Guid(guid_named(&ed, name))).unwrap();
+        *ed.yard_frame().look.as_ref().unwrap().joints.iter().find(|joint| joint.entity == entity).unwrap()
+    };
+    let [slider, spring, hinge, cone] = ["prismatic", "spring", "hinge_motor", "ball_cone"].map(base);
+    let up = |at: [f32; 3], by: f32| [at[0], at[1] + by, at[2]];
+    let joint = "orr_physics3d::Joint";
+    let rope = json!({joint: {"a": guid(&ed, "rail"), "b": guid(&ed, "hinge_post"), "anchor_a": [0, 0, 0], "anchor_b": [0, 0, 0], "length": 9, "kind": "rope", "flags": [],
+        "axis_a": [0, 0, 0], "lower": 0, "upper": 0, "motor_speed": 0, "max_motor_torque": 0, "swing": 0}});
+    let ops = json!([
+        {"op": "patch", "entity": guid(&ed, "ball_cone"), "component": joint, "path": "anchor_a", "value": [0, 2, 0]},
+        {"op": "despawn", "entity": guid(&ed, "hinge_motor")},
+        {"op": "patch", "entity": guid(&ed, "prismatic"), "component": joint, "path": "b", "value": null},
+        {"op": "patch", "entity": guid(&ed, "spring_weight"), "component": "orr_physics3d::Body", "path": "pos", "value": [20, 1, 0]},
+        {"op": "spawn", "name": "rope", "components": rope},
+    ]);
+    let agent = ed.agent_client("claude").unwrap();
+    let id = agent.call("proposal.begin", json!({"label": "joints"})).unwrap()["id"].as_str().unwrap().to_string();
+    agent.call("proposal.apply", json!({"id": id, "ops": ops})).unwrap();
+    ed.sync();
+    assert!(ed.set_preview(Some(id)));
+    // The staged frame and its rows come in separate answers.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while ed.staged_yard().is_none() {
+        assert!(std::time::Instant::now() < end, "the staged scene");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        ed.sync();
+    }
+    let drawn = |ed: &Editor| {
+        let mut list = orr_render::RenderList3D::default();
+        ed.draw_preview_joints(&mut list);
+        list
+    };
+    let list = drawn(&ed);
+    // Changed: at its new place, with a ghost at the old one.
+    assert_eq!(lines_between(&list, up(cone.anchor_a, 2.0), cone.anchor_b), [viewport::PREVIEW_CHANGED]);
+    assert_eq!(lines_between(&list, cone.anchor_a, cone.anchor_b), [viewport::PREVIEW_GHOST]);
+    // Removed, and left without a body.
+    assert_eq!(lines_between(&list, hinge.anchor_a, hinge.anchor_b), [viewport::PREVIEW_GHOST]);
+    assert_eq!(lines_between(&list, slider.anchor_a, slider.anchor_b), [viewport::PREVIEW_GHOST]);
+    // Added.
+    assert_eq!(lines_between(&list, slider.anchor_a, hinge.anchor_a), [viewport::PREVIEW_ADDED]);
+    // The spring only follows its body: no mark, until it is selected.
+    assert_eq!(lines_between(&list, spring.anchor_a, [20.0, 1.0, 0.0]), [viewport::JOINT_COLOR]);
+    assert_eq!(lines_between(&list, spring.anchor_a, spring.anchor_b), Vec::<[f32; 4]>::new());
+    assert!(ed.select_named("spring"));
+    assert_eq!(lines_between(&drawn(&ed), spring.anchor_a, [20.0, 1.0, 0.0]), [viewport::HIGHLIGHT]);
+
+    assert!(ed.set_preview(None));
+    assert!(drawn(&ed).lines.is_empty(), "without a preview the scene draws its own joints");
+}

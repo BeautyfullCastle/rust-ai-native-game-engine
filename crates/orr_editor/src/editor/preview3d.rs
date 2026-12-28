@@ -3,12 +3,14 @@
 use std::collections::BTreeMap;
 
 use orr_ecs::Entity;
+use orr_gfx_view::PlacedJoint;
 use orr_reflect::Guid;
+use orr_render::RenderList3D;
 use orr_view::{Quat, RenderItem3, Shape3, Style3, Transform3, Vec3};
 
 use super::Editor;
 use crate::model::{EntityRow, Target};
-use crate::viewport::{preview_marks, PREVIEW_ADDED, PREVIEW_CHANGED, PREVIEW_GHOST};
+use crate::viewport::{joint_marks, preview_marks, PREVIEW_ADDED, PREVIEW_CHANGED, PREVIEW_GHOST};
 use crate::viewport3d::YardFrame;
 
 /// The most entities one proposal marks: a mark can take a hundred lines.
@@ -97,5 +99,23 @@ impl Editor {
             marks.extend(selected.map(|item| mark(item, SELECTED)));
         }
         marks
+    }
+
+    /// Draws the joints of the previewed proposal at their staged places, with the marks of the 2D
+    /// view: changed, added, and a ghost at the old place or of a joint that is gone.
+    pub fn draw_preview_joints(&self, list: &mut RenderList3D) {
+        fn joints(yard: &YardFrame) -> &[PlacedJoint] {
+            yard.look.as_ref().map_or(&[], |look| &look.joints)
+        }
+        let Some((preview, staged)) = self.staged().and_then(|p| Some((p, p.yard.as_ref()?))) else { return };
+        let (changed, added, removed) = self.details.get(&preview.id).map(|detail| preview_marks(&detail.summary)).unwrap_or_default();
+        let selected = match &self.selection {
+            Some(Target::Guid(guid)) => preview.rows.iter().find(|row| row.guid.as_ref() == Some(guid)).map(|row| row.entity),
+            _ => None,
+        };
+        let place = |joint: &PlacedJoint| (joint.entity, (joint.anchor_a, joint.anchor_b, joint.axis));
+        for mark in joint_marks((joints(staged), &preview.rows), (joints(&self.yard_frame), &self.rows), [&changed, &added, &removed], selected, place) {
+            mark.joint.draw(list, mark.width, mark.color, mark.axis_color);
+        }
     }
 }

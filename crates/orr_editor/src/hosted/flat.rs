@@ -183,9 +183,7 @@ pub(crate) fn scene(query: &J, places: &[Place], types: &TypeRegistry, physics: 
 fn physics_views(query: &J, types: &TypeRegistry) -> (Vec<Drawable>, Vec<JointView>) {
     let mut frame = Frame::new(component_registry());
     let mut hosts: BTreeMap<Entity, Entity> = BTreeMap::new();
-    // A joint names its bodies by GUID, or by handle when a body has none.
-    let mut names: BTreeMap<&str, Entity> = BTreeMap::new();
-    let mut joints = Vec::new();
+    let mut joints = super::Joints::default();
     for entity in query["entities"].as_array().into_iter().flatten() {
         let Some(handle) = entity["handle"].as_str() else { continue };
         let (Some(host), Some(values)) = (orr_remote::json::parse_handle(handle), entity["values"].as_object()) else { continue };
@@ -196,23 +194,15 @@ fn physics_views(query: &J, types: &TypeRegistry) -> (Vec<Drawable>, Vec<JointVi
         }
         let local = frame.spawn();
         hosts.insert(local, host);
-        names.insert(handle, local);
-        names.extend(entity["guid"].as_str().map(|guid| (guid, local)));
+        joints.name(entity, local);
         for name in [BODY, COLLIDER] {
             if let Some(value) = value(name) {
                 let _ = types.add_component_value(&mut frame, local, name, &value);
             }
         }
-        joints.extend(joint.map(|joint| (local, joint, &values[JOINT])));
+        joints.found.extend(joint.map(|joint| (local, joint, &values[JOINT])));
     }
-    for (local, mut joint, json) in joints {
-        let Value::Struct(fields) = &mut joint else { continue };
-        for (name, value) in fields.iter_mut().filter(|(name, _)| name == "a" || name == "b") {
-            let body = json[name.as_str()].as_str().and_then(|body| names.get(body));
-            *value = Value::Entity(body.copied().unwrap_or(Entity::NONE));
-        }
-        let _ = types.add_component_value(&mut frame, local, JOINT, &joint);
-    }
+    joints.add_to(&mut frame, types, JOINT);
     let view = FrameView::of(&frame);
     let (mut shapes, mut joints) = (body_views(view), joint_views(view));
     shapes.iter_mut().for_each(|shape| shape.entity = hosts[&shape.entity]);

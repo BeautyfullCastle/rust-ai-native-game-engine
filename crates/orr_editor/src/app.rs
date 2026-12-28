@@ -3388,7 +3388,12 @@ impl EditorApp {
         }
         // Lights have no body to draw: a marker shows where each one is and where it points.
         if let Some(look) = &self.editor.shown_yard_frame().look {
-            look.draw_markers(&mut list, marked);
+            if self.editor.staged_yard().is_some() {
+                self.editor.draw_preview_joints(&mut list);
+                look.draw_light_markers(&mut list, marked);
+            } else {
+                look.draw_markers(&mut list, marked);
+            }
             if look.dropped_lights > 0 {
                 ui.painter().text(
                     rect.left_top() + egui::vec2(8.0, 8.0),
