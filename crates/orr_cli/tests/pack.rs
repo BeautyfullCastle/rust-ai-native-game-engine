@@ -89,9 +89,10 @@ fn packs_the_program_and_data_and_never_overwrites() {
     assert_eq!(code(&out), 0, "{}", err(&out));
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stdout is only the JSON");
     assert_eq!(json["program"], program("tiny"));
-    assert_eq!(json["files"].as_array().unwrap().len(), 3, "{json}");
+    let files: Vec<&str> = json["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    assert_eq!(files[..4], [program("tiny").as_str(), "assets/sub/sound.wav", "scenes/level.scene.yaml", "licenses/LICENSES.txt"]);
     let packed = tmp.path().join("받은 폴더/내 게임");
-    assert_eq!(names(&packed), ["assets".to_string(), "scenes".to_string(), program("tiny")]);
+    assert_eq!(names(&packed), ["assets".to_string(), "licenses".to_string(), "scenes".to_string(), program("tiny")]);
     assert_eq!(fs::read_to_string(packed.join("assets/sub/sound.wav")).unwrap(), "two");
     assert_eq!(names(&tmp.path().join("받은 폴더")), ["내 게임"], "no temporary folder is left");
     let bytes = fs::read(packed.join(program("tiny"))).unwrap();
@@ -107,6 +108,52 @@ fn packs_the_program_and_data_and_never_overwrites() {
     assert_eq!(code(&out), 1, "{}", err(&out));
     assert!(err(&out).contains("already exists"), "{}", err(&out));
     assert_eq!(fs::read_to_string(packed.join("scenes/level.scene.yaml")).unwrap(), "kept");
+}
+
+#[test]
+fn lists_the_licenses_of_what_is_in_the_program() {
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path().join("game");
+    stand_in(&game, "fn main() {}\n");
+    let krate = |name: &str, more: &str| {
+        write(&tmp.path().join(name).join("Cargo.toml"), &format!("[package]\nname = \"{name}\"\nversion = \"1.2.3\"\nedition = \"2021\"\n{more}"));
+        write(&tmp.path().join(name).join("src/lib.rs"), "");
+    };
+    let path = |name: &str| format!("{name} = {{ path = \"../{name}\" }}\n");
+    let more = format!(
+        "{}[build-dependencies]\n{}[dev-dependencies]\n{}[workspace]\n",
+        ["mine", "with_file", "no_file", "unclear"].map(path).concat(),
+        path("only_build"),
+        path("only_dev")
+    );
+    let manifest = fs::read_to_string(game.join("Cargo.toml")).unwrap().replace("[workspace]\n", &more);
+    write(&game.join("Cargo.toml"), &manifest);
+    write(&game.join("build.rs"), "fn main() {}\n");
+    krate("mine", "");
+    krate("with_file", "license = \"MIT\"\nrepository = \"https://example.com/with\"\n[dependencies]\ndeeper = { path = \"../deeper\" }\n");
+    krate("deeper", "license-file = \"legal/terms.txt\"\n");
+    krate("no_file", "license = \"MIT\"\nauthors = [\"Ann Author\"]\n");
+    krate("unclear", "license = \"MPL-2.0\"\n");
+    krate("only_build", "license = \"MIT\"\n");
+    krate("only_dev", "license = \"MIT\"\n");
+    write(&tmp.path().join("with_file/LICENSE-MIT"), "Shared text\nof two crates\n");
+    write(&tmp.path().join("with_file/.licenses/Older"), "Older terms\n");
+    write(&tmp.path().join("deeper/legal/terms.txt"), "Shared text of\r\ntwo crates");
+
+    let out = orr(&game, &["pack"], &[]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    assert!(err(&out).contains("no license text found for unclear 1.2.3; add it"), "{}", err(&out));
+    let text = fs::read_to_string(game.join("dist/tiny/licenses/LICENSES.txt")).unwrap();
+    assert!(text.contains("\nwith_file 1.2.3 | MIT | https://example.com/with\n"), "{text}");
+    assert!(text.contains("\ndeeper 1.2.3 | see its text below\n"), "{text}");
+    assert!(text.contains("\nunclear 1.2.3 | MPL-2.0\n"), "{text}");
+    assert!(text.contains("\ndeeper 1.2.3, with_file 1.2.3\n\nShared text"), "{text}");
+    assert!(text.contains("\nwith_file 1.2.3\n\nOlder terms\n"), "{text}");
+    assert_eq!(text.matches("Shared text").count(), 1, "{text}");
+    assert!(text.contains("Copyright (c) Ann Author\n\nPermission is hereby granted"), "{text}");
+    for absent in ["mine", "orr_app", "only_build", "only_dev", "tiny"] {
+        assert!(!text.contains(absent), "'{absent}' is listed: {text}");
+    }
 }
 
 #[test]
@@ -162,11 +209,19 @@ fn packs_a_project_made_by_orr_new() {
     let out = orr(tmp.path(), &["pack", "game"], &[("CARGO_TARGET_DIR", target)]);
     assert_eq!(code(&out), 0, "{}", err(&out));
     let packed = tmp.path().join("game/dist/game");
-    assert_eq!(names(&packed), [program("game"), "scenes".to_string()]);
+    assert_eq!(names(&packed), [program("game"), "licenses".to_string(), "scenes".to_string()]);
     assert_eq!(
         fs::read(packed.join("scenes/level.scene.yaml")).unwrap(),
         fs::read(tmp.path().join("game/scenes/level.scene.yaml")).unwrap()
     );
+    let licenses = fs::read_to_string(packed.join("licenses/LICENSES.txt")).unwrap();
+    // The engine's own terms, a crate's text, and the text of a crate that is published without one.
+    for text in ["Required Notice: Copyright", "PolyForm Noncommercial License 1.0.0", "\norr_app ", "\nwinit ", "Copyright (c) Kristijan Sedlak"] {
+        assert!(licenses.contains(text), "'{text}' is missing");
+    }
+    assert!(!licenses.contains("\nserde_derive "), "a compiler plugin is not in the program");
+    assert_no_private_text(licenses.as_bytes(), &[tmp.path(), &repo]);
+    assert!(!err(&out).contains("no license text"), "{}", err(&out));
     let bytes = fs::read(packed.join(program("game"))).unwrap();
     assert_no_private_text(&bytes, &[tmp.path(), &repo]);
 }
