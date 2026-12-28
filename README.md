@@ -45,7 +45,7 @@ cd C:\Games\my_game
 cargo run --profile iterate
 ```
 
-친구에게 줄 폴더는 프로젝트 폴더에서 `orr pack`으로 만듭니다. `dist\my_game`에 릴리스 실행 파일과 `scenes`·`assets` 폴더가 모이며, 받는 사람은 폴더를 통째로 받아 `my_game.exe`를 더블클릭합니다.
+친구에게 줄 폴더는 프로젝트 폴더에서 `orr pack`으로 만듭니다. `dist\my_game`에 릴리스 실행 파일과 `scenes`·`assets` 폴더, 함께 주어야 하는 라이선스 고지(`licenses`)가 모이며, 받는 사람은 폴더를 통째로 받아 `my_game.exe`를 더블클릭합니다.
 
 ```powershell
 C:\orrery\target\release\orr.exe pack

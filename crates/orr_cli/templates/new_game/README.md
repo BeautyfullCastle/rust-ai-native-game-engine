@@ -51,7 +51,8 @@ orr pack
 ```
 
 `orr` is the engine tool that made this project. If it is not on your PATH, type its full path.
-Builds a release version into `dist/{{name}}`: the program and the `scenes` and `assets` folders.
+Builds a release version into `dist/{{name}}`: the program, the `scenes` and `assets` folders,
+and `licenses` with the license texts players must get.
 Give the whole folder to the player, who double-clicks the program. `orr help pack` has the details.
 
 ## Play over the network

@@ -9,10 +9,13 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value as J};
 
+use crate::licenses::{self, Notices};
 use crate::{args, out, CliErr};
 
 /// The project folders copied next to the program.
 const DATA_FOLDERS: [&str; 2] = ["assets", "scenes"];
+/// The folder with the license notices, next to the program.
+const LICENSES: &str = "licenses";
 const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 const STATIC_CRT: &str = "-Ctarget-feature=+crt-static";
 
@@ -34,9 +37,16 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
     if let Some(data) = data_folder_holding(&project, &dest) {
         return Err(CliErr::Erp(format!("the output folder cannot be inside '{data}', which is copied into it")));
     }
+    let notices = read_licenses(&project)?;
     eprintln!("building '{name}' in release (a first build compiles the engine and takes several minutes)");
     let program = build(&project, &game)?;
-    let (files, bytes) = assemble(&project, &program, &dest)?;
+    let (files, bytes) = assemble(&project, &program, &notices, &dest)?;
+    if !notices.unknown.is_empty() {
+        eprintln!("warning: no license text found for {}; add it to {LICENSES} before you share the game", notices.unknown.join(", "));
+    }
+    if notices.rust.is_none() {
+        eprintln!("warning: this Rust toolchain has no COPYRIGHT-library.html, so the notices of its standard library are missing in {LICENSES}");
+    }
     let program_name = program.file_name().unwrap_or_default().to_string_lossy().into_owned();
     if as_json {
         out(&json!({"folder": dest.to_string_lossy(), "program": program_name, "files": files, "bytes": bytes}).to_string());
@@ -96,15 +106,7 @@ fn read_project(project: &Path) -> Result<Game, CliErr> {
     if !manifest.is_file() {
         return Err(not_a_game("it has no Cargo.toml"));
     }
-    let output = cargo(project)
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(cargo_error)?;
-    if !output.status.success() {
-        return Err(CliErr::Erp(format!("cargo cannot read the project in {shown}; its message is above")));
-    }
-    let metadata: J = serde_json::from_slice(&output.stdout).map_err(|e| CliErr::Erp(format!("cannot read cargo metadata: {e}")))?;
+    let metadata = metadata(project, &["--no-deps"])?;
     let wanted = fs::canonicalize(&manifest).ok();
     let package = metadata["packages"]
         .as_array()
@@ -142,6 +144,22 @@ fn read_project(project: &Path) -> Result<Game, CliErr> {
         .map(|path| path.parent().filter(|p| p.ends_with("crates")).and_then(Path::parent).unwrap_or(path).to_path_buf())
         .collect();
     Ok(Game { program, engine, target: metadata["target_directory"].as_str().map(PathBuf::from) })
+}
+
+/// The license notices of what the build links into the program.
+fn read_licenses(project: &Path) -> Result<Notices, CliErr> {
+    let toolchain = licenses::toolchain(project)?;
+    let platform = if cfg!(windows) { WINDOWS_TARGET } else { &toolchain.host };
+    licenses::collect(&metadata(project, &["--filter-platform", platform])?, &toolchain)
+}
+
+fn metadata(project: &Path, args: &[&str]) -> Result<J, CliErr> {
+    let output =
+        cargo(project).args(["metadata", "--format-version", "1"]).args(args).stderr(Stdio::inherit()).output().map_err(cargo_error)?;
+    if !output.status.success() {
+        return Err(CliErr::Erp(format!("cargo cannot read the project in {}; its message is above", project.display())));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|e| CliErr::Erp(format!("cannot read cargo metadata: {e}")))
 }
 
 /// The builder's folders, which panic messages would carry into the program. A later entry wins.
@@ -226,7 +244,7 @@ fn refuse_existing(dest: &Path) -> Result<(), CliErr> {
 }
 
 /// Fills a temporary folder next to `dest` and renames it, so `dest` is never half made.
-fn assemble(project: &Path, program: &Path, dest: &Path) -> Result<(Vec<String>, u64), CliErr> {
+fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path) -> Result<(Vec<String>, u64), CliErr> {
     let failed = |what: &Path, e: std::io::Error| CliErr::Erp(format!("cannot pack {}: {e}", what.display()));
     let parent = dest.parent().ok_or_else(|| CliErr::Erp(format!("{} is not a usable output folder", dest.display())))?;
     fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
@@ -241,6 +259,15 @@ fn assemble(project: &Path, program: &Path, dest: &Path) -> Result<(Vec<String>,
         if fs::symlink_metadata(&source).is_ok() {
             copy_tree(&source, &stage.path().join(data), data, &mut files, &mut bytes)?;
         }
+    }
+    let folder = stage.path().join(LICENSES);
+    fs::create_dir(&folder).map_err(|e| failed(&folder, e))?;
+    fs::write(folder.join("LICENSES.txt"), &notices.text).map_err(|e| failed(&folder, e))?;
+    bytes += notices.text.len() as u64;
+    files.push(format!("{LICENSES}/LICENSES.txt"));
+    if let Some(rust) = &notices.rust {
+        bytes += fs::copy(rust, folder.join("rust-standard-library.html")).map_err(|e| failed(rust, e))?;
+        files.push(format!("{LICENSES}/rust-standard-library.html"));
     }
     refuse_existing(dest)?;
     fs::rename(stage.path(), dest).map_err(|e| failed(dest, e))?;

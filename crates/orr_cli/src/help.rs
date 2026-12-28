@@ -76,6 +76,11 @@ Give the whole folder to the player, who double-clicks the program. Put every fi
 while it runs under `assets` or `scenes`, and open it relative to the program's folder, as
 `data_file` in an `orr new` project does. Nothing else of the project is copied.
 
+The folder `licenses` holds the license texts of the engine, of every crate in the program and of the
+Rust standard library. Most of these licenses require that players get them, so leave it in place.
+A warning names a crate without a license text. Licenses of your own files under `assets` are yours to
+add. The engine's license (PolyForm Noncommercial) allows only noncommercial use.
+
 Windows: an x86-64 MSVC build with a static C runtime, so the player needs neither Rust nor the
 Visual C++ runtime, only a Direct3D 12 or Vulkan graphics driver. It is built under
 target/x86_64-pc-windows-msvc, apart from `cargo run`: the first pack compiles everything, the next
