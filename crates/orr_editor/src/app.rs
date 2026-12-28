@@ -256,8 +256,7 @@ pub struct Pulse {
 /// A viewport drag of a joint's anchor handle in progress.
 #[derive(Clone, Copy, Debug)]
 struct AnchorDrag {
-    joint: orr_ecs::Entity,
-    grab: viewport::AnchorGrab,
+    hit: viewport::AnchorHit,
     /// Handle position minus pointer world position at the press.
     offset: [f32; 2],
 }
@@ -3804,7 +3803,7 @@ impl EditorApp {
             if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
                 let world = self.editor.camera.screen_to_world(to_px(origin), px);
                 if let Some(hit) = self.editor.pick_anchor(world, px) {
-                    self.ui.anchor_drag = Some(AnchorDrag { joint: hit.joint, grab: hit.grab, offset: [hit.center[0] - world[0], hit.center[1] - world[1]] });
+                    self.ui.anchor_drag = Some(AnchorDrag { hit, offset: [hit.center[0] - world[0], hit.center[1] - world[1]] });
                     self.editor.begin_edit("move joint anchor");
                 }
             }
@@ -3812,7 +3811,7 @@ impl EditorApp {
         if let (Some(drag), true) = (self.ui.anchor_drag, resp.dragged_by(PointerButton::Primary)) {
             if let Some(at) = resp.interact_pointer_pos() {
                 let w = self.editor.camera.screen_to_world(to_px(at), px);
-                self.editor.drag_anchor(drag.joint, drag.grab, [w[0] + drag.offset[0], w[1] + drag.offset[1]]);
+                self.editor.drag_anchor(&drag.hit, [w[0] + drag.offset[0], w[1] + drag.offset[1]]);
             }
         }
         if resp.drag_stopped() && self.ui.anchor_drag.take().is_some() {

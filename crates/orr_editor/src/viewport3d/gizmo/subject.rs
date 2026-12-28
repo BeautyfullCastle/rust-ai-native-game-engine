@@ -3,8 +3,8 @@
 use super::pose::{component, member, vec3};
 use super::{handles, Delta, Handle, Part, Pose, Shape, Tool, View};
 use crate::editor::fp_of_f64;
-use crate::viewport::AnchorGrab;
-use orr_fp::FPVec3;
+use crate::viewport::{AnchorGrab, LENGTH_FITS};
+use orr_fp::{FPVec3, FP};
 use orr_gfx_view::{BodyPlace, PlacedJoint};
 use orr_reflect::Value;
 use orr_render::math3;
@@ -20,6 +20,9 @@ pub struct Anchors {
     pub grab: AnchorGrab,
     /// `anchor_a` and `anchor_b`, each in the frame of its body.
     pub local: [FPVec3; 2],
+    /// The length of a rod, rope or spring that is as long as its anchors are apart: a drag keeps it
+    /// so. `None` for any other length, such as that of a stretched spring, which a drag leaves alone.
+    pub length: Option<FP>,
     bodies: [BodyPlace; 2],
 }
 
@@ -29,12 +32,18 @@ impl Anchors {
     pub fn read(components: &[(String, Value)], placed: &PlacedJoint, chosen: AnchorGrab) -> Option<Self> {
         let joint = component(components, JOINT)?;
         let local = [vec3(member(joint, "anchor_a"))?, vec3(member(joint, "anchor_b"))?];
-        let mut anchors = Self { grab: chosen, local, bodies: [placed.body_a, placed.body_b] };
-        let [a, b] = anchors.world();
-        if math3::length(math3::sub(a, b)) <= SAME_SPOT {
+        let mut anchors = Self { grab: chosen, local, length: None, bodies: [placed.body_a, placed.body_b] };
+        let apart = anchors.apart();
+        if apart <= SAME_SPOT {
             anchors.grab = AnchorGrab::Both;
-        } else if chosen == AnchorGrab::Both {
+            return Some(anchors);
+        }
+        if chosen == AnchorGrab::Both {
             anchors.grab = AnchorGrab::A;
+        }
+        let has_length = matches!(member(joint, "kind"), Some(Value::Enum(kind)) if ["rod", "rope", "spring"].contains(&kind.as_str()));
+        if let (true, Some(Value::Fixed(length))) = (has_length, member(joint, "length")) {
+            anchors.length = Some(*length).filter(|length| (length.to_f64() as f32 - apart).abs() <= LENGTH_FITS);
         }
         Some(anchors)
     }
@@ -46,6 +55,12 @@ impl Anchors {
             let turned = math3::quat_rotate(self.bodies[i].rot, local);
             std::array::from_fn(|n| self.bodies[i].pos[n] + turned[n])
         })
+    }
+
+    /// How far the two anchors are from each other.
+    fn apart(&self) -> f32 {
+        let [a, b] = self.world();
+        math3::length(math3::sub(a, b))
     }
 
     fn moves(&self) -> [bool; 2] {
@@ -65,6 +80,9 @@ impl Anchors {
                     *value = fp_of_f64(f64::from(by)).and_then(|by| value.checked_add(by)).unwrap_or(*value);
                 }
             }
+        }
+        if next.local != self.local {
+            next.length = self.length.map(|length| fp_of_f64(f64::from(next.apart())).unwrap_or(length));
         }
         next
     }
@@ -149,7 +167,9 @@ impl Subject {
             (Self::Pose(now), Self::Pose(before)) => now.writes(before),
             (Self::Anchors(now), Self::Anchors(before)) => {
                 let changed = ["anchor_a", "anchor_b"].into_iter().zip(now.local.into_iter().zip(before.local)).filter(|(_, (now, before))| now != before);
-                changed.map(|(path, (now, _))| (JOINT, path, Value::Vec3(now))).collect()
+                let anchors = changed.map(|(path, (now, _))| (JOINT, path, Value::Vec3(now)));
+                let length = now.length.filter(|_| now.length != before.length).map(|length| (JOINT, "length", Value::Fixed(length)));
+                anchors.chain(length).collect()
             }
             _ => Vec::new(),
         }

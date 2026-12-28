@@ -1,6 +1,8 @@
 //! The joint markers of the 2D viewport: lines on top of the bodies, bold when selected.
 #![allow(clippy::float_arithmetic, clippy::disallowed_types)]
 
+mod common;
+
 use orr_ecs::Entity;
 use orr_editor::game::{JointView, Pose};
 use orr_editor::viewport::{
@@ -11,7 +13,7 @@ use orr_render::Camera;
 fn joint(index: u32, axis: Option<[f32; 2]>) -> JointView {
     let pose_a = Pose { pos: [0.0, 2.0], angle: 0.0 };
     let pose_b = Pose { pos: [4.0, 2.0], angle: std::f32::consts::FRAC_PI_2 };
-    JointView { entity: Entity { index, version: 1 }, a: [1.0, 2.0], b: [4.0, 2.0], axis, pose_a, pose_b }
+    JointView { entity: Entity { index, version: 1 }, a: [1.0, 2.0], b: [4.0, 2.0], axis, length: None, pose_a, pose_b }
 }
 
 fn scene() -> (Camera, (u32, u32)) {
@@ -147,11 +149,64 @@ mod drag {
     const VP: (u32, u32) = (800, 600);
 
     fn editor_on_the_slider() -> Editor {
-        let mut ed = Editor::open_game(std::path::Path::new(SCENE), EditorGame::PhysGame).expect("open the joint demo");
+        editor_on(std::path::Path::new(SCENE), "slider_prismatic")
+    }
+
+    fn editor_on(scene: &std::path::Path, joint: &str) -> Editor {
+        let mut ed = Editor::open_game(scene, EditorGame::PhysGame).expect("open the joint demo");
         ed.sync();
-        assert!(ed.select_named("slider_prismatic"));
+        assert!(ed.select_named(joint));
         ed.sync();
         ed
+    }
+
+    /// The demo with its spring, whose anchors are 4 apart, as a joint of this kind and length.
+    fn editor_on_a(kind: &str, length: &str) -> Editor {
+        let text = std::fs::read_to_string(SCENE).unwrap();
+        let changed = text.replace("length: 3\n      kind: spring", &format!("length: {length}\n      kind: {kind}"));
+        assert_ne!(text, changed);
+        let path = crate::common::temp_path(&format!("joint-{kind}-{length}.scene.yaml"));
+        std::fs::write(&path, changed).unwrap();
+        editor_on(&path, "spring")
+    }
+
+    /// Drags the second anchor of the selected joint in two moves.
+    fn drag_second_anchor(ed: &mut Editor, to: [f32; 2]) {
+        let hit = ed.pick_anchor(selected_joint(ed).b, VP).expect("the handle is under the pointer");
+        assert_eq!(hit.grab, AnchorGrab::B);
+        ed.begin_edit("move joint anchor");
+        for at in [[to[0] + 1.0, to[1] - 1.0], to] {
+            assert!(ed.drag_anchor(&hit, at));
+        }
+        ed.end_edit();
+        settle(ed);
+    }
+
+    #[test]
+    fn a_length_that_fits_the_anchors_follows_a_drag_and_its_undo() {
+        for kind in ["rod", "rope", "spring"] {
+            let mut ed = editor_on_a(kind, "4.0");
+            let before = selected_joint(&ed);
+            let steps = ed.history().entries.len();
+            drag_second_anchor(&mut ed, [17.0, 12.0]);
+            let after = selected_joint(&ed);
+            assert!((after.b[0] - 17.0).abs() < 1e-3 && (after.length.unwrap() - 5.0).abs() < 1e-3, "{kind}: {after:?}");
+            assert_eq!(ed.history().entries.len(), steps + 1, "{kind}: one undo step");
+            assert!(ed.undo());
+            ed.sync();
+            assert_eq!(selected_joint(&ed), before, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_length_that_does_not_fit_the_anchors_stays() {
+        for (kind, length) in [("spring", "3.0"), ("rope", "6.0"), ("rod", "3.5")] {
+            let mut ed = editor_on_a(kind, length);
+            drag_second_anchor(&mut ed, [17.0, 12.0]);
+            let after = selected_joint(&ed);
+            assert!((after.b[0] - 17.0).abs() < 1e-3, "{kind}: {after:?}");
+            assert_eq!(after.length, Some(length.parse().unwrap()), "{kind}");
+        }
     }
 
     fn selected_joint(ed: &Editor) -> JointView {
@@ -175,6 +230,12 @@ mod drag {
         [value["value"][0].as_f64().unwrap(), value["value"][1].as_f64().unwrap()]
     }
 
+    fn slide(ed: &mut Editor) -> f64 {
+        let target = ed.selection().cloned().expect("a selection");
+        let value = ed.host_call("world.get", json!({"entity": target.param(), "component": "orr_physics::Joint", "path": "length"})).expect("read the length");
+        value["value"].as_f64().unwrap()
+    }
+
     #[test]
     fn a_handle_drag_is_one_undo_step_and_stores_the_local_anchor() {
         let mut ed = editor_on_the_slider();
@@ -189,7 +250,7 @@ mod drag {
         ed.begin_edit("move joint anchor");
         for i in 1..=10 {
             let f = i as f32 / 10.0;
-            assert!(ed.drag_anchor(hit.joint, hit.grab, [joint.a[0] + (target[0] - joint.a[0]) * f, joint.a[1] + (target[1] - joint.a[1]) * f]));
+            assert!(ed.drag_anchor(&hit, [joint.a[0] + (target[0] - joint.a[0]) * f, joint.a[1] + (target[1] - joint.a[1]) * f]));
         }
         ed.end_edit();
         settle(&mut ed);
@@ -202,6 +263,8 @@ mod drag {
         let moved = selected_joint(&ed);
         assert!((moved.a[0] - target[0]).abs() < 1e-3 && (moved.a[1] - target[1]).abs() < 1e-3, "the marker follows: {:?}", moved.a);
 
+        assert!((slide(&mut ed) + 0.5).abs() < 1e-3, "the length of a slider is the angle of its axis");
+
         assert!(ed.undo());
         ed.sync();
         assert_eq!(anchor(&mut ed, "anchor_a"), [0.0, 0.0], "one undo puts the anchor back");
@@ -213,6 +276,7 @@ mod drag {
         let joint = selected_joint(&ed);
         let handles = |ed: &Editor| ed.viewport_list(VP, &[]).shapes.iter().filter(|s| s.color == HANDLE_COLOR).count();
         assert_eq!(handles(&ed), 2);
+        let hit = ed.pick_anchor(joint.a, VP).unwrap();
         assert!(ed.select_named("spring_hook"));
         ed.sync();
         assert!(ed.pick_anchor(joint.a, VP).is_none());
@@ -224,7 +288,7 @@ mod drag {
         ed.sync();
         assert_eq!(ed.mode(), Mode::Play);
         assert!(ed.pick_anchor(joint.a, VP).is_none());
-        assert!(!ed.drag_anchor(joint.entity, AnchorGrab::A, [0.0, 0.0]));
+        assert!(!ed.drag_anchor(&hit, [0.0, 0.0]));
         assert_eq!(handles(&ed), 0);
     }
 }
