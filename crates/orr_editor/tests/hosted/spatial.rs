@@ -9,6 +9,7 @@ use orr_editor::agent_ui::LBL_PREVIEW;
 use orr_editor::viewport::{PREVIEW_ADDED, PREVIEW_CHANGED, PREVIEW_GHOST};
 use orr_editor::viewport3d::YardFrame;
 use orr_editor::EditorApp;
+use orr_bridge::FrameView;
 
 const BODY: &str = "orr_physics3d::Body";
 
@@ -94,4 +95,89 @@ fn a_proposal_is_previewed_in_3d_and_follows_the_agent() {
     assert_eq!(ed.previewing(), None);
     assert_eq!(centers(ed.yard_frame()), [[-3000, 1000, 2000]]);
     assert_eq!(errors(ed), Vec::<&str>::new());
+}
+
+/// A user's 3D game with joints. Its first tick removes the entities that only have a place.
+struct Swing;
+
+impl Game for Swing {
+    type Input = u32;
+    type Command = ();
+    type Event = ();
+    type Config = ();
+
+    fn register(builder: &mut ComponentRegistryBuilder) {
+        Rolling::register(builder);
+        orr_physics3d::register_joints(builder);
+    }
+
+    fn setup(_frame: &mut Frame, _config: &()) {}
+
+    fn systems() -> Vec<Box<dyn System<Self>>> {
+        fn_systems([drop_notes])
+    }
+}
+
+fn drop_notes(ctx: &mut SimContext<Swing>) {
+    let frame = &mut ctx.frame;
+    let notes: Vec<Entity> = FrameView::of(frame).iter::<orr_gfx::Transform3>().map(|(entity, _)| entity).filter(|entity| frame.get::<orr_gfx::Light>(*entity).is_none()).collect();
+    for note in notes {
+        frame.despawn(note);
+    }
+}
+
+fn swing_types() -> TypeRegistry {
+    let mut types = rolling_types();
+    orr_physics3d::register_joints_reflect(&mut types);
+    types
+}
+
+#[test]
+fn the_joints_and_lights_of_a_connected_game_keep_their_entities() {
+    // The joint comes between the bodies it names.
+    let first = "  e_00000000:
+    name: note
+    orr_gfx::Transform3: { position: [0, 9, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+";
+    let last = "  e_00000003:
+    name: lamp
+    orr_gfx::Transform3: { position: [0, 4, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+    orr_gfx::Light: { color: [1, 1, 1], intensity: 3, range: 9, inner_angle: 20, outer_angle: 30, shadow_strength: 1, shadow_range: 0, shadow_softness: 1, shadow_sharp_range: 0, kind: point, enabled: true, cast_shadows: false, layers: [default], shadow_cascades: 1 }
+  e_00000004:
+    name: rope
+    orr_physics3d::Joint: { a: e_00000001, b: e_00000009, anchor_a: [0, 0.5, 0], anchor_b: [0, 0, 0], length: 4, kind: rope, flags: [], axis_a: [0, 0, 0], lower: 0, upper: 0, motor_speed: 0, max_motor_torque: 0, swing: 0 }
+";
+    let level = ROLLING_LEVEL.replace("entities:\n", &format!("entities:\n{first}")).replace("e_00000002", "e_00000009") + last;
+    let (_host, url, _scene) = serve::<Swing>("Swing", &level, swing_types, "hosted_3d_joints.scene.yaml");
+    let mut agent = ErpClient::connect(&url, None).unwrap();
+    let mut ed = attach(&url);
+    let guid = |ed: &Editor, name: &str| common::guid_named(ed, name).to_string();
+    let entity = |ed: &Editor, name: &str| ed.rows().iter().find(|row| row.name.as_deref() == Some(name)).unwrap().entity;
+    let placed = |ed: &Editor| -> Vec<(Entity, [i32; 3], [i32; 3])> {
+        ed.yard_frame().look.as_ref().unwrap().joints.iter().map(|joint| (joint.entity, milli(joint.anchor_a), milli(joint.anchor_b))).collect()
+    };
+    assert_eq!(placed(&ed), [(entity(&ed, "rope"), [0, 0, 0], [2000, 3000, 0])], "{:?}", errors(&ed));
+
+    // A proposal draws them too: at the new place, with a ghost at the old one.
+    let id = agent.call("proposal.begin", json!({"label": "hang"})).unwrap()["id"].as_str().unwrap().to_string();
+    let op = json!({"op": "patch", "entity": guid(&ed, "rope"), "component": "orr_physics3d::Joint", "path": "anchor_b", "value": [0, 1, 0]});
+    agent.call("proposal.apply", json!({"id": id, "ops": [op]})).unwrap();
+    ed.sync();
+    assert!(ed.set_preview(Some(id)));
+    ed.sync();
+    let mut list = orr_render::RenderList3D::default();
+    ed.draw_preview_joints(&mut list);
+    let ends: Vec<[i32; 3]> = [PREVIEW_CHANGED, PREVIEW_GHOST].iter().map(|color| milli(list.lines.iter().find(|line| line.color == *color).expect("a mark").b)).collect();
+    assert_eq!(ends, [[2000, 4000, 0], [2000, 3000, 0]]);
+    assert!(ed.set_preview(None));
+
+    // The running game removes its first entity: the handles of the others stay, and the frame the
+    // editor fills from the answer numbers them anew.
+    ed.step(1);
+    ed.sync();
+    assert!(ed.rows().iter().all(|row| row.name.as_deref() != Some("note")) && ed.rows().len() == 4);
+    assert_eq!(placed(&ed), [(entity(&ed, "rope"), [0, 0, 0], [2000, 3000, 0])]);
+    let lights: Vec<Entity> = ed.yard_frame().look.as_ref().unwrap().lights.iter().map(|light| light.entity).collect();
+    assert_eq!(lights, [entity(&ed, "lamp")]);
+    assert_eq!(errors(&ed), Vec::<&str>::new());
 }
