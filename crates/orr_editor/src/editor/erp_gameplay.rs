@@ -573,6 +573,7 @@ mod tests {
             generation: 0,
             rows_dirty: true,
             bodies: Vec::new(),
+            colliders: Vec::new(),
             yard: None,
             arriving: None,
             rows: Vec::new(),

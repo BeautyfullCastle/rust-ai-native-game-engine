@@ -1,15 +1,24 @@
-//! The 2D view of a hosted game without `orr_physics3d` bodies: one marker per entity that has a
-//! position. The game's shapes and colors are code of the game, so a marker says only where an
-//! entity is, and its color which kind of entity it is.
+//! The 2D view of a hosted game without `orr_physics3d` bodies. An entity with an `orr_physics` body
+//! and collider is drawn as its collider, like in the physics sample, and joints as their markers.
+//! Any other entity with a position gets a marker: the game's own shapes and colors are code of the
+//! game, so a marker says only where an entity is, and its color which kind of entity it is.
 
+use std::collections::BTreeMap;
+
+use orr_bridge::FrameView;
+use orr_ecs::{Entity, Frame};
 use orr_fp::{FPVec2, FP};
 use orr_reflect::{Kind, Range, TypeRegistry, Value};
 use orr_remote::json::json_to_value;
 use orr_render::Camera;
 use orr_sample::editor_view::{Drawable, Outline};
+use orr_sample::physics_view::{body_views, component_registry, joint_views, JointView, Pose};
 use orr_view::{fp_to_f32, Shape, Style};
 use serde_json::Value as J;
 
+pub(crate) const BODY: &str = "orr_physics::Body";
+pub(crate) const COLLIDER: &str = "orr_physics::Collider";
+const JOINT: &str = "orr_physics::Joint";
 /// Radius of a marker on screen, in pixels, at every zoom.
 const MARKER_PIXELS: f32 = 9.0;
 const COLORS: [[f32; 4]; 6] = [
@@ -37,7 +46,8 @@ pub(crate) struct Place {
 }
 
 /// The components of the game that hold a 2D position, the ones named so first: a vector field
-/// `pos` or `position`, or number fields `x` and `y` without a `z`.
+/// `pos` or `position`, or number fields `x` and `y` without a `z`. A physics body comes before the
+/// game's own, because its collider is drawn at the place of the body.
 pub(crate) fn places(types: &TypeRegistry) -> Vec<Place> {
     let mut places: Vec<Place> = types.components().filter_map(|info| {
         let Kind::Struct { fields, .. } = &info.desc().kind else { return None };
@@ -51,7 +61,7 @@ pub(crate) fn places(types: &TypeRegistry) -> Vec<Place> {
         let named = component.rsplit("::").next().is_some_and(|name| name.to_ascii_lowercase().contains("pos"));
         kind("z").is_none().then(|| Place { coords: Coords::Axes([x.clone(), y.clone()]), component, named })
     }).collect();
-    places.sort_by_key(|place| !place.named);
+    places.sort_by_key(|place| (place.component != BODY, !place.named));
     places
 }
 
@@ -106,10 +116,33 @@ impl Place {
     }
 }
 
-/// The markers of a `world.query` result (with values).
-pub(crate) fn markers(query: &J, places: &[Place], types: &TypeRegistry) -> Vec<Drawable> {
+/// What the 2D view shows of a `world.query` result.
+#[derive(Default)]
+pub(crate) struct Scene {
+    /// The colliders, the widest first, and then the markers: a small thing is on top of the ground
+    /// it stands on.
+    pub(crate) bodies: Vec<Drawable>,
+    /// The bodies with a collider, by index.
+    pub(crate) colliders: Vec<Collider>,
+    pub(crate) joints: Vec<JointView>,
+}
+
+/// A body that is drawn as its collider, or as a marker while the collider is smaller than one on
+/// screen, so that it stays visible and in reach.
+pub(crate) struct Collider {
+    index: usize,
+    /// The drawing that is not in `bodies` now.
+    other: Drawable,
+    reach: f32,
+    /// The collider is the one in `bodies`.
+    shown: bool,
+}
+
+/// Reads a `world.query` result (with values). `physics`: the host's `orr_physics` types are the
+/// ones of this editor.
+pub(crate) fn scene(query: &J, places: &[Place], types: &TypeRegistry, physics: bool) -> Scene {
     let order: Vec<&str> = types.components().map(|info| info.name()).collect();
-    query["entities"].as_array().into_iter().flatten().filter_map(|entity| {
+    let mut markers: Vec<Drawable> = query["entities"].as_array().into_iter().flatten().filter_map(|entity| {
         let handle = entity["handle"].as_str().and_then(orr_remote::json::parse_handle)?;
         let values = entity["values"].as_object()?;
         let place = places.iter().find(|place| values.contains_key(&place.component))?;
@@ -120,30 +153,132 @@ pub(crate) fn markers(query: &J, places: &[Place], types: &TypeRegistry) -> Vec<
         let color = COLORS[kind.map_or(0, |at| at % COLORS.len())];
         let style = Style { shape: Shape::Circle, size: 1.0, half_y: 0.0, color };
         Some(Drawable { entity: handle, pos, angle: 0.0, style, turn: 0.0, outline: Outline::Circle { radius: 1.0 } })
-    }).collect()
+    }).collect();
+    if !physics {
+        return Scene { bodies: markers, ..Scene::default() };
+    }
+    let (shapes, joints) = physics_views(query, types);
+    let mut shapes: BTreeMap<Entity, Drawable> = shapes.into_iter().map(|shape| (shape.entity, shape)).collect();
+    let mut found: Vec<(Drawable, Drawable)> = Vec::new();
+    markers.retain(|marker| match shapes.remove(&marker.entity) {
+        Some(shape) => {
+            found.push((marker.clone(), shape));
+            false
+        }
+        None => true,
+    });
+    found.sort_by(|a, b| b.1.outline.extent().total_cmp(&a.1.outline.extent()));
+    let mut bodies = Vec::with_capacity(found.len() + markers.len());
+    let mut colliders = Vec::with_capacity(found.len());
+    for (index, (marker, shape)) in found.into_iter().enumerate() {
+        colliders.push(Collider { index, reach: shape.outline.extent(), other: marker, shown: true });
+        bodies.push(shape);
+    }
+    bodies.append(&mut markers);
+    Scene { bodies, colliders, joints }
 }
 
-/// Gives the markers their size on screen for this camera.
-pub(crate) fn resize(markers: &mut [Drawable], camera: &Camera, viewport: (u32, u32)) {
+/// The colliders and joints of the query, read by the view code of the physics sample. They carry
+/// the entity handles of the host.
+fn physics_views(query: &J, types: &TypeRegistry) -> (Vec<Drawable>, Vec<JointView>) {
+    let mut frame = Frame::new(component_registry());
+    let mut hosts: BTreeMap<Entity, Entity> = BTreeMap::new();
+    // A joint names its bodies by GUID, or by handle when a body has none.
+    let mut names: BTreeMap<&str, Entity> = BTreeMap::new();
+    let mut joints = Vec::new();
+    for entity in query["entities"].as_array().into_iter().flatten() {
+        let Some(handle) = entity["handle"].as_str() else { continue };
+        let (Some(host), Some(values)) = (orr_remote::json::parse_handle(handle), entity["values"].as_object()) else { continue };
+        let value = |name: &str| json_to_value(types.get(name)?.desc(), values.get(name)?, false).ok();
+        let joint = value(JOINT);
+        if joint.is_none() && !values.contains_key(BODY) {
+            continue;
+        }
+        let local = frame.spawn();
+        hosts.insert(local, host);
+        names.insert(handle, local);
+        names.extend(entity["guid"].as_str().map(|guid| (guid, local)));
+        for name in [BODY, COLLIDER] {
+            if let Some(value) = value(name) {
+                let _ = types.add_component_value(&mut frame, local, name, &value);
+            }
+        }
+        joints.extend(joint.map(|joint| (local, joint, &values[JOINT])));
+    }
+    for (local, mut joint, json) in joints {
+        let Value::Struct(fields) = &mut joint else { continue };
+        for (name, value) in fields.iter_mut().filter(|(name, _)| name == "a" || name == "b") {
+            let body = json[name.as_str()].as_str().and_then(|body| names.get(body));
+            *value = Value::Entity(body.copied().unwrap_or(Entity::NONE));
+        }
+        let _ = types.add_component_value(&mut frame, local, JOINT, &joint);
+    }
+    let view = FrameView::of(&frame);
+    let (mut shapes, mut joints) = (body_views(view), joint_views(view));
+    shapes.iter_mut().for_each(|shape| shape.entity = hosts[&shape.entity]);
+    joints.iter_mut().for_each(|joint| joint.entity = hosts[&joint.entity]);
+    (shapes, joints)
+}
+
+/// Gives the markers their size on screen for this camera, and shows a collider that is smaller
+/// than a marker as one.
+pub(crate) fn resize(bodies: &mut [Drawable], colliders: &mut [Collider], camera: &Camera, viewport: (u32, u32)) {
     let radius = MARKER_PIXELS / camera.pixels_per_unit(viewport.0, viewport.1);
-    for marker in markers {
+    let size = |marker: &mut Drawable| {
         marker.style.size = radius;
         marker.outline = Outline::Circle { radius };
+    };
+    for collider in colliders.iter_mut() {
+        let shown = collider.reach >= radius;
+        if shown != collider.shown {
+            std::mem::swap(&mut bodies[collider.index], &mut collider.other);
+            collider.shown = shown;
+        }
+        if !shown {
+            size(&mut bodies[collider.index]);
+        }
     }
+    // The colliders come first.
+    bodies[colliders.len()..].iter_mut().for_each(size);
 }
 
-/// A camera that shows every marker.
-pub(crate) fn camera(markers: &[Drawable]) -> Camera {
-    let bounds = |axis: usize| {
-        let all = markers.iter().map(|marker| marker.pos[axis]);
-        all.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), v| (low.min(v), high.max(v)))
+/// The corners of the box around a drawing.
+fn bounds(body: &Drawable) -> [[f32; 2]; 2] {
+    let pose = Pose { pos: body.pos, angle: body.angle };
+    let (points, radius) = match &body.outline {
+        Outline::Circle { radius } => (vec![[0.0, 0.0]], *radius),
+        Outline::Capsule { a, b, radius } => (vec![*a, *b], *radius),
+        Outline::Polygon(points) => (points.clone(), 0.0),
     };
-    if markers.is_empty() {
+    let mut out = [body.pos; 2];
+    for point in points.into_iter().map(|point| pose.to_world(point)) {
+        for axis in 0..2 {
+            out[0][axis] = out[0][axis].min(point[axis] - radius);
+            out[1][axis] = out[1][axis].max(point[axis] + radius);
+        }
+    }
+    out
+}
+
+/// A camera that shows every marker and collider.
+pub(crate) fn camera(bodies: &[Drawable], colliders: &[Collider]) -> Camera {
+    if bodies.is_empty() {
         return Camera::new([0.0, 0.0], 5.0);
     }
-    let (x, y) = (bounds(0), bounds(1));
-    let extent = (x.1 - x.0).max(y.1 - y.0);
-    Camera::new([(x.0 + x.1) * 0.5, (y.0 + y.1) * 0.5], (extent * 0.75).max(5.0))
+    let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for (index, body) in bodies.iter().enumerate() {
+        // The size of a marker follows the camera, so only its place counts.
+        let [from, to] = match colliders.get(index) {
+            Some(collider) => bounds(if collider.shown { body } else { &collider.other }),
+            None => [body.pos; 2],
+        };
+        for axis in 0..2 {
+            low[axis] = low[axis].min(from[axis]);
+            high[axis] = high[axis].max(to[axis]);
+        }
+    }
+    let extent = (high[0] - low[0]).max(high[1] - low[1]);
+    Camera::new([(low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5], (extent * 0.75).max(5.0))
 }
 
 #[cfg(test)]

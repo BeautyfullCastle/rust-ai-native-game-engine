@@ -7,6 +7,7 @@ use super::EditorApp;
 
 /// Above this many names on screen they cover the markers.
 const NAME_LIMIT: usize = 200;
+const COLLIDER_NOTE: &str = "Colliders and joints of orr_physics, and markers for other positions. The game's own window shows its picture.";
 const NOTE: &str = "Markers show positions. The game's own window shows its picture.";
 
 impl EditorApp {
@@ -27,6 +28,7 @@ impl EditorApp {
                 painter.text(at + egui::vec2(12.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(12.0), Color32::from_gray(210));
             }
         }
-        painter.text(rect.left_bottom() + egui::vec2(8.0, -6.0), Align2::LEFT_BOTTOM, NOTE, FontId::proportional(12.0), Color32::from_gray(150));
+        let note = if self.editor.draws_colliders() { COLLIDER_NOTE } else { NOTE };
+        painter.text(rect.left_bottom() + egui::vec2(8.0, -6.0), Align2::LEFT_BOTTOM, note, FontId::proportional(12.0), Color32::from_gray(150));
     }
 }
