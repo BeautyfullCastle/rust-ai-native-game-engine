@@ -574,6 +574,7 @@ mod tests {
             rows_dirty: true,
             bodies: Vec::new(),
             yard: None,
+            arriving: None,
             rows: Vec::new(),
         });
         assert!(!editor.can_submit_gameplay());

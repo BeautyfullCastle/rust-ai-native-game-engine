@@ -3283,6 +3283,7 @@ impl EditorApp {
             let model = self.terrain.viewport_model(&self.editor);
             #[cfg(feature="terrain-surface")]
             let model = self.terrain_surface.state.viewport(&self.editor, &self.terrain).unwrap_or(model);
+            let model = model.or_else(|| self.terrain.preview_model(&self.editor));
             #[allow(unused_mut)]
             let mut models: Vec<_> = model.into_iter().map(|model| crate::viewport3d::SceneModel { #[cfg(feature = "mesh-prop-shading")] shading: None, model, instance: Default::default() }).collect();
             #[cfg(feature="navigation")]
@@ -3624,10 +3625,9 @@ impl EditorApp {
         ui.painter().text(rect.left_top()+egui::vec2(10.0,10.0),egui::Align2::LEFT_TOP,viewport_hint,egui::FontId::proportional(12.0),Color32::WHITE);
         }
         if let Some(id) = self.editor.previewing() {
+            // Until the staged scene arrives, the level itself is on screen.
             if self.editor.staged_yard().is_some() {
                 preview_label(ui, rect, id);
-            } else if !self.editor.game().is_hosted() {
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "3D proposal preview unavailable; displaying live host snapshot", egui::FontId::proportional(14.0), crate::theme::WARN);
             }
         }
         self.file_drop_viewport(ui, &resp, &camera);

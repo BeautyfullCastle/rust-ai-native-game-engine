@@ -1,4 +1,4 @@
-//! The staged scene of a previewed proposal in the 3D viewport, for a hosted game with bodies.
+//! The staged scene of a previewed proposal in the 3D viewport, of a hosted game with bodies or of the 3D yards.
 
 use std::collections::BTreeMap;
 

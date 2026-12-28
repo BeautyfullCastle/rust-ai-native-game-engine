@@ -937,3 +937,6 @@ mod edit_gap;
 
 #[path = "yard3d_models/scene_check.rs"]
 mod scene_check;
+
+#[path = "yard3d_models/proposal_preview.rs"]
+mod proposal_preview;
