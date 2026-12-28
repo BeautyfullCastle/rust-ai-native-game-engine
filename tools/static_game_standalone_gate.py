@@ -155,13 +155,14 @@ def bundle(directory, receipt, source_sha, expected_binary):
     require(manifest['runtime_provenance'] == {'source_sha': source_sha}, 'compiled runtime provenance')
     require(manifest['runtime_sha256'] == expected_binary == receipt['runtime_sha256'], 'runtime producer mismatch')
     require(digest(root/'bundle.json') == receipt['bundle_sha256'], 'bundle receipt hash')
-    expected = {'bin/standalone': 0o755, 'scene/game.scene.yaml': 0o644, 'run-game': 0o755}
+    expected = {'bin/standalone': 0o755, 'scene/game.scene.yaml': 0o644, 'run-game': 0o755,
+                'licenses/LICENSES.txt': 0o644, 'licenses/rust-standard-library.html': 0o644}
     require([f['path'] for f in manifest['files']] == sorted(expected), 'bundle inventory order/duplicates')
     actual = set()
     for path in root.rglob('*'):
         require(not path.is_symlink(), 'bundle symlink')
         if path.is_dir():
-            require(path.relative_to(root).as_posix() in ('bin','scene'), 'extra bundle directory')
+            require(path.relative_to(root).as_posix() in ('bin','licenses','scene'), 'extra bundle directory')
         else:
             require(path.is_file() and path.stat().st_nlink == 1, 'bundle special/hardlink')
             actual.add(path.relative_to(root).as_posix())

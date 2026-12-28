@@ -7,9 +7,9 @@ use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use orr_licenses::Notices;
 use serde_json::{json, Value as J};
 
-use crate::licenses::{self, Notices};
 use crate::{args, out, CliErr};
 
 /// The project folders copied next to the program.
@@ -148,11 +148,11 @@ fn read_project(project: &Path) -> Result<Game, CliErr> {
 
 /// The license notices of what the build links into the program.
 fn read_licenses(project: &Path) -> Result<Notices, CliErr> {
-    let toolchain = licenses::toolchain(project).map_err(CliErr::Erp)?;
+    let toolchain = orr_licenses::toolchain(project).map_err(CliErr::Erp)?;
     let platform = if cfg!(windows) { WINDOWS_TARGET } else { &toolchain.host };
     let metadata = metadata(project, &["--filter-platform", platform])?;
     let intro = "This game contains the software listed here, under the licenses that follow.";
-    licenses::collect(intro, &metadata, &toolchain).map_err(CliErr::Erp)
+    orr_licenses::collect(intro, &metadata, &toolchain).map_err(CliErr::Erp)
 }
 
 fn metadata(project: &Path, args: &[&str]) -> Result<J, CliErr> {

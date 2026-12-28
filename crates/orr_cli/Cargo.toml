@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 # The ERP client and the shared call/format logic: no GUI, no sample game.
 orr_mcp = { path = "../orr_mcp" }
+orr_licenses = { path = "../orr_licenses" }
 orr_remote = { path = "../orr_remote", default-features = false }
 # Same features as orr_remote: fixed-point numbers keep their exact decimal text.
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }

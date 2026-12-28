@@ -16,7 +16,6 @@ mod cmds;
 mod help;
 mod gameplay;
 mod hull;
-mod licenses;
 mod new_project;
 mod ops;
 mod pack;

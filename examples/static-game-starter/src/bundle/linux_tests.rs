@@ -3,6 +3,10 @@ use crate::delivery::DeliveryGame;
 use std::os::unix::fs::symlink;
 use std::thread;
 
+fn notices() -> Result<Licenses, String> {
+    Ok(vec![("licenses/LICENSES.txt", b"terms\n".to_vec())])
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     options: Options,
@@ -31,6 +35,7 @@ impl Fixture {
             output: root.path().join("new bundle"),
             source_sha: "a".repeat(40),
             trusted_runtime: true,
+            manifest: "unused".into(),
         };
         Self {
             root,
@@ -63,12 +68,14 @@ impl Fixture {
 fn deterministic_receipt_and_exact_inventory_without_source_paths() {
     let first = Fixture::new();
     let second = Fixture::new();
-    let a = export_with::<DeliveryGame>(&first.options, |_, _, p| Ok(first.answer(p))).unwrap();
+    let a = export_with::<DeliveryGame>(&first.options, notices, |_, _, p| Ok(first.answer(p))).unwrap();
     let b =
-        export_with::<DeliveryGame>(&second.options, |_, _, p| Ok(second.answer(p))).unwrap();
+        export_with::<DeliveryGame>(&second.options, notices, |_, _, p| Ok(second.answer(p))).unwrap();
     assert_eq!(a, b);
     assert_eq!(a["identity"], first.identity);
-    assert_eq!(a["files"].as_array().unwrap().len(), 3);
+    let paths: Vec<_> = a["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["bin/standalone", "licenses/LICENSES.txt", "run-game", "scene/game.scene.yaml"]);
+    assert_eq!(fs::read(first.options.output.join("licenses/LICENSES.txt")).unwrap(), b"terms\n");
     assert!(!a.to_string().contains(first.root.path().to_str().unwrap()));
     assert_eq!(
         fs::read(first.options.output.join("scene/game.scene.yaml")).unwrap(),
@@ -102,7 +109,7 @@ fn fractional_scene_exports_successfully_with_analysis_of_copied_scene() {
         fs::write(&fixture.options.scene, &scene).unwrap();
         fixture.identity = admit::<DeliveryGame>(&scene).unwrap().identity().clone();
         let receipt =
-            export_with::<DeliveryGame>(&fixture.options, |_, _, p| Ok(fixture.answer(p)))
+            export_with::<DeliveryGame>(&fixture.options, notices, |_, _, p| Ok(fixture.answer(p)))
                 .unwrap();
         let copied =
             fs::read_to_string(fixture.options.output.join("scene/game.scene.yaml")).unwrap();
@@ -117,6 +124,27 @@ fn fractional_scene_exports_successfully_with_analysis_of_copied_scene() {
 }
 
 #[test]
+fn missing_license_notices_never_publish() {
+    let f = Fixture::new();
+    let query = |_: &Path, _: &Path, _| panic!("the runtime must not run");
+    let failed = export_with::<DeliveryGame>(&f.options, || Err("no cargo".into()), query);
+    assert_eq!(failed.unwrap_err(), "no cargo");
+    f.clean_failure();
+}
+
+#[test]
+fn notices_of_a_package_name_the_engine_and_its_crates() {
+    let files = licenses(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))).unwrap();
+    assert_eq!(files[0].0, "licenses/LICENSES.txt");
+    let text = std::str::from_utf8(&files[0].1).unwrap();
+    for part in ["\norr_session ", "\nwinit ", "\nbytemuck ", "PolyForm Noncommercial License", "Required Notice:"] {
+        assert!(text.contains(part), "'{part}' is missing");
+    }
+    assert!(!text.contains(env!("CARGO_MANIFEST_DIR")), "a folder of the builder is in the notices");
+    assert!(licenses(Path::new("missing/Cargo.toml")).unwrap_err().starts_with("cannot collect the license notices: "));
+}
+
+#[test]
 fn unsupported_bundle_omits_optional_analysis() {
     use crate::switchboard::SwitchGame;
     let mut fixture = Fixture::new();
@@ -126,7 +154,7 @@ fn unsupported_bundle_omits_optional_analysis() {
         .identity()
         .clone();
     let receipt =
-        export_with::<SwitchGame>(&fixture.options, |_, _, p| Ok(fixture.answer(p))).unwrap();
+        export_with::<SwitchGame>(&fixture.options, notices, |_, _, p| Ok(fixture.answer(p))).unwrap();
     assert!(receipt.get("reachability").is_none());
     assert_eq!(receipt["identity"], fixture.identity);
 }
@@ -135,7 +163,7 @@ fn unsupported_bundle_omits_optional_analysis() {
 fn wrong_identity_or_compile_revision_never_publishes() {
     for wrong_provenance in [false, true] {
         let f = Fixture::new();
-        assert!(export_with::<DeliveryGame>(&f.options, |_, _, p| Ok(
+        assert!(export_with::<DeliveryGame>(&f.options, notices, |_, _, p| Ok(
             if p == wrong_provenance {
                 b"{}".to_vec()
             } else {
@@ -173,7 +201,7 @@ fn wrong_hash_mode_architecture_and_invalid_initial_scene_rejected() {
                 .unwrap();
             }
         }
-        assert!(export_with::<DeliveryGame>(&f.options, |_, _, _| panic!(
+        assert!(export_with::<DeliveryGame>(&f.options, notices, |_, _, _| panic!(
             "invalid inputs must not execute code"
         ))
         .is_err());
@@ -184,7 +212,7 @@ fn wrong_hash_mode_architecture_and_invalid_initial_scene_rejected() {
 fn source_mutation_dirty_stage_and_staged_mutation_rejected() {
     for case in 0..4 {
         let f = Fixture::new();
-        assert!(export_with::<DeliveryGame>(&f.options, |binary, _, p| {
+        assert!(export_with::<DeliveryGame>(&f.options, notices, |binary, _, p| {
             if p {
                 match case {
                     0 => {
@@ -224,7 +252,7 @@ fn existing_and_racing_destinations_remain_untouched() {
             fs::create_dir(&f.options.output).unwrap();
             fs::write(f.options.output.join("sentinel"), b"keep").unwrap();
         }
-        assert!(export_with::<DeliveryGame>(&f.options, |_, _, p| {
+        assert!(export_with::<DeliveryGame>(&f.options, notices, |_, _, p| {
             if p {
                 fs::create_dir(&f.options.output).unwrap();
                 fs::write(f.options.output.join("sentinel"), b"keep").unwrap();
@@ -259,7 +287,7 @@ fn snapshots_reject_symlinks_hardlinks_special_files_and_bounds() {
 fn stage_symlink_and_added_empty_directory_rejected() {
     for linked in [true, false] {
         let f = Fixture::new();
-        assert!(export_with::<DeliveryGame>(&f.options, |binary, _, p| {
+        assert!(export_with::<DeliveryGame>(&f.options, notices, |binary, _, p| {
             if p {
                 if linked {
                     fs::remove_file(binary).unwrap();

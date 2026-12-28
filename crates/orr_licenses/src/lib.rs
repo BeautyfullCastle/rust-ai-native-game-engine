@@ -1,5 +1,6 @@
 //! The license notices that go next to a game: the engine, every crate linked into the program and Rust's own library.
-//! `orr pack` uses this for a project, and the build script of `orr_sample` for the players it exports.
+//! `orr pack` uses this for a project, the build script of `orr_sample` for the players it exports, and the `bundle`
+//! tool of the static game starter for the game it delivers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -10,9 +11,9 @@ use std::process::Command;
 
 use serde_json::Value as J;
 
-const APACHE: &str = include_str!("../licenses/Apache-2.0.txt");
-const BOOST: &str = include_str!("../licenses/BSL-1.0.txt");
-const MIT: &str = include_str!("../licenses/MIT.txt");
+const APACHE: &str = include_str!("../texts/Apache-2.0.txt");
+const BOOST: &str = include_str!("../texts/BSL-1.0.txt");
+const MIT: &str = include_str!("../texts/MIT.txt");
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 /// How the names of license files start, in lower case.
 const FILE_NAMES: [&str; 6] = ["license", "licence", "copying", "copyright", "notice", "unlicense"];
@@ -47,6 +48,23 @@ pub fn toolchain(project: &Path) -> Result<Toolchain, String> {
     let version = ask(&["-vV"])?;
     let host = version.lines().find_map(|line| line.strip_prefix("host: ")).ok_or_else(|| "rustc -vV names no host".to_string())?;
     Ok(Toolchain { host: host.to_string(), sysroot: PathBuf::from(ask(&["--print", "sysroot"])?.trim_end()) })
+}
+
+/// The notices for the programs of the package at `manifest`, built for `target` with any of its features. Runs cargo.
+pub fn of_package(intro: &str, manifest: &Path, target: &str) -> Result<Notices, String> {
+    let folder = manifest.parent().ok_or_else(|| format!("{} is not a Cargo.toml", manifest.display()))?;
+    let output = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(folder)
+        .args(["metadata", "--locked", "--format-version", "1", "--all-features", "--filter-platform", target, "--manifest-path"])
+        .arg(manifest)
+        .output()
+        .map_err(|e| format!("cannot run cargo metadata: {e}"))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("cargo metadata failed (without a network, run `cargo fetch` first): {}", message.trim()));
+    }
+    let metadata = serde_json::from_slice(&output.stdout).map_err(|e| format!("cannot read cargo metadata: {e}"))?;
+    collect(intro, &metadata, &toolchain(folder)?)
 }
 
 /// The notices for the program of `metadata`, which is `cargo metadata` with its dependencies. `intro` is the first line.

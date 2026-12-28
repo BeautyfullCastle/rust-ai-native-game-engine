@@ -144,7 +144,12 @@ The report does not guarantee completion within recording/trace budgets. Games
 without this analysis report `supported: false`, not successful reachability.
 Inputs must be regular single-link files; copy a Cargo-produced hard-linked
 executable into a fresh staging path before packaging. The packager requires matching source stamp and executable SHA-256, then runs
-bounded identity/provenance checks before no-clobber publication. A supplied
+bounded identity/provenance checks before no-clobber publication. It also puts a
+`licenses` folder in the bundle with the license texts of the engine, of every crate
+the project may link on this target (all features) and of the Rust standard library.
+Leave it in place when you share the game. The packager runs `cargo metadata --locked`
+and `rustc` for this, so it needs the project's `Cargo.toml` where it was compiled, an
+up-to-date `Cargo.lock` and downloaded crates (`cargo fetch`); otherwise it publishes nothing. A supplied
 hash/stamp is a mix-up guard, not authentication of arbitrary executable code.
 For Delivery, `bundle.json` includes optional `reachability` analysis of its exact
 admitted scene, separate from immutable identity. This is exporter analysis, not

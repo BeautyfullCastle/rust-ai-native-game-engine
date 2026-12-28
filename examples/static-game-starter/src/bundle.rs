@@ -29,6 +29,7 @@ pub use platform::{LAUNCHER, TARGET};
 
 pub const MAX_SCENE_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_BINARY_BYTES: u64 = 512 * 1024 * 1024;
+const FOLDERS: [&str; 3] = ["bin", "licenses", "scene"];
 const MAX_QUERY_BYTES: usize = 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -42,12 +43,18 @@ pub struct Options {
     pub source_sha: String,
     /// Explicit caller assertion, not inferred from path or hash.
     pub trusted_runtime: bool,
+    /// Cargo.toml of the package the runtime was built from: its dependencies name the license notices.
+    pub manifest: PathBuf,
 }
 
+/// The path in the bundle and the bytes of each license notice file.
+type Licenses = Vec<(&'static str, Vec<u8>)>;
+
 /// Publish exactly one concrete game executable, its admitted initial scene,
-/// fixed launcher and deterministic receipt. Never replaces an existing output.
+/// license notices, fixed launcher and deterministic receipt. Never replaces an existing output.
+/// Runs cargo and rustc to find the notices.
 pub fn export<G: Starter>(options: &Options) -> Result<Value, String> {
-    export_with::<G>(options, |binary, scene, provenance| {
+    export_with::<G>(options, || licenses(&options.manifest), |binary, scene, provenance| {
         let mut command = platform::query_command(binary);
         command.current_dir(binary.parent().ok_or("missing binary parent")?);
         if provenance {
@@ -59,8 +66,28 @@ pub fn export<G: Starter>(options: &Options) -> Result<Value, String> {
     })
 }
 
+fn licenses(manifest: &Path) -> Result<Licenses, String> {
+    let intro = "The game in this folder is built from the software listed here, under the licenses that follow.\n\
+                 The list covers every optional part of its project, so the game may not contain all of it.";
+    let failed = |e: String| format!("cannot collect the license notices: {e}");
+    let notices = orr_licenses::of_package(intro, manifest, TARGET).map_err(failed)?;
+    if !notices.unknown.is_empty() {
+        eprintln!("warning: no license text found for {}; add it before you share the game", notices.unknown.join(", "));
+    }
+    let mut files = vec![("licenses/LICENSES.txt", notices.text.into_bytes())];
+    match notices.rust {
+        Some(path) => {
+            let text = fs::read(&path).map_err(|e| failed(format!("{}: {e}", path.display())))?;
+            files.push(("licenses/rust-standard-library.html", text));
+        }
+        None => eprintln!("warning: this Rust toolchain has no COPYRIGHT-library.html, so the notices of its standard library are missing"),
+    }
+    Ok(files)
+}
+
 fn export_with<G: Starter>(
     options: &Options,
+    licenses: impl FnOnce() -> Result<Licenses, String>,
     mut query: impl FnMut(&Path, &Path, bool) -> Result<Vec<u8>, String>,
 ) -> Result<Value, String> {
     if !options.trusted_runtime {
@@ -82,19 +109,24 @@ fn export_with<G: Starter>(
             return Err("output overlaps bundle input".into());
         }
     }
+    let licenses = licenses()?;
     let parent = output.parent().ok_or("output parent missing")?;
     let stage = tempfile::Builder::new()
         .prefix(".orr-static-bundle-")
         .tempdir_in(parent)
         .map_err(error)?;
-    fs::create_dir(stage.path().join("bin")).map_err(error)?;
-    fs::create_dir(stage.path().join("scene")).map_err(error)?;
+    for folder in FOLDERS {
+        fs::create_dir(stage.path().join(folder)).map_err(error)?;
+    }
     let mut inventory = BTreeMap::new();
     for (path, bytes, mode) in [
         (BINARY, binary.bytes.as_slice(), EXECUTABLE_MODE),
         ("scene/game.scene.yaml", scene.bytes.as_slice(), DATA_MODE),
         (LAUNCHER_NAME, LAUNCHER.as_bytes(), EXECUTABLE_MODE),
-    ] {
+    ]
+    .into_iter()
+    .chain(licenses.iter().map(|(path, bytes)| (*path, bytes.as_slice(), DATA_MODE)))
+    {
         write_new(&stage.path().join(path), bytes, mode)?;
         inventory.insert(path.to_owned(), (bytes.len() as u64, hash(bytes), mode));
     }
@@ -180,7 +212,7 @@ fn verify_stage(root: &Path, expected: &Inventory) -> Result<(), String> {
             .file_name()
             .into_string()
             .map_err(|_| "non-UTF8 stage entry")?;
-        if name == "bin" || name == "scene" {
+        if FOLDERS.contains(&name.as_str()) {
             check_path(&entry.path(), true)?;
             for child in fs::read_dir(entry.path()).map_err(error)? {
                 let child = child.map_err(error)?;
