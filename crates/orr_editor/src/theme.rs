@@ -59,6 +59,8 @@ pub mod gizmo {
 
     pub const AXES: [Color32; 3] = [Color32::from_rgb(0xF2, 0x55, 0x5A), Color32::from_rgb(0x6C, 0xD0, 0x4E), Color32::from_rgb(0x4C, 0x8D, 0xF5)];
     pub const CENTER: Color32 = Color32::from_rgb(0xC8, 0xCA, 0xCF);
+    /// The edge around the spot of a joint anchor.
+    pub const SPOT_RING: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1F);
     pub const HOVER: Color32 = Color32::from_rgb(0xFF, 0xE0, 0x66);
     pub const ACTIVE: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 }

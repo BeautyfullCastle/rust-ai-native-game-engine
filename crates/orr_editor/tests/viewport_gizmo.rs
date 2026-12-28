@@ -10,7 +10,8 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use orr_editor::game::EditorGame;
-use orr_editor::viewport3d::gizmo::{self, Part, Pose, Shape, Tool, View};
+use orr_editor::viewport3d::gizmo::{self, Anchors, Handle, Part, Pose, Shape, Subject, Tool, View};
+use orr_editor::viewport::AnchorGrab;
 use orr_editor::{Editor, EditorApp, Target};
 use orr_fp::{FPVec3, FP};
 use orr_reflect::Value;
@@ -84,6 +85,7 @@ fn handle(h: &mut Harness<'_, EditorApp>, part: Part) -> Pos2 {
         Shape::Box(c) => vec![*c],
         Shape::Quad(q) => vec![q[0] + (q[2] - q[0]) * 0.5],
         Shape::Ring(points) => points.clone(),
+        Shape::Spot { at, .. } => vec![*at],
     };
     candidates.into_iter().find(|at| gizmo::hit(&handles, *at) == Some(part)).expect("a reachable point")
 }
@@ -355,4 +357,110 @@ fn an_entity_without_a_body_moves_through_its_transform() {
     let Value::Vec3(scale) = h.state_mut().editor.read_field(&orr_editor::editor::Owner::Component(orr_gfx::names::TRANSFORM.into()), "scale").unwrap() else { panic!() };
     assert!(scale.y > FP::ONE, "{scale:?}");
     assert_eq!((scale.x, scale.z), (FP::ONE, FP::ONE));
+}
+
+const JOINTS: &str = include_str!("../../../scenes/joints_demo.scene.yaml");
+
+/// The joints scene with the weight of the spring turned a quarter around Z: its own X axis points up.
+fn joint(name: &str, entity: &str) -> Harness<'static, EditorApp> {
+    let weight = JOINTS.find("name: spring_weight").unwrap();
+    let turned = JOINTS[weight..].replacen("x: 0, y: 0, z: 0, w: 1", "x: 0, y: 0, z: 0.7071067812, w: 0.7071067812", 1);
+    let mut h = harness_on(name, &format!("{}{turned}", &JOINTS[..weight]));
+    h.state_mut().editor.camera3d = orr_render::OrbitCamera::new([-1.0, 4.0, 0.0], 0.6, 0.5, 14.0);
+    select(&mut h, entity);
+    h
+}
+
+fn anchors(h: &Harness<'_, EditorApp>) -> Anchors {
+    let Some(Subject::Anchors(anchors)) = h.state().gizmo_subject() else { panic!("no joint anchors") };
+    anchors
+}
+
+fn joint_handles(h: &Harness<'_, EditorApp>) -> Vec<Handle> {
+    let app = h.state();
+    let camera = app.editor.camera3d.camera();
+    let view = View { camera: &camera, rect: app.ui.viewport_rect.unwrap(), ppp: 1.0 };
+    Subject::Anchors(anchors(h)).handles(&view, app.gizmo_tool())
+}
+
+/// A point on a handle of the joint, and the screen direction of an arrow.
+fn joint_handle(h: &Harness<'_, EditorApp>, part: Part) -> (Pos2, egui::Vec2) {
+    let handles = joint_handles(h);
+    let (at, along) = match &handles.iter().find(|h| h.part == part).unwrap_or_else(|| panic!("no handle {part:?}")).shape {
+        Shape::Arrow(a, b) => (*a + (*b - *a) * 0.85, (*b - *a).normalized()),
+        Shape::Spot { at, .. } => (*at, egui::Vec2::ZERO),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(gizmo::hit(&handles, at), Some(part));
+    (at, along)
+}
+
+fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.001)
+}
+
+#[test]
+fn an_anchor_of_a_joint_moves_in_the_frame_of_its_turned_body() {
+    let mut h = joint("gizmo-anchor.scene.yaml", "spring");
+    let before = document(&mut h);
+    let start = anchors(&h);
+    assert_eq!(start.grab, AnchorGrab::A);
+    assert!(near(start.world()[0], [-2.0, 6.0, 0.0]) && near(start.world()[1], [-2.0, 5.0, 0.0]), "{start:?}");
+
+    // A click on the second anchor brings the arrows there and changes nothing.
+    let (at, _) = joint_handle(&h, Part::Spot(1));
+    drag(&mut h, at, at, Modifiers::NONE);
+    assert_eq!((anchors(&h).grab, undo_steps(&h)), (AnchorGrab::B, 0));
+
+    let (at, along) = joint_handle(&h, Part::Axis(1));
+    drag(&mut h, at, at + along * 35.0, Modifiers::CTRL);
+    let up = anchors(&h);
+    let by = up.world()[1][1] - 5.0;
+    assert!(by >= 0.5 && near([by * 2.0; 3], [(by * 2.0).round(); 3]), "{by}");
+    assert!(near(up.world()[1], [-2.0, 5.0 + by, 0.0]), "{up:?}");
+    assert!((up.local[1].x.to_f64() - f64::from(by)).abs() < 0.001, "up is the X axis of the turned weight: {up:?}");
+    assert_eq!(up.local[0], start.local[0], "the first anchor stays");
+    assert_eq!(undo_steps(&h), 1);
+    assert_eq!(h.state().editor.yard_frame().look.as_ref().unwrap().joints.iter().filter(|j| near(j.anchor_b, up.world()[1])).count(), 1, "the marker is there too");
+
+    // The spot itself follows the pointer across the picture.
+    let (at, _) = joint_handle(&h, Part::Spot(0));
+    let to = at + egui::vec2(-50.0, 20.0);
+    drag(&mut h, at, to, Modifiers::NONE);
+    let moved = anchors(&h);
+    assert_eq!((moved.grab, moved.local[1]), (AnchorGrab::A, up.local[1]));
+    assert!(joint_handle(&h, Part::Spot(0)).0.distance(to) < 0.5);
+
+    for _ in 0..2 {
+        assert!(h.state_mut().editor.undo());
+        settle(&mut h);
+    }
+    assert_eq!(document(&mut h), before);
+}
+
+#[test]
+fn anchors_on_one_spot_move_together_and_escape_puts_them_back() {
+    let mut h = joint("gizmo-pivot.scene.yaml", "hinge_motor");
+    let before = document(&mut h);
+    assert_eq!(anchors(&h).grab, AnchorGrab::Both);
+    assert!(joint_handles(&h).iter().all(|handle| handle.part != Part::Spot(1)), "one spot for both");
+    let (at, along) = joint_handle(&h, Part::Axis(0));
+    press_and_move(&mut h, at, at + along * 60.0, Modifiers::NONE);
+    let moved = anchors(&h);
+    assert!(moved.local[0].x > FP::ZERO && moved.local[0] == moved.local[1], "{moved:?}");
+    assert_eq!((moved.local[0].y, moved.local[0].z), (FP::ZERO, FP::ZERO));
+    key(&mut h, Key::Escape);
+    button(&mut h, at, false, Modifiers::NONE);
+    settle(&mut h);
+    assert_eq!((document(&mut h), undo_steps(&h)), (before.clone(), 0));
+
+    let (at, along) = joint_handle(&h, Part::Axis(0));
+    drag(&mut h, at, at + along * 60.0, Modifiers::NONE);
+    let moved = anchors(&h);
+    assert!(moved.grab == AnchorGrab::Both && moved.local[0].x > FP::ZERO && moved.local[0] == moved.local[1], "{moved:?}");
+    assert_eq!(undo_steps(&h), 1);
+
+    // A joint has nothing to turn, and Play has no handles.
+    key(&mut h, Key::E);
+    assert!(joint_handles(&h).is_empty());
 }

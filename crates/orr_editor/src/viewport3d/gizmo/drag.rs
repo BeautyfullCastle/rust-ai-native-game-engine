@@ -60,6 +60,7 @@ impl Drag {
         match part {
             Part::Axis(n) | Part::ScaleAxis(n) => drag.grab[0] = ray_axis(origin, axes[n], ray)?,
             Part::Plane(n) => drag.grab = ray_plane(origin, axes[n], ray)?,
+            Part::Spot(_) => drag.grab = ray_plane(origin, view.camera.forward(), ray)?,
             Part::Ring(n) => {
                 let toward = view.view_direction(origin);
                 let angle = ray_plane(origin, axes[n], ray).and_then(|p| ring_angle(origin, axes[n], p));
@@ -94,6 +95,8 @@ impl Drag {
                 }
                 Delta::Move(by)
             }),
+            // Across the picture: the distance from the camera stays.
+            Part::Spot(_) => ray_plane(self.origin, view.camera.forward(), ray).map(|p| Delta::Move(std::array::from_fn(|i| snapped(f64::from(p[i] - self.grab[i]), step(MOVE_SNAP))))),
             Part::Ring(n) => {
                 if let Some(tangent) = self.tangent {
                     self.turned = f64::from((at - self.press).dot(tangent) / LENGTH);

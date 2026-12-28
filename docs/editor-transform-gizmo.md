@@ -28,6 +28,16 @@ Hold Ctrl (Command) while dragging to snap: move in steps of 0.5 units, rotation
 |---|---|---|---|
 | Has `orr_physics3d::Body` | `Body.pos` | `Body.rot` | `Collider.shape`; no collider, no scale |
 | Otherwise, has `orr_gfx::Transform3` | `position` | `rotation` | `scale` |
+| Otherwise, is a joint with both bodies | `Joint.anchor_a`, `Joint.anchor_b` | no | no |
+
+## Joint anchors
+
+Select an `orr_physics3d::Joint` in the Hierarchy and use the Move tool. A disc marks the anchor on the first body and a square the one on the second.
+
+- Drag a disc or square to move that anchor across the picture; its distance from the camera stays. The arrows and plane squares move it along the world axes. They stay on the anchor pressed last; a click on the other one brings them there.
+- Anchors within 0.01 units of each other, such as the pivot of a hinge, show one disc and move together. To take them apart, type one of them in the Inspector.
+- The bodies stay where they are, and `length` does not change. A rod whose anchors moved pulls its bodies to the old length in Play.
+- Also works in a game connected with `--connect`. The limits and motor of the joint are edited in the Inspector.
 
 ## Limits
 

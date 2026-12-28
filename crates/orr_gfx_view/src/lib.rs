@@ -61,6 +61,14 @@ pub struct PlacedLight {
     pub enabled: bool,
 }
 
+/// Where a physics body is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyPlace {
+    pub pos: [f32; 3],
+    /// Rotation quaternion, `[x, y, z, w]`.
+    pub rot: [f32; 4],
+}
+
 /// One physics joint of the scene, placed in the world for editor markers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedJoint {
@@ -70,6 +78,9 @@ pub struct PlacedJoint {
     pub anchor_b: [f32; 3],
     /// World direction of a hinge's or a limited ball joint's axis.
     pub axis: Option<[f32; 3]>,
+    /// The first and the second body, whose frames the joint gives its anchors in.
+    pub body_a: BodyPlace,
+    pub body_b: BodyPlace,
 }
 
 impl PlacedJoint {
@@ -302,20 +313,19 @@ fn joints(frame: FrameView<'_>) -> Vec<PlacedJoint> {
     if !frame.registers::<orr_physics3d::Joint>() || !frame.registers::<Body>() {
         return Vec::new();
     }
-    let quat = |b: &Body| [f(b.rot.x), f(b.rot.y), f(b.rot.z), f(b.rot.w)];
-    let anchor = |b: &Body, local: FPVec3| {
-        let r = rotate(quat(b), v3(local));
-        let p = v3(b.pos);
-        [p[0] + r[0], p[1] + r[1], p[2] + r[2]]
+    let place = |b: &Body| BodyPlace { pos: v3(b.pos), rot: [f(b.rot.x), f(b.rot.y), f(b.rot.z), f(b.rot.w)] };
+    let anchor = |b: BodyPlace, local: FPVec3| {
+        let r = rotate(b.rot, v3(local));
+        [b.pos[0] + r[0], b.pos[1] + r[1], b.pos[2] + r[2]]
     };
     frame
         .iter::<orr_physics3d::Joint>()
         .filter_map(|(entity, joint)| {
-            let (a, b) = (frame.get::<Body>(joint.a)?, frame.get::<Body>(joint.b)?);
+            let (a, b) = (place(frame.get::<Body>(joint.a)?), place(frame.get::<Body>(joint.b)?));
             let limited_ball = joint.kind == orr_physics3d::JOINT_BALL && joint.flags & orr_physics3d::JOINT_LIMIT != 0;
             let has_axis = joint.kind == orr_physics3d::JOINT_HINGE || joint.kind == orr_physics3d::JOINT_PRISMATIC || limited_ball;
-            let axis = has_axis.then(|| rotate(quat(a), v3(joint.axis_a)));
-            Some(PlacedJoint { entity, anchor_a: anchor(a, joint.anchor_a), anchor_b: anchor(b, joint.anchor_b), axis })
+            let axis = has_axis.then(|| rotate(a.rot, v3(joint.axis_a)));
+            Some(PlacedJoint { entity, anchor_a: anchor(a, joint.anchor_a), anchor_b: anchor(b, joint.anchor_b), axis, body_a: a, body_b: b })
         })
         .collect()
 }
