@@ -22,7 +22,7 @@ pub(crate) fn attach() {
         let print = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             print(info);
-            message_box(&info.to_string());
+            message_box(&format!("{info}{}", crate::crash::note()));
         }));
     }
 }

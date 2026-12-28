@@ -21,6 +21,7 @@ mod clicks;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(target_os = "linux", path = "console_linux.rs")]
 mod console;
+mod crash;
 mod dial;
 #[cfg(feature = "erp")]
 mod erp;

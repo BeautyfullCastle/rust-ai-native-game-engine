@@ -314,6 +314,8 @@ pub struct App<G: Game> {
     fullscreen_key: Option<KeyCode>,
     fullscreen: bool,
     window_place: Option<Place>,
+    /// See [`App::crash_report`]: the place and the version of the game.
+    crash_place: Option<(Place, String)>,
     saves: Option<SaveSetup>,
     migrations: Vec<SaveMigration>,
     hotkeys: Vec<(KeyCode, Hot)>,
@@ -377,6 +379,7 @@ impl<G: Game> App<G> {
             fullscreen_key: None,
             fullscreen: false,
             window_place: None,
+            crash_place: None,
             saves: None,
             migrations: Vec::new(),
             hotkeys: Vec::new(),
@@ -654,6 +657,19 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Writes why a run died into a text file that the player can send you: a panic in any thread, with a
+    /// backtrace, or the error that [`App::run`] returns. The file is `crash.txt` beside the `saves` folder of `game`
+    /// (the id of [`App::saves`]); the report before it stays in `crash-old.txt`. `version` is what you call this
+    /// build, best `env!("CARGO_PKG_VERSION")`. The message that the player sees names the file. Nothing is sent
+    /// anywhere. The message of an error can hold a path, and with it the name of the player's account.
+    ///
+    /// Runs with `--ticks` or `--screenshot` write nothing. A death without a panic (a stack overflow, a crash in the
+    /// graphics driver, a killed process) leaves no report.
+    pub fn crash_report(mut self, game: &str, version: &str) -> Self {
+        self.crash_place = Some((Place::Game(game.to_string()), version.to_string()));
+        self
+    }
+
     /// Holds the mouse pointer in the window and hides it while `wanted` returns `true` (it is asked every
     /// frame), for a game where moving the mouse turns the view: `|| true`, or with game screens
     /// `move || screens.is_playing()`, so that a pause gives the pointer back for the menu. The input function
@@ -784,18 +800,25 @@ impl<G: Game> App<G> {
         let ran = self.run_command_line();
         #[cfg(any(windows, target_os = "linux"))]
         if let Err(error) = &ran {
-            crate::console::report(&error.to_string());
+            crate::console::report(&format!("{error}{}", crate::crash::note()));
         }
         ran
     }
 
-    fn run_command_line(self) -> Result<(), Error> {
+    fn run_command_line(mut self) -> Result<(), Error> {
         let args = Args::from_env()?;
         if args.help {
             println!("{USAGE}");
             return Ok(());
         }
-        self.run_window(args)
+        if let Some((place, version)) = self.crash_place.take().filter(|_| args.ticks.is_none() && args.screenshot.is_none()) {
+            crate::crash::install(place, &version).map_err(|e| Error(format!("crash reports: {e}")))?;
+        }
+        let ran = self.run_window(args);
+        if let Err(error) = &ran {
+            crate::crash::error(&error.to_string());
+        }
+        ran
     }
 
     /// The font of the run (see [`App::font`]); `None` for the bitmap font.

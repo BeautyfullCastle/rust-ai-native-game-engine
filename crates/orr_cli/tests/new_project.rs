@@ -76,6 +76,7 @@ fn writes_the_project_without_a_host() {
     assert_eq!(read(".gitignore"), "/target\n/dist\n");
     assert!(read("scenes/level.scene.yaml").starts_with("schema: orr.scene/1"));
     assert!(read("src/main.rs").contains(".icon(data_file(\"assets/icon.png\"))"));
+    assert!(read("src/main.rs").contains(".crash_report(\"my_game\", env!(\"CARGO_PKG_VERSION\"))"));
     assert!(fs::read(project.join("assets/icon.png")).unwrap().starts_with(b"\x89PNG"));
     assert_eq!(fs::read(project.join("Cargo.lock")).unwrap(), fs::read(repo().join("Cargo.lock")).unwrap());
 }
