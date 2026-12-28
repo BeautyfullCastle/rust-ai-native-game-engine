@@ -16,6 +16,8 @@
 //!
 //! View layer: floats are fine here.
 
+use std::collections::BTreeMap;
+
 use orr_ecs::Entity;
 use orr_reflect::Guid;
 use orr_render::orr_rhi::{Rhi, TextureFormat, Wgpu};
@@ -168,15 +170,18 @@ const JOINT_AXIS_HALF: f32 = 0.6;
 /// the first anchor and, for a prismatic joint, a line along the slide axis. The selected joint
 /// is drawn wider. Markers are only lines, so they never take part in picking.
 pub fn add_joints(list: &mut RenderList, joints: &[JointView], selected: Option<Entity>, camera: &Camera, vp: (u32, u32)) {
-    let cross = JOINT_CROSS_PX / camera.pixels_per_unit(vp.0, vp.1);
     for joint in joints {
         let width = if selected == Some(joint.entity) { JOINT_WIDTH_SELECTED } else { JOINT_WIDTH };
-        list.line(joint.a, joint.b, width, JOINT_COLOR);
-        list.cross(joint.a, cross, width, JOINT_COLOR);
-        if let Some(axis) = joint.axis {
-            let end = |s: f32| [joint.a[0] + axis[0] * s, joint.a[1] + axis[1] * s];
-            list.line(end(-JOINT_AXIS_HALF), end(JOINT_AXIS_HALF), width, JOINT_AXIS_COLOR);
-        }
+        joint_marker(list, joint, width, JOINT_COLOR, JOINT_AXIS_COLOR, camera, vp);
+    }
+}
+
+fn joint_marker(list: &mut RenderList, joint: &JointView, width: f32, color: [f32; 4], axis_color: [f32; 4], camera: &Camera, vp: (u32, u32)) {
+    list.line(joint.a, joint.b, width, color);
+    list.cross(joint.a, JOINT_CROSS_PX / camera.pixels_per_unit(vp.0, vp.1), width, color);
+    if let Some(axis) = joint.axis {
+        let end = |s: f32| [joint.a[0] + axis[0] * s, joint.a[1] + axis[1] * s];
+        list.line(end(-JOINT_AXIS_HALF), end(JOINT_AXIS_HALF), width, axis_color);
     }
 }
 
@@ -266,6 +271,8 @@ pub fn preview_marks(summary: &Summary) -> (Vec<Guid>, Vec<Guid>, Vec<Guid>) {
 pub struct Scene<'a> {
     /// The bodies of the frame.
     pub bodies: &'a [Drawable],
+    /// The joints of the frame.
+    pub joints: &'a [JointView],
     /// Its entities (handle, GUID).
     pub rows: &'a [EntityRow],
 }
@@ -286,7 +293,8 @@ impl<'a> Scene<'a> {
 /// frame (drawn like any frame), `base` the document's own. Changed entities
 /// get a cyan outline, added ones a green one; a changed entity that moved
 /// leaves a ghost at its old place, and removed ones are drawn as ghosts
-/// from `base`. `selected` is the entity (of `preview`) to highlight.
+/// from `base`. Joints are marked the same way with their lines, and one that lost
+/// a body is a ghost too. `selected` is the entity (of `preview`) to highlight.
 pub fn build_preview_list(preview: &Scene<'_>, base: &Scene<'_>, summary: &Summary, selected: Option<Entity>, camera: &Camera, vp: (u32, u32)) -> RenderList {
     let mut list = build_list(preview.bodies, selected, camera, vp);
     let (changed, added, removed) = preview_marks(summary);
@@ -313,7 +321,50 @@ pub fn build_preview_list(preview: &Scene<'_>, base: &Scene<'_>, summary: &Summa
             list.cross(b.pos, 6.0 / camera.pixels_per_unit(vp.0, vp.1), 2.0, PREVIEW_GHOST);
         }
     }
+    add_preview_joints(&mut list, preview, base, [&changed, &added, &removed], selected, camera, vp);
     list
+}
+
+/// The joint part of [`build_preview_list`]. A joint that only follows a moved body has no mark.
+fn add_preview_joints(list: &mut RenderList, preview: &Scene<'_>, base: &Scene<'_>, marks: [&[Guid]; 3], selected: Option<Entity>, camera: &Camera, vp: (u32, u32)) {
+    if preview.joints.is_empty() && base.joints.is_empty() {
+        return;
+    }
+    let [changed, added, removed] = marks;
+    let guids: BTreeMap<Entity, &Guid> = preview.rows.iter().filter_map(|r| Some((r.entity, r.guid.as_ref()?))).collect();
+    let entities: BTreeMap<&Guid, Entity> = guids.iter().map(|(entity, guid)| (*guid, *entity)).collect();
+    let staged: BTreeMap<Entity, &JointView> = preview.joints.iter().map(|joint| (joint.entity, joint)).collect();
+    let base_guids: BTreeMap<Entity, &Guid> = base.rows.iter().filter_map(|r| Some((r.entity, r.guid.as_ref()?))).collect();
+    // The ghosts first, so that the staged joints are on top of them.
+    for old in base.joints {
+        let Some(guid) = base_guids.get(&old.entity) else { continue };
+        let ghost = match entities.get(guid) {
+            Some(entity) => match staged.get(entity) {
+                Some(new) => changed.contains(guid) && (new.a, new.b, new.axis) != (old.a, old.b, old.axis),
+                // The entity is still there, but it is no joint of two bodies any more.
+                None => true,
+            },
+            None => removed.contains(guid),
+        };
+        if ghost {
+            joint_marker(list, old, 2.0, PREVIEW_GHOST, PREVIEW_GHOST, camera, vp);
+        }
+    }
+    for joint in preview.joints {
+        let guid = guids.get(&joint.entity);
+        let marked = |marks: &[Guid]| guid.is_some_and(|guid| marks.contains(guid));
+        let (width, color) = if marked(added) {
+            (3.0, PREVIEW_ADDED)
+        } else if marked(changed) {
+            (3.0, PREVIEW_CHANGED)
+        } else if selected == Some(joint.entity) {
+            // Not only wide: a changed joint is wide too, and its color is close to that of any joint.
+            (JOINT_WIDTH_SELECTED, HIGHLIGHT)
+        } else {
+            (JOINT_WIDTH, JOINT_COLOR)
+        };
+        joint_marker(list, joint, width, color, JOINT_AXIS_COLOR, camera, vp);
+    }
 }
 
 /// Draws the pulses of entities an agent just edited: an outline and a ring that

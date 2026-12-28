@@ -161,3 +161,66 @@ fn script_commands_stage_and_preview_without_an_approval_step() {
     assert!(script::run_script(&mut ed, "propose.set p9 body_05 orr_physics::Body pos 1 2").is_err());
     let _ = Value::Bool(true);
 }
+
+/// Joints are drawn from the staged frame too, with the same marks as bodies.
+#[test]
+fn a_preview_draws_and_marks_the_staged_joints() {
+    use orr_editor::game::{EditorGame, JointView};
+    let scene = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/joints_2d_demo.scene.yaml");
+    let mut ed = Editor::open_game(std::path::Path::new(scene), EditorGame::PhysGame).unwrap();
+    ed.sync();
+    let vp = (800, 600);
+    let guid = |ed: &Editor, name: &str| guid_named(ed, name).to_string();
+    let base = |ed: &Editor, name: &str| -> JointView {
+        let entity = ed.entity_of(&Target::Guid(guid_named(ed, name))).unwrap();
+        *ed.joints().iter().find(|joint| joint.entity == entity).unwrap()
+    };
+    let [pin, motor, slider, spring] = ["pendulum_pin", "motor_pin", "slider_prismatic", "spring"].map(|name| base(&ed, name));
+    let joint = |a: String, b: String| {
+        json!({"orr_physics::Joint": {"a": a, "b": b, "anchor_a": [0, 0], "anchor_b": [0, 0], "length": 9, "kind": "rope", "flags": [], "lower": 0, "upper": 0, "motor_speed": 0, "max_motor_torque": 0}})
+    };
+    let ops = json!([
+        {"op": "patch", "entity": guid(&ed, "pendulum_pin"), "component": "orr_physics::Joint", "path": "anchor_a", "value": [0, 2]},
+        {"op": "despawn", "entity": guid(&ed, "motor_pin")},
+        {"op": "patch", "entity": guid(&ed, "slider_prismatic"), "component": "orr_physics::Joint", "path": "b", "value": null},
+        {"op": "patch", "entity": guid(&ed, "spring_weight"), "component": BODY, "path": "pos", "value": [20, 1]},
+        {"op": "spawn", "name": "rope", "components": joint(guid(&ed, "pendulum_pivot"), guid(&ed, "motor_hub"))},
+    ]);
+    let agent = ed.agent_client("claude").unwrap();
+    let id = agent.call("proposal.begin", json!({"label": "joints"})).unwrap()["id"].as_str().unwrap().to_string();
+    agent.call("proposal.apply", json!({"id": id, "ops": ops})).unwrap();
+    ed.sync();
+    assert!(ed.preview_joints().is_none());
+    assert!(ed.set_preview(Some(id)));
+    ed.sync();
+    assert_eq!(ed.preview_joints().expect("the staged frame arrived").len(), 3, "pin, spring and rope");
+    assert_eq!(ed.joints().len(), 4, "the document keeps its joints");
+
+    let list = ed.viewport_list(vp, &[]);
+    let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
+    let drawn = |list: &orr_render::RenderList, a: [f32; 2], b: [f32; 2]| -> Vec<[f32; 4]> {
+        list.lines.iter().filter(|line| near(line.a, a) && near(line.b, b)).map(|line| line.color).collect()
+    };
+    // Changed: at its new place, with a ghost at the old one.
+    assert_eq!(drawn(&list, [pin.a[0], pin.a[1] + 2.0], pin.b), [viewport::PREVIEW_CHANGED]);
+    assert_eq!(drawn(&list, pin.a, pin.b), [viewport::PREVIEW_GHOST]);
+    // Removed, and left without a body: ghosts. Both anchors of these are on one spot, so their crosses tell.
+    for gone in [motor, slider] {
+        assert!(near(gone.a, gone.b));
+        let cross = list.lines.iter().filter(|line| line.color == viewport::PREVIEW_GHOST && near([(line.a[0] + line.b[0]) / 2.0, (line.a[1] + line.b[1]) / 2.0], gone.a));
+        assert!(cross.count() >= 3, "{gone:?}");
+    }
+    // Added.
+    let rope = (pin.pose_a.pos, motor.pose_a.pos);
+    assert_eq!(drawn(&list, rope.0, rope.1), [viewport::PREVIEW_ADDED]);
+    // The spring only follows its body: no mark, until it is selected.
+    assert_eq!(drawn(&list, spring.a, [20.0, 1.0]), [viewport::JOINT_COLOR]);
+    assert_eq!(drawn(&list, spring.a, spring.b), Vec::<[f32; 4]>::new());
+    assert!(ed.select_named("spring"));
+    assert_eq!(drawn(&ed.viewport_list(vp, &[]), spring.a, [20.0, 1.0]), [viewport::HIGHLIGHT]);
+
+    assert!(ed.set_preview(None));
+    let list = ed.viewport_list(vp, &[]);
+    assert_eq!(drawn(&list, pin.a, pin.b), [viewport::JOINT_COLOR]);
+    assert_eq!(count(&list, viewport::PREVIEW_GHOST), 0);
+}

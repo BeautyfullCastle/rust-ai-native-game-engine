@@ -223,6 +223,7 @@ struct Preview {
     rows_dirty: bool,
     bodies: Vec<Drawable>,
     colliders: Vec<flat::Collider>,
+    joints: Vec<JointView>,
     /// The staged scene in 3D. It always belongs to `rows`.
     yard: Option<crate::viewport3d::YardFrame>,
     /// A newer staged 3D scene and its checksum, held back until the rows of the same frame arrive.
@@ -977,6 +978,11 @@ impl Editor {
         self.preview.as_ref().filter(|p| p.seq > 0).map(|p| p.bodies.as_slice())
     }
 
+    /// The joints of the staged frame of the previewed proposal, once it has arrived.
+    pub fn preview_joints(&self) -> Option<&[JointView]> {
+        self.preview.as_ref().filter(|p| p.seq > 0).map(|p| p.joints.as_slice())
+    }
+
     /// The recording of the last play that was stopped.
     pub fn last_stopped(&self) -> Option<&Stopped> {
         self.stopped.as_ref()
@@ -1570,7 +1576,7 @@ impl Editor {
                 }
                 p.rows = rows_of(&v, self.backend.game);
                 if hosted {
-                    (p.bodies, p.colliders) = (flat.bodies, flat.colliders);
+                    (p.bodies, p.colliders, p.joints) = (flat.bodies, flat.colliders, flat.joints);
                     p.yard = yard;
                     p.seq += 1;
                 }
@@ -1942,6 +1948,7 @@ impl Editor {
         if recovered {
             p.seq = 0;
             p.bodies.clear();
+            p.joints.clear();
             p.rows.clear();
             p.yard = None;
             p.arriving = None;
@@ -1953,6 +1960,7 @@ impl Editor {
                 p.seq = s.seq();
                 let frame = s.predicted();
                 p.bodies = self.backend.game.drawables(frame);
+                p.joints = self.backend.game.joint_views(frame);
                 if self.backend.game.is_3d() {
                     p.arriving = Some((frame.checksum(), crate::viewport3d::YardFrame::extract(frame)));
                 }
@@ -3397,7 +3405,7 @@ impl Editor {
                 match stream {
                     Ok(stream) => {
                         self.preview_generation += 1;
-                        self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), colliders: Vec::new(), yard: None, arriving: None, rows: Vec::new() });
+                        self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), colliders: Vec::new(), joints: Vec::new(), yard: None, arriving: None, rows: Vec::new() });
                         self.agent.preview = Some(i);
                         true
                     }
@@ -3435,15 +3443,19 @@ impl Editor {
         let selected = self.selection.as_ref().and_then(|t| self.entity_of(t));
         let (mut list, bodies, rows): (RenderList, &[Drawable], &[EntityRow]) = match self.staged() {
             Some(p) => {
-                let scene = Scene { bodies: &p.bodies, rows: &p.rows };
-                let base = Scene { bodies: &self.bodies, rows: &self.rows };
+                let scene = Scene { bodies: &p.bodies, joints: &p.joints, rows: &p.rows };
+                let base = Scene { bodies: &self.bodies, joints: &self.joints, rows: &self.rows };
                 let sel = self.selection.as_ref().and_then(|t| match t {
                     Target::Guid(g) => scene.entity_of(g),
                     Target::Entity(e) => Some(*e),
                 });
                 let list = match self.details.get(&p.id) {
                     Some(d) => viewport::build_preview_list(&scene, &base, &d.summary, sel, &self.camera, vp),
-                    None => viewport::build_list(&p.bodies, sel, &self.camera, vp),
+                    None => {
+                        let mut list = viewport::build_list(&p.bodies, sel, &self.camera, vp);
+                        viewport::add_joints(&mut list, &p.joints, sel, &self.camera, vp);
+                        list
+                    }
                 };
                 (list, &p.bodies, &p.rows)
             }

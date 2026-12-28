@@ -574,6 +574,7 @@ mod tests {
             rows_dirty: true,
             bodies: Vec::new(),
             colliders: Vec::new(),
+            joints: Vec::new(),
             yard: None,
             arriving: None,
             rows: Vec::new(),
