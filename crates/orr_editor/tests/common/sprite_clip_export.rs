@@ -31,9 +31,10 @@ const MAX_INVENTORY_DEPTH: usize = 12;
 const MAX_RUNTIME_BYTES: u64 = 96 * 1024 * 1024;
 const MAX_EXPORT_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_LAUNCHER_BYTES: u64 = 16 * 1024;
+const MAX_NOTICE_BYTES: u64 = 4 * 1024 * 1024;
 // The ELF is budgeted separately from the project's 16MiB active closure.
 const MAX_EXPORT_BYTES: u64 = MAX_PROJECT_BYTES + MAX_RUNTIME_BYTES
-    + MAX_EXPORT_MANIFEST_BYTES + MAX_LAUNCHER_BYTES;
+    + MAX_EXPORT_MANIFEST_BYTES + MAX_LAUNCHER_BYTES + 2 * MAX_NOTICE_BYTES;
 const MAX_CHILD_LOG: u64 = 4 * 1024 * 1024;
 const CHILD_TIMEOUT: Duration = Duration::from_secs(90);
 const PNG_SHA256: &str = "e7366af75c9a9bb44114c3914e8dc6cee447cdb18c762f805c1f564a12409693";
@@ -371,6 +372,7 @@ fn bounded_inventory(root: &Path, exported: bool) -> Inventory {
                     "bin/arena" => MAX_RUNTIME_BYTES,
                     "orr.export.json" => MAX_EXPORT_MANIFEST_BYTES,
                     "run-arena" => MAX_LAUNCHER_BYTES,
+                    "licenses/LICENSES.txt" | "licenses/rust-standard-library.html" => MAX_NOTICE_BYTES,
                     _ => panic!("unexpected exported file outside the project: {key}"),
                 }
             };

@@ -252,6 +252,7 @@ fn room_export_copies_only_admitted_closure_and_validates_staged_project() {
         .any(|bytes| bytes == b"setlocal DisableDelayedExpansion"));
     assert!(!launcher.windows(b"%*".len()).any(|bytes| bytes == b"%*"));
     expected_paths.insert(launcher_path.path.as_str());
+    expected_paths.extend(crate::export_licenses::files().map(|(path, _)| path));
     assert_eq!(manifest_paths, expected_paths);
     let mut expected_tree: BTreeSet<_> = manifest_paths
         .iter()

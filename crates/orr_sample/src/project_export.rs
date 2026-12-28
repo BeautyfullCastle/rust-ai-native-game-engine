@@ -230,6 +230,9 @@ fn export_profile_for_source_with(
         0o755,
         &mut files,
     )?;
+    for (path, bytes) in crate::export_licenses::files() {
+        write_payload(stage.path(), path, "license", bytes, 0o644, &mut files)?;
+    }
     checkpoint("before-validation")?;
     let staged = Prepared::open(&stage.path().join("project"), profile)?;
     if staged.checksum() != project.initial_checksum {

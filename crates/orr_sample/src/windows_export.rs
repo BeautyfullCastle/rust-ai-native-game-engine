@@ -353,6 +353,9 @@ fn export_profile_with_expected(
         &target.launcher,
         &mut files,
     )?;
+    for (path, bytes) in crate::export_licenses::files() {
+        write_payload(stage.path(), path, "license", bytes, &mut files)?;
+    }
     checkpoint("before-validation")?;
 
     let staged_root = stage.path().join("project");

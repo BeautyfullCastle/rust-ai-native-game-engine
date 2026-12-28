@@ -1,4 +1,5 @@
-//! The license notices `orr pack` puts next to a game: the engine, every crate linked into the program and Rust's own library.
+//! The license notices that go next to a game: the engine, every crate linked into the program and Rust's own library.
+//! `orr pack` uses this for a project, and the build script of `orr_sample` for the players it exports.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -9,9 +10,8 @@ use std::process::Command;
 
 use serde_json::Value as J;
 
-use crate::CliErr;
-
 const APACHE: &str = include_str!("../licenses/Apache-2.0.txt");
+const BOOST: &str = include_str!("../licenses/BSL-1.0.txt");
 const MIT: &str = include_str!("../licenses/MIT.txt");
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 /// How the names of license files start, in lower case.
@@ -32,25 +32,25 @@ pub struct Toolchain {
     sysroot: PathBuf,
 }
 
-pub fn toolchain(project: &Path) -> Result<Toolchain, CliErr> {
+pub fn toolchain(project: &Path) -> Result<Toolchain, String> {
     let ask = |args: &[&str]| {
         let output = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
             .current_dir(project)
             .args(args)
             .output()
-            .map_err(|e| CliErr::Erp(format!("cannot run rustc: {e}")))?;
+            .map_err(|e| format!("cannot run rustc: {e}"))?;
         match output.status.success() {
             true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
-            false => Err(CliErr::Erp(format!("rustc failed: {}", String::from_utf8_lossy(&output.stderr).trim()))),
+            false => Err(format!("rustc failed: {}", String::from_utf8_lossy(&output.stderr).trim())),
         }
     };
     let version = ask(&["-vV"])?;
-    let host = version.lines().find_map(|line| line.strip_prefix("host: ")).ok_or_else(|| CliErr::Erp("rustc -vV names no host".into()))?;
+    let host = version.lines().find_map(|line| line.strip_prefix("host: ")).ok_or_else(|| "rustc -vV names no host".to_string())?;
     Ok(Toolchain { host: host.to_string(), sysroot: PathBuf::from(ask(&["--print", "sysroot"])?.trim_end()) })
 }
 
-/// The notices for the program of `metadata`, which is `cargo metadata` with its dependencies.
-pub fn collect(metadata: &J, toolchain: &Toolchain) -> Result<Notices, CliErr> {
+/// The notices for the program of `metadata`, which is `cargo metadata` with its dependencies. `intro` is the first line.
+pub fn collect(intro: &str, metadata: &J, toolchain: &Toolchain) -> Result<Notices, String> {
     let mut components = BTreeSet::new();
     // A text many crates share, by its words, is printed once.
     let mut texts: BTreeMap<String, (BTreeSet<String>, String)> = BTreeMap::new();
@@ -65,10 +65,12 @@ pub fn collect(metadata: &J, toolchain: &Toolchain) -> Result<Notices, CliErr> {
         }
         let name = format!("{} {}", field("name"), field("version"));
         if found.is_empty() {
-            match standard_text(package) {
+            let fonts = font_texts(package)?;
+            match standard_text(package, !fonts.is_empty()) {
                 Some(text) => found.push(text),
                 None => unknown.push(name.clone()),
             }
+            found.extend(fonts);
         }
         let shown = if license.is_empty() { "see its text below" } else { license };
         let home = match field("source") {
@@ -82,10 +84,7 @@ pub fn collect(metadata: &J, toolchain: &Toolchain) -> Result<Notices, CliErr> {
         }
     }
     let rust = Some(toolchain.sysroot.join("share/doc/rust/COPYRIGHT-library.html")).filter(|path| path.is_file());
-    let mut out = String::from(
-        "This game contains the software listed here, under the licenses that follow.\n\
-         The address after a license is where its source code is.\n\n",
-    );
+    let mut out = format!("{intro}\nThe address after a license is where its source code is.\n\n");
     for component in &components {
         out += &format!("{component}\n");
     }
@@ -103,13 +102,13 @@ pub fn collect(metadata: &J, toolchain: &Toolchain) -> Result<Notices, CliErr> {
 }
 
 /// The packages whose code ends up in the program: normal dependencies, without what only runs in the compiler.
-fn linked(metadata: &J) -> Result<Vec<&J>, CliErr> {
+fn linked(metadata: &J) -> Result<Vec<&J>, String> {
     fn by_id(list: &J) -> BTreeMap<&str, &J> {
         list.as_array().into_iter().flatten().filter_map(|item| Some((item["id"].as_str()?, item))).collect()
     }
     let packages = by_id(&metadata["packages"]);
     let nodes = by_id(&metadata["resolve"]["nodes"]);
-    let root = metadata["resolve"]["root"].as_str().ok_or_else(|| CliErr::Erp("cargo metadata names no root package".into()))?;
+    let root = metadata["resolve"]["root"].as_str().ok_or_else(|| "cargo metadata names no root package".to_string())?;
     let normal = |id: &str| -> Vec<&str> {
         let dependencies = nodes.get(id).and_then(|node| node["deps"].as_array()).into_iter().flatten();
         dependencies
@@ -120,7 +119,7 @@ fn linked(metadata: &J) -> Result<Vec<&J>, CliErr> {
     let mut seen = BTreeSet::new();
     let mut open = normal(root);
     while let Some(id) = open.pop() {
-        let package = packages.get(id).ok_or_else(|| CliErr::Erp(format!("cargo metadata does not describe {id}")))?;
+        let package = packages.get(id).ok_or_else(|| format!("cargo metadata does not describe {id}"))?;
         let targets = package["targets"].as_array().into_iter().flatten();
         let macros = targets.filter_map(|t| t["kind"].as_array()).flatten().any(|kind| kind == "proc-macro");
         if !macros && seen.insert(id) {
@@ -131,7 +130,7 @@ fn linked(metadata: &J) -> Result<Vec<&J>, CliErr> {
 }
 
 /// The license texts in the folder of a package, or of the workspace a path or git package belongs to.
-fn files_of(package: &J) -> Result<Vec<String>, CliErr> {
+fn files_of(package: &J) -> Result<Vec<String>, String> {
     let manifest = Path::new(package["manifest_path"].as_str().unwrap_or_default());
     let Some(folder) = manifest.parent() else { return Ok(Vec::new()) };
     let mut paths = license_files(folder)?;
@@ -144,15 +143,32 @@ fn files_of(package: &J) -> Result<Vec<String>, CliErr> {
             paths = license_files(workspace)?;
         }
     }
-    paths.iter().map(|path| fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).map_err(|e| unreadable(path, e))).collect()
+    paths.iter().map(|path| read(path)).collect()
+}
+
+/// The texts next to the fonts of a package (`fonts/OFL.txt` in the fonts of egui).
+fn font_texts(package: &J) -> Result<Vec<String>, String> {
+    let manifest = Path::new(package["manifest_path"].as_str().unwrap_or_default());
+    let folder = manifest.with_file_name("fonts");
+    if !folder.is_dir() {
+        return Ok(Vec::new());
+    }
+    list(&folder)?.iter().filter(|path| path.extension() == Some(OsStr::new("txt"))).map(|path| read(path)).collect()
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).map_err(|e| unreadable(path, e))
+}
+
+fn list(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = fs::read_dir(folder).map_err(|e| unreadable(folder, e))?;
+    let mut paths = entries.map(|entry| entry.map(|e| e.path()).map_err(|e| unreadable(folder, e))).collect::<Result<Vec<_>, _>>()?;
+    paths.sort();
+    Ok(paths)
 }
 
 /// The files named like a license, and those in a folder named like one (`LICENSES`, `.licenses`).
-fn license_files(folder: &Path) -> Result<BTreeSet<PathBuf>, CliErr> {
-    let list = |folder: &Path| -> Result<Vec<PathBuf>, CliErr> {
-        let entries = fs::read_dir(folder).map_err(|e| unreadable(folder, e))?;
-        entries.map(|entry| entry.map(|e| e.path()).map_err(|e| unreadable(folder, e))).collect()
-    };
+fn license_files(folder: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut found = BTreeSet::new();
     for path in list(folder)? {
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -169,14 +185,18 @@ fn license_files(folder: &Path) -> Result<BTreeSet<PathBuf>, CliErr> {
     Ok(found)
 }
 
-fn unreadable(path: &Path, e: std::io::Error) -> CliErr {
-    CliErr::Erp(format!("cannot read the license in {}: {e}", path.display()))
+fn unreadable(path: &Path, e: std::io::Error) -> String {
+    format!("cannot read the license in {}: {e}", path.display())
 }
 
 /// For a crate published without its license file: the text its `license` field allows us to use.
-fn standard_text(package: &J) -> Option<String> {
-    let license = package["license"].as_str()?;
+/// With `fonts` the texts of its font licenses are known.
+fn standard_text(package: &J, fonts: bool) -> Option<String> {
     // With AND every part applies, so one text is not enough.
+    let parts = package["license"].as_str()?.split(" AND ");
+    let mut parts = parts.filter(|part| !(fonts && matches!(*part, "OFL-1.1" | "Ubuntu-font-1.0")));
+    let (license, None) = (parts.next()?, parts.next()) else { return None };
+    let license = license.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')).unwrap_or(license);
     let choices: Vec<&str> = license.split(['/', ' ']).filter(|word| !word.is_empty() && *word != "OR").collect();
     if choices.iter().any(|word| matches!(*word, "AND" | "WITH") || word.contains(['(', ')'])) {
         return None;
@@ -186,7 +206,10 @@ fn standard_text(package: &J) -> Option<String> {
     }
     let authors: Vec<&str> = package["authors"].as_array().into_iter().flatten().filter_map(J::as_str).collect();
     let holder = if authors.is_empty() { format!("the authors of {}", package["name"].as_str()?) } else { authors.join(", ") };
-    choices.contains(&"MIT").then(|| format!("MIT License\n\nCopyright (c) {holder}\n\n{MIT}"))
+    if choices.contains(&"MIT") {
+        return Some(format!("MIT License\n\nCopyright (c) {holder}\n\n{MIT}"));
+    }
+    choices.contains(&"BSL-1.0").then(|| BOOST.to_string())
 }
 
 #[cfg(test)]
@@ -196,7 +219,7 @@ mod tests {
 
     #[test]
     fn a_missing_text_is_replaced_only_where_the_license_field_allows_it() {
-        let text = |license: &str| standard_text(&json!({"name": "a", "license": license, "authors": ["Ann"]}));
+        let text = |license: &str| standard_text(&json!({"name": "a", "license": license, "authors": ["Ann"]}), false);
         for apache in ["MIT OR Apache-2.0", "Apache-2.0/MIT", "Apache-2.0 / MIT", "Apache-2.0"] {
             assert_eq!(text(apache).as_deref(), Some(APACHE), "{apache}");
         }
@@ -204,6 +227,11 @@ mod tests {
         for unclear in ["MPL-2.0", "MIT AND BSD-3-Clause", "Apache-2.0 WITH LLVM-exception", "(MIT OR Apache-2.0) AND Unicode-3.0"] {
             assert_eq!(text(unclear), None, "{unclear}");
         }
-        assert_eq!(standard_text(&json!({"name": "a", "license": null})), None);
+        assert_eq!(text("BSL-1.0").as_deref(), Some(BOOST));
+        assert_eq!(standard_text(&json!({"name": "a", "license": null}), false), None);
+        // The fonts of egui: the texts of the font licenses are next to the fonts.
+        let fonts = json!({"name": "a", "license": "(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0"});
+        assert_eq!(standard_text(&fonts, true).as_deref(), Some(APACHE));
+        assert_eq!(standard_text(&fonts, false), None);
     }
 }

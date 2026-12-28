@@ -148,9 +148,11 @@ fn read_project(project: &Path) -> Result<Game, CliErr> {
 
 /// The license notices of what the build links into the program.
 fn read_licenses(project: &Path) -> Result<Notices, CliErr> {
-    let toolchain = licenses::toolchain(project)?;
+    let toolchain = licenses::toolchain(project).map_err(CliErr::Erp)?;
     let platform = if cfg!(windows) { WINDOWS_TARGET } else { &toolchain.host };
-    licenses::collect(&metadata(project, &["--filter-platform", platform])?, &toolchain)
+    let metadata = metadata(project, &["--filter-platform", platform])?;
+    let intro = "This game contains the software listed here, under the licenses that follow.";
+    licenses::collect(intro, &metadata, &toolchain).map_err(CliErr::Erp)
 }
 
 fn metadata(project: &Path, args: &[&str]) -> Result<J, CliErr> {
