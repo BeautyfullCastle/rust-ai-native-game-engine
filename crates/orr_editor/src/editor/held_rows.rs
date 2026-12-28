@@ -4,7 +4,7 @@
 //! keeps it false until the release. The last coherent map stays in use during that gap, but only
 //! in Edit mode and only while the frame still holds the same entities.
 use super::Editor;
-use crate::model::{Mode, Target};
+use crate::model::{EntityRow, Mode, Target};
 use orr_ecs::Entity;
 use orr_view::{RenderItem3, Transform3};
 use std::{
@@ -135,7 +135,7 @@ impl State {
         match &self.queried {
             Some((built, entities)) if *built == key => entities.clone(),
             _ => {
-                let entities = queried_entities(editor);
+                let entities = entities_of(editor.rows());
                 self.queried = Some((key, entities.clone()));
                 entities
             }
@@ -184,6 +184,17 @@ impl Editor {
         self.row_hold.rows(self)
     }
 
+    /// The rows to draw bound models with: those of a previewed proposal in 3D, else [`Editor::bound_rows`].
+    #[cfg(feature = "models")]
+    pub(crate) fn shown_rows(&self) -> Option<BoundRows<'_>> {
+        let Some((preview, yard)) = self.staged().and_then(|p| Some((p, p.yard.as_ref()?))) else { return self.bound_rows() };
+        Some(BoundRows {
+            entities: entities_of(&preview.rows),
+            poses: Cow::Borrowed(yard.poses.as_slice()),
+            items: Cow::Borrowed(yard.items.as_slice()),
+        })
+    }
+
     /// The collider of the selected entity, as the 3D viewport outlines it.
     pub fn selected_item(&self) -> Option<RenderItem3> {
         // Read with nothing selected too, so that a map is held before the first edit.
@@ -219,11 +230,9 @@ fn frame_key(editor: &Editor) -> Option<(u64, u64)> {
     Some((editor.snapshot()?.tick(), editor.checksum()))
 }
 
-fn queried_entities(editor: &Editor) -> Entities {
+fn entities_of(rows: &[EntityRow]) -> Entities {
     Rc::new(
-        editor
-            .rows()
-            .iter()
+        rows.iter()
             .filter_map(|row| Some((row.guid.as_ref()?.to_string(), row.entity)))
             .collect(),
     )

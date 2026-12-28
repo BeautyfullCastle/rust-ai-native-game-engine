@@ -223,6 +223,10 @@ impl TerrainPanel {
         .then(|| self.document.model().cloned())
         .flatten()
     }
+    /// The attached terrain under the staged scene of a proposal, which never changes the terrain file.
+    pub(crate) fn preview_model(&self, editor: &Editor) -> Option<Arc<StaticModel>> {
+        (editor.staged_yard().is_some() && self.attached_for_editor(editor)).then(|| self.document.model().cloned()).flatten()
+    }
     fn require_attached(&self, editor: &Editor) -> Result<(), String> {
         Self::require_context(editor)?;
         if !self.scene_matches(editor) {

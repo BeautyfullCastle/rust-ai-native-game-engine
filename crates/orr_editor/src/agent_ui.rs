@@ -190,9 +190,9 @@ impl EditorApp {
             ui.weak("none");
             return;
         }
-        let drawn = self.editor.has_preview();
-        let editing = self.editor.mode() == Mode::Edit && drawn;
-        let no_preview = if drawn { "Preview needs edit mode" } else { crate::editor::NO_PREVIEW };
+        let refused = self.editor.no_preview();
+        let editing = self.editor.mode() == Mode::Edit && refused.is_none();
+        let no_preview = refused.unwrap_or("Preview needs edit mode");
         let mut toggle: Option<(String, bool)> = None;
         egui::ScrollArea::vertical().id_salt("agent_open_scroll").auto_shrink([false, false]).show(ui, |ui| {
             for info in infos {

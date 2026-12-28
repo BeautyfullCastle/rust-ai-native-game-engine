@@ -1206,7 +1206,7 @@ impl ModelPanel {
         let Some(bindings) = &self.bindings else {
             return Vec::new();
         };
-        let Some(rows) = editor.bound_rows() else {
+        let Some(rows) = editor.shown_rows() else {
             return Vec::new();
         };
         bindings
@@ -1311,7 +1311,7 @@ impl ModelPanel {
         let Some(bindings) = &self.bindings else {
             return Ok(Vec::new());
         };
-        let Some(rows) = editor.bound_rows() else {
+        let Some(rows) = editor.shown_rows() else {
             return Ok(Vec::new());
         };
         let Some(snapshot) = editor.snapshot() else {

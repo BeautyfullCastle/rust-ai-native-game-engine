@@ -83,7 +83,9 @@ const CLICK_WAIT: Duration = Duration::from_secs(2);
 /// Why some hosted games open and save no other file: an older engine, or a game on another machine.
 pub(crate) const ONE_LEVEL: &str = "This game reads and writes its own level file. Use Save";
 /// Why some hosted games have no proposal preview.
-pub(crate) const NO_PREVIEW: &str = "The viewport draws nothing of this game, so it cannot show a proposal";
+const NOTHING_DRAWN: &str = "The viewport draws nothing of this game, so it cannot show a proposal";
+/// Why some games of the editor have none: more than the staged frame decides their picture.
+const NO_STAGED_VIEW: &str = "The viewport cannot draw proposals of this game yet. Read the change list instead";
 /// Most messages the log keeps.
 const LOG_LIMIT: usize = 200;
 
@@ -220,8 +222,10 @@ struct Preview {
     generation: u64,
     rows_dirty: bool,
     bodies: Vec<Drawable>,
-    /// The staged scene in 3D, of a hosted game with bodies.
+    /// The staged scene in 3D. It always belongs to `rows`.
     yard: Option<crate::viewport3d::YardFrame>,
+    /// A newer staged 3D scene and its checksum, held back until the rows of the same frame arrive.
+    arriving: Option<(u64, crate::viewport3d::YardFrame)>,
     rows: Vec<EntityRow>,
 }
 
@@ -659,9 +663,13 @@ impl Editor {
         }
     }
 
-    /// Whether a proposal can be drawn in the viewport.
-    pub(crate) fn has_preview(&self) -> bool {
-        !self.game().is_hosted() || self.game().is_3d() || self.draws_markers()
+    /// Why the viewport cannot draw proposals of this game, or `None` when it can.
+    pub(crate) fn no_preview(&self) -> Option<&'static str> {
+        let game = self.game();
+        if game.is_hosted() {
+            return (!game.is_3d() && !self.draws_markers()).then_some(NOTHING_DRAWN);
+        }
+        (game.is_room() || game.is_terrain() || game.is_navigation() || game.has_mesh_view()).then_some(NO_STAGED_VIEW)
     }
 
     /// The previewed proposal, once its staged scene has arrived.
@@ -1537,6 +1545,14 @@ impl Editor {
                     flat::resize(&mut bodies, &self.camera, self.marker_viewport);
                 }
                 let Some(p) = &mut self.preview else { return };
+                if let Some((checksum, frame)) = p.arriving.take() {
+                    // Rows of a later frame name other entities. That frame follows and asks again.
+                    if v.get("checksum").and_then(orr_remote::wire::parse_checksum) != Some(checksum) {
+                        p.arriving = Some((checksum, frame));
+                        return;
+                    }
+                    p.yard = Some(frame);
+                }
                 p.rows = rows_of(&v, self.backend.game);
                 if hosted {
                     p.bodies = bodies;
@@ -1544,7 +1560,8 @@ impl Editor {
                     p.seq += 1;
                 }
             }
-            Err(e) if hosted => {
+            // Without its rows a 3D scene stays held back, so the button must not stay on.
+            Err(e) if hosted || self.preview.as_ref().is_some_and(|p| p.arriving.is_some()) => {
                 self.set_preview(None);
                 // A proposal that was just accepted or rejected is no error.
                 if e.code != orr_remote::NOT_FOUND {
@@ -1910,13 +1927,19 @@ impl Editor {
             p.seq = 0;
             p.bodies.clear();
             p.rows.clear();
+            p.yard = None;
+            p.arriving = None;
         }
         let changed = if let Some(s) = update.snapshot {
             if s.seq() == p.seq && !recovered {
                 false
             } else {
                 p.seq = s.seq();
-                p.bodies = self.backend.game.drawables(s.predicted());
+                let frame = s.predicted();
+                p.bodies = self.backend.game.drawables(frame);
+                if self.backend.game.is_3d() {
+                    p.arriving = Some((frame.checksum(), crate::viewport3d::YardFrame::extract(frame)));
+                }
                 true
             }
         } else {
@@ -2152,7 +2175,7 @@ impl Editor {
         while self.down.is_none()
             && self.previewing().is_some()
             && self.preview.as_ref().is_some_and(|p| {
-                let staging = if p.stream.is_some() { p.rows.is_empty() } else { p.rows_dirty };
+                let staging = if p.stream.is_some() { p.rows.is_empty() || p.arriving.is_some() } else { p.rows_dirty };
                 p.seq == 0 || staging || self.inflight.preview_rows.is_some()
             })
         {
@@ -3338,8 +3361,8 @@ impl Editor {
     pub fn set_preview(&mut self, id: Option<String>) -> bool {
         self.release_control();
         match id {
-            Some(_) if !self.has_preview() => {
-                self.error(NO_PREVIEW);
+            Some(_) if self.no_preview().is_some() => {
+                self.error(self.no_preview().unwrap_or_default());
                 false
             }
             Some(_) if self.sim.mode == Mode::Play => {
@@ -3358,7 +3381,7 @@ impl Editor {
                 match stream {
                     Ok(stream) => {
                         self.preview_generation += 1;
-                        self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), yard: None, rows: Vec::new() });
+                        self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), yard: None, arriving: None, rows: Vec::new() });
                         self.agent.preview = Some(i);
                         true
                     }

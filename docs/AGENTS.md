@@ -41,7 +41,7 @@ cargo run --profile iterate --features orr_app/erp -- --erp --erp-dev   # 127.0.
 - `orr set`, `apply`, `undo` and `orr save --write` change the level, so stop first: `orr sim stop`. The window then shows the level as you change it. `orr sim start` and `orr sim play` run it again.
 - `orr save --write` writes the open level file. `orr save --write --as level2` writes a new one next to it, and `orr load <file>` opens one; the game starts from its own level again next time. Closing the game drops unsaved changes.
 - `orr verify` and `orr apply` replay with idle input (`--idle`, `--last-play`): the game gives no metrics of its own and no scripted players. A bot of `App::bot` does not run under `--erp`, and views get no player signals.
-- A person can watch and edit the same game in the editor, from the engine folder: `cargo run --release -p orr_editor -- --connect ws://127.0.0.1:7777`. It reads the game's types from the host, draws `orr_physics3d` bodies in 3D, and saves with `File > Save`. `File > Open scene` and `Save As` work on the levels in the folder of its level file. It does not draw other games or preview proposals.
+- A person can watch and edit the same game in the editor, from the engine folder: `cargo run --release -p orr_editor -- --connect ws://127.0.0.1:7777`. It reads the game's types from the host, draws `orr_physics3d` bodies in 3D, and saves with `File > Save`. `File > Open scene` and `Save As` work on the levels in the folder of its level file. `Preview` in the Agent tab draws a proposal before anyone accepts it. A 2D game shows a marker per entity instead of its own picture.
 
 ## The workflow
 
