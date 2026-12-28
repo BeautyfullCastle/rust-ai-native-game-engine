@@ -3519,20 +3519,28 @@ impl Editor {
 
     /// Moves the grabbed anchors of the selected joint to a world point by writing the body-local
     /// anchor fields, the same field edits the inspector makes. Inside a drag gesture, the writes
-    /// join its single undo step. Returns false when nothing was written.
-    pub fn drag_anchor(&mut self, joint: Entity, grab: viewport::AnchorGrab, world: [f32; 2]) -> bool {
+    /// join its single undo step. A length that fitted at the press is written too, so that it still
+    /// fits. Returns false when nothing was written.
+    pub fn drag_anchor(&mut self, hit: &viewport::AnchorHit, world: [f32; 2]) -> bool {
         let selected = self.selection.as_ref().and_then(|t| self.entity_of(t));
-        if selected != Some(joint) || !self.anchor_handles_active() {
+        if selected != Some(hit.joint) || !self.anchor_handles_active() {
             return false;
         }
-        let Some(view) = self.joints.iter().find(|j| j.entity == joint).copied() else { return false };
-        let (a, b) = viewport::dragged_anchors(&view, grab, world);
+        let Some(view) = self.joints.iter().find(|j| j.entity == hit.joint).copied() else { return false };
+        let (a, b) = viewport::dragged_anchors(&view, hit.grab, world);
         let owner = Owner::Component(JOINT_2D.to_string());
         let mut written = false;
         for (path, local) in [("anchor_a", a), ("anchor_b", b)] {
             let Some(local) = local else { continue };
             if let (Some(x), Some(y)) = (fp_of_f64(f64::from(local[0])), fp_of_f64(f64::from(local[1]))) {
                 written |= self.set_field(&owner, path, Value::Vec2(FPVec2::new(x, y)));
+            }
+        }
+        if hit.fits {
+            let other = if hit.grab == viewport::AnchorGrab::A { view.b } else { view.a };
+            let apart = f64::from(world[0] - other[0]).hypot(f64::from(world[1] - other[1]));
+            if let Some(length) = fp_of_f64(apart) {
+                written |= self.set_field(&owner, "length", Value::Fixed(length));
             }
         }
         written

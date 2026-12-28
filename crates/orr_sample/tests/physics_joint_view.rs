@@ -38,7 +38,7 @@ fn anchors_are_placed_by_the_body_poses() {
     assert_eq!(views[0].entity, rod);
     assert!(close(views[0].a, [2.0, 4.0]), "{:?}", views[0].a);
     assert!(close(views[0].b, [5.0, 3.0]), "{:?}", views[0].b);
-    assert_eq!(views[0].axis, None);
+    assert_eq!((views[0].axis, views[0].length), (None, Some(4.0)));
 }
 
 #[test]
@@ -50,6 +50,7 @@ fn a_prismatic_axis_turns_with_the_first_body() {
     add_joint(&mut f, Joint::prismatic(a, b, FPVec2::ZERO, FPVec2::ZERO, FPVec2::new(FP::ONE, FP::ZERO)));
     let views = joint_views(FrameView::of(&f));
     assert!(close(views[0].axis.unwrap(), [0.0, 1.0]), "{:?}", views[0].axis);
+    assert_eq!(views[0].length, None, "its `length` is an angle");
 }
 
 #[test]

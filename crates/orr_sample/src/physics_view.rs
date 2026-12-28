@@ -3,7 +3,7 @@
 
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
-use orr_physics::{Body, Collider, Joint, BODY_DYNAMIC, BODY_KINEMATIC, JOINT_PRISMATIC, SHAPE_CAPSULE, SHAPE_CIRCLE};
+use orr_physics::{Body, Collider, Joint, BODY_DYNAMIC, BODY_KINEMATIC, JOINT_PRISMATIC, JOINT_ROD, JOINT_ROPE, JOINT_SPRING, SHAPE_CAPSULE, SHAPE_CIRCLE};
 use orr_view::{fp_to_f32, fp_to_vec2, Extracted, Extractor, InterpMode, RenderItem, Shape, Style, Transform2, Vec2};
 
 use crate::physics_game::{layout, PaddleTag, PhysInput};
@@ -204,6 +204,8 @@ pub struct JointView {
     pub b: [f32; 2],
     /// World direction of a prismatic joint's slide axis (unit length).
     pub axis: Option<[f32; 2]>,
+    /// The length of a rod, rope or spring; the other kinds keep no distance.
+    pub length: Option<f32>,
     /// Pose of the first body.
     pub pose_a: Pose,
     /// Pose of the second body.
@@ -233,8 +235,9 @@ pub fn joint_views(frame: FrameView<'_>) -> Vec<JointView> {
                 let (s, c) = (fp_to_f32(a.angle) + fp_to_f32(joint.length)).sin_cos();
                 [c, s]
             });
+            let length = [JOINT_ROD, JOINT_ROPE, JOINT_SPRING].contains(&joint.kind).then(|| fp_to_f32(joint.length));
             let (pose_a, pose_b) = (pose(a), pose(b));
-            Some(JointView { entity, a: anchor(pose_a, joint.anchor_a), b: anchor(pose_b, joint.anchor_b), axis, pose_a, pose_b })
+            Some(JointView { entity, a: anchor(pose_a, joint.anchor_a), b: anchor(pose_b, joint.anchor_b), axis, length, pose_a, pose_b })
         })
         .collect()
 }

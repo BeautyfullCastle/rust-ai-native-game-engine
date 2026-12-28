@@ -365,7 +365,11 @@ const JOINTS: &str = include_str!("../../../scenes/joints_demo.scene.yaml");
 fn joint(name: &str, entity: &str) -> Harness<'static, EditorApp> {
     let weight = JOINTS.find("name: spring_weight").unwrap();
     let turned = JOINTS[weight..].replacen("x: 0, y: 0, z: 0, w: 1", "x: 0, y: 0, z: 0.7071067812, w: 0.7071067812", 1);
-    let mut h = harness_on(name, &format!("{}{turned}", &JOINTS[..weight]));
+    joint_in(name, &format!("{}{turned}", &JOINTS[..weight]), entity)
+}
+
+fn joint_in(name: &str, scene: &str, entity: &str) -> Harness<'static, EditorApp> {
+    let mut h = harness_on(name, scene);
     h.state_mut().editor.camera3d = orr_render::OrbitCamera::new([-1.0, 4.0, 0.0], 0.6, 0.5, 14.0);
     select(&mut h, entity);
     h
@@ -436,6 +440,56 @@ fn an_anchor_of_a_joint_moves_in_the_frame_of_its_turned_body() {
         settle(&mut h);
     }
     assert_eq!(document(&mut h), before);
+}
+
+/// The length of the joint named "spring" in the document.
+fn spring_length(h: &mut Harness<'_, EditorApp>) -> FP {
+    let target = target_named(&h.state().editor, "spring");
+    let value = h.state_mut().editor.host_call("world.get", serde_json::json!({"entity": target.param(), "component": "orr_physics3d::Joint", "path": "length"})).unwrap();
+    orr_editor::editor::fp_of_f64(value["value"].as_f64().unwrap()).unwrap()
+}
+
+#[test]
+fn a_length_that_fits_the_anchors_follows_a_drag() {
+    // The anchors of the demo spring are 1 apart.
+    let scene = |kind: &str, length: &str| {
+        let demo = "length: 2\n      kind: spring";
+        assert!(JOINTS.contains(demo));
+        JOINTS.replace(demo, &format!("length: {length}\n      kind: {kind}"))
+    };
+    for kind in ["rod", "rope", "spring"] {
+        let mut h = joint_in(&format!("gizmo-fit-{kind}.scene.yaml"), &scene(kind, "1"), "spring");
+        let before = document(&mut h);
+        // Out and back: nothing changed.
+        let (at, along) = joint_handle(&h, Part::Axis(1));
+        press_and_move(&mut h, at, at + along * 60.0, Modifiers::NONE);
+        assert_ne!(spring_length(&mut h), FP::ONE, "{kind}");
+        h.event(Event::PointerMoved(at));
+        h.step();
+        settle(&mut h);
+        button(&mut h, at, false, Modifiers::NONE);
+        settle(&mut h);
+        assert!((document(&mut h), undo_steps(&h)) == (before.clone(), 0), "{kind}");
+
+        let (at, along) = joint_handle(&h, Part::Axis(1));
+        drag(&mut h, at, at + along * 60.0, Modifiers::NONE);
+        let [a, b] = anchors(&h).world();
+        let length = spring_length(&mut h).to_f64() as f32;
+        assert!(a[1] - b[1] > 1.2 && (length - (a[1] - b[1])).abs() < 0.001, "{kind}: {length} between {a:?} and {b:?}");
+        assert_eq!(undo_steps(&h), 1, "{kind}");
+        assert!(h.state_mut().editor.undo());
+        settle(&mut h);
+        assert!(document(&mut h) == before, "{kind}");
+    }
+    // A stretched spring and a slack rope keep theirs.
+    for (kind, length) in [("spring", 2), ("rope", 3)] {
+        let mut h = joint_in(&format!("gizmo-loose-{kind}.scene.yaml"), &scene(kind, &length.to_string()), "spring");
+        let start = anchors(&h);
+        let (at, along) = joint_handle(&h, Part::Axis(1));
+        drag(&mut h, at, at + along * 60.0, Modifiers::NONE);
+        assert_ne!(anchors(&h).local, start.local);
+        assert_eq!(spring_length(&mut h), FP::from_int(length), "{kind}");
+    }
 }
 
 #[test]

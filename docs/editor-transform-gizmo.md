@@ -36,7 +36,8 @@ Select an `orr_physics3d::Joint` in the Hierarchy and use the Move tool. A disc 
 
 - Drag a disc or square to move that anchor across the picture; its distance from the camera stays. The arrows and plane squares move it along the world axes. They stay on the anchor pressed last; a click on the other one brings them there.
 - Anchors within 0.01 units of each other, such as the pivot of a hinge, show one disc and move together. To take them apart, type one of them in the Inspector.
-- The bodies stay where they are, and `length` does not change. A rod whose anchors moved pulls its bodies to the old length in Play.
+- The bodies stay where they are. The `length` of a rod, rope or spring follows if it was within 0.01 of the distance between the anchors when the drag began, so the joint still fits in Play. Any other length stays: a rope with slack keeps its slack and a stretched spring its rest length. The anchor handles of the 2D viewport do the same.
+- Moving a body does not change `length`.
 - Also works in a game connected with `--connect`. The limits and motor of the joint are edited in the Inspector.
 
 ## Limits

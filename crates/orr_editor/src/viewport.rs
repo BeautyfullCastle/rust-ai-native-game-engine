@@ -211,7 +211,12 @@ pub struct AnchorHit {
     pub grab: AnchorGrab,
     /// World position of the handle that was hit.
     pub center: [f32; 2],
+    /// The joint is as long as its anchors are apart, so the drag keeps its length fitting.
+    pub fits: bool,
 }
+
+/// How far the length of a joint may be from the distance of its anchors to still fit it.
+pub(crate) const LENGTH_FITS: f32 = 0.01;
 
 /// The anchor handle of the selected joint under a world point, if any. Only the selected joint
 /// has handles. When both anchors are under the point and lie on the same spot, the hit moves
@@ -229,7 +234,8 @@ pub fn pick_anchor(joints: &[JointView], selected: Option<Entity>, world: [f32; 
         (true, true) if da <= db => (AnchorGrab::A, joint.a),
         (true, true) => (AnchorGrab::B, joint.b),
     };
-    Some(AnchorHit { joint: joint.entity, grab, center })
+    let fits = grab != AnchorGrab::Both && joint.length.is_some_and(|length| (length - dist(joint.a, joint.b)).abs() <= LENGTH_FITS);
+    Some(AnchorHit { joint: joint.entity, grab, center, fits })
 }
 
 /// The body-local anchors a drag to `world` gives: `(anchor_a, anchor_b)`, each only for the

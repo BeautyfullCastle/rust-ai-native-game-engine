@@ -368,7 +368,7 @@ entities:
     Pos: {{ x: 4, y: 0 }}
   e_00000005:
     name: rod
-    orr_physics::Joint: {{ a: e_00000003, b: e_00000001, anchor_a: [0, 0.5], anchor_b: [1, 0], length: 4, kind: rod, flags: [], lower: 0, upper: 0, motor_speed: 0, max_motor_torque: 0 }}
+    orr_physics::Joint: {{ a: e_00000003, b: e_00000001, anchor_a: [0, 0.5], anchor_b: [1, 0], length: 5.5, kind: rod, flags: [], lower: 0, upper: 0, motor_speed: 0, max_motor_torque: 0 }}
 singletons: {{}}
 ",
         body("[0, 4]", "1.5708", "dynamic"),
@@ -427,6 +427,8 @@ fn physics_bodies_are_drawn_as_their_colliders() {
     settle(&mut h);
     drag(&mut h, [0.0, -0.5], [2.0, -0.5]);
     assert!(close(h.state().editor.joints()[0].a, [2.0, -0.5]), "{:?} {:?}", h.state().editor.joints(), errors(&h.state().editor));
+    let joint = h.state().editor.joints()[0];
+    assert!((joint.length.unwrap() - 2.0_f32.hypot(5.5)).abs() < 0.001, "the rod still fits: {joint:?}");
     assert_eq!(h.state().editor.history().entries.len(), 1);
 
     // A press anywhere on the shape drags the body.
