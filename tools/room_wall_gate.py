@@ -980,6 +980,7 @@ def check_export_manifest(captures, receipt):
     exported = receipt['exported_file_inventory']
     inventory_numbers(exported)
     expected = {'project/' + name for name in project_files()} | {'bin/room_escape', 'run-room-escape', 'orr.export.json'}
+    expected |= {'licenses/LICENSES.txt', 'licenses/rust-standard-library.html'} & set(exported)
     require(set(exported) == expected, 'exact relocated exported file inventory')
     files = payload['files']
     require(isinstance(files, list) and len(files) == len(expected) - 1)

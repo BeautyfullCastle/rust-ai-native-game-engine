@@ -240,10 +240,12 @@ def verify_closure(root, receipt):
         assert {entry['path'] for entry in legacy.files(folder)} == set(package['files']) | {'orr.package.json'}
         for filename, digest in package['files'].items():
             assert runner.digest(folder/filename) == digest
-    assert set(actual) == {'bin/arena','run-arena','orr.export.json'} | {'project/'+name for name in closure}
+    notices = {'licenses/LICENSES.txt', 'licenses/rust-standard-library.html'} & set(actual)
+    assert set(actual) == notices | {'bin/arena','run-arena','orr.export.json'} | {'project/'+name for name in closure}
     roles = {'bin/arena':'runtime','run-arena':'launcher','project/orr.project.json':'project_manifest',
              'project/orr.packages.lock.json':'package_lock','project/'+source['entry']['scene']:'scene',
              'project/'+source['entry']['sprites']:'sprite_sidecar'}
+    roles.update(dict.fromkeys(notices, 'license'))
     for name in closure:
         if name.startswith('.orr/packages/objects/'):
             roles['project/'+name] = 'package_manifest' if name.endswith('/orr.package.json') else 'package_asset'

@@ -623,9 +623,10 @@ def check_export(captures):
                      'room.camera.json', 'orr.packages.lock.json')}
     project_files.update(prefix + name for name in ('orr.package.json', 'red.model.json', 'blue.model.json'))
     exported = accepted['exported_file_inventory']
-    assert set(exported) == project_files | {'bin/room_escape', 'run-room-escape', 'orr.export.json'}
+    notices = {'licenses/LICENSES.txt', 'licenses/rust-standard-library.html'} & set(exported)
+    assert set(exported) == project_files | notices | {'bin/room_escape', 'run-room-escape', 'orr.export.json'}
     files = {entry['path']: [entry['bytes'], entry['sha256']] for entry in payload['files']}
-    assert len(files) == len(payload['files']) == 10
+    assert len(files) == len(payload['files']) == 10 + len(notices)
     assert files == {name: value for name, value in exported.items() if name != 'orr.export.json'}
     assert exported['orr.export.json'] == [len((captures / 'orr.export.json').read_bytes()), runner.digest(captures / 'orr.export.json')]
     for name in project_files:

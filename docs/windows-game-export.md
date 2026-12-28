@@ -33,7 +33,10 @@ background thread; the result is collected when the editor updates.
 ## Exported game
 
 The bundle contains a fixed interactive `run-room-escape.cmd` launcher,
-`bin/room_escape.exe`, an admitted `project/` closure and `orr.export.json`.
+`bin/room_escape.exe`, an admitted `project/` closure, the `licenses/` folder and
+`orr.export.json`. `licenses/` holds the license texts of the engine, of every crate
+the players can contain and of the Rust standard library. They are collected when the
+exporter is built, so build the player from the same checkout, and leave the folder in place.
 The launcher does not forward command-line arguments. For diagnostic options,
 invoke the executable directly:
 

@@ -440,7 +440,7 @@ mod enabled {
         let manifest: orr_sample::project_export::ExportManifest =
             serde_json::from_slice(&fs::read(output.join("orr.export.json")).unwrap()).unwrap();
         assert_eq!(
-            manifest.payload.files.len(),
+            manifest.payload.files.iter().filter(|file| file.role != "license").count(),
             17,
             "only 15 content files, runtime and launcher are exported"
         );

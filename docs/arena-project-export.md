@@ -70,6 +70,9 @@ route; the export acceptance suite uses headless runtime-compositor GPU readback
 - The exact entry scene and optional sprite sidecar
 - Every active package's installed `orr.package.json` and every locked file,
   preserving `.orr/packages/objects/<digest>/...`
+- `licenses/LICENSES.txt`: the license texts of the engine and of every crate the players can contain
+- `licenses/rust-standard-library.html`: the notices of the Rust standard library, if the
+  toolchain that built the exporter has them
 - `orr.export.json`: deterministic content manifest, mode `0644`
 
 Project payload files have normalized `0644` modes. Their bytes are not rewritten.
@@ -83,6 +86,10 @@ For a UI-enabled project, the existing font package contributes its exact font,
 The font remains OFL-1.1 with its separate notices; it is not regenerated or moved
 outside the package closure. Neither the package metadata nor this exporter
 establishes general distribution compliance.
+
+The exporter does not read the notices from the runtime. They are collected when the
+exporter is built, so build the runtime from the same checkout. The build runs
+`cargo metadata`, which may download crates; without a network, run `cargo fetch` first.
 
 Inactive objects, unrelated root files, package writer/staging files, source
 repositories, build trees and caches are not recursively copied.

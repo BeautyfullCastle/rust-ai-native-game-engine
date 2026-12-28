@@ -319,7 +319,7 @@ C:\Games\MyArenaExport\bin\arena.exe --project C:\Games\MyArenaExport\project --
 
 `run-arena.cmd`는 창을 띄우는 시작 파일이라 `--headless` 같은 인자를 넘기지 않습니다. 창 없이 확인할 때는 위처럼 `bin\arena.exe`를 직접 부릅니다.
 
-`--runtime-sha256`은 내보낼 실행 파일이 의도한 빌드인지 확인하는 값입니다. 내보낸 폴더는 엔진 소스 없이 단독으로 실행됩니다. 자세한 내용은 [windows-game-export.md](windows-game-export.md)에 있습니다.
+`--runtime-sha256`은 내보낼 실행 파일이 의도한 빌드인지 확인하는 값입니다. 내보낸 폴더는 엔진 소스 없이 단독으로 실행됩니다. 그 안의 `licenses` 폴더는 엔진과 크레이트의 라이선스 글이니 지우지 말고 함께 나눠 줍니다. 자세한 내용은 [windows-game-export.md](windows-game-export.md)에 있습니다.
 
 ## 7. AI 에이전트 연결
 

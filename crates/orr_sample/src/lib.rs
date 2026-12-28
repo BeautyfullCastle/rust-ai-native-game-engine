@@ -104,6 +104,8 @@ pub mod project_runtime;
 #[cfg(feature = "project")]
 pub mod project_compositor;
 
+#[cfg(all(feature = "project-export", any(target_os = "linux", windows), target_arch = "x86_64"))]
+mod export_licenses;
 #[cfg(all(feature = "project-export", target_os = "linux", target_arch = "x86_64"))]
 pub mod project_export;
 #[cfg(all(feature = "runtime-export-support", target_os = "linux", target_arch = "x86_64"))]

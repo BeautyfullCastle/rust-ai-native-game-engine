@@ -263,8 +263,19 @@ fn export_is_an_exact_reproducible_independent_active_closure() {
         expected_project_files()
     );
     let paths = file_paths(&a.output);
-    assert_eq!(paths.len(), 12);
-    assert_eq!(manifest.payload.files.len(), 11);
+    let licenses = fs::read_to_string(a.output.join("licenses/LICENSES.txt")).unwrap();
+    // The engine's own terms, crates only some players have, and texts that are not in a license file.
+    for text in [
+        "PolyForm Noncommercial License 1.0.0", "Required Notice: Copyright", "\norr_games ", "\nwinit ", "\negui ",
+        "\nepaint_default_fonts 0", "SIL OPEN FONT LICENSE", "UBUNTU FONT LICENCE",
+    ] {
+        assert!(licenses.contains(text), "'{text}' is missing");
+    }
+    assert!(!licenses.contains(env!("CARGO_MANIFEST_DIR")), "the builder's folders are private");
+    // Distribution packages of Rust may lack the notices of its library.
+    let notices = 1 + usize::from(paths.contains(&"licenses/rust-standard-library.html".to_string()));
+    assert_eq!(paths.len(), 12 + notices);
+    assert_eq!(manifest.payload.files.len(), 11 + notices);
     let listed: Vec<_> = manifest
         .payload
         .files

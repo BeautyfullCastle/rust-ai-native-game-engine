@@ -86,7 +86,8 @@ cargo run --release -p orr_sample --features room-project,project-export \
 The supplied prebuilt binary must already be trusted. Its SHA and bounded zero-tick
 smoke do not establish trust. Export reuses the existing captured-byte closure,
 no-replace staging and failure-preservation protocol. It includes exact entry,
-model sidecar, full active package closure/notices and runtime; no editor/source
+model sidecar, full active package closure/notices and runtime, and the `licenses/`
+of the engine and its crates; no editor/source
 cache copy. `run-room-escape` starts it from any working directory. The bundle is
 not an installer, a system-library bundle or a separate network/game-code identity.
 
