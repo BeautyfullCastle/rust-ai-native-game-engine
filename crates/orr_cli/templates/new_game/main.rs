@@ -180,5 +180,12 @@ fn data_file(path: &str) -> PathBuf {
 
 fn main() -> Result<(), orr_app::Error> {
     let level = data_file("scenes/level.scene.yaml");
-    App::<Collect>::new().scene(level, scene_types).input(|keys, _slot| read_keys(keys)).view(Look).scene_view(ScoreText).title("{{name}}").run()
+    App::<Collect>::new()
+        .scene(level, scene_types)
+        .input(|keys, _slot| read_keys(keys))
+        .view(Look)
+        .scene_view(ScoreText)
+        .title("{{name}}")
+        .icon(data_file("assets/icon.png"))
+        .run()
 }

@@ -22,7 +22,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{Fullscreen, Icon, Window, WindowId};
 
 use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
@@ -290,6 +290,8 @@ pub struct App<G: Game> {
     local_players: u8,
     seed: u64,
     title: String,
+    /// See [`App::icon`].
+    icon: Option<PathBuf>,
     input: Option<InputFn<G>>,
     bot: Option<BotFn<G>>,
     view: Option<Rc<dyn View2D>>,
@@ -359,6 +361,7 @@ impl<G: Game> App<G> {
             local_players: 1,
             seed: DEFAULT_SEED,
             title: "Orrery".to_string(),
+            icon: None,
             input: None,
             bot: None,
             view: None,
@@ -473,6 +476,15 @@ impl<G: Game> App<G> {
     /// The window title.
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
+        self
+    }
+
+    /// The icon of the window in the title bar and the task bar: a square PNG file of at most 1024x1024 pixels
+    /// (256x256 is a good size). Windows and Linux with X11 show it. Wayland and macOS take the icon of the
+    /// installed program instead, and the icon of the program file in a folder is not changed.
+    /// The file is read when the run starts; one that is missing or refused stops the run with an error that names it.
+    pub fn icon(mut self, path: impl Into<PathBuf>) -> Self {
+        self.icon = Some(path.into());
         self
     }
 
@@ -997,6 +1009,7 @@ impl<G: Game> App<G> {
         self.resolve_keys(args.screenshot.is_some())?;
         self.resolve_mouse(args.screenshot.is_some())?;
         let window_mode = self.resolve_window(&args)?;
+        let icon = self.icon.take().map(|path| crate::icon::read(&path)).transpose().map_err(Error)?;
         let mode = args.mode()?;
         let tools = args.erp.is_some();
         let (bridge, server) = match &mode {
@@ -1048,6 +1061,7 @@ impl<G: Game> App<G> {
             pacer: if networked { Pacer::new(&args).following_clock() } else { Pacer::new(&args) },
             args,
             title: self.title,
+            icon,
             window: None,
             window_mode,
             epoch: None,
@@ -1416,6 +1430,7 @@ struct Runner<G: Game> {
     pacer: Pacer,
     args: Args,
     title: String,
+    icon: Option<Icon>,
     window: Option<Arc<Window>>,
     window_mode: WindowMode,
     /// The last session and timeline epoch shown (a change means a jump, not a movement).
@@ -1643,6 +1658,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             .with_inner_size(LogicalSize::new(w, h))
             .with_maximized(self.window_mode.maximized())
             .with_fullscreen(borderless(self.window_mode.fullscreen()));
+        let attributes = crate::icon::dress(attributes, self.icon.take());
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {

@@ -209,11 +209,12 @@ fn packs_a_project_made_by_orr_new() {
     let out = orr(tmp.path(), &["pack", "game"], &[("CARGO_TARGET_DIR", target)]);
     assert_eq!(code(&out), 0, "{}", err(&out));
     let packed = tmp.path().join("game/dist/game");
-    assert_eq!(names(&packed), [program("game"), "licenses".to_string(), "scenes".to_string()]);
+    assert_eq!(names(&packed), ["assets".to_string(), program("game"), "licenses".to_string(), "scenes".to_string()]);
     assert_eq!(
         fs::read(packed.join("scenes/level.scene.yaml")).unwrap(),
         fs::read(tmp.path().join("game/scenes/level.scene.yaml")).unwrap()
     );
+    assert!(packed.join("assets/icon.png").is_file());
     let licenses = fs::read_to_string(packed.join("licenses/LICENSES.txt")).unwrap();
     // The engine's own terms, a crate's text, and the text of a crate that is published without one.
     for text in ["Required Notice: Copyright", "PolyForm Noncommercial License 1.0.0", "\norr_app ", "\nwinit ", "Copyright (c) Kristijan Sedlak"] {

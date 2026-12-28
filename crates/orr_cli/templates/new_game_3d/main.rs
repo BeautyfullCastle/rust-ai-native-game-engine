@@ -185,5 +185,12 @@ fn data_file(path: &str) -> PathBuf {
 
 fn main() -> Result<(), orr_app::Error> {
     let level = data_file("scenes/level.scene.yaml");
-    App::<Roll>::new().scene(level, scene_types).input(|keys, _slot| read_keys(keys)).view3d(Look).scene_view(ScoreText).title("{{name}}").run()
+    App::<Roll>::new()
+        .scene(level, scene_types)
+        .input(|keys, _slot| read_keys(keys))
+        .view3d(Look)
+        .scene_view(ScoreText)
+        .title("{{name}}")
+        .icon(data_file("assets/icon.png"))
+        .run()
 }
