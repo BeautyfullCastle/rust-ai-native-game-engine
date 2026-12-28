@@ -14,6 +14,7 @@ struct Template {
     main_rs: &'static str,
     readme: &'static str,
     level: &'static str,
+    icon: &'static [u8],
     /// The engine crates the game code names.
     crates: &'static [&'static str],
 }
@@ -25,6 +26,7 @@ const TEMPLATES: &[Template] = &[
         main_rs: include_str!("../templates/new_game/main.rs"),
         readme: include_str!("../templates/new_game/README.md"),
         level: include_str!("../templates/new_game/level.scene.yaml"),
+        icon: include_bytes!("../templates/new_game/icon.png"),
         crates: &["orr_app", "orr_reflect", "orr_sim"],
     },
     Template {
@@ -32,6 +34,7 @@ const TEMPLATES: &[Template] = &[
         main_rs: include_str!("../templates/new_game_3d/main.rs"),
         readme: include_str!("../templates/new_game_3d/README.md"),
         level: include_str!("../templates/new_game_3d/level.scene.yaml"),
+        icon: include_bytes!("../templates/new_game_3d/icon.png"),
         crates: &["orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"],
     },
 ];
@@ -198,6 +201,7 @@ fn project_files(name: &str, engine: &Path, template: &Template) -> Result<Vec<(
         ("Cargo.toml", cargo_toml(name, &toml_path(engine)?, template.crates).into_bytes()),
         ("src/main.rs", template.main_rs.replace("{{name}}", name).into_bytes()),
         ("scenes/level.scene.yaml", template.level.as_bytes().to_vec()),
+        ("assets/icon.png", template.icon.to_vec()),
         (".gitignore", GITIGNORE.as_bytes().to_vec()),
         ("README.md", template.readme.replace("{{name}}", name).into_bytes()),
     ];
@@ -218,7 +222,7 @@ fn write_project(folder: &Path, name: &str, engine: &Path, template: &Template) 
     let incomplete = |path: &Path, e: std::io::Error| {
         CliErr::Erp(format!("cannot write {}: {e}. The project in {shown} is incomplete; files already written were left there", path.display()))
     };
-    for sub in ["src", "scenes"] {
+    for sub in ["src", "scenes", "assets"] {
         let dir = folder.join(sub);
         fs::create_dir_all(&dir).map_err(|e| incomplete(&dir, e))?;
     }

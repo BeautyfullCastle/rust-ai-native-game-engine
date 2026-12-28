@@ -56,6 +56,7 @@ App::<PhysGame>::with_config(PhysConfig::new(600, SceneMode::Rain))
 | `App::with_config(cfg)` | `G::setup(frame, &cfg)`로 시작 |
 | `.scene(path, register)` | 씬 파일로 시작한다 (`G::setup`은 부르지 않는다). `register`는 게임의 `register_reflect` 같은 함수 |
 | `.tick_rate(n)`, `.players(n)`, `.seed(n)`, `.title(s)` | 기본값은 60, 1, 42, "Orrery" |
+| `.icon(path)` | 창 아이콘: 정사각형 PNG, 1024×1024까지(256×256 권장). 제목 줄과 작업 표시줄에 나온다. 윈도우와 리눅스 X11에서만 된다(Wayland와 macOS는 설치된 프로그램의 아이콘을 쓴다). 실행 파일 자체의 아이콘은 바뀌지 않는다. 파일이 없거나 틀리면 이유를 말하고 실행하지 않는다 |
 | `.local_players(n)` | 한 화면을 같이 쓰는 플레이어 수 (기본 1). 슬롯 `0..n`이 로컬이다. 시뮬레이션 플레이어 수는 `max(players, n)`이다 |
 | `.input(f)` | `f(&InputContext, PlayerSlot) -> G::Input`. 매 프레임 **로컬 슬롯마다 한 번씩** 그 슬롯 번호와 함께 부른다. `InputContext`는 `held(key)`, `any_held(keys)`, `axis(neg, pos)`, `stick_for_slot(slot)`, `stick(&KeyLayout)`, 패드와 마우스(`mouse_held`, `pointer_world`, `mouse_motion`, `mouse_wheel`)를 준다 |
 | `.capture_pointer(f)` | `f()`가 `true`인 동안 커서를 숨기고 창에 가둔다 (위 "마우스로 시점 돌리기") |

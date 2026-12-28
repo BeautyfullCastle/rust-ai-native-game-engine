@@ -203,7 +203,7 @@ target\release\orr_editor.exe --game yard3d
 
 ## 5. 내 프로젝트 만들고 실행하기
 
-Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`를 붙입니다(기본은 `2d`).
+Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `assets/icon.png`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`를 붙입니다(기본은 `2d`).
 
 ```powershell
 target\release\orr.exe new C:\Games\my_game
@@ -211,7 +211,7 @@ cd C:\Games\my_game
 cargo run --profile iterate
 ```
 
-시작 배치는 `scenes/level.scene.yaml`에 있습니다. 게임을 남에게 주려면 `orr pack [<프로젝트 폴더>] [--out <폴더>]`를 씁니다. 윈도우에서는 C 런타임을 정적으로 넣어 릴리스로 빌드하고, 실행 파일과 `assets`·`scenes` 폴더, 라이선스 고지를 담은 새 폴더(기본 `dist\<이름>`)를 만듭니다. `licenses` 폴더에는 엔진, 게임에 들어간 크레이트, Rust 표준 라이브러리의 라이선스 글이 있고, 대부분 받는 사람에게 함께 주어야 하므로 지우지 않습니다. `assets`에 넣은 그림·소리·모델의 고지는 직접 넣습니다. 있는 폴더에는 쓰지 않습니다. 받는 사람은 실행 파일을 더블클릭합니다. 콘솔 창은 뜨지 않고, 시작에 실패하면 이유를 메시지 상자로 보여 줍니다(`cargo run`은 콘솔을 그대로 씁니다). 프로그램 안의 홈·cargo·프로젝트·엔진 폴더 경로는 바꿔 넣어서 사용자 이름이 남지 않습니다. 씬 파일이 있는 게임도 `--host`/`--connect`가 되며, 씬이 서로 다르면 접속이 거절됩니다. 게임이 실행 중에 읽는 파일은 `assets`나 `scenes`에 두고 `data_file`로 엽니다. 이전 `orr new`로 만든 프로젝트는 읽는 파일이 없어 그대로 묶입니다. 리눅스에서도 같은 명령을 씁니다. 받는 사람에게는 빌드한 컴퓨터와 같거나 더 새로운 glibc가 필요하고, 터미널 없이 켠 게임이 실패하면 `zenity`, `kdialog`, `notify-send` 중 설치된 것으로 이유를 보여 줍니다. 자세한 조건은 `orr help pack`에 있습니다.
+시작 배치는 `scenes/level.scene.yaml`에 있습니다. 창 아이콘은 `assets/icon.png`를 바꿉니다(정사각형 PNG, 1024×1024까지; 윈도우와 리눅스 X11의 제목 줄과 작업 표시줄에 나오고, 탐색기가 보여 주는 실행 파일의 아이콘은 바뀌지 않습니다). 전에 만든 프로젝트는 `src/main.rs`의 `App`에 `.icon(data_file("assets/icon.png"))`를 더하면 됩니다. 게임을 남에게 주려면 `orr pack [<프로젝트 폴더>] [--out <폴더>]`를 씁니다. 윈도우에서는 C 런타임을 정적으로 넣어 릴리스로 빌드하고, 실행 파일과 `assets`·`scenes` 폴더, 라이선스 고지를 담은 새 폴더(기본 `dist\<이름>`)를 만듭니다. `licenses` 폴더에는 엔진, 게임에 들어간 크레이트, Rust 표준 라이브러리의 라이선스 글이 있고, 대부분 받는 사람에게 함께 주어야 하므로 지우지 않습니다. `assets`에 넣은 그림·소리·모델의 고지는 직접 넣습니다. 있는 폴더에는 쓰지 않습니다. 받는 사람은 실행 파일을 더블클릭합니다. 콘솔 창은 뜨지 않고, 시작에 실패하면 이유를 메시지 상자로 보여 줍니다(`cargo run`은 콘솔을 그대로 씁니다). 프로그램 안의 홈·cargo·프로젝트·엔진 폴더 경로는 바꿔 넣어서 사용자 이름이 남지 않습니다. 씬 파일이 있는 게임도 `--host`/`--connect`가 되며, 씬이 서로 다르면 접속이 거절됩니다. 게임이 실행 중에 읽는 파일은 `assets`나 `scenes`에 두고 `data_file`로 엽니다. 이전 `orr new`로 만든 프로젝트는 읽는 파일이 없어 그대로 묶입니다. 리눅스에서도 같은 명령을 씁니다. 받는 사람에게는 빌드한 컴퓨터와 같거나 더 새로운 glibc가 필요하고, 터미널 없이 켠 게임이 실패하면 `zenity`, `kdialog`, `notify-send` 중 설치된 것으로 이유를 보여 줍니다. 자세한 조건은 `orr help pack`에 있습니다.
 
 ```powershell
 target\release\orr.exe pack C:\Games\my_game

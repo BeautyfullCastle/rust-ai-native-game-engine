@@ -75,6 +75,8 @@ fn writes_the_project_without_a_host() {
     assert!(read("README.md").starts_with("# my_game"));
     assert_eq!(read(".gitignore"), "/target\n/dist\n");
     assert!(read("scenes/level.scene.yaml").starts_with("schema: orr.scene/1"));
+    assert!(read("src/main.rs").contains(".icon(data_file(\"assets/icon.png\"))"));
+    assert!(fs::read(project.join("assets/icon.png")).unwrap().starts_with(b"\x89PNG"));
     assert_eq!(fs::read(project.join("Cargo.lock")).unwrap(), fs::read(repo().join("Cargo.lock")).unwrap());
 }
 
@@ -92,6 +94,7 @@ fn the_3d_template_writes_a_complete_project() {
     assert!(read("README.md").starts_with("# ball_game"));
     assert_eq!(read(".gitignore"), "/target\n/dist\n");
     assert!(read("scenes/level.scene.yaml").contains("orr_physics3d::Body"));
+    assert!(fs::read(project.join("assets/icon.png")).unwrap().starts_with(b"\x89PNG"));
     assert!(project.join("Cargo.lock").is_file());
 }
 
@@ -100,7 +103,7 @@ fn the_default_template_is_2d() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(code(&orr(tmp.path(), &["new", "plain", "--name", "game"])), 0);
     assert_eq!(code(&orr(tmp.path(), &["new", "named", "--name", "game", "--template=2d"])), 0);
-    for file in ["Cargo.toml", "src/main.rs", "scenes/level.scene.yaml", "README.md"] {
+    for file in ["Cargo.toml", "src/main.rs", "scenes/level.scene.yaml", "assets/icon.png", "README.md"] {
         assert_eq!(fs::read(tmp.path().join("plain").join(file)).unwrap(), fs::read(tmp.path().join("named").join(file)).unwrap(), "{file}");
     }
 }

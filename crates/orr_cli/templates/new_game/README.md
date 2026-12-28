@@ -66,6 +66,7 @@ Every player needs the same `scenes` folder and build. The second player moves n
 
 - `scenes/level.scene.yaml` is the start of the level: where the player and the first coins are.
 - `src/main.rs` holds the whole game: the rules first, then the drawing.
+- `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024. Windows and Linux with X11 show it.
 - Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.
 - `Cargo.toml` points at the engine folder. Update the two `path` values if you move the engine.
 - The engine tutorial is in `docs/tutorial` of the engine folder.

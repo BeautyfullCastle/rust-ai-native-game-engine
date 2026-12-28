@@ -29,6 +29,7 @@ mod erp_tests;
 mod font;
 mod gamepad;
 mod glyphs;
+mod icon;
 mod input;
 mod key_menu;
 mod look;
