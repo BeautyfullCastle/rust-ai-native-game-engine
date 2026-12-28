@@ -132,8 +132,8 @@ fn swing_types() -> TypeRegistry {
     types
 }
 
-#[test]
-fn the_joints_and_lights_of_a_connected_game_keep_their_entities() {
+/// A level with a rope between a floor and a crate.
+fn swing_level() -> String {
     // The joint comes between the bodies it names.
     let first = "  e_00000000:
     name: note
@@ -147,7 +147,12 @@ fn the_joints_and_lights_of_a_connected_game_keep_their_entities() {
     name: rope
     orr_physics3d::Joint: { a: e_00000001, b: e_00000009, anchor_a: [0, 0.5, 0], anchor_b: [0, 0, 0], length: 4, kind: rope, flags: [], axis_a: [0, 0, 0], lower: 0, upper: 0, motor_speed: 0, max_motor_torque: 0, swing: 0 }
 ";
-    let level = ROLLING_LEVEL.replace("entities:\n", &format!("entities:\n{first}")).replace("e_00000002", "e_00000009") + last;
+    ROLLING_LEVEL.replace("entities:\n", &format!("entities:\n{first}")).replace("e_00000002", "e_00000009") + last
+}
+
+#[test]
+fn the_joints_and_lights_of_a_connected_game_keep_their_entities() {
+    let level = swing_level();
     let (_host, url, _scene) = serve::<Swing>("Swing", &level, swing_types, "hosted_3d_joints.scene.yaml");
     let mut agent = ErpClient::connect(&url, None).unwrap();
     let mut ed = attach(&url);
@@ -180,4 +185,41 @@ fn the_joints_and_lights_of_a_connected_game_keep_their_entities() {
     let lights: Vec<Entity> = ed.yard_frame().look.as_ref().unwrap().lights.iter().map(|light| light.entity).collect();
     assert_eq!(lights, [entity(&ed, "lamp")]);
     assert_eq!(errors(&ed), Vec::<&str>::new());
+}
+
+#[test]
+fn an_anchor_of_a_connected_game_is_dragged_in_the_viewport() {
+    use orr_editor::viewport3d::gizmo::{Part, Shape, Subject, View};
+
+    let (_host, url, _scene) = serve::<Swing>("Swing", &swing_level(), swing_types, "hosted_3d_anchor_drag.scene.yaml");
+    let editor = attach(&url);
+    let mut h = Harness::builder().with_size([1500.0, 900.0]).build_eframe(move |_cc| EditorApp::new(editor, None));
+    let rope = common::target_named(&h.state().editor, "rope");
+    h.state_mut().editor.select(Some(rope));
+    settle(&mut h);
+    let spot = |h: &Harness<'_, EditorApp>| {
+        let app = h.state();
+        let camera = app.editor.camera3d.camera();
+        let view = View { camera: &camera, rect: app.ui.viewport_rect.unwrap(), ppp: 1.0 };
+        let handles = app.gizmo_subject().expect("the anchors of the rope").handles(&view, app.gizmo_tool());
+        handles.iter().find_map(|handle| match handle.shape {
+            Shape::Spot { at, .. } if handle.part == Part::Spot(1) => Some(at),
+            _ => None,
+        })
+    };
+    let from = spot(&h).expect("a spot on the crate");
+    let to = from + egui::vec2(40.0, -30.0);
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for event in [egui::Event::PointerMoved(from), button(from, true), egui::Event::PointerMoved(to), button(to, false)] {
+        h.event(event);
+        h.step();
+    }
+    settle(&mut h);
+    let ed = &h.state().editor;
+    assert!(spot(&h).unwrap().distance(to) < 0.5, "{:?}", errors(ed));
+    let Some(Subject::Anchors(anchors)) = h.state().gizmo_subject() else { panic!() };
+    let joint = ed.yard_frame().look.as_ref().unwrap().joints[0];
+    assert_eq!((milli(joint.anchor_a), milli(joint.anchor_b)), ([0, 0, 0], milli(anchors.world()[1])));
+    assert_ne!(milli(joint.anchor_b), [2000, 3000, 0]);
+    assert_eq!(errors(ed), Vec::<&str>::new());
 }

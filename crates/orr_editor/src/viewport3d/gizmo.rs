@@ -3,18 +3,22 @@
 
 mod drag;
 mod pose;
+mod subject;
 
 pub use drag::{ray_axis, ray_plane, ring_angle, snapped, Drag};
 use egui::{Pos2, Rect, Vec2};
 use orr_render::{math3, Camera3D, Projection};
 pub use pose::{Delta, Orientation, Pose, Size};
 pub(crate) use pose::{BODY, COLLIDER};
+pub use subject::{Anchors, Subject};
 
 /// On-screen length of an axis handle, in points.
 pub const LENGTH: f32 = 80.0;
 /// How far from a line the pointer still hits it, in points.
 const REACH: f32 = 7.0;
 const BOX_HALF: f32 = 6.0;
+/// Radius of a spot, in points.
+const SPOT: f32 = 7.0;
 const RING_STEPS: usize = 64;
 /// Where an arrow starts and a plane square lies, as fractions of the handle length.
 const ARROW_START: f32 = 0.18;
@@ -46,6 +50,8 @@ pub enum Part {
     Ring(usize),
     ScaleAxis(usize),
     ScaleAll,
+    /// An anchor of a joint: 0 on its first body, 1 on its second.
+    Spot(usize),
 }
 
 /// The camera and the rectangle the picture is drawn in.
@@ -96,6 +102,8 @@ pub enum Shape {
     Quad([Pos2; 4]),
     Ring(Vec<Pos2>),
     Box(Pos2),
+    /// A point to grab, round or square.
+    Spot { at: Pos2, square: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,6 +205,8 @@ fn inside_quad(p: Pos2, quad: &[Pos2; 4]) -> bool {
 pub fn hit(handles: &[Handle], at: Pos2) -> Option<Part> {
     let distance = |shape: &Shape| match shape {
         Shape::Box(c) => (Rect::from_center_size(*c, Vec2::splat(2.0 * BOX_HALF + 4.0)).contains(at)).then_some(0.0),
+        // Always before the other handles, the nearest spot first.
+        Shape::Spot { at: spot, .. } => Some(at.distance(*spot)).filter(|d| *d <= SPOT + 2.0).map(|d| d - 100.0),
         Shape::Quad(quad) => inside_quad(at, quad).then_some(1.0),
         Shape::Arrow(a, b) | Shape::Stick(a, b) => Some(segment_distance(at, *a, *b)).filter(|d| *d <= REACH),
         Shape::Ring(points) => points.windows(2).map(|s| segment_distance(at, s[0], s[1])).min_by(f32::total_cmp).filter(|d| *d <= REACH),
@@ -226,6 +236,14 @@ pub fn paint(painter: &egui::Painter, handles: &[Handle], color: impl Fn(Part) -
             }
             Shape::Ring(points) => {
                 painter.add(egui::Shape::line(points.clone(), egui::Stroke::new(2.5, color)));
+            }
+            Shape::Spot { at, square } => {
+                let ring = egui::Stroke::new(1.5, crate::theme::gizmo::SPOT_RING);
+                if *square {
+                    painter.rect(Rect::from_center_size(*at, Vec2::splat(1.7 * SPOT)), 1.0, color, ring, egui::StrokeKind::Middle);
+                } else {
+                    painter.circle(*at, SPOT, color, ring);
+                }
             }
             Shape::Box(c) => {
                 painter.rect_filled(Rect::from_center_size(*c, Vec2::splat(2.0 * BOX_HALF)), 1.0, color);

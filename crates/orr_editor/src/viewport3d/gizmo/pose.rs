@@ -51,10 +51,10 @@ pub enum Delta {
     Scale([f64; 3]),
 }
 
-fn member<'a>(fields: &'a [(String, Value)], name: &str) -> Option<&'a Value> {
+pub(super) fn member<'a>(fields: &'a [(String, Value)], name: &str) -> Option<&'a Value> {
     fields.iter().find(|(n, _)| n == name).map(|(_, v)| v)
 }
-fn vec3(value: Option<&Value>) -> Option<FPVec3> {
+pub(super) fn vec3(value: Option<&Value>) -> Option<FPVec3> {
     match value? {
         Value::Vec3(v) => Some(*v),
         _ => None,
@@ -66,7 +66,7 @@ fn fixed(value: Option<&Value>) -> Option<FP> {
         _ => None,
     }
 }
-fn component<'a>(components: &'a [(String, Value)], name: &str) -> Option<&'a [(String, Value)]> {
+pub(super) fn component<'a>(components: &'a [(String, Value)], name: &str) -> Option<&'a [(String, Value)]> {
     match member(components, name)? {
         Value::Struct(fields) => Some(fields),
         _ => None,

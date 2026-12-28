@@ -2,14 +2,17 @@
 //! [`crate::viewport3d::gizmo`].
 
 use super::*;
-use crate::viewport3d::gizmo::{self, Drag, Part, Pose, Tool, View};
+use crate::viewport3d::gizmo::{self, Anchors, Drag, Part, Pose, Subject, Tool, View};
+use crate::viewport::AnchorGrab;
 
 #[derive(Default)]
 pub(super) struct State {
     tool: Tool,
     drag: Option<Active>,
-    /// The released pose, shown until the host has confirmed it.
-    released: Option<(Target, Pose)>,
+    /// The released pose or anchors, shown until the host has confirmed them.
+    released: Option<(Target, Subject)>,
+    /// The joint anchor pressed last, which the move handles stay on.
+    anchor: Option<(Target, AnchorGrab)>,
     /// A cancelled press must not turn into a picking click.
     swallow: bool,
 }
@@ -17,8 +20,8 @@ pub(super) struct State {
 struct Active {
     target: Target,
     drag: Drag,
-    start: Pose,
-    sent: Pose,
+    start: Subject,
+    sent: Subject,
     /// The edit gesture opens with the first changed value, so a plain click leaves no trace.
     editing: bool,
 }
@@ -51,17 +54,30 @@ impl EditorApp {
             && self.ui.dialog.is_none()
     }
 
-    fn gizmo_selection(&self) -> Option<(Target, Pose)> {
+    /// What the handles of the selected entity move, if anything.
+    pub fn gizmo_subject(&self) -> Option<Subject> {
+        self.gizmo_selection().map(|(_, subject)| subject)
+    }
+
+    fn gizmo_selection(&self) -> Option<(Target, Subject)> {
         let inspect = self.editor.inspect()?;
-        Some((inspect.target.clone(), Pose::read(&inspect.components)?))
+        let target = inspect.target.clone();
+        if let Some(pose) = Pose::read(&inspect.components) {
+            return Some((target, Subject::Pose(pose)));
+        }
+        let entity = self.editor.entity_of(&target)?;
+        let placed = self.editor.yard_frame().look.as_ref()?.joints.iter().find(|joint| joint.entity == entity)?;
+        let chosen = self.ui.gizmo.anchor.as_ref().filter(|(of, _)| *of == target).map_or(AnchorGrab::A, |(_, grab)| *grab);
+        let anchors = Anchors::read(&inspect.components, placed, chosen)?;
+        Some((target, Subject::Anchors(anchors)))
     }
 
     pub(super) fn gizmo_toolbar(&mut self, ui: &mut Ui) {
         let selected = self.editor.selection().is_some();
-        let pose = self.gizmo_selection().map(|(_, pose)| pose);
+        let subject = self.gizmo_subject();
         let editing = self.editor.mode() == Mode::Edit;
         for (tool, _, label, key) in TOOLS {
-            let has_field = tool == Tool::None || !selected || pose.is_some_and(|pose| pose.supports(tool));
+            let has_field = tool == Tool::None || !selected || subject.is_some_and(|subject| subject.supports(tool));
             let why = if !editing { "Handles work in Edit mode" } else { "The selected entity has no field for this tool" };
             let button = egui::Button::new(label).selected(self.ui.gizmo.tool == tool);
             if ui.add_enabled(editing && has_field, button).on_hover_text(format!("{label} ({key}). Hold Ctrl to snap.")).on_disabled_hover_text(why).clicked() {
@@ -130,22 +146,23 @@ impl EditorApp {
             Some(active) => Some((active.target.clone(), active.sent)),
             None => self.ui.gizmo.released.clone().filter(|(t, _)| self.editor.selection() == Some(t)).or_else(|| self.gizmo_selection()),
         };
-        let Some((target, pose)) = shown.filter(|_| usable) else { return owned };
+        let Some((target, subject)) = shown.filter(|_| usable) else { return owned };
         let tool = self.ui.gizmo.tool;
-        if !pose.supports(tool) {
-            return owned;
-        }
-        let handles = gizmo::handles(&view, tool, pose.origin(), pose.axes(tool), pose.scales_per_axis());
+        let handles = subject.handles(&view, tool);
         let under = |at: Option<egui::Pos2>| at.filter(|at| response.rect.contains(*at)).and_then(|at| gizmo::hit(&handles, at));
 
         // No wait for the host here: the shown pose is the newest one, and edit gestures queue.
         let (pressed, origin) = ui.input(|i| (i.focused && !i.key_pressed(Key::Escape) && i.pointer.primary_pressed(), i.pointer.press_origin()));
         if pressed && response.contains_pointer() {
-            if let Some(drag) = under(origin).and_then(|part| Drag::start(&view, part, pose.origin(), pose.axes(tool), origin?)) {
+            let start = under(origin).map(|part| (part, subject.pressed(part)));
+            if let Some((drag, subject)) = start.and_then(|(part, subject)| Some((Drag::start(&view, part, subject.origin(), subject.axes(tool), origin?)?, subject))) {
                 owned = true;
+                if let Subject::Anchors(anchors) = subject {
+                    self.ui.gizmo.anchor = Some((target.clone(), anchors.grab));
+                }
                 // A press and release in one frame is a click on the handle, not a drag.
                 if down {
-                    self.ui.gizmo.drag = Some(Active { target, drag, start: pose, sent: pose, editing: false });
+                    self.ui.gizmo.drag = Some(Active { target, drag, start: subject, sent: subject, editing: false });
                 }
             }
         }
@@ -174,7 +191,8 @@ impl EditorApp {
         }
         if !active.editing {
             self.editor.begin_edit(match active.drag.part {
-                Part::Axis(_) | Part::Plane(_) => "Move",
+                _ if matches!(active.start, Subject::Anchors(_)) => "move joint anchor",
+                Part::Axis(_) | Part::Plane(_) | Part::Spot(_) => "Move",
                 Part::Ring(_) => "Rotate",
                 Part::ScaleAxis(_) | Part::ScaleAll => "Scale",
             });
@@ -196,7 +214,7 @@ fn handle_color(part: Part, active: Option<Part>, hovered: Option<Part>) -> Colo
     } else {
         match part {
             Part::Axis(n) | Part::Plane(n) | Part::Ring(n) | Part::ScaleAxis(n) => color::AXES[n],
-            Part::ScaleAll => color::CENTER,
+            Part::ScaleAll | Part::Spot(_) => color::CENTER,
         }
     }
 }
