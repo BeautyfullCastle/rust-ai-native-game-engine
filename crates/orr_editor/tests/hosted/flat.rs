@@ -452,6 +452,7 @@ fn physics_bodies_are_drawn_as_their_colliders() {
     let ops = json!([
         {"op": "patch", "entity": block, "component": "orr_physics::Collider", "path": "shape", "value": {"kind": "circle", "radius": 2}},
         {"op": "despawn", "entity": pebble},
+        {"op": "patch", "entity": guid(&h, "rod"), "component": "orr_physics::Joint", "path": "anchor_a", "value": [-3, 0.5]},
     ]);
     agent.call("proposal.apply", json!({"id": id, "ops": ops})).unwrap();
     settle(&mut h);
@@ -462,5 +463,12 @@ fn physics_bodies_are_drawn_as_their_colliders() {
     let staged = h.state().editor.preview_bodies().expect("a preview").to_vec();
     assert_eq!(staged.len(), 3);
     assert!(staged.iter().any(|body| matches!(body.outline, Outline::Circle { radius } if (radius - 2.0).abs() < 0.001)));
+    // The joint too: at its staged place, with a ghost at the one it has now.
+    let (now, staged) = (h.state().editor.joints()[0], h.state().editor.preview_joints().expect("a preview")[0]);
+    assert!(close(now.a, [2.0, -0.5]) && close(staged.a, [-3.0, -0.5]) && close(staged.b, now.b), "{now:?} {staged:?}");
+    let list = h.state().editor.viewport_list((800, 600), &[]);
+    let colors = |joint: &orr_editor::game::JointView| -> Vec<[f32; 4]> { list.lines.iter().filter(|line| line.a == joint.a && line.b == joint.b).map(|line| line.color).collect() };
+    assert_eq!(colors(&staged), [orr_editor::viewport::PREVIEW_CHANGED]);
+    assert_eq!(colors(&now), [orr_editor::viewport::PREVIEW_GHOST]);
     assert_eq!(errors(&h.state().editor), Vec::<&str>::new());
 }
