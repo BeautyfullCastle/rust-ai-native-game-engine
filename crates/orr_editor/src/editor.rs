@@ -222,6 +222,7 @@ struct Preview {
     generation: u64,
     rows_dirty: bool,
     bodies: Vec<Drawable>,
+    colliders: Vec<flat::Collider>,
     /// The staged scene in 3D. It always belongs to `rows`.
     yard: Option<crate::viewport3d::YardFrame>,
     /// A newer staged 3D scene and its checksum, held back until the rows of the same frame arrive.
@@ -337,6 +338,8 @@ pub struct Editor {
     bodies: Vec<Drawable>,
     /// The viewport size the markers of a hosted game were sized for.
     marker_viewport: (u32, u32),
+    /// Which of the bodies of a hosted 2D game have a collider.
+    colliders: Vec<flat::Collider>,
     joints: Vec<JointView>,
     checksum: u64,
     snap_entities: u32,
@@ -505,6 +508,7 @@ impl Editor {
             view_recovery_generation: 0,
             bodies: Vec::new(),
             marker_viewport: (800, 600),
+            colliders: Vec::new(),
             joints: Vec::new(),
             checksum: 0,
             snap_entities: 0,
@@ -580,9 +584,15 @@ impl Editor {
         if self.game() == (EditorGame::Hosted { bodies: true }) {
             self.yard_frame = crate::hosted::bodies_frame(query, &self.singletons, &self.types);
         } else if self.draws_markers() {
-            self.bodies = flat::markers(query, self.places(), &self.types);
-            flat::resize(&mut self.bodies, &self.camera, self.marker_viewport);
+            let scene = self.flat_scene(query);
+            (self.bodies, self.colliders, self.joints) = (scene.bodies, scene.colliders, scene.joints);
+            flat::resize(&mut self.bodies, &mut self.colliders, &self.camera, self.marker_viewport);
         }
+    }
+
+    fn flat_scene(&self, query: &J) -> flat::Scene {
+        let physics = self.backend.hosted.as_ref().is_some_and(|hosted| hosted.flat_bodies);
+        flat::scene(query, self.places(), &self.types, physics)
     }
 
     fn read_singletons(&mut self) -> Result<(), String> {
@@ -647,7 +657,7 @@ impl Editor {
         self.backend.hosted.as_ref().map_or(&[], |hosted| &hosted.places)
     }
 
-    /// The 2D view shows a marker per entity instead of the shapes of the game.
+    /// The 2D view shows colliders and markers instead of the picture of the game.
     pub(crate) fn draws_markers(&self) -> bool {
         !self.places().is_empty()
     }
@@ -656,9 +666,9 @@ impl Editor {
     pub(crate) fn fit_markers(&mut self, viewport: (u32, u32)) {
         if self.draws_markers() {
             self.marker_viewport = viewport;
-            flat::resize(&mut self.bodies, &self.camera, viewport);
+            flat::resize(&mut self.bodies, &mut self.colliders, &self.camera, viewport);
             if let Some(p) = &mut self.preview {
-                flat::resize(&mut p.bodies, &self.camera, viewport);
+                flat::resize(&mut p.bodies, &mut p.colliders, &self.camera, viewport);
             }
         }
     }
@@ -676,6 +686,11 @@ impl Editor {
     fn staged(&self) -> Option<&Preview> {
         let previewing = self.previewing();
         self.preview.as_ref().filter(|p| Some(p.id.as_str()) == previewing && p.seq > 0)
+    }
+
+    /// The 2D view draws colliders of the hosted game.
+    pub(crate) fn draws_colliders(&self) -> bool {
+        !self.staged().map_or(&self.colliders, |p| &p.colliders).is_empty()
     }
 
     /// The names of the entities with a marker on screen, and where they are.
@@ -1181,8 +1196,8 @@ impl Editor {
     /// Frames the camera on the scene box (`Scene` singleton), like the sample does.
     pub fn fit_camera(&mut self) {
         if self.draws_markers() {
-            self.camera = flat::camera(&self.bodies);
-            flat::resize(&mut self.bodies, &self.camera, self.marker_viewport);
+            self.camera = flat::camera(&self.bodies, &self.colliders);
+            flat::resize(&mut self.bodies, &mut self.colliders, &self.camera, self.marker_viewport);
             return;
         }
         #[cfg(feature = "static-games")]
@@ -1533,7 +1548,7 @@ impl Editor {
         let hosted = self.preview.as_ref().is_some_and(|p| p.stream.is_none());
         match r {
             Ok(v) => {
-                let mut bodies = Vec::new();
+                let mut flat = flat::Scene::default();
                 let mut yard = None;
                 if hosted && self.game().is_3d() {
                     // A host of an older engine leaves the staged singletons out.
@@ -1541,8 +1556,8 @@ impl Editor {
                     let singletons = staged.as_ref().unwrap_or(&self.singletons);
                     yard = Some(crate::hosted::bodies_frame(&v, singletons, &self.types));
                 } else if hosted {
-                    bodies = flat::markers(&v, self.places(), &self.types);
-                    flat::resize(&mut bodies, &self.camera, self.marker_viewport);
+                    flat = self.flat_scene(&v);
+                    flat::resize(&mut flat.bodies, &mut flat.colliders, &self.camera, self.marker_viewport);
                 }
                 let Some(p) = &mut self.preview else { return };
                 if let Some((checksum, frame)) = p.arriving.take() {
@@ -1555,7 +1570,7 @@ impl Editor {
                 }
                 p.rows = rows_of(&v, self.backend.game);
                 if hosted {
-                    p.bodies = bodies;
+                    (p.bodies, p.colliders) = (flat.bodies, flat.colliders);
                     p.yard = yard;
                     p.seq += 1;
                 }
@@ -1795,6 +1810,7 @@ impl Editor {
             // acknowledgements of the requests on that independent channel.
             self.snapshot = None;
             self.bodies.clear();
+            self.colliders.clear();
             self.joints.clear();
             self.checksum = 0;
             self.mark_changed();
@@ -3381,7 +3397,7 @@ impl Editor {
                 match stream {
                     Ok(stream) => {
                         self.preview_generation += 1;
-                        self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), yard: None, arriving: None, rows: Vec::new() });
+                        self.preview = Some(Preview { id: i.clone(), stream, seq: 0, generation: self.preview_generation, rows_dirty: true, bodies: Vec::new(), colliders: Vec::new(), yard: None, arriving: None, rows: Vec::new() });
                         self.agent.preview = Some(i);
                         true
                     }
@@ -3392,6 +3408,7 @@ impl Editor {
                         if e.contains("remote identity check:") {
                             self.snapshot = None;
                             self.bodies.clear();
+                            self.colliders.clear();
                             self.joints.clear();
                             self.checksum = 0;
                             self.connection_lost(&e);

@@ -141,6 +141,11 @@ impl PhysKeys {
 
 pub use crate::editor_view::{Drawable as BodyView, Outline};
 
+/// The component registry of the physics scene, for a tool that rebuilds a frame from values.
+pub fn component_registry() -> std::sync::Arc<orr_ecs::ComponentRegistry> {
+    orr_sim::Simulation::<crate::physics_game::PhysGame>::build_registry()
+}
+
 /// Every body with a collider, in the frame's deterministic dense order
 /// (later ones draw on top). This is the game's view mapping for tools that
 /// read a frame through the bridge.

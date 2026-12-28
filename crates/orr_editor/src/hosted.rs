@@ -4,7 +4,7 @@
 //! `world.query`; no `Frame` of it is decoded. A type that reads like one of the engine's own is
 //! taken over from the compiled registry, with its hooks. Bodies of `orr_physics3d` are copied into
 //! a frame of Yard3D types, so that the 3D view draws them as it draws Yard3D. A game without them
-//! gets a 2D view of markers (see [`flat`]).
+//! gets a 2D view of colliders and markers (see [`flat`]).
 
 pub(crate) mod flat;
 
@@ -35,6 +35,8 @@ pub(crate) struct Hosted {
     pub(crate) bodies: bool,
     /// Without those bodies: the components that place an entity in the 2D view.
     pub(crate) places: Vec<flat::Place>,
+    /// Without those bodies: it has the `orr_physics` bodies the 2D view can draw.
+    pub(crate) flat_bodies: bool,
     /// Types that cannot be shown, with the reason.
     pub(crate) skipped: Vec<String>,
 }
@@ -101,7 +103,8 @@ pub(crate) fn types(listed: &J, schema: &J) -> Result<Hosted, String> {
     }
     let bodies = shared.contains(BODY) && shared.contains(COLLIDER);
     let places = if bodies { Vec::new() } else { flat::places(&types) };
-    Ok(Hosted { types, bodies, places, skipped })
+    let flat_bodies = !bodies && shared.contains(flat::BODY) && shared.contains(flat::COLLIDER);
+    Ok(Hosted { types, bodies, places, flat_bodies, skipped })
 }
 
 /// The descriptor behind one node of a scene schema (the reverse of `orr_reflect`'s emitter).
