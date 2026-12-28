@@ -12,15 +12,23 @@ navigation_export --scene /trusted/author/navigation.scene.yaml \
 
 Save the terrain and built point route in the NavigationYard3D editor, then Save
 its scene. Export takes those **saved bytes**, not dirty editor fields. It copies
-exactly five files: original scene at `project/game.scene.yaml`, original terrain
+exactly these files: original scene at `project/game.scene.yaml`, original terrain
 at the unchanged scene-relative pin path under `project`, `bin/navigation_player`,
-the fixed `run-navigation` launcher and `navigation.bundle.json`. It does not copy
+the fixed `run-navigation` launcher, `navigation.bundle.json`, and the license
+notices `licenses/LICENSES.txt` and `licenses/rust-standard-library.html`. It does not copy
 arbitrary neighboring sidecars, add assets, or rewrite terrain/graph revisions.
 
 `authored-bundle` is default-off and includes `authored`; the older authored-only
 player does not accept bundles. No renderer, window or input feature is added.
 Point-agent semantics remain radius/headroom/max-step clearance zero, terrain at
 most17×17, no physics/avoidance/general-navmesh promise.
+
+The notices cover the engine, the crates of the players with every optional
+feature, and Rust's standard library. They are made when `navigation_export` is
+built (`cargo metadata`; without a network run `cargo fetch` first), so build the
+player from the same checkout. The HTML file is missing if the toolchain has none.
+A player built before the notices existed refuses the bundle, and the export stops
+in its smoke test. Notices for your own terrain and scene are up to you.
 
 ## Admission, trust and publication
 
@@ -39,7 +47,7 @@ its60-tick/restart receipt must equal independently derived local Simulation out
 Caller `source_revision` is merely an owner-provided record, never build proof.
 
 Source scene<=1MiB, terrain follows the existing decoder bound, executable<=64MiB,
-manifest<=64KiB and fixed launcher<=4KiB. Paths/arguments are bounded; input and
+manifest<=64KiB, fixed launcher<=4KiB and each notice file<=16MiB. Paths/arguments are bounded; input and
 output must not overlap. All input snapshots precede staging. A private sibling
 stage is admitted, smoke-tested and rechecked with sources and exact inventory
 before fsync and atomic NOREPLACE rename. Existing outputs are never overwritten.

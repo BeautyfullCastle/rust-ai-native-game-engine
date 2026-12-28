@@ -21,6 +21,7 @@ fn payload(profile: Profile) -> Payload {
             file("project/navigation/test.orrt", b"t", 0o644, Role::Terrain),
             file(RUNTIME_PATH, b"r", 0o755, Role::Runtime),
             file(LAUNCHER_PATH, LAUNCHER, 0o755, Role::Launcher),
+            file("licenses/LICENSES.txt", b"n", 0o644, Role::Notice),
         ],
     }
 }
@@ -45,8 +46,10 @@ fn compiled_profile_follows_exact_registry_and_bundle_feature_pair() {
 }
 #[test]
 fn legacy_point_payload_has_independent_prechange_content_hash() {
+    let mut payload = payload(Profile::NavigationYard3DPointV1);
+    payload.files.truncate(4); // Bundles had no license notices then.
     assert_eq!(
-        digest(&payload(Profile::NavigationYard3DPointV1)).unwrap(),
+        digest(&payload).unwrap(),
         "07b29ba3868336f754f44131f548c415830344fe83195cf11ef287ae439a6e66"
     );
 }

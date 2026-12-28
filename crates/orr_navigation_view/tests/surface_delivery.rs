@@ -537,6 +537,7 @@ mod actual {
             format!("project/{terrain_relative}"),
             format!("project/{terrain_relative}.surface.json"),
             "run-navigation-surface".to_owned(),
+            "licenses/LICENSES.txt".to_owned(),
         ] {
             let path = moved.join(relative);
             let original = fs::read(&path).unwrap();

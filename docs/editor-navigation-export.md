@@ -26,7 +26,7 @@ worker result is treated conservatively as uncertain; **Inspect previous
 destination** acknowledges inspection without deleting or automatically retrying.
 Changing the runtime path or hash clears its trust checkbox.
 
-The output is the [five-file Navigation bundle](navigation-bundle.md). Its launcher
+The output is the [Navigation bundle](navigation-bundle.md). Its launcher
 runs headlessly on the tested Linux host with its system/shared-library
 requirements. Point-agent radius/headroom/step clearance remain zero and terrain
 is at most 17×17. This does not add a window, keyboard gameplay, GPU capture,

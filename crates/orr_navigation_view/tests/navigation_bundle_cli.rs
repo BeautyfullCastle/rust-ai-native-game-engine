@@ -140,6 +140,8 @@ fn actual_export_relocated_launcher_replays_without_original_sources() {
     }
     let bundle = f.bundle();
     let manifest = fs::read(bundle.join("navigation.bundle.json")).unwrap();
+    let notices = fs::read_to_string(bundle.join("licenses/LICENSES.txt")).unwrap();
+    assert!(notices.contains("\nserde_json ") && notices.contains("PolyForm Noncommercial"));
     let moved = f.temp.path().join("moved delivery");
     fs::rename(&bundle, &moved).unwrap();
     fs::rename(&f.source, f.temp.path().join("hidden-source")).unwrap();
@@ -172,6 +174,7 @@ fn bundle_tampering_modes_inventory_and_symlinks_fail_closed() {
     for path in [
         "project/game.scene.yaml",
         "project/navigation/point_demo.orrt",
+        "licenses/LICENSES.txt",
     ] {
         let path = bundle.join(path);
         let original = fs::read(&path).unwrap();
