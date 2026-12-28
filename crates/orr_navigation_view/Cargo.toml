@@ -12,7 +12,7 @@ workspace = true
 [features]
 default = []
 authored-surface-bundle = ["authored-bundle", "orr_terrain_view/surface"]
-authored-bundle = ["authored", "dep:orr_sample", "dep:rustix", "dep:sha2"]
+authored-bundle = ["authored", "dep:orr_licenses", "dep:orr_sample", "dep:rustix", "dep:sha2"]
 authored = ["dep:orr_remote", "dep:orr_sim", "dep:orr_ecs", "dep:orr_bridge", "dep:orr_games"]
 terrain-patrol = ["authored", "orr_remote/terrain-patrol"]
 terrain-patrol-bundle = ["terrain-patrol", "authored-bundle"]
@@ -38,6 +38,10 @@ orr_render = { path = "../orr_render", features = ["models"], optional = true }
 png = { version = "0.18", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[build-dependencies]
+# The license notices of `authored-bundle` (build.rs).
+orr_licenses = { path = "../orr_licenses", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,6 +1,6 @@
 //! The license notices that go next to a game: the engine, every crate linked into the program and Rust's own library.
-//! `orr pack` uses this for a project, the build script of `orr_sample` for the players it exports, and the `bundle`
-//! tool of the static game starter for the game it delivers.
+//! `orr pack` uses this for a project, the build scripts of `orr_sample` and `orr_navigation_view` for the players they
+//! export, and the `bundle` tool of the static game starter for the game it delivers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -65,6 +65,35 @@ pub fn of_package(intro: &str, manifest: &Path, target: &str) -> Result<Notices,
     }
     let metadata = serde_json::from_slice(&output.stdout).map_err(|e| format!("cannot read cargo metadata: {e}"))?;
     collect(intro, &metadata, &toolchain(folder)?)
+}
+
+/// For the build script of a crate of the engine that exports players built from it: writes `LICENSES.txt` and
+/// `rust-standard-library.html` to `OUT_DIR`. The second is empty if the toolchain has no such file. An export copies a
+/// player that is already built, so the notices have to be made when the exporter is built.
+pub fn for_exported_players() -> Result<(), String> {
+    let var = |name: &str| env::var(name).map_err(|e| format!("{name}: {e}"));
+    let package = PathBuf::from(var("CARGO_MANIFEST_DIR")?);
+    let out = PathBuf::from(var("OUT_DIR")?);
+    for input in ["Cargo.toml", "../../Cargo.toml", "../../Cargo.lock", "../../LICENSE.md"] {
+        println!("cargo:rerun-if-changed={input}");
+    }
+    let intro = "The program in this folder is built from the software listed here, under the licenses that follow.\n\
+                 The list covers every optional part of the engine's players, so this program may not contain all of it.";
+    // All features: the player may be built with other features than the exporter.
+    let notices = of_package(intro, &package.join("Cargo.toml"), &var("TARGET")?)?;
+    if !notices.unknown.is_empty() {
+        println!("cargo:warning=no license text found for {}: exported games lack it", notices.unknown.join(", "));
+    }
+    let rust = match &notices.rust {
+        Some(path) => fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?,
+        None => {
+            println!("cargo:warning=this Rust toolchain has no COPYRIGHT-library.html: exported games lack the notices of its standard library");
+            Vec::new()
+        }
+    };
+    let write = |name: &str, bytes: &[u8]| fs::write(out.join(name), bytes).map_err(|e| format!("cannot write {name}: {e}"));
+    write("LICENSES.txt", notices.text.as_bytes())?;
+    write("rust-standard-library.html", &rust)
 }
 
 /// The notices for the program of `metadata`, which is `cargo metadata` with its dependencies. `intro` is the first line.

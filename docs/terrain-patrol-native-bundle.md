@@ -23,8 +23,8 @@ The same exporter is available as a CLI:
 navigation_export --scene game.scene.yaml --runtime /absolute/navigation_player --runtime-sha256 HEX --trusted-runtime --output NEW_DIRECTORY
 ```
 
-The closed folder includes the saved scene, pinned terrain, runtime, fixed launcher
-and manifest. Move the complete folder and run:
+The closed folder includes the saved scene, pinned terrain, runtime, fixed launcher,
+manifest and [license notices](navigation-bundle.md). Move the complete folder and run:
 
 ```sh
 ./run-navigation --ticks 200 --restart-check

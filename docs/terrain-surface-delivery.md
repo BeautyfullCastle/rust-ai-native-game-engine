@@ -43,7 +43,8 @@ Build `navigation_surface_export` and `navigation_surface_player` with the
 All paths may be absolute; the output directory and capture must not exist.
 The surface
 profile carries scene, terrain, embedded appearance, runtime and fixed launcher,
-plus its closed integrity manifest. It requires explicit trusted-runtime input;
+plus its closed integrity manifest and the
+[license notices](navigation-bundle.md) of the players. It requires explicit trusted-runtime input;
 content hashes are integrity checks, not signatures or license verification.
 The surface player renders verified manifest bytes, not an ambient sidecar.
 The first capture profile is Linux x86_64, with a runtime no larger than 64 MiB.
@@ -51,7 +52,7 @@ Capture output belongs outside the closed bundle directory and cannot overwrite
 an existing file.
 
 The legacy navigation player/exporter remain separate: their V1 capability
-output, four payloads, parser and bundle capture refusal are unchanged. The
+output, payload roles, parser and bundle capture refusal are unchanged. The
 Editor refuses legacy export when it would silently omit an appearance.
 
 ## Acceptance and limits

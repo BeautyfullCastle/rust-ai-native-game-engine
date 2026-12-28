@@ -3548,6 +3548,7 @@ dependencies = [
  "orr_fp",
  "orr_fsid",
  "orr_games",
+ "orr_licenses",
  "orr_model",
  "orr_navigation",
  "orr_package",

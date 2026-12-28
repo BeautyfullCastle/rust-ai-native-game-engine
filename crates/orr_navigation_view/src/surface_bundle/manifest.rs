@@ -5,6 +5,7 @@ use super::{
     LAUNCHER, LAUNCHER_PATH, MAX_LAUNCHER, MAX_RUNTIME, MAX_SCENE, RUNTIME_PATH, SCENE_PATH,
 };
 use crate::surface_player::SurfacePlayer;
+use crate::notices;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -44,6 +45,7 @@ pub(super) enum Role {
     Surface,
     Runtime,
     Launcher,
+    Notice,
 }
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -116,6 +118,28 @@ impl Manifest {
             sha256: hash(data),
             role,
         };
+        let mut files = vec![
+            descriptor(SCENE_PATH, &scene.bytes, 0o644, Role::Scene),
+            descriptor(
+                &format!("project/{terrain_relative}"),
+                &terrain.bytes,
+                0o644,
+                Role::Terrain,
+            ),
+            descriptor(
+                &format!(
+                    "project/{}",
+                    orr_terrain_view::surface::sidecar_relative(terrain_relative)
+                        .map_err(|e| e.to_string())?
+                ),
+                &surface.bytes,
+                0o644,
+                Role::Surface,
+            ),
+            descriptor(RUNTIME_PATH, &runtime.bytes, 0o755, Role::Runtime),
+            descriptor(LAUNCHER_PATH, LAUNCHER, 0o755, Role::Launcher),
+        ];
+        files.extend(notices::files().map(|(path, bytes)| descriptor(path, bytes, 0o644, Role::Notice)));
         let source_revision = source_revision.map(|s| s.trim().to_owned());
         let payload = Payload {
             version: 2,
@@ -126,27 +150,7 @@ impl Manifest {
             terrain_asset_id: view.terrain.asset_id().into(),
             terrain_revision: hex_revision(view.terrain.revision()),
             graph_revision: hex_revision(view.graph.revision()),
-            files: vec![
-                descriptor(SCENE_PATH, &scene.bytes, 0o644, Role::Scene),
-                descriptor(
-                    &format!("project/{terrain_relative}"),
-                    &terrain.bytes,
-                    0o644,
-                    Role::Terrain,
-                ),
-                descriptor(
-                    &format!(
-                        "project/{}",
-                        orr_terrain_view::surface::sidecar_relative(terrain_relative)
-                            .map_err(|e| e.to_string())?
-                    ),
-                    &surface.bytes,
-                    0o644,
-                    Role::Surface,
-                ),
-                descriptor(RUNTIME_PATH, &runtime.bytes, 0o755, Role::Runtime),
-                descriptor(LAUNCHER_PATH, LAUNCHER, 0o755, Role::Launcher),
-            ],
+            files,
         };
         let result = Self {
             content_sha256: digest(&payload)?,
@@ -182,7 +186,7 @@ impl Manifest {
                 .get("files")
                 .and_then(|v| v.as_array())
                 .is_some_and(|items| {
-                    items.len() == 5
+                    notices::valid_count(items.len(), 5)
                         && items
                             .iter()
                             .all(|v| v.is_object() && v.get("role").is_some_and(|r| r.is_string()))
@@ -197,7 +201,7 @@ impl Manifest {
     fn validate(&self) -> Result<(), String> {
         let p = &self.payload;
         if p.version != 2
-            || p.files.len() != 5
+            || !notices::valid_count(p.files.len(), 5)
             || p.terrain_asset_id.is_empty()
             || p.terrain_asset_id.len() > 256
             || !valid_hash(&p.terrain_revision)
@@ -220,7 +224,8 @@ impl Manifest {
                 1 => (Role::Terrain, 0o644, orr_terrain::MAX_FILE_BYTES),
                 2 => (Role::Surface, 0o644, super::MAX_SURFACE),
                 3 => (Role::Runtime, 0o755, MAX_RUNTIME),
-                _ => (Role::Launcher, 0o755, MAX_LAUNCHER),
+                4 => (Role::Launcher, 0o755, MAX_LAUNCHER),
+                _ => (Role::Notice, 0o644, notices::MAX_BYTES),
             };
             if file.role != role
                 || file.mode != mode
@@ -253,6 +258,7 @@ impl Manifest {
                 {
                     return Err("unexpected launcher bytes".into())
                 }
+                5.. if !notices::is_at(&file.path, index - 5) => return Err("unexpected notice path".into()),
                 _ => {}
             }
         }

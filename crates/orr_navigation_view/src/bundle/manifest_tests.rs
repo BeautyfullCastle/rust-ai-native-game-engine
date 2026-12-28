@@ -26,6 +26,7 @@ impl Fixture {
             fs::write(root.join(name), bytes).unwrap();
             fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap();
         }
+        notices::write(&root);
         let f = Self { _temp: temp, root };
         let manifest = f.manifest();
         f.write(&manifest);
@@ -75,6 +76,26 @@ fn closed_bundle_matches_initial_state_and_normalizes_published_modes() {
     fs::set_permissions(f.root.join(RUNTIME_PATH), fs::Permissions::from_mode(0o700)).unwrap();
     let constructed = f.manifest();
     assert_eq!(constructed.payload.files[2].mode, 0o755);
+    assert!(verify_bundle(&f.root, None).is_err());
+}
+#[test]
+fn license_notices_are_listed_and_cannot_be_left_out_moved_or_changed() {
+    let f = Fixture::new();
+    let text = fs::read_to_string(f.root.join("licenses/LICENSES.txt")).unwrap();
+    assert!(text.contains("\nserde_json ") && text.contains("PolyForm Noncommercial"));
+    assert_eq!(f.manifest().payload.files[4].path, "licenses/LICENSES.txt");
+    let refused = |change: &dyn Fn(&mut Vec<Descriptor>)| {
+        let mut manifest = f.manifest();
+        change(&mut manifest.payload.files);
+        manifest.content_sha256 = digest(&manifest.payload).unwrap();
+        manifest.validate().is_err() && Manifest::parse(&serde_json::to_vec(&manifest).unwrap()).is_err()
+    };
+    assert!(!refused(&|_| ()));
+    assert!(refused(&|files| files.truncate(4)));
+    assert!(refused(&|files| files[4].path = "licenses/other.txt".into()));
+    assert!(refused(&|files| files[4].role = Role::Scene));
+    assert!(refused(&|files| files[4].bytes = notices::MAX_BYTES + 1));
+    fs::write(f.root.join("licenses/LICENSES.txt"), "none").unwrap();
     assert!(verify_bundle(&f.root, None).is_err());
 }
 #[test]

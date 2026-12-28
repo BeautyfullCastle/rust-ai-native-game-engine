@@ -50,6 +50,7 @@ pub(crate) fn verify_bundle(
         MAX_RUNTIME,
         MAX_LAUNCHER,
     ];
+    let limits = limits.into_iter().chain(std::iter::repeat(crate::notices::MAX_BYTES));
     let mut snapshots = Vec::new();
     for (descriptor, limit) in manifest.payload.files.iter().zip(limits) {
         let snapshot = Snapshot::read(&root.join(&descriptor.path), limit)?;

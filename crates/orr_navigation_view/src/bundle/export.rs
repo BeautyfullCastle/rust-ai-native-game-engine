@@ -329,6 +329,9 @@ fn export_bound(
         write(&stage, &terrain_path, &terrain.bytes, 0o644)?;
         write(&stage, RUNTIME_PATH, &runtime.bytes, 0o755)?;
         write(&stage, "run-navigation", LAUNCHER, 0o755)?;
+        for (path, bytes) in crate::notices::files() {
+            write(&stage, path, bytes, 0o644)?;
+        }
         write(&stage, MANIFEST_PATH, &manifest_bytes, 0o644)?;
         let staged = verify_bundle(&stage, None)?;
         if staged.frame().to_bytes() != admitted.frame().to_bytes() {
@@ -385,7 +388,10 @@ fn export_bound(
             RUNTIME_PATH,
             MANIFEST_PATH,
             "run-navigation",
-        ] {
+        ]
+        .into_iter()
+        .chain(crate::notices::files().map(|(path, _)| path))
+        {
             let mut d = stage
                 .join(relative)
                 .parent()
