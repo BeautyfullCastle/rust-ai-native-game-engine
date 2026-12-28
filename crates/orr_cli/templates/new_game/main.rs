@@ -187,5 +187,6 @@ fn main() -> Result<(), orr_app::Error> {
         .scene_view(ScoreText)
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
+        .crash_report("{{name}}", env!("CARGO_PKG_VERSION"))
         .run()
 }

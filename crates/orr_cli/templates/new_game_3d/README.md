@@ -84,6 +84,8 @@ Every player needs the same `scenes` folder and build. The second player moves n
 
 - `src/main.rs` holds the whole game: the rules first, then the drawing.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024. Windows and Linux with X11 show it.
+- When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
+  `~/.local/share/orrery/games/{{name}}` on Linux. Ask your players for this file; nothing is sent by itself.
 - Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.
 - `Cargo.toml` points at the engine folder. Update the `path` values if you move the engine.
 - The engine tutorial is in `docs/tutorial` of the engine folder.
