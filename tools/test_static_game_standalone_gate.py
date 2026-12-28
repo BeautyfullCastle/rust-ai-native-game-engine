@@ -55,12 +55,16 @@ def fixture(root):
         bundle = directory/'relocated bundle with spaces'
         (bundle/'bin').mkdir(parents=True)
         (bundle/'scene').mkdir()
+        (bundle/'licenses').mkdir()
+        for name in ('LICENSES.txt','rust-standard-library.html'):
+            (bundle/'licenses'/name).write_text('synthetic notices\n')
         (bundle/'bin/standalone').write_bytes(b'synthetic checker-only '+alias.encode())
         (bundle/'scene/game.scene.yaml').write_text('synthetic non-runnable scene\n')
         (bundle/'run-game').write_text('synthetic non-runnable launcher\n')
         (directory/'authored.scene.yaml').write_bytes((bundle/'scene/game.scene.yaml').read_bytes())
         files=[]
-        for name,mode in [('bin/standalone',0o755),('run-game',0o755),('scene/game.scene.yaml',0o644)]:
+        for name,mode in [('bin/standalone',0o755),('licenses/LICENSES.txt',0o644),
+                          ('licenses/rust-standard-library.html',0o644),('run-game',0o755),('scene/game.scene.yaml',0o644)]:
             path=bundle/name
             path.chmod(mode)
             files.append({'path':name,'mode':mode,'bytes':path.stat().st_size,'sha256':gate.digest(path)})

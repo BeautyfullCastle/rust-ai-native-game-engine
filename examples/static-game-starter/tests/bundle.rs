@@ -19,6 +19,7 @@ fn untrusted_runtime_is_not_executed() {
         output: "missing".into(),
         source_sha: "0".repeat(40),
         trusted_runtime: false,
+        manifest: "missing".into(),
     };
     assert!(export::<DeliveryGame>(&options)
         .unwrap_err()
@@ -93,6 +94,7 @@ fn linked_runtime_rejected_without_changing_input_or_output() {
         output: tmp.path().join("output"),
         source_sha: "0".repeat(40),
         trusted_runtime: true,
+        manifest: "missing".into(),
     };
     assert!(export::<DeliveryGame>(&options).is_err());
     assert_eq!(fs::read(real).unwrap(), b"original");

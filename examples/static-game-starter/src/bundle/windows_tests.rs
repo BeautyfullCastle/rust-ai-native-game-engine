@@ -1,6 +1,10 @@
 use super::*;
 use crate::delivery::DeliveryGame;
 
+fn notices() -> Result<Licenses, String> {
+    Ok(vec![("licenses/LICENSES.txt", b"terms\n".to_vec())])
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     options: Options,
@@ -28,6 +32,7 @@ impl Fixture {
             output: folder.join("new bundle 묶음"),
             source_sha: "a".repeat(40),
             trusted_runtime: true,
+            manifest: "unused".into(),
         };
         Self {
             root,
@@ -44,7 +49,7 @@ impl Fixture {
         .unwrap()
     }
     fn export(&self) -> Result<Value, String> {
-        export_with::<DeliveryGame>(&self.options, |_, _, p| Ok(self.answer(p)))
+        export_with::<DeliveryGame>(&self.options, notices, |_, _, p| Ok(self.answer(p)))
     }
     fn clean_failure(&self) {
         assert!(!self.options.output.exists());
@@ -74,6 +79,7 @@ fn deterministic_receipt_and_exact_inventory_without_source_paths() {
         paths,
         [
             ("bin/standalone.exe", 0),
+            ("licenses/LICENSES.txt", 0),
             ("run-game.cmd", 0),
             ("scene/game.scene.yaml", 0)
         ]
@@ -105,7 +111,7 @@ fn wrong_hash_image_scene_identity_or_revision_never_publishes() {
             3 => f.identity = json!({}),
             _ => f.options.source_sha = "b".repeat(40),
         }
-        let result = export_with::<DeliveryGame>(&f.options, |_, _, p| {
+        let result = export_with::<DeliveryGame>(&f.options, notices, |_, _, p| {
             assert!(case > 2, "invalid inputs must not execute code");
             Ok(if p && case == 4 {
                 b"{}".to_vec()
@@ -122,7 +128,7 @@ fn wrong_hash_image_scene_identity_or_revision_never_publishes() {
 fn source_or_stage_changes_leave_nothing_behind() {
     for case in 0..5 {
         let f = Fixture::new();
-        let result = export_with::<DeliveryGame>(&f.options, |binary, _, p| {
+        let result = export_with::<DeliveryGame>(&f.options, notices, |binary, _, p| {
             if p {
                 let stage = binary.parent().unwrap().parent().unwrap();
                 match case {
@@ -151,7 +157,7 @@ fn existing_and_racing_destinations_remain_untouched() {
         if preexisting {
             occupy();
         }
-        assert!(export_with::<DeliveryGame>(&f.options, |_, _, p| {
+        assert!(export_with::<DeliveryGame>(&f.options, notices, |_, _, p| {
             if p {
                 occupy();
             }

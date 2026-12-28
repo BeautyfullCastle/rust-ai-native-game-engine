@@ -44,6 +44,7 @@ fn main() -> Result<(), String> {
         output: PathBuf::from(required("--output")?),
         source_sha: required("--source-sha")?,
         trusted_runtime,
+        manifest: concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into(),
     };
     let receipt = match game.as_str() {
         "delivery" => export::<DeliveryGame>(&options)?,
