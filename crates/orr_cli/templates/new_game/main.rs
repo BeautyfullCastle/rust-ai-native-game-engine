@@ -175,7 +175,7 @@ impl SceneView<Collect> for Hud {
 }
 
 /// The keyboard, or the left stick or D-pad of the first gamepad.
-fn read_input(keys: &InputContext) -> Move {
+pub fn read_input(keys: &InputContext) -> Move {
     let pad = keys.pad_stick(0);
     let dx = pad.x + keys.axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]);
     let dy = pad.y + keys.axis(&[KeyCode::KeyS, KeyCode::ArrowDown], &[KeyCode::KeyW, KeyCode::ArrowUp]);

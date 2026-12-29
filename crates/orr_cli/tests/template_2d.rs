@@ -36,19 +36,23 @@ fn points(sim: &Simulation<Collect>) -> u32 {
     sim.frame().dense::<Score>().1.iter().map(|score| score.points).sum()
 }
 
+/// The keys that head for the first coin in the frame.
+fn toward_a_coin(sim: &Simulation<Collect>) -> Move {
+    let frame = sim.frame();
+    let at = |entity| *frame.get::<Pos>(entity).unwrap();
+    let player = at(frame.dense::<Score>().0[0]);
+    let Some(&coin) = frame.dense::<Coin>().0.first() else { return Move::default() };
+    let key = |d| i32::from(d > fp!(0.2)) - i32::from(d < fp!(-0.2));
+    Move { dx: key(at(coin).x - player.x), dy: key(at(coin).y - player.y) }
+}
+
 #[test]
 fn every_point_of_the_score_comes_with_one_event() {
     let mut sim = start();
-    // Off to the first coin of the level, at (-2.5, 1.5).
     let mut heard = Vec::new();
-    for t in 0..25 {
-        heard.extend(tick(&mut sim, Move { dx: -1, dy: i32::from(t < 15) }));
-    }
-    assert!(!heard.is_empty(), "the coin of the level was not collected");
-    // Then back and forth among the coins that appear.
-    for t in 0..1800_i32 {
-        let step = |every: i32| if (t / every) % 2 == 0 { 1 } else { -1 };
-        heard.extend(tick(&mut sim, Move { dx: step(90), dy: step(23) }));
+    for _ in 0..600 {
+        let keys = toward_a_coin(&sim);
+        heard.extend(tick(&mut sim, keys));
         assert_eq!(points(&sim), heard.iter().map(|picked| picked.value).sum::<u32>());
     }
     assert!(heard.len() > 3, "{heard:?}");

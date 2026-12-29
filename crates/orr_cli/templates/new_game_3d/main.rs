@@ -190,7 +190,7 @@ impl SceneView<Roll> for Hud {
 }
 
 /// The keyboard, or the left stick or D-pad of the first gamepad.
-fn read_input(keys: &InputContext) -> Move {
+pub fn read_input(keys: &InputContext) -> Move {
     let pad = keys.pad_stick(0); // its y points up, away from the camera
     let dx = pad.x + keys.axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]);
     let dz = keys.axis(&[KeyCode::KeyW, KeyCode::ArrowUp], &[KeyCode::KeyS, KeyCode::ArrowDown]) - pad.y;
