@@ -500,7 +500,8 @@ impl<G: Game> App<G> {
 
     /// The icon of the window in the title bar and the task bar: a square PNG file of at most 1024x1024 pixels
     /// (256x256 is a good size). Windows and Linux with X11 show it. Wayland and macOS take the icon of the
-    /// installed program instead, and the icon of the program file in a folder is not changed.
+    /// installed program instead. The icon of the program file is not changed here: on Windows `orr pack` sets
+    /// it from `assets/icon.png`.
     /// The file is read when the run starts; one that is missing or refused stops the run with an error that names it.
     pub fn icon(mut self, path: impl Into<PathBuf>) -> Self {
         self.icon = Some(path.into());

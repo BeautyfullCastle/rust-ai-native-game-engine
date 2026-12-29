@@ -304,5 +304,11 @@ fn packs_a_project_made_by_orr_new() {
     assert_no_private_text(licenses.as_bytes(), &[tmp.path(), &repo]);
     assert!(!err(&out).contains("no license text"), "{}", err(&out));
     let bytes = fs::read(packed.join(program("game"))).unwrap();
+    // Only `pack` adds this section; `src/exe_icon.rs` tests what is in it.
+    #[cfg(windows)]
+    {
+        assert!(!err(&out).contains("as its icon"), "{}", err(&out));
+        assert!(bytes[..1024].windows(8).any(|name| name == b".rsrc\0\0\0"), "the program has no icon");
+    }
     assert_no_private_text(&bytes, &[tmp.path(), &repo]);
 }

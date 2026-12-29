@@ -14,6 +14,7 @@
 mod args;
 mod cmds;
 mod help;
+mod exe_icon;
 mod gameplay;
 mod hull;
 mod new_project;

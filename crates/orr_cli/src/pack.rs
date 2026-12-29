@@ -10,10 +10,12 @@ use std::process::{Command, Stdio};
 use orr_licenses::Notices;
 use serde_json::{json, Value as J};
 
-use crate::{args, out, CliErr};
+use crate::{args, exe_icon, out, CliErr};
 
 /// The project folders copied next to the program.
 const DATA_FOLDERS: [&str; 2] = ["assets", "scenes"];
+/// The picture of the window of games made by `orr new`; `pack` also makes it the icon of a Windows program.
+const ICON: &str = "assets/icon.png";
 /// The folder with the license notices, next to the program.
 const LICENSES: &str = "licenses";
 const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
@@ -273,7 +275,10 @@ fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path, zip:
     let mut files = Vec::new();
     let mut bytes = 0;
     let program_name = OsString::from(program.file_name().unwrap_or_default());
-    bytes += fs::copy(program, stage.path().join(&program_name)).map_err(|e| failed(program, e))?;
+    let staged = stage.path().join(&program_name);
+    fs::copy(program, &staged).map_err(|e| failed(program, e))?;
+    set_icon(&staged, &project.join(ICON)).map_err(|e| failed(&staged, e))?;
+    bytes += fs::metadata(&staged).map_err(|e| failed(&staged, e))?.len();
     files.push(program_name.to_string_lossy().into_owned());
     for data in DATA_FOLDERS {
         let source = project.join(data);
@@ -319,6 +324,25 @@ fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path, zip:
     Ok((files, bytes))
 }
 
+/// Gives a Windows program the picture as its icon. A game without that picture keeps the plain icon, and so does,
+/// with a warning, one that cannot take it: the game itself runs the same.
+fn set_icon(program: &Path, picture: &Path) -> std::io::Result<()> {
+    if !fs::symlink_metadata(picture).is_ok_and(|found| found.is_file()) {
+        return Ok(());
+    }
+    let mut bytes = fs::read(program)?;
+    if !exe_icon::is_windows_program(&bytes) {
+        return Ok(());
+    }
+    match exe_icon::add(&mut bytes, &fs::read(picture)?) {
+        Ok(()) => fs::write(program, bytes),
+        Err(why) => {
+            eprintln!("warning: the program file did not get {ICON} as its icon: {why}");
+            Ok(())
+        }
+    }
+}
+
 /// Copies plain files and folders; a link could lead anywhere, also back into itself.
 fn copy_tree(source: &Path, dest: &Path, shown: &str, files: &mut Vec<String>, bytes: &mut u64) -> Result<(), CliErr> {
     let failed = |e: std::io::Error| CliErr::Erp(format!("cannot copy {}: {e}", source.display()));
@@ -338,4 +362,25 @@ fn copy_tree(source: &Path, dest: &Path, shown: &str, files: &mut Vec<String>, b
         return Err(CliErr::Erp(format!("{} is a link; orr pack copies plain files and folders only", source.display())));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PICTURE: &[u8] = include_bytes!("../templates/new_game/icon.png");
+
+    #[test]
+    fn only_a_windows_program_is_changed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (program, picture) = (tmp.path().join("game"), tmp.path().join("icon.png"));
+        for content in [&b"\x7fELF and more"[..], b"MZ but damaged"] {
+            fs::write(&program, content).unwrap();
+            set_icon(&program, &picture).unwrap(); // no picture
+            fs::write(&picture, PICTURE).unwrap();
+            set_icon(&program, &picture).unwrap();
+            assert_eq!(fs::read(&program).unwrap(), content);
+            fs::remove_file(&picture).unwrap();
+        }
+    }
 }
