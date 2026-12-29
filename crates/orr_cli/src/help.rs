@@ -93,6 +93,11 @@ Visual C++ runtime, only a Direct3D 12 or Vulkan graphics driver. It is built un
 target/x86_64-pc-windows-msvc, apart from `cargo run`: the first pack compiles everything, the next
 ones only what changed.
 
+`assets/icon.png` (a square PNG of at most 1024x1024 pixels, best 256x256) also becomes the icon of the
+Windows program in Explorer. A warning says why when it cannot: the picture is not such a PNG, or the
+program already has Windows resources from a build script. Explorer may show an older icon of the same
+path for a while.
+
 The packed game opens without a console window (`cargo run` keeps its console). If an orr_app game
 fails to start or panics, a message box shows why. Started from a terminal, its text goes to that
 terminal, but the shell does not wait for it: the prompt returns at once and the text follows it.
