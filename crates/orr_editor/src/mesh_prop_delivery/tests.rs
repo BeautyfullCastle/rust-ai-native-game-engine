@@ -90,6 +90,10 @@ fn fixture() -> (tempfile::TempDir, PathBuf) {
     (temp, scene)
 }
 
+fn notices() -> impl Iterator<Item = Descriptor> {
+    crate::player_notices::files().map(|(name, bytes)| Descriptor::new(name.into(), bytes, 0o644))
+}
+
 fn sample_manifest() -> Manifest {
     let scene = "Shaded props.scene.yaml".to_owned();
     Manifest::new(
@@ -100,7 +104,10 @@ fn sample_manifest() -> Manifest {
             Descriptor::new(scene.clone(), b"scene", 0o644),
             Descriptor::new(format!("{scene}.mesh-props.json"), b"props", 0o644),
             Descriptor::new(RUNTIME_NAME.into(), b"runtime", 0o755),
-        ],
+        ]
+        .into_iter()
+        .chain(notices())
+        .collect(),
     )
 }
 
@@ -126,6 +133,11 @@ fn bundle(temp: &Path, scene: &Path) -> PathBuf {
     runtime[52..54].copy_from_slice(&64u16.to_le_bytes());
     write_file(&root.join(RUNTIME_NAME), &runtime, 0o755);
     files.push(Descriptor::new(RUNTIME_NAME.into(), &runtime, 0o755));
+    fs::create_dir(root.join("licenses")).unwrap();
+    for (name, bytes) in crate::player_notices::files() {
+        write_file(&root.join(name), bytes, 0o644);
+    }
+    files.extend(notices());
     let manifest = Manifest::new(
         scene.file_name().unwrap().to_str().unwrap().into(),
         source.initial_checksum(),
@@ -350,6 +362,32 @@ fn bundle_relocation_hash_inventory_and_executable_identity_are_checked() {
     bytes.push(b'\n');
     fs::write(path, bytes).unwrap();
     assert!(verify(&moved, None).is_err());
+}
+
+#[test]
+fn license_notices_cannot_be_left_out_moved_or_changed() {
+    let manifest = sample_manifest();
+    let first = 3;
+    assert_eq!(manifest.files[first].name, "licenses/LICENSES.txt");
+    let refused = |change: &dyn Fn(&mut Vec<Descriptor>)| {
+        let mut changed = manifest.clone();
+        change(&mut changed.files);
+        changed.validate().is_err()
+    };
+    assert!(!refused(&|_| ()));
+    assert!(refused(&|files| files.truncate(first)));
+    assert!(refused(&|files| files[first].name = "licenses/other.txt".into()));
+    assert!(refused(&|files| files.push(files[first].clone())));
+    assert!(refused(&|files| files[first].mode = 0o755));
+    assert!(refused(&|files| files[first].bytes = crate::player_notices::MAX_BYTES + 1));
+
+    let (temp, scene) = fixture();
+    let root = bundle(temp.path(), &scene);
+    let text = fs::read_to_string(root.join("licenses/LICENSES.txt")).unwrap();
+    assert!(text.contains("\neframe ") && text.contains("PolyForm Noncommercial"));
+    verify(&root, None).unwrap();
+    fs::write(root.join("licenses/LICENSES.txt"), "none").unwrap();
+    assert!(verify(&root, None).is_err());
 }
 
 #[test]

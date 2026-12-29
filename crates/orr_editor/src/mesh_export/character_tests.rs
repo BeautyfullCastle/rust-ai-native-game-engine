@@ -62,7 +62,7 @@ fn follow_camera_and_explicit_idle_clip_require_character_runtime_for_export_and
     let capable_runtime = test_runtime_with_character_presentation();
     fs::write(&runtime, &capable_runtime).unwrap();
     let receipt = export(&scene, checksum, &destination, &runtime).unwrap();
-    assert_eq!(fs::read_dir(&destination).unwrap().count(), 5);
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 6);
     let prepared = open_bundle(&destination).unwrap();
     assert_eq!(prepared.checksum, checksum);
     assert_eq!(prepared.graph_revision, revision);

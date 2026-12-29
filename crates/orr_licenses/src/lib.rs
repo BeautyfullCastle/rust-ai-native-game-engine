@@ -1,6 +1,6 @@
 //! The license notices that go next to a game: the engine, every crate linked into the program and Rust's own library.
-//! `orr pack` uses this for a project, the build scripts of `orr_sample` and `orr_navigation_view` for the players they
-//! export, and the `bundle` tool of the static game starter for the game it delivers.
+//! `orr pack` uses this for a project, the build scripts of `orr_sample`, `orr_navigation_view` and `orr_editor` for the
+//! players they export, and the `bundle` tool of the static game starter for the game it delivers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -50,13 +50,15 @@ pub fn toolchain(project: &Path) -> Result<Toolchain, String> {
     Ok(Toolchain { host: host.to_string(), sysroot: PathBuf::from(ask(&["--print", "sysroot"])?.trim_end()) })
 }
 
-/// The notices for the programs of the package at `manifest`, built for `target` with any of its features. Runs cargo.
-pub fn of_package(intro: &str, manifest: &Path, target: &str) -> Result<Notices, String> {
+/// The notices for the programs of the package at `manifest`, built for any of `targets` with any of its features. Runs
+/// cargo.
+pub fn of_package(intro: &str, manifest: &Path, targets: &[&str]) -> Result<Notices, String> {
     let folder = manifest.parent().ok_or_else(|| format!("{} is not a Cargo.toml", manifest.display()))?;
     let output = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(folder)
-        .args(["metadata", "--locked", "--format-version", "1", "--all-features", "--filter-platform", target, "--manifest-path"])
+        .args(["metadata", "--locked", "--format-version", "1", "--all-features", "--manifest-path"])
         .arg(manifest)
+        .args(targets.iter().flat_map(|target| ["--filter-platform", target]))
         .output()
         .map_err(|e| format!("cannot run cargo metadata: {e}"))?;
     if !output.status.success() {
@@ -69,8 +71,9 @@ pub fn of_package(intro: &str, manifest: &Path, target: &str) -> Result<Notices,
 
 /// For the build script of a crate of the engine that exports players built from it: writes `LICENSES.txt` and
 /// `rust-standard-library.html` to `OUT_DIR`. The second is empty if the toolchain has no such file. An export copies a
-/// player that is already built, so the notices have to be made when the exporter is built.
-pub fn for_exported_players() -> Result<(), String> {
+/// player that is already built, so the notices have to be made when the exporter is built. `targets` are the platforms
+/// of the players; empty means the one this build is for.
+pub fn for_exported_players(targets: &[&str]) -> Result<(), String> {
     let var = |name: &str| env::var(name).map_err(|e| format!("{name}: {e}"));
     let package = PathBuf::from(var("CARGO_MANIFEST_DIR")?);
     let out = PathBuf::from(var("OUT_DIR")?);
@@ -80,7 +83,9 @@ pub fn for_exported_players() -> Result<(), String> {
     let intro = "The program in this folder is built from the software listed here, under the licenses that follow.\n\
                  The list covers every optional part of the engine's players, so this program may not contain all of it.";
     // All features: the player may be built with other features than the exporter.
-    let notices = of_package(intro, &package.join("Cargo.toml"), &var("TARGET")?)?;
+    let own = var("TARGET")?;
+    let targets = if targets.is_empty() { &[own.as_str()] } else { targets };
+    let notices = of_package(intro, &package.join("Cargo.toml"), targets)?;
     if !notices.unknown.is_empty() {
         println!("cargo:warning=no license text found for {}: exported games lack it", notices.unknown.join(", "));
     }

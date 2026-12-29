@@ -731,6 +731,7 @@ fn imported_model_becomes_saved_playable_mesh_geometry_without_source_dependency
     export_names.sort();
     let mut expected_export_names = vec![
         scene_name.into_owned(),
+        "licenses".into(),
         "orr.mesh-bundle.json".into(),
         "orr_mesh_player.exe".into(),
     ];
@@ -751,6 +752,7 @@ fn imported_model_becomes_saved_playable_mesh_geometry_without_source_dependency
     assert_eq!(manifest["checksum"], saved_checksum);
     let export_inventory = export_names
         .iter()
+        .filter(|name| *name != "licenses")
         .map(|name| {
             let bytes = fs::read(fixture.export.join(name)).unwrap();
             serde_json::json!({"name":name,"bytes":bytes.len(),"sha256":sha256(&bytes)})

@@ -32,9 +32,13 @@ pub(super) fn inventory(root: &Path) -> BTreeMap<String, String> {
         .unwrap()
         .map(|entry| {
             let path = entry.unwrap().path();
-            assert!(path.is_file());
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();
-            let hash = Sha256::digest(fs::read(path).unwrap())
+            // The license notices count as one entry.
+            let bytes = match name == "licenses" {
+                true => serde_json::to_vec(&inventory(&path)).unwrap(),
+                false => fs::read(path).unwrap(),
+            };
+            let hash = Sha256::digest(bytes)
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect();
@@ -530,7 +534,7 @@ fn hazards_camera_delivery_scenario(backend: Option<wgpu::Backend>, evidence: Op
     assert!(bundle.camera_sha256.is_some());
     assert_eq!(bundle.runtime_sha256, runtime_sha256);
     let bundle_before = inventory(&bundle_root);
-    assert_eq!(bundle_before.len(), 4);
+    assert_eq!(bundle_before.len(), 5);
     assert!(bundle_before.contains_key("game.scene.yaml.mesh-camera.json"));
 
     // Remove all test-owned project inputs at their original paths before
@@ -994,7 +998,7 @@ fn relocated_bundle_player_ui_pause_loss_cancel_escape_restart() {
     }
     fs::create_dir(&root).expect("fresh immutable acceptance directory");
     let before = inventory(&bundle_root);
-    assert_eq!(before.len(), 3);
+    assert_eq!(before.len(), 4);
     let bundle = crate::mesh_hazards_export::open_bundle(&bundle_root).unwrap();
     // This verifies the exported runtime artifact. The process executing this
     // harness is the libtest executable, not the standalone Player executable.

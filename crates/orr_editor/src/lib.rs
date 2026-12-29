@@ -248,6 +248,8 @@ mod mesh_animation_import;
 mod mesh_scene;
 #[cfg(feature="mesh-navigation")]
 mod mesh_workspace;
+#[cfg(any(feature = "mesh-export", all(feature = "mesh-prop-delivery", target_os = "linux", target_arch = "x86_64")))]
+mod player_notices;
 #[cfg(feature="mesh-export")]
 mod mesh_export;
 #[cfg(feature="mesh-export")]

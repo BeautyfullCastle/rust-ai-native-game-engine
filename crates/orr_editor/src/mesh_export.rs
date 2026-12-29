@@ -10,9 +10,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub(crate) mod notices;
 #[cfg(test)]
 #[path = "mesh_export/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) const MANIFEST_FILENAME: &str = "orr.mesh-bundle.json";
 const RUNTIME_FILENAME: &str = "orr_mesh_player.exe";
@@ -30,7 +31,7 @@ const MAX_ANIMATION_BYTES: u64 = 32 * 1024 * 1024;
 const LIGHTING_SUFFIX: &str = ".mesh-lighting.json";
 const HUD_SUFFIX: &str = ".mesh-hud.json";
 const MAX_HUD_BYTES: u64 = 16 * 1024;
-const RUNTIME_MARKER: &[u8] = b"ORR_MESH_PLAYER_V1";
+const RUNTIME_MARKER: &[u8] = b"ORR_MESH_PLAYER_V2";
 const PROPS_RUNTIME_MARKER: &[u8] = b"ORR_MESH_PROPS_V1";
 const ROTATION_RUNTIME_MARKER: &[u8] = b"ORR_MESH_ROTATION_V1";
 const CAMERA_RUNTIME_MARKER: &[u8] = b"ORR_MESH_CAMERA_V1";
@@ -125,6 +126,7 @@ struct BundleManifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hud: Option<BundleFile>,
     runtime: BundleFile,
+    notices: Vec<notices::Notice>,
     checksum: u64,
     graph_revision: [u8; 32],
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -465,6 +467,7 @@ fn export_with_profile(
         write_new_file(&stage.path().join(name), bytes)?;
     }
     write_new_file(&stage.path().join(RUNTIME_FILENAME), &runtime_bytes)?;
+    let notices = notices::write(stage.path())?;
     let manifest = BundleManifest {
         schema: 1,
         scene: bundle_file(&scene_name, &scene_bytes),
@@ -493,6 +496,7 @@ fn export_with_profile(
             .zip(hud_bytes.as_deref())
             .map(|(name, bytes)| bundle_file(name, bytes)),
         runtime: bundle_file(RUNTIME_FILENAME, &runtime_bytes),
+        notices,
         checksum,
         graph_revision,
         input_profile,
@@ -663,6 +667,7 @@ pub(crate) fn open_bundle(root: &Path) -> Result<PreparedBundle, String> {
     }
     let expected_names: BTreeSet<String> = [
         MANIFEST_FILENAME.to_owned(),
+        notices::FOLDER.to_owned(),
         manifest.scene.name.clone(),
         manifest.runtime.name.clone(),
     ]
@@ -678,6 +683,7 @@ pub(crate) fn open_bundle(root: &Path) -> Result<PreparedBundle, String> {
     if actual_names != expected_names {
         return Err("mesh bundle contains missing or unexpected files".into());
     }
+    notices::verify(&canonical_root, &manifest.notices)?;
     let scene_path = canonical_root.join(&manifest.scene.name);
     let scene_bytes = read_bounded(&scene_path, MAX_SCENE_BYTES, "bundle scene")?;
     verify_file(&manifest.scene, &scene_bytes, "bundle scene")?;
@@ -1040,6 +1046,7 @@ pub(crate) fn open_bundle(root: &Path) -> Result<PreparedBundle, String> {
         None => read_optional_bounded(&hud_path, MAX_HUD_BYTES, "bundle mesh HUD final recheck")?
             .is_none(),
     };
+    notices::verify(&canonical_root, &manifest.notices)?;
     if checked_directory(root)? != canonical_root
         || read_bounded(
             &manifest_path,
@@ -1125,7 +1132,11 @@ fn inventory_names(root: &Path, expected_count: usize) -> Result<BTreeSet<String
     for entry in fs::read_dir(root).map_err(|error| format!("read bundle inventory: {error}"))? {
         let entry = entry.map_err(|error| format!("read bundle entry: {error}"))?;
         let metadata = fs::symlink_metadata(entry.path()).map_err(|error| error.to_string())?;
-        if !regular_file(&metadata) {
+        let expected_kind = match entry.file_name() == notices::FOLDER {
+            true => regular_directory(&metadata),
+            false => regular_file(&metadata),
+        };
+        if !expected_kind {
             return Err("mesh bundle entries must be regular non-reparse files".into());
         }
         let name = entry

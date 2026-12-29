@@ -60,6 +60,7 @@ fn hud_sidecar_exports_as_a_four_file_bundle_and_reopens() {
     assert_eq!(
         names,
         std::collections::BTreeSet::from([
+            "licenses".to_owned(),
             "orr.mesh-bundle.json".to_owned(),
             "orr_mesh_player.exe".to_owned(),
             "walk.scene.yaml".to_owned(),

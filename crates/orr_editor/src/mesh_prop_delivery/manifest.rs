@@ -1,4 +1,5 @@
 //! Independent closed headless profile; hashes provide integrity, not provenance.
+use crate::player_notices;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -21,6 +22,9 @@ pub fn valid_hash(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn is_notice(name: &str) -> bool {
+    name.split_once('/').is_some_and(|(folder, _)| folder == player_notices::FOLDER)
 }
 pub fn scene_name(name: &str) -> Result<(), String> {
     if name.len() > 180
@@ -109,7 +113,16 @@ impl Manifest {
             return Err("unsupported mesh prop delivery profile".into());
         }
         scene_name(&self.scene)?;
-        if !(3..=5).contains(&self.files.len()) {
+        let notices: Vec<&str> = self
+            .files
+            .iter()
+            .map(|f| f.name.as_str())
+            .filter(|name| is_notice(name))
+            .collect();
+        if !player_notices::complete(notices.iter().copied()) {
+            return Err("license notices missing".into());
+        }
+        if !(3..=5).contains(&(self.files.len() - notices.len())) {
             return Err("invalid descriptor count".into());
         }
         let mut names = BTreeSet::new();
@@ -144,6 +157,8 @@ impl Manifest {
             || name == format!("{}.mesh-lighting.json", self.scene)
         {
             Ok((MAX_SETTINGS, 0o644))
+        } else if is_notice(name) {
+            Ok((player_notices::MAX_BYTES, 0o644))
         } else if name == RUNTIME_NAME {
             Ok((MAX_RUNTIME, 0o755))
         } else {

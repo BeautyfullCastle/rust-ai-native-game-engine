@@ -4,7 +4,7 @@ static MESH_POINT_LIGHT_MARKER: [u8; 23] = *b"ORR_MESH_POINT_LIGHT_V1";
 
 #[used]
 #[unsafe(link_section = ".orrmesh")]
-static MESH_PLAYER_MARKER: [u8; 18] = *b"ORR_MESH_PLAYER_V1";
+static MESH_PLAYER_MARKER: [u8; 18] = *b"ORR_MESH_PLAYER_V2";
 
 #[used]
 #[unsafe(link_section = ".orrprop")]

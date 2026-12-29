@@ -386,6 +386,7 @@ fn export_bundle(
     let expected = BTreeSet::from([
         scene_name.clone(),
         format!("{scene_name}.mesh-lighting.json"),
+        "licenses".to_owned(),
         "orr.mesh-bundle.json".to_owned(),
         "orr_mesh_player.exe".to_owned(),
     ]);

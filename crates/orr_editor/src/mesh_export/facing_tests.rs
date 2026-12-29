@@ -3,7 +3,7 @@ use crate::mesh_facing::Facing;
 
 fn facing_runtime() -> Vec<u8> {
     let sections: [(&[u8; 8], &[u8]); 10] = [
-        (b".orrmesh", b"ORR_MESH_PLAYER_V1"),
+        (b".orrmesh", b"ORR_MESH_PLAYER_V2"),
         (b".orrprop", b"ORR_MESH_PROPS_V1"),
         (b".orrrot\0", b"ORR_MESH_ROTATION_V1"),
         (b".orrcam\0", b"ORR_MESH_CAMERA_V1"),

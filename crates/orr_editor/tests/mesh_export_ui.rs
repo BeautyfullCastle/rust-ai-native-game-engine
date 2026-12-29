@@ -374,6 +374,7 @@ fn verify_bundle(fixture: &Fixture, graph_revision: &[u8; 32], checksum: u64) ->
     assert_eq!(
         inventory,
         [
+            "licenses".to_owned(),
             MANIFEST_FILENAME.to_owned(),
             scene_name.to_owned(),
             sidecar_name.clone(),

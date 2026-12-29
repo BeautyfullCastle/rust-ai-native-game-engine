@@ -5,7 +5,7 @@
 //! and bind the exact inspected bytes to its manifest hash.
 use super::RuntimePlatform;
 
-pub(super) const CAPABILITY_MARKER: &[u8] = b"ORR_MESH_HAZARDS_PLAYER_V1";
+pub(super) const CAPABILITY_MARKER: &[u8] = b"ORR_MESH_HAZARDS_PLAYER_V2";
 pub(super) const CAPABILITY_SECTION: &str = ".orrhaz";
 pub(super) const CAMERA_CAPABILITY_MARKER: &[u8] = b"ORR_MESH_HAZARDS_CAMERA_V1";
 pub(super) const CAMERA_CAPABILITY_SECTION: &str = ".orrhcam";

@@ -635,6 +635,7 @@ fn new_mesh_game_wizard_creates_playable_mission_and_exports() {
         .collect::<Vec<_>>();
     export_names.sort();
     let mut expected_names = vec![
+        "licenses".to_owned(),
         "orr.mesh-bundle.json".to_owned(),
         "orr_mesh_player.exe".to_owned(),
         scene_name.clone(),

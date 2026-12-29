@@ -157,7 +157,7 @@ fn props_roundtrip_all_optional_combinations_and_relocation() {
             assert_eq!(manifest["schema"], 6);
             assert_eq!(
                 fs::read_dir(&dest).unwrap().count(),
-                4 + (flags as u32).count_ones() as usize
+                5 + (flags as u32).count_ones() as usize
             );
             let bytes = fs::read(dest.join(PROPS_FILENAME)).unwrap();
             let props =

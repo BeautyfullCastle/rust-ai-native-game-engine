@@ -737,6 +737,7 @@ fn mesh_character_play_follows_agent_and_switches_clips_in_source_free_export() 
         .collect::<Vec<_>>();
     export_names.sort();
     let mut expected_names = vec![
+        "licenses".to_owned(),
         "orr.mesh-bundle.json".to_owned(),
         "orr_mesh_player.exe".to_owned(),
         scene_name,

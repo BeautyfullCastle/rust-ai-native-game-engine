@@ -336,7 +336,7 @@ fn actual_editor_ui_exports_real_hazard_player_without_launching_it() {
     let prepared = bundle::open_bundle(&output).unwrap();
     assert_eq!(fs::read(&prepared.scene).unwrap(), source_before);
     assert_eq!(prepared.runtime_sha256, runtime_before);
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 4);
     let manifest_before = fs::read(output.join(bundle::MANIFEST_FILENAME)).unwrap();
     // The second real UI dispatch must refuse overwrite and preserve all files.
     h.get_by_role_and_label(Role::Button, "Export hazard game")
@@ -371,7 +371,7 @@ fn actual_editor_ui_exports_real_hazard_player_without_launching_it() {
         "schema":1,"ui":"production EditorApp / egui accesskit","renderer":"Vulkan; software allowed, not hardware acceptance",
         "bundle":output,"source_scene":scene,"source_scene_sha256_before":hash(&source_before),"source_scene_sha256_after":hash(&fs::read(&scene).unwrap()),
         "source_runtime":runtime,"runtime_sha256_before":runtime_before,"runtime_sha256_after":digest_runtime(&runtime).unwrap(),
-        "manifest_sha256":hash(&manifest_before),"inventory_files":3,"overwrite_refused":true,"dirty_scene_blocked":true,"runtime_executed":false
+        "manifest_sha256":hash(&manifest_before),"inventory_files":4,"overwrite_refused":true,"dirty_scene_blocked":true,"runtime_executed":false
     })).unwrap()).unwrap();
 }
 

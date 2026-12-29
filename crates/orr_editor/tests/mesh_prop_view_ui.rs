@@ -603,13 +603,14 @@ fn export_bundle_if_requested(
         .collect::<Vec<_>>();
     files.sort();
     let mut expected_files = vec![
+        "licenses".to_owned(),
         "orr.mesh-bundle.json".to_owned(),
         scene_name.to_string(),
         props_name,
         exported_runtime_name.to_owned(),
     ];
     expected_files.sort();
-    assert_eq!(files, expected_files, "bundle contains exactly four files");
+    assert_eq!(files, expected_files, "bundle contains exactly four files and the licenses");
     assert_eq!(fs::read(&fixture.scene).unwrap(), scene_bytes);
     assert_eq!(
         fs::read(props_sidecar_path(&fixture.scene))

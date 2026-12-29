@@ -290,7 +290,7 @@ fn scenario(gpu: bool, native: bool) {
     assert_eq!(bundle.props_sha256, receipt.props_sha256);
     assert!(bundle.props_sha256.is_some());
     let before = inventory(&relocated);
-    assert_eq!(before.len(), 4);
+    assert_eq!(before.len(), 5);
     let manifest: serde_json::Value = serde_json::from_slice(
         &fs::read(relocated.join(crate::mesh_hazards_export::MANIFEST_FILENAME)).unwrap(),
     )
