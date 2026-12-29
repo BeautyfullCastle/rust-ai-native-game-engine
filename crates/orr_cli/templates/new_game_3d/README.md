@@ -9,7 +9,8 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-Close the window or press Escape to quit. F10 makes the graphics simpler for a slow computer (high, medium, low) and is remembered. To save a picture of the game after 60 ticks without playing:
+Close the window or press Escape to quit. P pauses: on that screen R starts over and G opens full screen and quality.
+After the last gem, Enter plays again. F10 makes the graphics simpler for a slow computer (high, medium, low) and is remembered. To save a picture of the game after 60 ticks without playing:
 
 ```sh
 cargo run --profile iterate -- --ticks 60 --screenshot shot.png
@@ -80,9 +81,13 @@ as in `cargo run --profile iterate -- --host`.
 Every player needs the same `scenes` folder and build. The second player moves nothing until
 `push_player` in `src/main.rs` reads `PlayerSlot(1)`.
 
+Restart (`R` on the pause screen and after the last gem) only works in a game you play alone. For a networked game write a
+`Command` that resets the frame; `docs/tutorial/step2-solo.md` in the engine folder has one.
+
 ## Change the rules
 
 - `src/main.rs` holds the whole game: the rules first, then the drawing.
+- `Screens` in `main` is the pause and win screen. `Screens::new` in place of `Screens::playing` adds a title screen.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024. Windows and Linux with X11 show it.
 - When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
   `~/.local/share/orrery/games/{{name}}` on Linux. Ask your players for this file; nothing is sent by itself.

@@ -51,6 +51,7 @@ pub struct ViewContext<'a, G: Game> {
     saves: &'a mut SaveDesk,
     quality: QualityState,
     picture: &'a mut PictureDesk,
+    restart: &'a mut RestartDesk,
 }
 
 /// The window and the pictures, as they are or as a view wants them. `None`: there is no such thing (no window, or
@@ -74,6 +75,13 @@ struct PictureDesk {
     now: Picture,
     /// What the views asked for since [`Views::take_picture`].
     asked: Picture,
+}
+
+/// Whether the run can start over, and whether a view asked for it.
+#[derive(Clone, Copy, Default)]
+struct RestartDesk {
+    allowed: bool,
+    asked: bool,
 }
 
 /// What the views can say about the quality of the pictures.
@@ -202,6 +210,24 @@ impl<'a, G: Game> ViewContext<'a, G> {
         self.bridge.send_command(command)
     }
 
+    /// Whether [`ViewContext::restart_game`] works: only offline. A `--host`, `--connect` or `--erp` run cannot start
+    /// over from a view, and neither can a window-free `Views`.
+    pub fn can_restart(&self) -> bool {
+        self.restart.allowed
+    }
+
+    /// Starts the game over from its first frame (the scene file as it was read at the start, or `Game::setup`), when
+    /// the current frame ends. The new round has the same random numbers as the first one. The scene views get
+    /// `on_resync` and `on_load`, as after a load; a load that is asked for in the same frame wins. Returns `false` and
+    /// does nothing when [`ViewContext::can_restart`] is `false`.
+    ///
+    /// With game screens: `if screens.take_restart() { ctx.restart_game(); }`. A networked game, or one that deals new
+    /// random numbers in every round, resets its frame with a `Command` instead (see [`crate::Screens`]).
+    pub fn restart_game(&mut self) -> bool {
+        self.restart.asked |= self.restart.allowed;
+        self.restart.allowed
+    }
+
     /// Saves the newest verified frame into the slot `slot` (1 to 32 letters, digits, `-`, `_`), with
     /// a short `label` for a slot list. An older save of the slot is replaced as a whole or not at all.
     /// Needs [`crate::App::saves`] and an offline run. The result also becomes [`ViewContext::save_notice`].
@@ -324,8 +350,8 @@ pub trait SceneView<G: Game> {
         let _ = ctx;
     }
 
-    /// A load of a save replaced the session. Called once with the first frame of the new session,
-    /// right after `on_resync` (which a load also calls). A plain resync does not call it. Use it
+    /// A load of a save, or [`ViewContext::restart_game`], replaced the session. Called once with the first frame of the new session,
+    /// right after `on_resync` (which is also called then). A plain resync does not call it. Use it
     /// to put the screens of the game in line with the loaded state, for example to leave the title, and
     /// to drop what the entity views remember of the way here (a trail): an entity that is in both
     /// sessions keeps its view, without `on_destroy` and `on_create`.
@@ -437,6 +463,7 @@ pub struct Views<G: Game> {
     saves: SaveDesk,
     quality: QualityState,
     picture: PictureDesk,
+    restart: RestartDesk,
     /// How long a call of [`Views::dispatch`] stands for (see [`Views::set_frame_seconds`]).
     frame_time: Duration,
     /// `session_replaced` was called: the next frame of view calls starts with a resync.
@@ -579,7 +606,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: RestartDesk::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -737,7 +764,17 @@ impl<G: Game> Views<G> {
         self.saves.fail(&error);
     }
 
-    /// The session of the run was replaced (a load): the next frame of view calls starts with a resync, the
+    /// The run is offline, so [`ViewContext::restart_game`] works.
+    pub(crate) fn allow_restart(&mut self) {
+        self.restart.allowed = true;
+    }
+
+    /// Whether a view asked to start the game over since the last call.
+    pub(crate) fn take_restart(&mut self) -> bool {
+        std::mem::take(&mut self.restart.asked)
+    }
+
+    /// The session of the run was replaced (a load, a restart): the next frame of view calls starts with a resync, the
     /// remembered events and their sounds are dropped, and the views see the new snapshot first.
     pub fn session_replaced(&mut self) {
         self.snapshot = None;
@@ -809,7 +846,8 @@ impl<G: Game> Views<G> {
         let mut audio = std::mem::take(&mut self.audio);
         let mut saves = std::mem::take(&mut self.saves);
         let mut picture = std::mem::take(&mut self.picture);
-        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality, picture: &mut picture };
+        let mut restart = self.restart;
+        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality, picture: &mut picture, restart: &mut restart };
 
         if std::mem::take(&mut self.replaced) {
             // A new session: what the views remember of the old one is void, as after a resync.
@@ -891,6 +929,7 @@ impl<G: Game> Views<G> {
         self.audio = audio;
         self.saves = saves;
         self.picture = picture;
+        self.restart = restart;
         // After the views: they may just have opened a screen, or gone on from a load.
         if let Some(label) = &self.autosave {
             self.saves.autosave(snapshot.verified(), label());

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, InputContext, InterpMode, KeyCode, RenderItem, SceneView, Shape,
-    Style, Transform2, Vec2, View2D, ViewContext,
+    fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, Labels,
+    RenderItem, SceneView, Screens, Shape, Style, Transform2, Vec2, View2D, ViewContext,
 };
 use orr_reflect::{Reflect, TypeRegistry};
 use orr_sim::{fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimContext, System, FP};
@@ -148,15 +148,20 @@ impl View2D for Look {
     }
 }
 
-/// Writes the score in the top left corner.
-struct ScoreText;
+/// The score in the top left corner, and the pause screen.
+struct Hud(Screens);
 
-impl SceneView<Collect> for ScoreText {
+impl SceneView<Collect> for Hud {
     fn on_update(&mut self, ctx: &mut ViewContext<'_, Collect>) {
         let Some(frame) = ctx.verified() else { return };
         let points: u32 = frame.iter::<Score>().map(|(_, score)| score.points).sum();
         let scale = ctx.ui_scale();
         ctx.draw().text([16.0 * scale, 14.0 * scale], 24.0 * scale, COIN, &format!("Score {points}"));
+        if self.0.take_restart() {
+            ctx.restart_game(); // back to the start of the level
+        }
+        self.0.serve_graphics(ctx);
+        self.0.draw(ctx.draw());
     }
 }
 
@@ -180,13 +185,22 @@ fn data_file(path: &str) -> PathBuf {
 
 fn main() -> Result<(), orr_app::Error> {
     let level = data_file("scenes/level.scene.yaml");
+    // P pauses, and G on that screen opens the graphics settings. `Screens::new` starts with a title screen,
+    // and `Labels` holds the words. The docs of `orr_app::Screens` list the menus for sound, keys and saves.
+    let screens = Screens::playing(Labels::default()).with_graphics(GraphicsWords::default());
+    let (for_input, for_pause, for_leave) = (screens.clone(), screens.clone(), screens.clone());
     App::<Collect>::new()
         .scene(level, scene_types)
-        .input(|keys, _slot| read_keys(keys))
+        .pause_when(move || for_pause.is_paused())
+        .on_leave(move || {
+            for_leave.pause(); // when the player goes to another window
+        })
+        .input(move |keys, _slot| for_input.input(keys, read_keys))
         .view(Look)
-        .scene_view(ScoreText)
+        .scene_view(Hud(screens))
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
+        .remember_window("{{name}}") // the window size and full screen, for the next run
         .crash_report("{{name}}", env!("CARGO_PKG_VERSION"))
         .run()
 }
