@@ -18,7 +18,7 @@ use orr_app::{
     fp_to_f32, solid_quad, App, Camera, EntityView, EventState, Extracted, Extractor, FrameView, InterpMode, KeyCode, RenderItem, SceneView,
     Shape, Style, Transform2, Vec2, View2D, ViewContext,
 };
-use orr_app::{Anchor, KeyRow, KeyWords, Labels, SaveNotice, SaveWords, Screen, Screens, SoundRow, SoundWords, Volume};
+use orr_app::{Anchor, GraphicsWords, KeyRow, KeyWords, Labels, SaveNotice, SaveWords, Screen, Screens, SoundRow, SoundWords, Volume};
 use orr_sim::{decode_pod, encode_pod, fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimCommand, SimContext, System, FP};
 
 use crate::sound;
@@ -406,6 +406,8 @@ impl SceneView<StarPick> for Juice {
             screens.serve_saves(ctx, &format!("별 {}개", fx.score));
             // Gives the volume that the player set on the sound screen to the app.
             screens.serve_sound(ctx);
+            // Goes to the whole screen or back when the player asked for it on the graphics screen.
+            screens.serve_graphics(ctx);
             screens.draw(ctx.draw());
         }
         let now = fx.now;
@@ -447,6 +449,20 @@ pub fn screens() -> Screens {
         ],
         key_words(),
     )
+    .with_graphics(graphics_words())
+}
+
+/// The words of the graphics screen. This game is 2D: the screen has no row for the quality.
+fn graphics_words() -> GraphicsWords {
+    GraphicsWords {
+        heading: "화면".to_string(),
+        open_hint: "G: 화면".to_string(),
+        menu_hint: "Enter: 바꾸기   Backspace: 뒤로".to_string(),
+        fullscreen: "전체 화면".to_string(),
+        on: "켜짐".to_string(),
+        off: "꺼짐".to_string(),
+        ..GraphicsWords::default()
+    }
 }
 
 /// The words of the key screen.

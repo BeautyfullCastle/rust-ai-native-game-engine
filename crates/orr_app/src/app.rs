@@ -41,7 +41,7 @@ use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
 use crate::view2d::{fill_draw_list, SharedView, View2D};
 use crate::view3d::{fill_draw_list3, ModelDraw, SharedView3, View3D};
-use crate::views::{EntityFactory, SceneView, Views};
+use crate::views::{EntityFactory, Picture, SceneView, Views};
 use crate::window_mode::WindowMode;
 use crate::quality::Quality;
 
@@ -642,14 +642,14 @@ impl<G: Game> App<G> {
     }
 
     /// Opens the game on the whole screen, unless the player chose the window ([`App::remember_window`]).
-    /// Give the player a way back with [`App::fullscreen_key`]. A `--screenshot` run stays in a window.
+    /// Give the player a way back with [`App::fullscreen_key`] or [`Screens::with_graphics`]. A `--screenshot` run stays in a window.
     pub fn fullscreen(mut self) -> Self {
         self.fullscreen = true;
         self
     }
 
     /// How much work the pictures of a 3D game take when it starts; [`Quality::High`] without this. The choice of
-    /// the player ([`App::quality_key`]) and `--quality` win over it. The simulation does not depend on it.
+    /// the player ([`App::quality_key`], [`Screens::with_graphics`]) and `--quality` win over it. The simulation does not depend on it.
     pub fn quality(mut self, quality: Quality) -> Self {
         self.quality = quality;
         self
@@ -663,7 +663,7 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Keeps what the player chose with [`App::fullscreen_key`] and [`App::quality_key`], the size of the window that
+    /// Keeps what the player chose with [`App::fullscreen_key`], [`App::quality_key`] and [`Screens::with_graphics`], the size of the window that
     /// the player resized and whether it was maximized for the next run (`--size` and `--quality` win over it), in `window.txt` beside the
     /// `saves` folder of `game` (the id of [`App::saves`]). A damaged file is said once on stderr and not used.
     /// Networked runs remember too; a `--screenshot` run neither reads nor writes.
@@ -1573,12 +1573,14 @@ impl<G: Game> Runner<G> {
         let screen = self.screen_size();
         self.views.set_screen_size(screen);
         self.views.set_frame_seconds(self.pacer.frame_dt(real.as_secs_f32(), self.bridge.tick_rate()));
-        self.views.set_quality(self.window_mode.quality());
+        let quality = matches!(self.display, Display::D3(_)).then(|| self.window_mode.quality());
+        self.views.set_picture(Picture { fullscreen: self.on_whole_screen(), quality });
         if !self.views.is_empty() {
             self.display.dispatch(&mut self.views, &mut self.bridge, &update);
         }
         self.run_hotkeys();
         self.apply_load();
+        self.change_picture();
         // Late in the frame: the input and the views may have opened or closed a screen.
         if let Some(window) = &self.window {
             self.capture.update(&**window, &mut self.keys);
@@ -1647,17 +1649,46 @@ impl<G: Game> Runner<G> {
         [w as f32, h as f32]
     }
 
+    /// `None` without a window. The window is asked, not `window_mode`: the system can change it too (the green
+    /// button of macOS).
+    fn on_whole_screen(&self) -> Option<bool> {
+        self.window.as_ref().map(|window| window.fullscreen().is_some())
+    }
+
+    fn set_fullscreen(&mut self, on: bool) {
+        if let Some(window) = &self.window {
+            window.set_fullscreen(borderless(on));
+            self.window_mode.choose_fullscreen(on);
+        }
+    }
+
+    fn set_quality(&mut self, quality: Quality) {
+        self.window_mode.choose_quality(quality);
+        self.display.set_quality(quality);
+    }
+
+    /// Carries out what the views asked of the window and the pictures in this frame.
+    fn change_picture(&mut self) {
+        let asked = self.views.take_picture();
+        // A screenshot is always made in a window.
+        if let Some(on) = asked.fullscreen.filter(|on| Some(*on) != self.on_whole_screen() && self.args.screenshot.is_none()) {
+            self.set_fullscreen(on);
+        }
+        if let Some(quality) = asked.quality.filter(|quality| *quality != self.window_mode.quality()) {
+            self.set_quality(quality);
+        }
+    }
+
     fn key(&mut self, code: KeyCode, down: bool, repeat: bool, event_loop: &ActiveEventLoop) {
         if code == KeyCode::Escape && down {
             event_loop.exit();
         } else if self.window_mode.is_key(code) {
-            if let Some(window) = self.window.as_ref().filter(|_| down && !repeat) {
-                let fullscreen = self.window_mode.toggle(window.fullscreen().is_some());
-                window.set_fullscreen(borderless(fullscreen));
+            if let Some(on) = self.on_whole_screen().filter(|_| down && !repeat) {
+                self.set_fullscreen(!on);
             }
         } else if self.window_mode.is_quality_key(code) {
             if down && !repeat {
-                self.display.set_quality(self.window_mode.next_quality());
+                self.set_quality(self.window_mode.quality().next());
             }
         } else {
             if down && !repeat {
@@ -1822,6 +1853,7 @@ mod tests {
 
     use super::*;
     use crate::screens::{Action, Labels, Screens};
+    use crate::views::ViewContext;
 
     const DEMO_SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scenes/physics_demo.scene.yaml");
 
@@ -2297,6 +2329,45 @@ mod tests {
         physics().remember_keys_file(&path, &screens).quality_key(KeyCode::KeyI).resolve_keys(false).unwrap();
         assert_eq!(screens.key(KeyCode::KeyW), KeyCode::KeyW);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// What a view with the graphics screen of `Screens` and one that asks by itself want in one frame of `now`.
+    #[test]
+    fn views_ask_only_for_settings_that_the_run_has() {
+        struct Own(Screens);
+        impl SceneView<PhysGame> for Own {
+            fn on_update(&mut self, ctx: &mut ViewContext<'_, PhysGame>) {
+                self.0.serve_graphics(ctx);
+                if ctx.tick() == 2 {
+                    ctx.set_fullscreen(true);
+                    ctx.set_quality(Quality::Low);
+                }
+            }
+        }
+        let has = Picture { fullscreen: Some(false), quality: Some(Quality::High) };
+        let wants = Picture { fullscreen: Some(true), quality: Some(Quality::Low) };
+        for (now, own) in [(has, wants), (Picture { quality: None, ..has }, Picture { quality: None, ..wants }), (Picture::default(), Picture::default())] {
+            let screens = Screens::default().with_graphics(crate::GraphicsWords::default());
+            let mut bridge = physics().build_bridge().unwrap();
+            let mut views = Views::<PhysGame>::new();
+            views.scene_view(Own(screens.clone()));
+            let mut frame = |presses: &[Action]| {
+                for action in presses {
+                    screens.act(*action);
+                }
+                bridge.step(1);
+                views.set_picture(now);
+                let update = bridge.poll_view();
+                views.dispatch(&mut bridge, &update, &[]);
+                views.take_picture()
+            };
+            assert_eq!(frame(&[Action::Graphics]), Picture::default(), "nobody asked");
+            assert_eq!(frame(&[]), own, "{now:?}");
+            assert_eq!(frame(&[]), Picture::default(), "asked once");
+            assert_eq!(screens.act(Action::Graphics), now != Picture::default());
+            let toggled = Picture { fullscreen: now.fullscreen.map(|on| !on), quality: None };
+            assert_eq!(frame(&[Action::Confirm]), toggled, "{now:?}");
+        }
     }
 
     #[test]

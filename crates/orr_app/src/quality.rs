@@ -40,6 +40,16 @@ impl Quality {
         }
     }
 
+    /// One level lower. The lowest stays.
+    pub(crate) fn lower(self) -> Self {
+        if self == Quality::High { Quality::Medium } else { Quality::Low }
+    }
+
+    /// One level higher. The highest stays.
+    pub(crate) fn higher(self) -> Self {
+        if self == Quality::Low { Quality::Medium } else { Quality::High }
+    }
+
     pub(crate) fn settings(self) -> Settings3D {
         match self {
             Quality::Low => Settings3D::LOW,
