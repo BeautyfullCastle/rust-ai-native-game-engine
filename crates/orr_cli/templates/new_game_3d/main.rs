@@ -1,11 +1,13 @@
 //! Roll the blue ball with the arrow keys, W A S D or a gamepad, push the crates around and collect the gold gems.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, fp_to_transform3, App, Camera3D, Extracted3, Extractor3, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow,
-    KeyWords, Labels, RenderItem3, SceneView, Screens, Shape3, SoundRow, SoundWords, Style3, View3D, ViewContext, Volume,
+    fp_to_f32, fp_to_transform3, Anchor, App, Camera3D, Extracted3, Extractor3, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode,
+    KeyRow, KeyWords, Labels, RenderItem3, SaveNotice, SaveWords, SceneView, Screens, Shape3, SoundRow, SoundWords, Style3, View3D,
+    ViewContext, Volume,
 };
 use orr_physics3d::{Body, Collider, PhysicsSystem, BODY_STATIC, SHAPE_BOX, SHAPE_CAPSULE, SHAPE_SPHERE};
 use orr_reflect::TypeRegistry;
@@ -160,7 +162,7 @@ impl View3D for Look {
 }
 
 /// The score in the top left corner, and the pause and win screens.
-struct Hud(Screens);
+pub struct Hud(pub Screens);
 
 impl SceneView<Roll> for Hud {
     fn on_update(&mut self, ctx: &mut ViewContext<'_, Roll>) {
@@ -183,9 +185,24 @@ impl SceneView<Roll> for Hud {
         } else if left == 0 && ctx.can_restart() {
             self.0.win(); // "YOU WIN" and play again; a game on a server only shows the text above
         }
+        // What a save or a load did, for a moment.
+        if let Some(notice) = ctx.save_notice() {
+            let text = match notice {
+                SaveNotice::Saved { .. } => "Saved".to_string(),
+                SaveNotice::Loaded { .. } => "Loaded".to_string(),
+                SaveNotice::Failed(why) => format!("Not saved or loaded: {why}"),
+            };
+            ctx.draw().text_anchored(Anchor::Bottom, [0.0, -18.0 * scale], 20.0 * scale, [1.0; 4], &text);
+        }
+        self.0.serve_saves(ctx, &format!("GEMS {taken}")); // the text of a new save in the list
         self.0.serve_graphics(ctx);
         self.0.serve_sound(ctx);
         self.0.draw(ctx.draw());
+    }
+
+    /// A save was loaded: close the menu and play on from there.
+    fn on_load(&mut self, _ctx: &mut ViewContext<'_, Roll>) {
+        self.0.resume();
     }
 }
 
@@ -197,9 +214,9 @@ pub fn read_input(keys: &InputContext) -> Move {
     Move { dx: dx.clamp(-1, 1), dz: dz.clamp(-1, 1) }
 }
 
-/// The pause screen (P). On it G opens the graphics settings, V the sound settings and C the keys.
+/// The pause screen (P). On it S saves the game and L loads a save. G opens the graphics settings, V the sound settings and C the keys.
 /// `Screens::new` in place of `Screens::playing` starts with a title screen. `Labels` holds the words.
-/// The docs of `orr_app::Screens` list the other menus, such as the one for saves.
+/// The docs of `orr_app::Screens` list the other menus, such as the one for the mouse.
 pub fn screens() -> Screens {
     let volume = SoundRow::new(Volume::Master, "VOLUME").sample("pickup");
     // The keys the player can change. `read_input` keeps reading the ones written here; add a row for each key you add there.
@@ -212,6 +229,7 @@ pub fn screens() -> Screens {
         KeyRow::pause(KeyCode::KeyP, "PAUSE"),
     ];
     Screens::playing(Labels::default())
+        .with_saves(&[("slot1", "SLOT 1"), ("slot2", "SLOT 2"), ("slot3", "SLOT 3")], SaveWords::default())
         .with_graphics(GraphicsWords::default())
         .with_sound(&[volume], SoundWords::default())
         .with_keys(&keys, KeyWords::default())
@@ -228,10 +246,14 @@ fn data_file(path: &str) -> PathBuf {
     }
 }
 
+/// The version of the saves. Raise it when an old save no longer fits the game, for example after you add or change a
+/// component. Old saves are then refused, unless `App::migrate_saves` converts them.
+const SAVE_VERSION: u32 = 1;
+
 fn main() -> Result<(), orr_app::Error> {
     let level = data_file("scenes/level.scene.yaml");
     let screens = screens();
-    let (for_input, for_pause, for_leave) = (screens.clone(), screens.clone(), screens.clone());
+    let (for_input, for_pause, for_leave, for_autosave) = (screens.clone(), screens.clone(), screens.clone(), screens.clone());
     App::<Roll>::new()
         .scene(level, scene_types)
         .pause_when(move || for_pause.is_paused())
@@ -242,6 +264,12 @@ fn main() -> Result<(), orr_app::Error> {
         .view3d(Look)
         .remember_keys("{{name}}", &screens) // the keys the player chose, for the next run
         .scene_view(Hud(screens))
+        .saves("{{name}}", SAVE_VERSION)
+        .autosave("auto", Duration::from_secs(30), move || {
+            // Also when the player closes the window. The text is empty: the list shows the slot and its age.
+            (for_autosave.is_playing() || for_autosave.is_paused()).then(String::new)
+        })
+        .keep_autosaves(3) // the two before the newest are `auto-2` and `auto-3`
         .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
         .on_event_sound(|_: &Picked| Some("pickup"))
         .remember_audio("{{name}}") // the volume, for the next run

@@ -9,11 +9,14 @@
 #[allow(dead_code)]
 mod game;
 
+use std::path::Path;
+
 use game::{Move, Picked, Roll, Score};
-use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, Screen};
+use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, SaveStore, Screen, Screens, Views};
+use orr_bridge::{Bridge, BridgeConfig, InProc, PlayConfig, PlayHost, PlaySession};
 use orr_physics3d::{Body, Collider};
 use orr_reflect::{Scene, TypeRegistry};
-use orr_sim::{fp, FPVec3, PlayerSlot, Simulation, TickInputs, FP};
+use orr_sim::{fp, FPVec3, Frame, PlayerSlot, Simulation, TickInputs, FP};
 
 const PLAYER_LAYER: u32 = 2;
 const GEM_LAYER: u32 = 4;
@@ -142,4 +145,58 @@ fn the_pause_screen_opens_the_keys_of_the_game() {
     let words: Vec<&str> = overlay.texts().iter().flat_map(|item| item.text.split_whitespace()).collect();
     let rows: Vec<&str> = "FORWARD W BACK S LEFT A RIGHT D PAUSE P".split(' ').collect();
     assert!(words.windows(rows.len()).any(|part| part == rows), "{words:?}");
+}
+
+/// A new run of the window half of the game, without a window: the HUD with its screens, and save slots in `folder`.
+fn run_from(first: &Frame, screens: &Screens, folder: &Path) -> (Run, Views<Roll>) {
+    let mut views = Views::<Roll>::new();
+    views.enable_saves(SaveStore::at(folder, "game", 1).unwrap(), 1, 60);
+    views.scene_view(game::Hud(screens.clone()));
+    (bridge(PlaySession::from_frame(PlayConfig::new(1, 42, 60), first).unwrap()), views)
+}
+
+type Run = InProc<Roll, PlayHost<Roll>>;
+
+fn bridge(session: PlaySession<Roll>) -> Run {
+    InProc::new(PlayHost::new(session, PlayerSlot(0)), BridgeConfig::default())
+}
+
+/// Shows `ticks` frames, as the app does. A load that the player asked for replaces the run.
+fn show(run: &mut Run, views: &mut Views<Roll>, ticks: u32, input: Move) {
+    for _ in 0..ticks {
+        run.set_input(PlayerSlot(0), input).unwrap();
+        run.step(1);
+        let update = run.poll_view();
+        views.dispatch(run, &update, &[]);
+        if let Some(save) = views.take_load() {
+            *run = bridge(save.into_session::<Roll>(42).unwrap());
+            views.session_replaced();
+        }
+    }
+}
+
+#[test]
+fn a_save_of_the_middle_of_the_game_plays_on_from_the_win_screen() {
+    let folder = tempfile::tempdir().unwrap();
+    let screens = game::screens();
+    let (mut run, mut views) = run_from(start().frame(), &screens, folder.path());
+    show(&mut run, &mut views, 5, Move::default());
+    assert!(screens.pause() && screens.act(Action::Save));
+    show(&mut run, &mut views, 1, Move::default());
+    assert!(screens.act(Action::Confirm));
+    show(&mut run, &mut views, 1, Move::default());
+    assert_eq!(SaveStore::at(folder.path(), "game", 1).unwrap().list().unwrap()[0].info.as_ref().unwrap().label, "GEMS 0");
+
+    // The player won. `win` is what the HUD calls then; it cannot start over in a run without a window.
+    screens.resume();
+    assert!(screens.win());
+    show(&mut run, &mut views, 1, Move::default());
+    assert!(screens.act(Action::Load));
+    show(&mut run, &mut views, 1, Move::default());
+    assert!(screens.act(Action::Confirm));
+    show(&mut run, &mut views, 2, Move::default());
+    assert_eq!(screens.screen(), Screen::Playing);
+    let snapshot = run.snapshot().unwrap();
+    let gems = snapshot.verified().unwrap().iter::<Collider>().filter(|(_, c)| c.layer == GEM_LAYER).count();
+    assert_eq!(gems, 5);
 }
