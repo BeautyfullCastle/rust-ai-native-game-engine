@@ -2,11 +2,12 @@
 //! The mouse turns the view, W A S D walk, a left click paints the post under the cross.
 //! On a pad the right stick turns, the left stick or the D-pad walks and the right trigger paints.
 //! P (Start) pauses and gives the pointer back for the menu, M (or the right stick, pressed in) there sets the
-//! speed of the mouse and the stick, Escape quits.
+//! speed of the mouse and the stick, G (or the left stick, pressed in) the whole screen and the quality of the
+//! pictures, Escape quits.
 #![allow(clippy::float_arithmetic)]
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, App, Camera3D, Extracted3, Extractor3, FrameView, InputContext, InterpMode, KeyLayout, Labels, MouseButton, MouseLook, MouseWords, PadButton, PlayerSlot, SceneView,
+    fp_to_f32, App, Camera3D, Extracted3, Extractor3, FrameView, GraphicsWords, InputContext, InterpMode, KeyLayout, Labels, MouseButton, MouseLook, MouseWords, PadButton, PlayerSlot, SceneView,
     Screens, Shape3, Style3, Transform3, View3D, ViewContext,
 };
 use orr_sim::{fn_systems, ComponentRegistryBuilder, Frame, Game, SimContext, System, FP};
@@ -164,12 +165,13 @@ impl SceneView<LookGame> for Hud {
         ctx.draw().text([16.0, 16.0], 24.0, [1.0; 4], &format!("YAW {yaw}  PITCH {pitch}  SHOTS {shots}  PAINTED {painted}"));
         let [w, h] = ctx.screen_size();
         ctx.draw().text([w * 0.5 - 7.0, h * 0.5 - 12.0], 24.0, [1.0; 4], "+");
+        self.0.serve_graphics(ctx);
         self.0.draw(ctx.draw());
     }
 }
 
 fn main() -> Result<(), orr_app::Error> {
-    let screens = Screens::playing(Labels::default()).with_mouse(MouseWords::with_stick());
+    let screens = Screens::playing(Labels::default()).with_mouse(MouseWords::with_stick()).with_graphics(GraphicsWords::default());
     let (for_input, for_pointer, for_pause, for_leave) = (screens.clone(), screens.clone(), screens.clone(), screens.clone());
     let mut look = MouseLook::new(0.1);
     App::<LookGame>::new()

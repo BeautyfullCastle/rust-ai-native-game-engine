@@ -44,6 +44,10 @@
 //! game, opened with `C` from every screen but the game itself. The input function of the game does not
 //! change: [`Screens::input`] shows it the chosen key as the one it was written with.
 //!
+//! **Graphics.** [`Screens::with_graphics`] adds a screen with full screen on or off and, in a 3D game, the quality of
+//! the pictures, opened with `G` from every screen but the game itself. The view calls [`Screens::serve_graphics`]
+//! before [`Screens::draw`].
+//!
 //! **Mouse.** A left click does what the words under the pointer say. The hints are the buttons: two or more
 //! spaces divide a hint into parts, and its **last** parts are, in this order,
 //!
@@ -52,9 +56,10 @@
 //! | [`Labels::title_hint`], [`Labels::end_hint`] | start or play again |
 //! | [`Labels::paused_hint`] | resume, restart |
 //! | [`SaveWords::save_hint`] | open the list that saves, open the one that loads |
-//! | [`SaveWords::load_hint`], [`SoundWords::open_hint`], [`KeyWords::open_hint`] | open that screen |
+//! | [`SaveWords::load_hint`], [`SoundWords::open_hint`], [`KeyWords::open_hint`], [`GraphicsWords::open_hint`] | open that screen |
 //! | [`SaveWords::menu_hint`], [`KeyWords::menu_hint`] | Enter, X, back |
 //! | [`SoundWords::menu_hint`] | Enter, back |
+//! | [`GraphicsWords::menu_hint`] | back |
 //!
 //! A hint with fewer parts or with a line break is only text. In a list, a click on a row moves the cursor to
 //! it and a click on the row with the cursor is Enter. A click on the bar of a volume sets it, and the bar follows the
@@ -75,6 +80,7 @@ use winit::keyboard::KeyCode;
 
 use crate::clicks::{draw_hint, Clicks, Hit, HOVER};
 use crate::gamepad::{PadAxis, PadButton, MAX_PADS, PRESS};
+use crate::graphics_menu::{GraphicsMenu, GraphicsWords};
 use crate::input::InputContext;
 use crate::key_menu::{Bind, KeyMenu, KeyRow, KeyWords, ScreenKeys};
 use crate::mouse_menu::{MouseMenu, MouseWords};
@@ -105,6 +111,8 @@ pub enum Screen {
     Keys,
     /// The speed of the mouse (see [`Screens::with_mouse`]).
     Mouse,
+    /// Full screen and the quality of the pictures (see [`Screens::with_graphics`]).
+    Graphics,
 }
 
 /// What a player asks of the screens.
@@ -130,17 +138,19 @@ pub enum Action {
     Back,
     /// Open the volumes, from any screen but the game itself.
     Sound,
-    /// Turn a volume or the speed of the mouse down.
+    /// Turn a volume, the speed of the mouse or the quality of the pictures down.
     Left,
-    /// Turn a volume or the speed of the mouse up.
+    /// Turn a volume, the speed of the mouse or the quality of the pictures up.
     Right,
     /// Open the keys of the game, from any screen but the game itself.
     Keys,
     /// Open the speed of the mouse, from any screen but the game itself.
     Mouse,
+    /// Open the graphics screen, from any screen but the game itself.
+    Graphics,
 }
 
-const ACTIONS: [Action; 14] = [
+const ACTIONS: [Action; 15] = [
     Action::Confirm,
     Action::Pause,
     Action::Restart,
@@ -155,6 +165,7 @@ const ACTIONS: [Action; 14] = [
     Action::Right,
     Action::Keys,
     Action::Mouse,
+    Action::Graphics,
 ];
 
 impl Action {
@@ -197,6 +208,8 @@ pub struct ActionMap {
     /// Open the mouse screen.
     pub mouse_screen_keys: Vec<KeyCode>,
     pub mouse_screen_buttons: Vec<PadButton>,
+    pub graphics_keys: Vec<KeyCode>,
+    pub graphics_buttons: Vec<PadButton>,
 }
 
 impl Default for ActionMap {
@@ -205,7 +218,8 @@ impl Default for ActionMap {
     /// a list: the arrow keys, W and S, the D-pad or the left stick move; X, Delete or the west
     /// button erase; Backspace or the east button go back. V or the right bumper opens the volumes, where
     /// the left and right arrow keys, A and D, the D-pad or the left stick turn one down and up.
-    /// C or the left bumper opens the keys of the game. M or the right stick, pressed in, opens the speed of the mouse. A key may serve two actions that belong to different
+    /// C or the left bumper opens the keys of the game. M or the right stick, pressed in, opens the speed of the mouse.
+    /// G or the left stick, pressed in, opens the graphics screen. A key may serve two actions that belong to different
     /// screens: one press does one of them.
     fn default() -> Self {
         Self {
@@ -237,6 +251,8 @@ impl Default for ActionMap {
             keys_buttons: vec![PadButton::LeftBumper],
             mouse_screen_keys: vec![KeyCode::KeyM],
             mouse_screen_buttons: vec![PadButton::RightStick],
+            graphics_keys: vec![KeyCode::KeyG],
+            graphics_buttons: vec![PadButton::LeftStick],
         }
     }
 }
@@ -258,6 +274,7 @@ impl ActionMap {
             Action::Right => &self.right_keys,
             Action::Keys => &self.keys_keys,
             Action::Mouse => &self.mouse_screen_keys,
+            Action::Graphics => &self.graphics_keys,
         }
     }
 
@@ -277,12 +294,14 @@ impl ActionMap {
             Action::Right => &self.right_buttons,
             Action::Keys => &self.keys_buttons,
             Action::Mouse => &self.mouse_screen_buttons,
+            Action::Graphics => &self.graphics_buttons,
         }
     }
 
-    /// What the key screen has to know of these keys.
-    fn screen_keys(&self, written_pause: &[KeyCode]) -> ScreenKeys {
-        let others = ACTIONS.into_iter().filter(|action| !matches!(action, Action::Pause | Action::Back));
+    /// What the key screen has to know of these keys. Without a graphics screen its key is free, so that a
+    /// player who pauses with it since an older build keeps it.
+    fn screen_keys(&self, written_pause: &[KeyCode], graphics: bool) -> ScreenKeys {
+        let others = ACTIONS.into_iter().filter(|action| !matches!(action, Action::Pause | Action::Back) && (graphics || *action != Action::Graphics));
         let others = others.flat_map(|action| self.keys(action)).copied().collect();
         ScreenKeys { back: self.back_keys.clone(), pause: written_pause.to_vec(), others }
     }
@@ -337,12 +356,13 @@ impl Default for Labels {
 struct Machine {
     screen: Screen,
     restart: bool,
-    /// The screen that a list of saves, the volumes, the keys or the mouse go back to.
+    /// The screen that a list of saves, the volumes, the keys, the mouse or the graphics go back to.
     from: Screen,
     saves: Option<SaveMenu>,
     sound: Option<SoundMenu>,
     keys: Option<KeyMenu>,
     mouse: Option<MouseMenu>,
+    graphics: Option<GraphicsMenu>,
 }
 
 impl Machine {
@@ -401,11 +421,20 @@ impl Machine {
         true
     }
 
+    /// Opens the graphics screen, when a view serves it.
+    fn open_graphics(&mut self) -> bool {
+        let Some(menu) = self.graphics.as_mut().filter(|menu| menu.enabled()) else { return false };
+        menu.open();
+        self.from = self.screen;
+        self.screen = Screen::Graphics;
+        true
+    }
+
     /// The pause screen, or a screen that goes back to it.
     fn paused(&self) -> bool {
         match self.screen {
             Screen::Paused => true,
-            Screen::Save | Screen::Load | Screen::Sound | Screen::Keys | Screen::Mouse => self.from == Screen::Paused,
+            Screen::Save | Screen::Load | Screen::Sound | Screen::Keys | Screen::Mouse | Screen::Graphics => self.from == Screen::Paused,
             Screen::Title | Screen::Playing | Screen::Win | Screen::Lose => false,
         }
     }
@@ -428,13 +457,14 @@ impl Machine {
             }
             return true;
         }
-        if matches!(self.screen, Screen::Sound | Screen::Mouse) {
+        if matches!(self.screen, Screen::Sound | Screen::Mouse | Screen::Graphics) {
             if matches!(action, Action::Back | Action::Pause) {
                 self.screen = self.from;
                 return true;
             }
             return match self.screen {
                 Screen::Sound => self.sound.as_mut().is_some_and(|menu| menu.act(action)),
+                Screen::Graphics => self.graphics.as_mut().is_some_and(|menu| menu.act(action)),
                 _ => self.mouse.as_mut().is_some_and(|menu| menu.act(action)),
             };
         }
@@ -454,6 +484,7 @@ impl Machine {
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Sound) => return self.open_sound(),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Keys) => return self.open_keys(),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Mouse) => return self.open_mouse(),
+            (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Graphics) => return self.open_graphics(),
             _ => {}
         }
         let (next, restart) = match (self.screen, action) {
@@ -475,6 +506,7 @@ impl Machine {
             Screen::Sound => self.sound.as_mut().is_some_and(|menu| menu.point(at)),
             Screen::Keys => self.keys.as_mut().is_some_and(|menu| menu.point(at)),
             Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.point(at)),
+            Screen::Graphics => self.graphics.as_mut().is_some_and(|menu| menu.point(at)),
             _ => self.list().is_some_and(|(mode, menu)| menu.point(mode, at)),
         }
     }
@@ -501,6 +533,7 @@ impl Machine {
             Screen::Sound => self.sound.as_mut().is_some_and(|menu| menu.roll(rows)),
             Screen::Keys => self.keys.as_mut().is_some_and(|menu| menu.roll(rows)),
             Screen::Mouse => self.mouse.as_mut().is_some_and(|menu| menu.roll(rows)),
+            Screen::Graphics => self.graphics.as_mut().is_some_and(|menu| menu.roll(rows)),
             _ => self.list().is_some_and(|(_, menu)| menu.roll(rows)),
         }
     }
@@ -564,7 +597,7 @@ impl Screens {
 
     fn from_screen(screen: Screen, labels: Labels) -> Self {
         Self(Rc::new(RefCell::new(State {
-            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None, keys: None, mouse: None },
+            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None, keys: None, mouse: None, graphics: None },
             map: ActionMap::default(),
             written_pause: ActionMap::default().pause_keys,
             labels,
@@ -705,7 +738,7 @@ impl Screens {
     pub(crate) fn remember_keys_in(&self, place: Place, taken: Vec<KeyCode>) -> Result<(), SaveError> {
         let State { machine, map, written_pause, .. } = &mut *self.0.borrow_mut();
         match &mut machine.keys {
-            Some(menu) => menu.remember(place, taken, &map.screen_keys(written_pause), &map.pause_buttons),
+            Some(menu) => menu.remember(place, taken, &map.screen_keys(written_pause, machine.graphics.is_some()), &map.pause_buttons),
             None => Err(SaveError::Unavailable("the screens have no key screen, call Screens::with_keys first".to_string())),
         }
     }
@@ -729,6 +762,24 @@ impl Screens {
         }
     }
 
+    /// Adds a screen where the player goes to the whole screen and back, and chooses the quality of the pictures of
+    /// a 3D game (see [`crate::App::quality`]; a 2D game has no such row). Needs a [`Screens::serve_graphics`] call
+    /// per frame. The choice lasts for the run; [`crate::App::remember_window`] keeps it for the next one. The keys
+    /// of [`crate::App::fullscreen_key`] and [`crate::App::quality_key`] work beside it, but the game needs neither.
+    pub fn with_graphics(self, words: GraphicsWords) -> Self {
+        self.0.borrow_mut().machine.graphics = Some(GraphicsMenu::new(words));
+        self
+    }
+
+    /// Does what the player changed on the graphics screen. Call it once per frame from a view, before
+    /// [`Screens::draw`]. The screen does not open without it.
+    pub fn serve_graphics<G: Game>(&self, ctx: &mut ViewContext<'_, G>) {
+        if let Some(menu) = &mut self.0.borrow_mut().machine.graphics {
+            let asked = menu.serve(ctx.picture());
+            ctx.ask_picture(asked);
+        }
+    }
+
     pub fn screen(&self) -> Screen {
         self.0.borrow().machine.screen
     }
@@ -738,7 +789,7 @@ impl Screens {
         self.screen() == Screen::Playing
     }
 
-    /// `true` on the pause screen and on the screens opened from it (saves, volumes, keys, mouse). Give it to
+    /// `true` on the pause screen and on the screens opened from it (saves, volumes, keys, mouse, graphics). Give it to
     /// [`crate::App::pause_when`] to stop the game there.
     pub fn is_paused(&self) -> bool {
         self.0.borrow().machine.paused()
@@ -846,6 +897,12 @@ impl Screens {
                 }
                 return;
             }
+            Screen::Graphics => {
+                if let Some(menu) = &machine.graphics {
+                    draw_graphics(overlay, clicks, menu);
+                }
+                return;
+            }
         };
         let screen = overlay.screen_rect();
         let [head_size, hint_size, margin] = [56.0, HINT, MARGIN].map(|size| size * overlay.ui_scale());
@@ -869,6 +926,9 @@ impl Screens {
         if let Some(menu) = &machine.mouse {
             hints.push((&menu.words.open_hint, &[Action::Mouse]));
         }
+        if let Some(menu) = machine.graphics.as_ref().filter(|menu| menu.enabled()) {
+            hints.push((&menu.words.open_hint, &[Action::Graphics]));
+        }
         let mut y = below;
         for (hint, does) in hints {
             y += draw_hint(overlay, clicks, ScreenRect { y, ..area }, hint_size, SOFT, hint, does) + hint_size * 0.5;
@@ -882,7 +942,7 @@ const GOLD: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
 const MARGIN: f32 = 48.0;
 /// Capital height of the hints and of the rows of a list.
 const HINT: f32 = 21.0;
-/// The widest that the columns of the sound, the mouse and the key screen get.
+/// The widest that the columns of the sound, the mouse, the graphics and the key screen get.
 const WIDEST: f32 = 620.0;
 
 /// The sizes of a list in the pixels of this window: the constants times [`Overlay::ui_scale`].
@@ -957,6 +1017,13 @@ fn draw_mouse(overlay: &mut Overlay, clicks: &mut Clicks, menu: &MouseMenu) {
     let words = &menu.words;
     let rows = menu.rows().into_iter().map(|(name, bar, value, on)| BarRow { name, bar, faint: false, value, on });
     draw_bars(overlay, clicks, &words.heading, &["100%", &words.on, &words.off], rows, (&words.menu_hint, &[Action::Erase, Action::Back]));
+}
+
+fn draw_graphics(overlay: &mut Overlay, clicks: &mut Clicks, menu: &GraphicsMenu) {
+    let words = &menu.words;
+    let rows = menu.rows().map(|(name, value, on)| BarRow { name, bar: None, faint: false, value: value.to_string(), on });
+    let values = [&words.on, &words.off, &words.low, &words.medium, &words.high].map(String::as_str);
+    draw_bars(overlay, clicks, &words.heading, &values, rows, (&words.menu_hint, &[Action::Back]));
 }
 
 struct BarRow<'a> {
@@ -1131,7 +1198,7 @@ impl State {
 
     /// Moves the cursor of the list that is shown.
     fn wheel(&mut self, input: &InputContext) {
-        let shown = matches!(self.machine.screen, Screen::Save | Screen::Load | Screen::Sound | Screen::Keys | Screen::Mouse);
+        let shown = matches!(self.machine.screen, Screen::Save | Screen::Load | Screen::Sound | Screen::Keys | Screen::Mouse | Screen::Graphics);
         let rows = self.clicks.wheel(input, shown);
         if rows != 0 {
             self.machine.roll(rows);
@@ -1157,6 +1224,7 @@ impl State {
     /// While a row of the key screen waits for a new key, a press is the answer and no action. `true` when
     /// this frame belonged to the question.
     fn ask_for_key(&mut self, input: &InputContext) -> bool {
+        let graphics = self.machine.graphics.is_some();
         let Some(menu) = self.machine.asking() else { return false };
         let back = self.map.buttons(Action::Back).iter().any(|b| input.any_pad_button(*b));
         if menu.asks_for_button() {
@@ -1168,7 +1236,7 @@ impl State {
         } else if back && !self.down[Action::Back.index()] {
             // A pad cannot answer with a key, but it can take the question back.
             menu.cancel();
-        } else if let Some(Bind::Key(key)) = menu.answer(input, &self.map.screen_keys(&self.written_pause)) {
+        } else if let Some(Bind::Key(key)) = menu.answer(input, &self.map.screen_keys(&self.written_pause, graphics)) {
             self.masked_keys.push(key);
         }
         // With the answer in force: a key that pauses from now on is still held.
@@ -1685,6 +1753,90 @@ mod tests {
         }
     }
 
+    const WINDOWED: crate::views::Picture = crate::views::Picture { fullscreen: Some(false), quality: Some(crate::Quality::High) };
+
+    /// Screens whose graphics screen a view served once, in a window with sharp pictures.
+    fn with_graphics(start: Screen) -> Screens {
+        let screens = Screens::from_screen(start, Labels::default()).with_graphics(GraphicsWords::default());
+        serve_graphics(&screens);
+        screens
+    }
+
+    /// Stands in for `Screens::serve_graphics` in a run that refuses every change.
+    fn serve_graphics(screens: &Screens) -> crate::views::Picture {
+        screens.0.borrow_mut().machine.graphics.as_mut().unwrap().serve(WINDOWED)
+    }
+
+    #[test]
+    fn the_graphics_screen_opens_with_a_key_or_a_pad_and_goes_back_where_it_came_from() {
+        for start in [Screen::Title, Screen::Paused, Screen::Win, Screen::Lose] {
+            for leave in [Action::Back, Action::Pause] {
+                let screens = with_graphics(start);
+                screens.input(&keys(&[KeyCode::KeyG]), |_| ());
+                assert_eq!((screens.screen(), screens.is_paused()), (Screen::Graphics, start == Screen::Paused));
+                assert!(!screens.act(Action::Restart) && screens.act(leave));
+                assert_eq!((screens.screen(), screens.take_restart()), (start, false));
+            }
+        }
+        assert!(!with_graphics(Screen::Playing).act(Action::Graphics), "G is a free key in the game");
+        let unserved = Screens::from_screen(Screen::Paused, Labels::default()).with_graphics(GraphicsWords::default());
+        assert!(!unserved.act(Action::Graphics) && !Screens::default().act(Action::Graphics));
+
+        let screens = with_graphics(Screen::Paused);
+        let mut input = InputContext::default();
+        for button in [PadButton::LeftStick, PadButton::DPadDown, PadButton::DPadLeft] {
+            for down in [true, false] {
+                input.apply_pad(PadEvent::Button { pad: 0, button, down });
+                screens.input(&input, |_| ());
+            }
+        }
+        assert_eq!(serve_graphics(&screens), crate::views::Picture { fullscreen: None, quality: Some(crate::Quality::Medium) });
+    }
+
+    #[test]
+    fn the_graphics_screen_is_worked_with_clicks_and_fits_a_small_window() {
+        let screens = with_graphics(Screen::Paused);
+        click(&screens, "G: GRAPHICS");
+        assert_eq!(screens.screen(), Screen::Graphics);
+        for size in [[1280.0, 720.0], [640.0, 480.0], [360.0, 480.0]] {
+            let mut overlay = Overlay::default();
+            overlay.set_screen_size(size);
+            screens.draw(&mut overlay);
+            assert!(overlay.missing_glyphs().is_empty(), "{:?}", overlay.missing_glyphs());
+            let texts: Vec<_> = overlay.texts().iter().map(|t| t.text.as_str()).collect();
+            if size[0] >= 640.0 {
+                assert_eq!(texts[..6], ["GRAPHICS", "-", "FULL SCREEN", "OFF", "QUALITY", "HIGH"]);
+            }
+            for item in overlay.texts() {
+                let [w, h] = overlay.measure(&item.text, item.size);
+                assert!(item.pos[0] >= 0.0 && item.pos[0] + w <= size[0] && item.pos[1] + h <= size[1], "{item:?} in {size:?}");
+            }
+        }
+        click(&screens, "FULL SCREEN");
+        assert_eq!(serve_graphics(&screens).fullscreen, Some(true));
+        click(&screens, "QUALITY");
+        assert_eq!(serve_graphics(&screens).quality, None, "the first click only moves the cursor");
+        click(&screens, "QUALITY");
+        assert_eq!(serve_graphics(&screens).quality, Some(crate::Quality::Medium));
+        click(&screens, "BACK");
+        assert_eq!(screens.screen(), Screen::Paused);
+    }
+
+    #[test]
+    fn a_player_can_pause_with_the_graphics_key_only_while_there_is_no_graphics_screen() {
+        for (graphics, pause) in [(false, KeyCode::KeyG), (true, KeyCode::KeyP)] {
+            let mut screens = Screens::from_screen(Screen::Paused, Labels::default()).with_keys(&[KeyRow::pause(KeyCode::KeyP, "PAUSE")], KeyWords::default());
+            if graphics {
+                screens = screens.with_graphics(GraphicsWords::default());
+            }
+            for key in [KeyCode::KeyC, KeyCode::Enter, KeyCode::KeyG] {
+                screens.input(&keys(&[key]), |_| ());
+                screens.input(&keys(&[]), |_| ());
+            }
+            assert_eq!(screens.key(KeyCode::KeyP), pause);
+        }
+    }
+
     #[test]
     fn the_mouse_screen_opens_and_changes_what_the_game_reads() {
         let with_mouse = |start| Screens::from_screen(start, Labels::default()).with_mouse(MouseWords::default());
@@ -1980,7 +2132,9 @@ mod tests {
         sound.act(Action::Sound);
         let mouse = Screens::from_screen(Screen::Paused, Labels::default()).with_mouse(MouseWords::default());
         mouse.act(Action::Mouse);
-        for screens in [with_saves(Screen::Title), with_keys(Screen::Paused), list, sound, with_keys(Screen::Keys), mouse] {
+        let graphics = with_graphics(Screen::Paused);
+        graphics.act(Action::Graphics);
+        for screens in [with_saves(Screen::Title), with_keys(Screen::Paused), list, sound, with_keys(Screen::Keys), mouse, graphics] {
             let [one, two] = [1.0, 2.0].map(|by| drawn(&screens, WINDOW.map(|side| side * by)));
             assert!(!one.texts().is_empty() && one.texts().len() == two.texts().len());
             let near = |a: f32, b: f32| (a * 2.0 - b).abs() < 0.01;

@@ -50,6 +50,30 @@ pub struct ViewContext<'a, G: Game> {
     audio: &'a mut Audio,
     saves: &'a mut SaveDesk,
     quality: QualityState,
+    picture: &'a mut PictureDesk,
+}
+
+/// The window and the pictures, as they are or as a view wants them. `None`: there is no such thing (no window, or
+/// a 2D game), or nobody asked for a change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Picture {
+    /// The window fills the whole screen.
+    pub(crate) fullscreen: Option<bool>,
+    pub(crate) quality: Option<Quality>,
+}
+
+impl Picture {
+    /// These settings, and those of `under` where there is none.
+    pub(crate) fn over(self, under: Self) -> Self {
+        Self { fullscreen: self.fullscreen.or(under.fullscreen), quality: self.quality.or(under.quality) }
+    }
+}
+
+#[derive(Default)]
+struct PictureDesk {
+    now: Picture,
+    /// What the views asked for since [`Views::take_picture`].
+    asked: Picture,
 }
 
 /// What the views can say about the quality of the pictures.
@@ -130,11 +154,40 @@ impl<'a, G: Game> ViewContext<'a, G> {
 
     /// The quality of the pictures now (see [`crate::App::quality`]). It means nothing in a 2D game.
     pub fn quality(&self) -> Quality {
-        self.quality.level.unwrap_or_default()
+        self.picture.asked.quality.or(self.quality.level).unwrap_or_default()
     }
 
-    /// The quality that the player chose with [`crate::App::quality_key`], for [`NOTICE_TIME`](crate::NOTICE_TIME)
-    /// after the key: draw it, because a lower quality is hard to see. `None` at other times.
+    /// Draws the next pictures of a 3D game in this quality, as if the player chose it with
+    /// [`crate::App::quality_key`]: [`crate::App::remember_window`] keeps it. For a settings screen of your own;
+    /// [`Screens::with_graphics`](crate::Screens::with_graphics) is a finished one. Does nothing in a 2D game.
+    pub fn set_quality(&mut self, quality: Quality) {
+        self.ask_picture(Picture { quality: Some(quality), ..Picture::default() });
+    }
+
+    /// Whether the window fills the whole screen. `None` for a window-free `Views`.
+    pub fn fullscreen(&self) -> Option<bool> {
+        self.picture.asked.over(self.picture.now).fullscreen
+    }
+
+    /// Goes to the whole screen or back to the window, as if the player pressed [`crate::App::fullscreen_key`]:
+    /// [`crate::App::remember_window`] keeps it. Does nothing without a window and in a `--screenshot` run.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.ask_picture(Picture { fullscreen: Some(on), ..Picture::default() });
+    }
+
+    /// The window and the pictures at the start of the frame.
+    pub(crate) fn picture(&self) -> Picture {
+        self.picture.now
+    }
+
+    /// Asks for the settings in `picture` that this run has.
+    pub(crate) fn ask_picture(&mut self, picture: Picture) {
+        let desk = &mut *self.picture;
+        desk.asked = Picture { fullscreen: desk.now.fullscreen.and(picture.fullscreen), quality: desk.now.quality.and(picture.quality) }.over(desk.asked);
+    }
+
+    /// The quality that the player chose with [`crate::App::quality_key`] or on the graphics screen, for [`NOTICE_TIME`](crate::NOTICE_TIME)
+    /// after the change: draw it, because a lower quality is hard to see. `None` at other times.
     pub fn quality_notice(&self) -> Option<Quality> {
         self.quality.notice()
     }
@@ -383,6 +436,7 @@ pub struct Views<G: Game> {
     audio_file: Option<AudioFile>,
     saves: SaveDesk,
     quality: QualityState,
+    picture: PictureDesk,
     /// How long a call of [`Views::dispatch`] stands for (see [`Views::set_frame_seconds`]).
     frame_time: Duration,
     /// `session_replaced` was called: the next frame of view calls starts with a resync.
@@ -525,7 +579,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -561,10 +615,18 @@ impl<G: Game> Views<G> {
         self.frame_time = Duration::try_from_secs_f32(seconds).unwrap_or_default();
     }
 
-    /// The quality of the pictures of the next frame, once per frame and after [`Views::set_frame_seconds`]:
+    /// The window and the pictures of the next frame, once per frame and after [`Views::set_frame_seconds`]:
     /// [`ViewContext::quality_notice`] starts with a change. [`crate::App`] calls it.
-    pub(crate) fn set_quality(&mut self, quality: Quality) {
-        self.quality.frame(quality, self.frame_time);
+    pub(crate) fn set_picture(&mut self, now: Picture) {
+        self.picture.now = now;
+        if let Some(quality) = now.quality {
+            self.quality.frame(quality, self.frame_time);
+        }
+    }
+
+    /// What the views asked for since the last call. The owner of the window carries it out.
+    pub(crate) fn take_picture(&mut self) -> Picture {
+        std::mem::take(&mut self.picture.asked)
     }
 
     /// Registers a clip under `name` for `ctx.audio().play_named(name)`. Replaces a clip of the same name.
@@ -746,7 +808,8 @@ impl<G: Game> Views<G> {
         let mut overlay = std::mem::take(&mut self.overlay);
         let mut audio = std::mem::take(&mut self.audio);
         let mut saves = std::mem::take(&mut self.saves);
-        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality };
+        let mut picture = std::mem::take(&mut self.picture);
+        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality, picture: &mut picture };
 
         if std::mem::take(&mut self.replaced) {
             // A new session: what the views remember of the old one is void, as after a resync.
@@ -827,6 +890,7 @@ impl<G: Game> Views<G> {
         self.overlay = overlay;
         self.audio = audio;
         self.saves = saves;
+        self.picture = picture;
         // After the views: they may just have opened a screen, or gone on from a load.
         if let Some(label) = &self.autosave {
             self.saves.autosave(snapshot.verified(), label());

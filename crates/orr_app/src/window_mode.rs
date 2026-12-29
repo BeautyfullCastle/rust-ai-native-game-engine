@@ -79,16 +79,14 @@ impl WindowMode {
         self.fixed_quality.or(self.choice.quality).unwrap_or(self.game_quality)
     }
 
-    /// The player pressed the quality key. Returns what it is to be.
-    pub(crate) fn next_quality(&mut self) -> Quality {
-        let next = self.quality().next();
+    /// The player chose this quality.
+    pub(crate) fn choose_quality(&mut self, quality: Quality) {
         if self.fixed_quality.is_some() {
-            self.fixed_quality = Some(next);
+            self.fixed_quality = Some(quality);
         } else {
-            self.choice.quality = Some(next);
+            self.choice.quality = Some(quality);
             self.write();
         }
-        next
     }
 
     pub(crate) fn is_key(&self, key: KeyCode) -> bool {
@@ -123,12 +121,10 @@ impl WindowMode {
         Ok(())
     }
 
-    /// The player pressed the key while the window was (`now`) on the whole screen or not. Returns what it is to
-    /// be. The window is asked, not this struct: the system can change it too (the green button of macOS).
-    pub(crate) fn toggle(&mut self, now: bool) -> bool {
-        self.choice.fullscreen = !now;
+    /// The player chose the whole screen or the window.
+    pub(crate) fn choose_fullscreen(&mut self, fullscreen: bool) {
+        self.choice.fullscreen = fullscreen;
         self.write();
-        self.choice.fullscreen
     }
 
     /// The window opened or its size changed.
@@ -220,21 +216,17 @@ mod tests {
         assert!(run(true).fullscreen() && !run(false).fullscreen(), "without a file the game decides");
         assert!(!path.exists(), "nothing was changed yet");
 
-        assert!(run(false).toggle(false));
+        run(false).choose_fullscreen(true);
         assert!(run(false).fullscreen());
-        assert!(!run(true).toggle(true));
+        run(true).choose_fullscreen(false);
         assert!(!run(true).fullscreen(), "the player wins over the game");
-        // The system took the window off the whole screen: the key brings it back.
-        let mut mode = run(false);
-        mode.toggle(false);
-        assert!(mode.toggle(false));
 
         for bad in ["", "orrery-window 2\nfullscreen on\n", "orrery-window 1\nfullscreen o", "orrery-window 1\nfullscreen maybe\n", "orrery-window 1\nfullscreen on\nsize 9x9\n", "orrery-window 1\nfullscreen on\nsize 800\n", "orrery-window 1\nfullscreen on\nmaximized off\n"] {
             std::fs::write(&path, bad).unwrap();
             assert!(!run(false).fullscreen() && run(true).fullscreen(), "{bad:?}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), bad, "left alone without a change");
         }
-        run(false).toggle(false);
+        run(false).choose_fullscreen(true);
         assert!(run(false).fullscreen(), "the next change replaces the bad file");
         let _ = std::fs::remove_file(path);
     }
@@ -260,10 +252,10 @@ mod tests {
         mode.settled((1920, 1050), true);
         assert!(run(false).maximized());
         assert_eq!(run(false).size(None), Some((1200, 700)));
-        mode.toggle(false);
+        mode.choose_fullscreen(true);
         let next = run(false);
         assert!(next.fullscreen() && next.maximized() && next.size(None) == Some((1200, 700)), "the key keeps the size");
-        mode.toggle(true);
+        mode.choose_fullscreen(false);
         mode.settled((1200, 700), false);
         assert!(!run(false).maximized());
 
@@ -294,13 +286,15 @@ mod tests {
             mode
         };
         assert_eq!(run(Quality::Medium, None).quality(), Quality::Medium, "a file of an older build: the game decides");
-        assert_eq!(run(Quality::Medium, None).next_quality(), Quality::Low);
+        run(Quality::Medium, None).choose_quality(Quality::Low);
         let next = run(Quality::High, None);
         assert_eq!((next.quality(), next.size(None)), (Quality::Low, Some((1200, 700))));
 
         let mut fixed = run(Quality::High, Some(Quality::High));
-        assert_eq!((fixed.quality(), fixed.next_quality(), fixed.quality()), (Quality::High, Quality::Medium, Quality::Medium));
-        fixed.toggle(false);
+        assert_eq!(fixed.quality(), Quality::High);
+        fixed.choose_quality(Quality::Medium);
+        assert_eq!(fixed.quality(), Quality::Medium);
+        fixed.choose_fullscreen(true);
         assert_eq!(run(Quality::High, None).quality(), Quality::Low, "the choice of the player stays");
 
         std::fs::write(&path, "orrery-window 1\nfullscreen on\nquality best\n").unwrap();
