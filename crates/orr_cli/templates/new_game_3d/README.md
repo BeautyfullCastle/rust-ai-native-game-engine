@@ -9,7 +9,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-Close the window or press Escape to quit. P (Start on a gamepad) pauses: on that screen R starts over, S saves the game, L loads a save, G opens full screen and quality, V sets the volume and C changes the keys. The last three are remembered.
+Close the window or press Escape to quit. P (Start on a gamepad) pauses: on that screen R starts over, S saves the game, L loads a save, G opens full screen and quality, V sets the volume of the music and the effects and C changes the keys. The last three are remembered.
 The game also saves by itself every 30 seconds and when the window closes: the last three of these are `auto`, `auto-2` and `auto-3` in the list of L.
 After the last gem, Enter plays again. F10 makes the graphics simpler for a slow computer (high, medium, low) and is remembered. To save a picture of the game after 60 ticks without playing:
 
@@ -93,6 +93,9 @@ Restart (`R` on the pause screen and after the last gem) only works in a game yo
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024. Windows and Linux with X11 show it.
 - `assets/pickup.wav` is the pickup sound (CC0, free to use): replace it with your own WAV or Ogg Vorbis file. For another sound add a
   `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.
+- `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
+  `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
+  the `theme` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.
 - A save holds the whole level as it was, so a change of `scenes/level.scene.yaml` shows in a new game, not in an old save.
   Raise `SAVE_VERSION` in `src/main.rs` when you add or change a component: the game then refuses the old saves with a clear message.
   The saves are in the folder `saves` next to `crash.txt` (see below). A networked game has none.

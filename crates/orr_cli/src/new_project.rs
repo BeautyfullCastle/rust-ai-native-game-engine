@@ -40,6 +40,8 @@ const TEMPLATES: &[Template] = &[
 ];
 /// The pickup sound of both templates: the CC0 one of the tutorial.
 const PICKUP_WAV: &[u8] = include_bytes!("../../../tutorial/star_pick/assets/pickup.wav");
+/// The music of both templates, CC0: `templates/make_theme_ogg.py` makes it.
+const THEME_OGG: &[u8] = include_bytes!("../templates/theme.ogg");
 const GITIGNORE: &str = "/target\n/dist\n";
 
 /// The profiles of the engine's root `Cargo.toml`: `iterate` inherits `release`, so both are needed.
@@ -205,6 +207,7 @@ fn project_files(name: &str, engine: &Path, template: &Template) -> Result<Vec<(
         ("scenes/level.scene.yaml", template.level.as_bytes().to_vec()),
         ("assets/icon.png", template.icon.to_vec()),
         ("assets/pickup.wav", PICKUP_WAV.to_vec()),
+        ("assets/theme.ogg", THEME_OGG.to_vec()),
         (".gitignore", GITIGNORE.as_bytes().to_vec()),
         ("README.md", template.readme.replace("{{name}}", name).into_bytes()),
     ];
