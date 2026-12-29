@@ -86,10 +86,17 @@ fn model_batch_paths<'a>(groups: &BTreeMap<&'a str, Vec<StaticInstance>>, is_loa
 }
 
 impl ModelScene {
-    pub(crate) fn new(rhi: Wgpu, format: TextureFormat) -> Result<Self, String> {
+    /// `settings`: the quality of the shapes (see [`ModelScene::set_settings`]).
+    pub(crate) fn new(rhi: Wgpu, format: TextureFormat, settings: Settings3D) -> Result<Self, String> {
         let composer = ImportedSceneRenderer::new(rhi.clone(), format).map_err(|e| e.to_string())?;
-        let shapes = Renderer3D::with_settings(rhi.clone(), format, Settings3D { msaa: 1, ..Settings3D::default() });
+        let shapes = Renderer3D::with_settings(rhi.clone(), format, Settings3D { msaa: 1, ..settings });
         Ok(Self { composer, shapes, rhi, format, renderers: BTreeMap::new(), last_error: None, dropped_instances: 0, was_dropping: false })
+    }
+
+    /// Another quality for the shapes; the loaded models stay. The composed pass always has one sample per pixel and
+    /// a shadow map of its own size, so only the detail of round shapes changes.
+    pub(crate) fn set_settings(&mut self, settings: Settings3D) {
+        self.shapes = Renderer3D::with_settings(self.rhi.clone(), self.format, Settings3D { msaa: 1, ..settings });
     }
 
     /// Draws the shapes of `list` and the `draws` into `view`.

@@ -1,13 +1,15 @@
-//! Window or whole screen, as the player chose it (see [`crate::App::fullscreen_key`]), and the size of the window.
+//! Window or whole screen, as the player chose it (see [`crate::App::fullscreen_key`]), the size of the window and
+//! the quality of the pictures (see [`crate::App::quality_key`]).
 //!
-//! The choice can be kept in a small text file, `window.txt`. The last two lines are there only after the player
-//! resized or maximized the window:
+//! The choice can be kept in a small text file, `window.txt`. The last three lines are there only after the player
+//! resized or maximized the window or chose a quality:
 //!
 //! ```text
 //! orrery-window 1
 //! fullscreen on
 //! size 1280x720
 //! maximized on
+//! quality low
 //! ```
 
 use std::time::{Duration, Instant};
@@ -15,6 +17,7 @@ use std::time::{Duration, Instant};
 use winit::keyboard::KeyCode;
 
 use crate::player_file::{Place, PlayerFile};
+use crate::quality::Quality;
 use crate::save::SaveError;
 
 const FILE: &str = "window.txt";
@@ -33,6 +36,8 @@ struct Choice {
     /// The size while not maximized and not on the whole screen; `None` until the player changed it.
     size: Option<(u32, u32)>,
     maximized: bool,
+    /// `None` until the player chose one.
+    quality: Option<Quality>,
 }
 
 #[derive(Debug, Default)]
@@ -47,12 +52,43 @@ pub(crate) struct WindowMode {
     /// The last settled size. The first one of a run is what the system made of the size that was asked for,
     /// not a choice of the player.
     seen: Option<(u32, u32)>,
+    quality_key: Option<KeyCode>,
+    /// What the game starts with when the player chose nothing yet.
+    game_quality: Quality,
+    /// The run was given a quality (`--quality`), or the player changed that one in this run.
+    fixed_quality: Option<Quality>,
 }
 
 impl WindowMode {
     /// `fullscreen` is what the game starts with when the player chose nothing yet.
     pub(crate) fn new(key: Option<KeyCode>, fullscreen: bool, fixed_size: bool) -> Self {
         Self { key, choice: Choice { fullscreen, ..Choice::default() }, fixed_size, ..Self::default() }
+    }
+
+    /// `game`: the quality to start with when the player chose nothing yet. `fixed`: the one of `--quality`.
+    pub(crate) fn with_quality(mut self, key: Option<KeyCode>, game: Quality, fixed: Option<Quality>) -> Self {
+        (self.quality_key, self.game_quality, self.fixed_quality) = (key, game, fixed);
+        self
+    }
+
+    pub(crate) fn is_quality_key(&self, key: KeyCode) -> bool {
+        self.quality_key == Some(key)
+    }
+
+    pub(crate) fn quality(&self) -> Quality {
+        self.fixed_quality.or(self.choice.quality).unwrap_or(self.game_quality)
+    }
+
+    /// The player pressed the quality key. Returns what it is to be.
+    pub(crate) fn next_quality(&mut self) -> Quality {
+        let next = self.quality().next();
+        if self.fixed_quality.is_some() {
+            self.fixed_quality = Some(next);
+        } else {
+            self.choice.quality = Some(next);
+            self.write();
+        }
+        next
     }
 
     pub(crate) fn is_key(&self, key: KeyCode) -> bool {
@@ -138,6 +174,9 @@ fn encode(choice: &Choice) -> String {
     if choice.maximized {
         text += "maximized on\n";
     }
+    if let Some(quality) = choice.quality {
+        text += &format!("quality {}\n", quality.name());
+    }
     text
 }
 
@@ -148,6 +187,7 @@ fn decode(text: &str) -> Result<Choice, String> {
         match line.split_once(' ') {
             Some(("fullscreen", value)) => choice.fullscreen = value == "on",
             Some(("maximized", value)) => choice.maximized = value == "on",
+            Some(("quality", value)) => choice.quality = Quality::from_name(value),
             Some(("size", value)) => {
                 choice.size = value
                     .split_once('x')
@@ -241,6 +281,31 @@ mod tests {
         assert!(fixed.size(None).is_none() && !fixed.maximized());
         fixed.resized(Instant::now());
         assert!(fixed.resized.is_none());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_quality_of_the_player_is_kept_beside_the_window_and_one_of_the_command_line_is_not() {
+        let path = std::env::temp_dir().join(format!("orr_app_window_quality_{}", std::process::id()));
+        std::fs::write(&path, "orrery-window 1\nfullscreen off\nsize 1200x700\n").unwrap();
+        let run = |game, fixed| {
+            let mut mode = WindowMode::new(None, false, false).with_quality(Some(KeyCode::F10), game, fixed);
+            mode.remember(Place::File(path.clone())).unwrap();
+            mode
+        };
+        assert_eq!(run(Quality::Medium, None).quality(), Quality::Medium, "a file of an older build: the game decides");
+        assert_eq!(run(Quality::Medium, None).next_quality(), Quality::Low);
+        let next = run(Quality::High, None);
+        assert_eq!((next.quality(), next.size(None)), (Quality::Low, Some((1200, 700))));
+
+        let mut fixed = run(Quality::High, Some(Quality::High));
+        assert_eq!((fixed.quality(), fixed.next_quality(), fixed.quality()), (Quality::High, Quality::Medium, Quality::Medium));
+        fixed.toggle(false);
+        assert_eq!(run(Quality::High, None).quality(), Quality::Low, "the choice of the player stays");
+
+        std::fs::write(&path, "orrery-window 1\nfullscreen on\nquality best\n").unwrap();
+        let bad = run(Quality::High, None);
+        assert_eq!((bad.quality(), bad.fullscreen()), (Quality::High, false), "a file is used as a whole or not at all");
         let _ = std::fs::remove_file(path);
     }
 

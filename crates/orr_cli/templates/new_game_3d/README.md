@@ -9,7 +9,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-Close the window or press Escape to quit. To save a picture of the game after 60 ticks without playing:
+Close the window or press Escape to quit. F10 makes the graphics simpler for a slow computer (high, medium, low) and is remembered. To save a picture of the game after 60 ticks without playing:
 
 ```sh
 cargo run --profile iterate -- --ticks 60 --screenshot shot.png
