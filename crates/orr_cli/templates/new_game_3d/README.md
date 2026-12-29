@@ -9,7 +9,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-Close the window or press Escape to quit. P (Start on a gamepad) pauses: on that screen R starts over, G opens full screen and quality, and V sets the volume.
+Close the window or press Escape to quit. P (Start on a gamepad) pauses: on that screen R starts over, G opens full screen and quality, V sets the volume and C changes the keys. All three are remembered.
 After the last gem, Enter plays again. F10 makes the graphics simpler for a slow computer (high, medium, low) and is remembered. To save a picture of the game after 60 ticks without playing:
 
 ```sh
@@ -87,7 +87,8 @@ Restart (`R` on the pause screen and after the last gem) only works in a game yo
 ## Change the rules
 
 - `src/main.rs` holds the whole game: the rules first, then the drawing.
-- `Screens` in `main` is the pause and win screen. `Screens::new` in place of `Screens::playing` adds a title screen.
+- `screens` in `src/main.rs` is the pause and win screen. `Screens::new` in place of `Screens::playing` adds a title screen.
+- When `read_input` reads a new key, add a `KeyRow` for it in `screens`, so that players can change it too.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024. Windows and Linux with X11 show it.
 - `assets/pickup.wav` is the pickup sound (CC0, free to use): replace it with your own WAV or Ogg Vorbis file. For another sound add a
   `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.

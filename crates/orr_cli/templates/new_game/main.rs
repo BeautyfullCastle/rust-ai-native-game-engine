@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, Labels,
-    RenderItem, SceneView, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2, View2D, ViewContext, Volume,
+    fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
+    Labels, RenderItem, SceneView, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2, View2D, ViewContext, Volume,
 };
 use orr_reflect::{Reflect, TypeRegistry};
 use orr_sim::{fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimContext, System, FP};
@@ -182,6 +182,26 @@ pub fn read_input(keys: &InputContext) -> Move {
     Move { dx: dx.clamp(-1, 1), dy: dy.clamp(-1, 1) }
 }
 
+/// The pause screen (P). On it G opens the graphics settings, V the sound settings and C the keys.
+/// `Screens::new` in place of `Screens::playing` starts with a title screen. `Labels` holds the words.
+/// The docs of `orr_app::Screens` list the other menus, such as the one for saves.
+pub fn screens() -> Screens {
+    let volume = SoundRow::new(Volume::Master, "VOLUME").sample("pickup");
+    // The keys the player can change. `read_input` keeps reading the ones written here; add a row for each key you add there.
+    // The arrow keys have no row, so they always work unless the player picks one for a row.
+    let keys = [
+        KeyRow::new(KeyCode::KeyW, "UP"),
+        KeyRow::new(KeyCode::KeyS, "DOWN"),
+        KeyRow::new(KeyCode::KeyA, "LEFT"),
+        KeyRow::new(KeyCode::KeyD, "RIGHT"),
+        KeyRow::pause(KeyCode::KeyP, "PAUSE"),
+    ];
+    Screens::playing(Labels::default())
+        .with_graphics(GraphicsWords::default())
+        .with_sound(&[volume], SoundWords::default())
+        .with_keys(&keys, KeyWords::default())
+}
+
 /// A data file of the game: next to the program (`orr pack`), else in the project folder (`cargo run`).
 /// `orr pack` copies the folders `scenes` and `assets`.
 fn data_file(path: &str) -> PathBuf {
@@ -195,10 +215,7 @@ fn data_file(path: &str) -> PathBuf {
 
 fn main() -> Result<(), orr_app::Error> {
     let level = data_file("scenes/level.scene.yaml");
-    // P pauses, and G on that screen opens the graphics settings. `Screens::new` starts with a title screen,
-    // V opens the sound settings. `Labels` holds the words. The docs of `orr_app::Screens` list the menus for keys and saves.
-    let volume = SoundRow::new(Volume::Master, "VOLUME").sample("pickup");
-    let screens = Screens::playing(Labels::default()).with_graphics(GraphicsWords::default()).with_sound(&[volume], SoundWords::default());
+    let screens = screens();
     let (for_input, for_pause, for_leave) = (screens.clone(), screens.clone(), screens.clone());
     App::<Collect>::new()
         .scene(level, scene_types)
@@ -208,6 +225,7 @@ fn main() -> Result<(), orr_app::Error> {
         })
         .input(move |keys, _slot| for_input.input(keys, read_input))
         .view(Look)
+        .remember_keys("{{name}}", &screens) // the keys the player chose, for the next run
         .scene_view(Hud(screens))
         .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
         .on_event_sound(|_: &Picked| Some("pickup"))

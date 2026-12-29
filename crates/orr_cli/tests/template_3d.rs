@@ -10,7 +10,7 @@
 mod game;
 
 use game::{Move, Picked, Roll, Score};
-use orr_app::{InputContext, PadAxis, PadEvent};
+use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, Screen};
 use orr_physics3d::{Body, Collider};
 use orr_reflect::{Scene, TypeRegistry};
 use orr_sim::{fp, FPVec3, PlayerSlot, Simulation, TickInputs, FP};
@@ -128,4 +128,18 @@ fn a_stick_pushed_up_rolls_away_from_the_camera() {
     assert_eq!(game::read_input(&keys), Move::default());
     keys.apply_pad(PadEvent::Axis { pad: 0, axis: PadAxis::LeftY, value: 1.0 });
     assert_eq!(game::read_input(&keys), Move { dx: 0, dz: -1 });
+}
+
+#[test]
+fn the_pause_screen_opens_the_keys_of_the_game() {
+    let screens = game::screens();
+    assert!(!screens.act(Action::Keys), "not while the game runs");
+    assert!(screens.pause() && screens.act(Action::Keys));
+    assert_eq!(screens.screen(), Screen::Keys);
+    let mut overlay = Overlay::default();
+    overlay.set_screen_size([1280.0, 720.0]);
+    screens.draw(&mut overlay);
+    let words: Vec<&str> = overlay.texts().iter().flat_map(|item| item.text.split_whitespace()).collect();
+    let rows: Vec<&str> = "FORWARD W BACK S LEFT A RIGHT D PAUSE P".split(' ').collect();
+    assert!(words.windows(rows.len()).any(|part| part == rows), "{words:?}");
 }
