@@ -1,11 +1,11 @@
-//! Move the blue square with the arrow keys or W A S D and collect the yellow coins.
+//! Move the blue square with the arrow keys, W A S D or a gamepad and collect the yellow coins.
 
 use std::path::PathBuf;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
     fp_to_f32, solid_quad, App, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, Labels,
-    RenderItem, SceneView, Screens, Shape, Style, Transform2, Vec2, View2D, ViewContext,
+    RenderItem, SceneView, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2, View2D, ViewContext, Volume,
 };
 use orr_reflect::{Reflect, TypeRegistry};
 use orr_sim::{fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimContext, System, FP};
@@ -46,12 +46,19 @@ pub struct Coin {
     pub value: u32,
 }
 
+/// Event: a coin was collected. The rules tell the window what happened, and the window plays the sound.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
+pub struct Picked {
+    pub value: u32,
+}
+
 pub struct Collect;
 
 impl Game for Collect {
     type Input = Move;
     type Command = ();
-    type Event = ();
+    type Event = Picked;
     type Config = ();
 
     fn register(builder: &mut ComponentRegistryBuilder) {
@@ -92,17 +99,18 @@ fn move_player(ctx: &mut SimContext<Collect>) {
 
 fn collect_coins(ctx: &mut SimContext<Collect>) {
     let coins: Vec<(Entity, Pos, u32)> = ctx.frame.query::<(&Pos, &Coin)>().map(|(entity, (pos, coin))| (entity, *pos, coin.value)).collect();
-    let mut taken: Vec<Entity> = Vec::new();
+    let mut taken: Vec<(Entity, u32)> = Vec::new();
     for (_, (pos, score)) in ctx.frame.query::<(&Pos, &mut Score)>() {
         for &(coin, at, value) in &coins {
             if (pos.x - at.x).abs() < REACH && (pos.y - at.y).abs() < REACH {
                 score.points += value;
-                taken.push(coin);
+                taken.push((coin, value));
             }
         }
     }
-    for coin in taken {
+    for (coin, value) in taken {
         ctx.frame.despawn(coin);
+        ctx.emit(Picked { value });
     }
 }
 
@@ -161,15 +169,17 @@ impl SceneView<Collect> for Hud {
             ctx.restart_game(); // back to the start of the level
         }
         self.0.serve_graphics(ctx);
+        self.0.serve_sound(ctx);
         self.0.draw(ctx.draw());
     }
 }
 
-fn read_keys(keys: &InputContext) -> Move {
-    Move {
-        dx: keys.axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]),
-        dy: keys.axis(&[KeyCode::KeyS, KeyCode::ArrowDown], &[KeyCode::KeyW, KeyCode::ArrowUp]),
-    }
+/// The keyboard, or the left stick or D-pad of the first gamepad.
+fn read_input(keys: &InputContext) -> Move {
+    let pad = keys.pad_stick(0);
+    let dx = pad.x + keys.axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]);
+    let dy = pad.y + keys.axis(&[KeyCode::KeyS, KeyCode::ArrowDown], &[KeyCode::KeyW, KeyCode::ArrowUp]);
+    Move { dx: dx.clamp(-1, 1), dy: dy.clamp(-1, 1) }
 }
 
 /// A data file of the game: next to the program (`orr pack`), else in the project folder (`cargo run`).
@@ -186,8 +196,9 @@ fn data_file(path: &str) -> PathBuf {
 fn main() -> Result<(), orr_app::Error> {
     let level = data_file("scenes/level.scene.yaml");
     // P pauses, and G on that screen opens the graphics settings. `Screens::new` starts with a title screen,
-    // and `Labels` holds the words. The docs of `orr_app::Screens` list the menus for sound, keys and saves.
-    let screens = Screens::playing(Labels::default()).with_graphics(GraphicsWords::default());
+    // V opens the sound settings. `Labels` holds the words. The docs of `orr_app::Screens` list the menus for keys and saves.
+    let volume = SoundRow::new(Volume::Master, "VOLUME").sample("pickup");
+    let screens = Screens::playing(Labels::default()).with_graphics(GraphicsWords::default()).with_sound(&[volume], SoundWords::default());
     let (for_input, for_pause, for_leave) = (screens.clone(), screens.clone(), screens.clone());
     App::<Collect>::new()
         .scene(level, scene_types)
@@ -195,9 +206,12 @@ fn main() -> Result<(), orr_app::Error> {
         .on_leave(move || {
             for_leave.pause(); // when the player goes to another window
         })
-        .input(move |keys, _slot| for_input.input(keys, read_keys))
+        .input(move |keys, _slot| for_input.input(keys, read_input))
         .view(Look)
         .scene_view(Hud(screens))
+        .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
+        .on_event_sound(|_: &Picked| Some("pickup"))
+        .remember_audio("{{name}}") // the volume, for the next run
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
         .remember_window("{{name}}") // the window size and full screen, for the next run

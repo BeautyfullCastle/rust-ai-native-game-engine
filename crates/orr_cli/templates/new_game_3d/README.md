@@ -1,6 +1,6 @@
 # {{name}}
 
-A small 3D physics game made with the Orrery engine. Roll the blue ball with the arrow keys or W A S D, push the crates around and collect the five gold gems.
+A small 3D physics game made with the Orrery engine. Roll the blue ball with the arrow keys, W A S D or a gamepad, push the crates around and collect the five gold gems.
 
 ## Run
 
@@ -9,7 +9,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-Close the window or press Escape to quit. P pauses: on that screen R starts over and G opens full screen and quality.
+Close the window or press Escape to quit. P (Start on a gamepad) pauses: on that screen R starts over, G opens full screen and quality, and V sets the volume.
 After the last gem, Enter plays again. F10 makes the graphics simpler for a slow computer (high, medium, low) and is remembered. To save a picture of the game after 60 ticks without playing:
 
 ```sh
@@ -89,6 +89,8 @@ Restart (`R` on the pause screen and after the last gem) only works in a game yo
 - `src/main.rs` holds the whole game: the rules first, then the drawing.
 - `Screens` in `main` is the pause and win screen. `Screens::new` in place of `Screens::playing` adds a title screen.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024. Windows and Linux with X11 show it.
+- `assets/pickup.wav` is the pickup sound (CC0, free to use): replace it with your own WAV or Ogg Vorbis file. For another sound add a
+  `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.
 - When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
   `~/.local/share/orrery/games/{{name}}` on Linux. Ask your players for this file; nothing is sent by itself.
 - Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.

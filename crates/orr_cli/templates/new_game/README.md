@@ -1,6 +1,6 @@
 # {{name}}
 
-A small 2D game made with the Orrery engine. Move the blue square with the arrow keys or W A S D and collect the yellow coins.
+A small 2D game made with the Orrery engine. Move the blue square with the arrow keys, W A S D or a gamepad and collect the yellow coins.
 
 ## Run
 
@@ -9,7 +9,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-P pauses the game. On that screen R starts over and G switches full screen, which is remembered. Escape quits.
+P (Start on a gamepad) pauses the game. On that screen R starts over, G switches full screen and V sets the volume. Both are remembered. Escape quits.
 To save a picture of the game after 240 ticks without playing:
 
 ```sh
@@ -72,6 +72,8 @@ Restart (`R` on the pause screen) only works in a game you play alone. For a net
 - `src/main.rs` holds the whole game: the rules first, then the drawing.
 - `Screens` in `main` is the pause screen. `Screens::new` in place of `Screens::playing` adds a title screen.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024. Windows and Linux with X11 show it.
+- `assets/pickup.wav` is the pickup sound (CC0, free to use): replace it with your own WAV or Ogg Vorbis file. For another sound add a
+  `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.
 - When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
   `~/.local/share/orrery/games/{{name}}` on Linux. Ask your players for this file; nothing is sent by itself.
 - Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.

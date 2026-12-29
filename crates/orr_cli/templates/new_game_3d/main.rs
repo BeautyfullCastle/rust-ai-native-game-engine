@@ -1,11 +1,11 @@
-//! Roll the blue ball with the arrow keys or W A S D, push the crates around and collect the gold gems.
+//! Roll the blue ball with the arrow keys, W A S D or a gamepad, push the crates around and collect the gold gems.
 
 use std::path::PathBuf;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
     fp_to_f32, fp_to_transform3, App, Camera3D, Extracted3, Extractor3, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, Labels,
-    RenderItem3, SceneView, Screens, Shape3, Style3, View3D, ViewContext,
+    RenderItem3, SceneView, Screens, Shape3, SoundRow, SoundWords, Style3, View3D, ViewContext, Volume,
 };
 use orr_physics3d::{Body, Collider, PhysicsSystem, BODY_STATIC, SHAPE_BOX, SHAPE_CAPSULE, SHAPE_SPHERE};
 use orr_reflect::TypeRegistry;
@@ -36,12 +36,20 @@ pub struct Score {
     pub gems: u32,
 }
 
+/// Event: a gem was collected. The rules tell the window what happened, and the window plays the sound.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
+pub struct Picked {
+    /// The score after this gem.
+    pub gems: u32,
+}
+
 pub struct Roll;
 
 impl Game for Roll {
     type Input = Move;
     type Command = ();
-    type Event = ();
+    type Event = Picked;
     type Config = ();
 
     fn register(builder: &mut ComponentRegistryBuilder) {
@@ -86,7 +94,10 @@ fn collect_gems(ctx: &mut SimContext<Roll>) {
         let touched = bodies.iter().any(|&(_, other, ball)| other == PLAYER_LAYER && (ball - at).length_sq() < REACH * REACH);
         if layer == GEM_LAYER && touched {
             ctx.frame.despawn(gem);
-            ctx.frame.singleton_mut::<Score>().gems += 1;
+            let score = ctx.frame.singleton_mut::<Score>();
+            score.gems += 1;
+            let gems = score.gems;
+            ctx.emit(Picked { gems });
         }
     }
 }
@@ -173,15 +184,17 @@ impl SceneView<Roll> for Hud {
             self.0.win(); // "YOU WIN" and play again; a game on a server only shows the text above
         }
         self.0.serve_graphics(ctx);
+        self.0.serve_sound(ctx);
         self.0.draw(ctx.draw());
     }
 }
 
-fn read_keys(keys: &InputContext) -> Move {
-    Move {
-        dx: keys.axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]),
-        dz: keys.axis(&[KeyCode::KeyW, KeyCode::ArrowUp], &[KeyCode::KeyS, KeyCode::ArrowDown]),
-    }
+/// The keyboard, or the left stick or D-pad of the first gamepad.
+fn read_input(keys: &InputContext) -> Move {
+    let pad = keys.pad_stick(0); // its y points up, away from the camera
+    let dx = pad.x + keys.axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]);
+    let dz = keys.axis(&[KeyCode::KeyW, KeyCode::ArrowUp], &[KeyCode::KeyS, KeyCode::ArrowDown]) - pad.y;
+    Move { dx: dx.clamp(-1, 1), dz: dz.clamp(-1, 1) }
 }
 
 /// A data file of the game: next to the program (`orr pack`), else in the project folder (`cargo run`).
@@ -198,8 +211,9 @@ fn data_file(path: &str) -> PathBuf {
 fn main() -> Result<(), orr_app::Error> {
     let level = data_file("scenes/level.scene.yaml");
     // P pauses, and G on that screen opens the graphics settings. `Screens::new` starts with a title screen,
-    // and `Labels` holds the words. The docs of `orr_app::Screens` list the menus for sound, keys and saves.
-    let screens = Screens::playing(Labels::default()).with_graphics(GraphicsWords::default());
+    // V opens the sound settings. `Labels` holds the words. The docs of `orr_app::Screens` list the menus for keys and saves.
+    let volume = SoundRow::new(Volume::Master, "VOLUME").sample("pickup");
+    let screens = Screens::playing(Labels::default()).with_graphics(GraphicsWords::default()).with_sound(&[volume], SoundWords::default());
     let (for_input, for_pause, for_leave) = (screens.clone(), screens.clone(), screens.clone());
     App::<Roll>::new()
         .scene(level, scene_types)
@@ -207,9 +221,12 @@ fn main() -> Result<(), orr_app::Error> {
         .on_leave(move || {
             for_leave.pause(); // when the player goes to another window
         })
-        .input(move |keys, _slot| for_input.input(keys, read_keys))
+        .input(move |keys, _slot| for_input.input(keys, read_input))
         .view3d(Look)
         .scene_view(Hud(screens))
+        .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
+        .on_event_sound(|_: &Picked| Some("pickup"))
+        .remember_audio("{{name}}") // the volume, for the next run
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
         .quality_key(KeyCode::F10) // simpler pictures for a slow computer
