@@ -10,7 +10,7 @@
 mod game;
 
 use game::{Coin, Collect, Move, Picked, Pos, Score};
-use orr_app::{InputContext, PadAxis, PadEvent};
+use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, Screen};
 use orr_reflect::{Scene, TypeRegistry};
 use orr_sim::{fp, PlayerSlot, Simulation, TickInputs};
 
@@ -81,4 +81,18 @@ fn the_left_stick_moves_the_player_like_the_keys() {
     let mut sim = start();
     tick(&mut sim, game::read_input(&keys));
     assert!(sim.frame().dense::<Pos>().1.iter().any(|pos| pos.x == fp!(-0.1) && pos.y == fp!(0.1)));
+}
+
+#[test]
+fn the_pause_screen_opens_the_keys_of_the_game() {
+    let screens = game::screens();
+    assert!(!screens.act(Action::Keys), "not while the game runs");
+    assert!(screens.pause() && screens.act(Action::Keys));
+    assert_eq!(screens.screen(), Screen::Keys);
+    let mut overlay = Overlay::default();
+    overlay.set_screen_size([1280.0, 720.0]);
+    screens.draw(&mut overlay);
+    let words: Vec<&str> = overlay.texts().iter().flat_map(|item| item.text.split_whitespace()).collect();
+    let rows: Vec<&str> = "UP W DOWN S LEFT A RIGHT D PAUSE P".split(' ').collect();
+    assert!(words.windows(rows.len()).any(|part| part == rows), "{words:?}");
 }

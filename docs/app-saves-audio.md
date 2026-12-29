@@ -222,7 +222,7 @@ screens.serve_sound(ctx);
 
 ## 키 바꾸기 화면
 
-같은 `Screens`에 한 줄을 더하면 플레이어가 게임 키를 바꿉니다(이슈 #106). 게임의 입력 함수는 고치지 않습니다. 플레이어가 고른 키는 `screens.input(..)`을 지날 때 원래 키로 바뀌어 보입니다.
+같은 `Screens`에 한 줄을 더하면 플레이어가 게임 키를 바꿉니다(이슈 #106). `orr new`로 만든 게임에는 들어 있습니다. 게임의 입력 함수는 고치지 않습니다. 플레이어가 고른 키는 `screens.input(..)`을 지날 때 원래 키로 바뀌어 보입니다.
 
 ```rust
 let screens = Screens::new(labels).with_keys(
