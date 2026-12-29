@@ -10,7 +10,8 @@ use std::process::{Command, Stdio};
 use orr_licenses::Notices;
 use serde_json::{json, Value as J};
 
-use crate::{args, exe_icon, out, CliErr};
+use crate::exe_version::{self, About};
+use crate::{args, exe_resources, out, CliErr};
 
 /// The project folders copied next to the program.
 const DATA_FOLDERS: [&str; 2] = ["assets", "scenes"];
@@ -46,7 +47,7 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
     let notices = read_licenses(&project)?;
     eprintln!("building '{name}' in release (a first build compiles the engine and takes several minutes)");
     let program = build(&project, &game)?;
-    let (files, bytes) = assemble(&project, &program, &notices, &dest, zip.as_deref())?;
+    let (files, bytes) = assemble(&project, &program, &game.about, &notices, &dest, zip.as_deref())?;
     if !notices.unknown.is_empty() {
         eprintln!("warning: no license text found for {}; add it to {LICENSES} before you share the game", notices.unknown.join(", "));
     }
@@ -114,6 +115,7 @@ fn cargo_error(e: std::io::Error) -> CliErr {
 /// What `pack` needs to know about the project.
 struct Game {
     program: String,
+    about: About,
     /// The folders of its path dependencies (the engine) and its build folder.
     engine: Vec<PathBuf>,
     target: Option<PathBuf>,
@@ -156,6 +158,7 @@ fn read_project(project: &Path) -> Result<Game, CliErr> {
             .map(|name| name.to_string())
             .ok_or_else(|| CliErr::Erp(format!("{shown} has several programs ({}); set default-run in its Cargo.toml", several.join(", ")))),
     }?;
+    let about = read_about(package, &program)?;
     // `<engine>/crates/<name>` stands for the whole engine folder.
     let engine = package["dependencies"]
         .as_array()
@@ -164,7 +167,28 @@ fn read_project(project: &Path) -> Result<Game, CliErr> {
         .filter_map(|d| d["path"].as_str().map(Path::new))
         .map(|path| path.parent().filter(|p| p.ends_with("crates")).and_then(Path::parent).unwrap_or(path).to_path_buf())
         .collect();
-    Ok(Game { program, engine, target: metadata["target_directory"].as_str().map(PathBuf::from) })
+    Ok(Game { program, about, engine, target: metadata["target_directory"].as_str().map(PathBuf::from) })
+}
+
+/// What the program file says about the game: `version` and `[package.metadata.orrery]` of its Cargo.toml.
+/// The authors are not used: they often hold a mail address.
+fn read_about(package: &J, program: &str) -> Result<About, CliErr> {
+    let text = |key: &str| match &package["metadata"]["orrery"][key] {
+        J::Null => Ok(None),
+        J::String(text) if (1..=exe_version::MAX_TEXT).contains(&text.chars().count()) && !text.contains(char::is_control) => {
+            Ok(Some(text.clone()))
+        }
+        _ => Err(CliErr::Erp(format!(
+            "'{key}' under [package.metadata.orrery] in Cargo.toml must be one line of 1 to {} characters",
+            exe_version::MAX_TEXT
+        ))),
+    };
+    Ok(About {
+        title: text("title")?.unwrap_or_else(|| program.to_string()),
+        version: package["version"].as_str().unwrap_or("0.0.0").to_string(),
+        company: text("company")?,
+        copyright: text("copyright")?,
+    })
 }
 
 /// The license notices of what the build links into the program.
@@ -267,7 +291,14 @@ fn refuse_existing(dest: &Path) -> Result<(), CliErr> {
 }
 
 /// Fills a temporary folder next to `dest` and renames it, so `dest` is never half made. The same goes for `zip`.
-fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path, zip: Option<&Path>) -> Result<(Vec<String>, u64), CliErr> {
+fn assemble(
+    project: &Path,
+    program: &Path,
+    about: &About,
+    notices: &Notices,
+    dest: &Path,
+    zip: Option<&Path>,
+) -> Result<(Vec<String>, u64), CliErr> {
     let failed = |what: &Path, e: std::io::Error| CliErr::Erp(format!("cannot pack {}: {e}", what.display()));
     let parent = dest.parent().ok_or_else(|| CliErr::Erp(format!("{} is not a usable output folder", dest.display())))?;
     fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
@@ -277,7 +308,7 @@ fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path, zip:
     let program_name = OsString::from(program.file_name().unwrap_or_default());
     let staged = stage.path().join(&program_name);
     fs::copy(program, &staged).map_err(|e| failed(program, e))?;
-    set_icon(&staged, &project.join(ICON)).map_err(|e| failed(&staged, e))?;
+    describe(&staged, about, &project.join(ICON)).map_err(|e| failed(&staged, e))?;
     bytes += fs::metadata(&staged).map_err(|e| failed(&staged, e))?.len();
     files.push(program_name.to_string_lossy().into_owned());
     for data in DATA_FOLDERS {
@@ -324,20 +355,25 @@ fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path, zip:
     Ok((files, bytes))
 }
 
-/// Gives a Windows program the picture as its icon. A game without that picture keeps the plain icon, and so does,
-/// with a warning, one that cannot take it: the game itself runs the same.
-fn set_icon(program: &Path, picture: &Path) -> std::io::Result<()> {
-    if !fs::symlink_metadata(picture).is_ok_and(|found| found.is_file()) {
-        return Ok(());
-    }
+/// Gives a Windows program its version information and, if the project has the picture, its icon. What it cannot take
+/// is left out with a warning: the game itself runs the same.
+fn describe(program: &Path, about: &About, picture: &Path) -> std::io::Result<()> {
     let mut bytes = fs::read(program)?;
-    if !exe_icon::is_windows_program(&bytes) {
+    if !exe_resources::is_windows_program(&bytes) {
         return Ok(());
     }
-    match exe_icon::add(&mut bytes, &fs::read(picture)?) {
+    let mut icons = Vec::new();
+    if fs::symlink_metadata(picture).is_ok_and(|found| found.is_file()) {
+        match exe_resources::icons(&fs::read(picture)?) {
+            Ok(made) => icons = made,
+            Err(why) => eprintln!("warning: the program file did not get {ICON} as its icon: {why}"),
+        }
+    }
+    let file = program.file_name().unwrap_or_default().to_string_lossy();
+    match exe_resources::add(&mut bytes, &icons, &exe_version::resource(about, &file)) {
         Ok(()) => fs::write(program, bytes),
         Err(why) => {
-            eprintln!("warning: the program file did not get {ICON} as its icon: {why}");
+            eprintln!("warning: the program file did not get its icon and version information: {why}");
             Ok(())
         }
     }
@@ -373,12 +409,14 @@ mod tests {
     #[test]
     fn only_a_windows_program_is_changed() {
         let tmp = tempfile::tempdir().unwrap();
+        let about = read_about(&json!({"version": "1.2.3"}), "game").unwrap();
+        assert_eq!((about.title.as_str(), about.version.as_str()), ("game", "1.2.3"));
         let (program, picture) = (tmp.path().join("game"), tmp.path().join("icon.png"));
         for content in [&b"\x7fELF and more"[..], b"MZ but damaged"] {
             fs::write(&program, content).unwrap();
-            set_icon(&program, &picture).unwrap(); // no picture
+            describe(&program, &about, &picture).unwrap(); // no picture
             fs::write(&picture, PICTURE).unwrap();
-            set_icon(&program, &picture).unwrap();
+            describe(&program, &about, &picture).unwrap();
             assert_eq!(fs::read(&program).unwrap(), content);
             fs::remove_file(&picture).unwrap();
         }

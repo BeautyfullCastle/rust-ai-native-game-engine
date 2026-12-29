@@ -98,6 +98,13 @@ Windows program in Explorer. A warning says why when it cannot: the picture is n
 program already has Windows resources from a build script. Explorer may show an older icon of the same
 path for a while.
 
+The properties of the Windows program (Details) and the task manager show the `version` of Cargo.toml
+and these optional texts of it, each one line of at most 255 characters:
+  [package.metadata.orrery]
+  title = \"My Game\"        (default: the program name)
+  company = \"My Studio\"
+  copyright = \"Copyright 2026 My Studio\"
+
 The packed game opens without a console window (`cargo run` keeps its console). If an orr_app game
 fails to start or panics, a message box shows why. Started from a terminal, its text goes to that
 terminal, but the shell does not wait for it: the prompt returns at once and the text follows it.

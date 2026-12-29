@@ -104,6 +104,16 @@ fn packs_the_program_and_data_and_never_overwrites() {
         assert_eq!(subsystem(&bytes), 2, "a console window would open");
     }
 
+    // A text Windows cannot show is found before the build.
+    let manifest = fs::read_to_string(game.join("Cargo.toml")).unwrap();
+    for (line, key) in [("title = \"\"", "title"), ("company = 5", "company"), ("copyright = \"a\\nb\"", "copyright")] {
+        write(&game.join("Cargo.toml"), &format!("{manifest}[package.metadata.orrery]\n{line}\n"));
+        let out = orr(&game, &["pack", "--out", "../other"], &[]);
+        assert_eq!(code(&out), 1, "{}", err(&out));
+        assert!(err(&out).contains(&format!("'{key}' under [package.metadata.orrery]")) && !err(&out).contains("building"), "{}", err(&out));
+    }
+    write(&game.join("Cargo.toml"), &manifest);
+
     fs::write(packed.join("scenes/level.scene.yaml"), "kept").unwrap();
     let out = orr(tmp.path(), &["pack", "게임 project", "--out", "받은 폴더/내 게임"], &[]);
     assert_eq!(code(&out), 1, "{}", err(&out));
@@ -304,10 +314,11 @@ fn packs_a_project_made_by_orr_new() {
     assert_no_private_text(licenses.as_bytes(), &[tmp.path(), &repo]);
     assert!(!err(&out).contains("no license text"), "{}", err(&out));
     let bytes = fs::read(packed.join(program("game"))).unwrap();
-    // Only `pack` adds this section; `src/exe_icon.rs` tests what is in it.
+    // Only `pack` adds this section; `src/exe_resources.rs` tests what is in it.
     #[cfg(windows)]
     {
-        assert!(!err(&out).contains("as its icon"), "{}", err(&out));
+        assert!(!err(&out).contains("warning: the program file"), "{}", err(&out));
+        assert!(holds(&bytes, "VS_VERSION_INFO"), "the program has no version");
         assert!(bytes[..1024].windows(8).any(|name| name == b".rsrc\0\0\0"), "the program has no icon");
     }
     assert_no_private_text(&bytes, &[tmp.path(), &repo]);

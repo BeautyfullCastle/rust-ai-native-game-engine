@@ -1,6 +1,7 @@
-//! The icon of a Windows program: what Explorer, shortcuts and the task bar show for the file.
+//! The resources of a Windows program: its icon, which Explorer, shortcuts and the task bar show for the file, and its
+//! version information (`exe_version`).
 //! Adds a resource section to a program that is already linked, so a game project needs no build script and no
-//! resource compiler. The same program and picture always give the same bytes.
+//! resource compiler. The same input always give the same bytes.
 
 /// The largest side in the picture, the limit of the window icon too.
 const MAX_SIDE: u32 = 1024;
@@ -11,6 +12,7 @@ const LARGEST_BITMAP: u32 = 64;
 
 const RT_ICON: u32 = 3;
 const RT_GROUP_ICON: u32 = 14;
+const RT_VERSION: u32 = 16;
 const ENGLISH_US: u32 = 0x409;
 const SUBFOLDER: u32 = 1 << 31;
 
@@ -35,23 +37,30 @@ pub fn is_windows_program(program: &[u8]) -> bool {
     program.starts_with(b"MZ")
 }
 
-/// Puts the PNG picture into the program as its icon. On an error the program is unchanged.
-pub fn add(program: &mut Vec<u8>, png: &[u8]) -> Result<(), String> {
+/// The icon in every size, small to large: the side and the content of each.
+pub type Icons = Vec<(u32, Vec<u8>)>;
+
+/// Makes the icon from a PNG picture.
+pub fn icons(png: &[u8]) -> Result<Icons, String> {
     let (side, pixels) = decode(png)?;
     let mut sides: Vec<u32> = SIDES.into_iter().filter(|s| *s <= side).collect();
     let largest = side.min(256);
     if sides.last() != Some(&largest) {
         sides.push(largest);
     }
-    let icons = sides
+    sides
         .into_iter()
         .map(|to| {
             let small = shrink(&pixels, side, to);
             let bytes = if to <= LARGEST_BITMAP { bitmap(&small, to) } else { encode(&small, to)? };
             Ok((to, bytes))
         })
-        .collect::<Result<Vec<_>, String>>()?;
-    add_section(program, |address| resources(&icons, address))
+        .collect()
+}
+
+/// Puts the icon (none if empty) and the version information into the program. On an error the program is unchanged.
+pub fn add(program: &mut Vec<u8>, icons: &Icons, version: &[u8]) -> Result<(), String> {
+    add_section(program, |address| resources(icons, version, address))
 }
 
 /// The side and the RGBA pixels of a square picture.
@@ -140,7 +149,7 @@ fn bitmap(rgba: &[u8], side: u32) -> Vec<u8> {
 }
 
 /// The content of a resource section at `address`: type, then number, then language, then the data.
-fn resources(icons: &[(u32, Vec<u8>)], address: u32) -> Vec<u8> {
+fn resources(icons: &Icons, version: &[u8], address: u32) -> Vec<u8> {
     let mut group = Vec::new();
     put16(&mut group, &[0, 1, icons.len() as u16]);
     for (number, (side, bytes)) in (1u16..).zip(icons) {
@@ -150,12 +159,20 @@ fn resources(icons: &[(u32, Vec<u8>)], address: u32) -> Vec<u8> {
         put32(&mut group, &[bytes.len() as u32]);
         put16(&mut group, &[number]);
     }
-    let data: Vec<&[u8]> = icons.iter().map(|(_, bytes)| bytes.as_slice()).chain([group.as_slice()]).collect();
+    // Windows searches the types by halves, so they stay in this order. The numbers of each start at 1.
+    let types: Vec<(u32, Vec<&[u8]>)> = [
+        (RT_ICON, icons.iter().map(|(_, bytes)| bytes.as_slice()).collect()),
+        (RT_GROUP_ICON, if icons.is_empty() { Vec::new() } else { vec![group.as_slice()] }),
+        (RT_VERSION, vec![version]),
+    ]
+    .into_iter()
+    .filter(|(_, items): &(u32, Vec<&[u8]>)| !items.is_empty())
+    .collect();
+    let data: Vec<&[u8]> = types.iter().flat_map(|(_, items)| items.iter().copied()).collect();
 
     let folder = |entries: usize| 16 + 8 * entries as u32;
-    let icon_folder = folder(2);
-    let group_folder = icon_folder + folder(icons.len());
-    let languages = group_folder + folder(1);
+    let numbers = folder(types.len());
+    let languages = numbers + types.iter().map(|(_, items)| folder(items.len())).sum::<u32>();
     let entries = languages + folder(1) * data.len() as u32;
     let first = entries + 16 * data.len() as u32;
 
@@ -165,10 +182,22 @@ fn resources(icons: &[(u32, Vec<u8>)], address: u32) -> Vec<u8> {
         put16(out, &[0, entries.len() as u16]);
         entries.iter().for_each(|(id, at)| put32(out, &[*id, *at]));
     };
-    let language = |index: usize| SUBFOLDER | (languages + folder(1) * index as u32);
-    put_folder(&mut out, &[(RT_ICON, SUBFOLDER | icon_folder), (RT_GROUP_ICON, SUBFOLDER | group_folder)]);
-    put_folder(&mut out, &(0..icons.len()).map(|i| (i as u32 + 1, language(i))).collect::<Vec<_>>());
-    put_folder(&mut out, &[(1, language(icons.len()))]);
+    let mut at = numbers;
+    let mut listed = Vec::new();
+    for (kind, items) in &types {
+        listed.push((*kind, SUBFOLDER | at));
+        at += folder(items.len());
+    }
+    put_folder(&mut out, &listed);
+    let mut at = languages;
+    for (_, items) in &types {
+        let mut listed = Vec::new();
+        for number in 1..=items.len() as u32 {
+            listed.push((number, SUBFOLDER | at));
+            at += folder(1);
+        }
+        put_folder(&mut out, &listed);
+    }
     for index in 0..data.len() as u32 {
         put_folder(&mut out, &[(ENGLISH_US, entries + 16 * index)]);
     }
@@ -200,7 +229,7 @@ fn add_section(program: &mut Vec<u8>, content: impl FnOnce(u32) -> Vec<u8>) -> R
         return Err(DAMAGED.into());
     }
     if get32(optional + RESOURCES)? != 0 {
-        return Err("the program has Windows resources of its own; set the icon where those are made".into());
+        return Err("the program has Windows resources of its own; set the icon and the version where those are made".into());
     }
     if get32(optional + SIGNATURE)? != 0 {
         return Err("the program is signed".into());
@@ -253,11 +282,11 @@ fn add_section(program: &mut Vec<u8>, content: impl FnOnce(u32) -> Vec<u8>) -> R
     Ok(())
 }
 
-fn put16(out: &mut Vec<u8>, values: &[u16]) {
+pub fn put16(out: &mut Vec<u8>, values: &[u16]) {
     values.iter().for_each(|v| out.extend(v.to_le_bytes()));
 }
 
-fn put32(out: &mut Vec<u8>, values: &[u32]) {
+pub fn put32(out: &mut Vec<u8>, values: &[u32]) {
     values.iter().for_each(|v| out.extend(v.to_le_bytes()));
 }
 
@@ -299,6 +328,12 @@ mod tests {
         encode(&[200, 100, 50, 255].repeat((side * side) as usize), side).unwrap()
     }
 
+    const VERSION: &[u8] = b"version";
+
+    fn add_picture(program: &mut Vec<u8>, png: &[u8]) -> Result<(), String> {
+        add(program, &icons(png)?, VERSION)
+    }
+
     /// The data of a resource, found as Windows does: by type, number and any language.
     fn resource(bytes: &[u8], kind: usize, number: usize) -> Vec<u8> {
         let table = 0x98 + 240 + SECTION_HEADER;
@@ -319,7 +354,7 @@ mod tests {
     fn a_program_gets_the_icon_in_every_size() {
         let before = program();
         let mut after = before.clone();
-        add(&mut after, &picture(300)).unwrap();
+        add_picture(&mut after, &picture(300)).unwrap();
         assert_eq!(after[0x86], 2, "one more section");
         let optional = 0x98;
         let table = optional + 240 + SECTION_HEADER;
@@ -350,16 +385,27 @@ mod tests {
             }
         }
 
+        assert_eq!(resource(&after, RT_VERSION as usize, 1), VERSION);
+
         let mut again = before;
-        add(&mut again, &picture(300)).unwrap();
+        add_picture(&mut again, &picture(300)).unwrap();
         assert!(again == after, "the same input gives the same bytes");
+    }
+
+    #[test]
+    fn a_program_without_a_picture_gets_its_version() {
+        let mut bytes = program();
+        add(&mut bytes, &Vec::new(), VERSION).unwrap();
+        assert_eq!(resource(&bytes, RT_VERSION as usize, 1), VERSION);
+        let start = get(&bytes, 0x98 + 240 + SECTION_HEADER + 20);
+        assert_eq!(bytes[start + 14], 1, "no empty folder for the icon");
     }
 
     #[test]
     fn a_small_picture_is_not_scaled_up() {
         for (side, wanted) in [(8, vec![8]), (16, vec![16]), (128, vec![16, 24, 32, 48, 64, 128]), (256, SIDES.to_vec())] {
             let mut bytes = program();
-            add(&mut bytes, &picture(side)).unwrap();
+            add_picture(&mut bytes, &picture(side)).unwrap();
             let group = resource(&bytes, RT_GROUP_ICON as usize, 1);
             let sides: Vec<u8> = group[6..].chunks_exact(14).map(|entry| entry[0]).collect();
             assert_eq!(sides, wanted.into_iter().map(|s| s as u8).collect::<Vec<_>>(), "{side}");
@@ -382,7 +428,7 @@ mod tests {
             let mut bytes = program();
             change(&mut bytes);
             let before = bytes.clone();
-            let error = add(&mut bytes, png).unwrap_err();
+            let error = add_picture(&mut bytes, png).unwrap_err();
             assert!(error.contains(why), "{error}");
             assert!(bytes == before);
         };
