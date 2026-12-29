@@ -65,17 +65,23 @@ Examples:
     ),
     (
         "pack",
-        "orr pack [<project folder>] [--out <folder>]",
-        "orr pack [<project folder>] [--out <folder>]
+        "orr pack [<project folder>] [--out <folder>] [--zip]",
+        "orr pack [<project folder>] [--out <folder>] [--zip]
 
 Builds a game project (a package that depends on orr_app) in release and writes a new folder
 with the program and the project's `assets` and `scenes` folders. No host is needed.
   <project folder>  default: the current folder
   --out FOLDER      default: <project>/dist/<program name>; an existing path is refused
+  --zip             also write <folder>.zip next to the folder: one file to send or upload
 
 Give the whole folder to the player, who double-clicks the program. Put every file the game reads
 while it runs under `assets` or `scenes`, and open it relative to the program's folder, as
 `data_file` in an `orr new` project does. Nothing else of the project is copied.
+
+The ZIP file holds the same files inside one folder, and the program can still be run after a player
+unpacks it on Linux. Players must unpack it first: a game started inside the ZIP window of Windows does
+not find its data. The same files give the same bytes. Empty folders are
+left out. The limits are 4 GB and 65,534 files.
 
 The folder `licenses` holds the license texts of the engine, of every crate in the program and of the
 Rust standard library. Most of these licenses require that players get them, so leave it in place.
@@ -103,10 +109,11 @@ one. The player needs the same or a newer glibc, the libraries libasound.so.2, l
 X11, libxkbcommon-x11.so.0 (most desktops have them), and a Vulkan driver. Started without a terminal,
 a failing orr_app game shows why in a dialog, if zenity, kdialog or notify-send is installed.
 
---json prints {\"folder\", \"program\", \"files\", \"bytes\"}; cargo's progress and errors go to stderr.
+--json prints {\"folder\", \"program\", \"files\", \"bytes\"}, and \"zip\" with --zip; cargo's progress and errors go to stderr.
 
 Examples:
   orr pack
+  orr pack --zip
   orr pack C:\\Games\\my_game --out \"C:\\Games\\My Game\"",
     ),
     (

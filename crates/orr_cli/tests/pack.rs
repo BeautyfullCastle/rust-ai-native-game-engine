@@ -3,6 +3,7 @@
 #![allow(clippy::disallowed_types)]
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -108,6 +109,83 @@ fn packs_the_program_and_data_and_never_overwrites() {
     assert_eq!(code(&out), 1, "{}", err(&out));
     assert!(err(&out).contains("already exists"), "{}", err(&out));
     assert_eq!(fs::read_to_string(packed.join("scenes/level.scene.yaml")).unwrap(), "kept");
+}
+
+/// One file of a ZIP: name, Unix mode, content. Read back by the central directory, as unpackers do.
+fn unzip(bytes: &[u8]) -> Vec<(String, u32, Vec<u8>)> {
+    let u16_at = |at: usize| usize::from(u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()));
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let end = bytes.len() - 22;
+    assert_eq!(u32_at(end), 0x0605_4b50);
+    let mut at = u32_at(end + 16);
+    assert_eq!(at + u32_at(end + 12), end, "the directory ends where the end record starts");
+    let files = (0..u16_at(end + 10)).map(|_| {
+        assert_eq!(u32_at(at), 0x0201_4b50);
+        assert_eq!(u16_at(at + 8), 1 << 11, "the names are UTF-8");
+        let (packed, size, name) = (u32_at(at + 20), u32_at(at + 24), u16_at(at + 28));
+        let local = u32_at(at + 42);
+        assert_eq!(u32_at(local), 0x0403_4b50);
+        assert_eq!(bytes[local + 4..local + 30], bytes[at + 6..at + 32], "both headers agree");
+        assert_eq!(bytes[local + 30..local + 30 + name], bytes[at + 46..at + 46 + name]);
+        let data = &bytes[local + 30 + name..local + 30 + name + packed];
+        let mut content = Vec::new();
+        flate2::read::DeflateDecoder::new(data).read_to_end(&mut content).unwrap();
+        let mut crc = flate2::Crc::new();
+        crc.update(&content);
+        assert_eq!((content.len(), crc.sum() as usize), (size, u32_at(at + 16)));
+        let file = (String::from_utf8(bytes[at + 46..at + 46 + name].to_vec()).unwrap(), (u32_at(at + 38) >> 16) as u32, content);
+        at += 46 + name;
+        file
+    });
+    files.collect()
+}
+
+#[test]
+fn zip_holds_the_same_files_and_is_repeatable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let game = tmp.path().join("game");
+    stand_in(&game, "fn main() {}\n");
+    write(&game.join("scenes/레벨 1.scene.yaml"), "one");
+    write(&game.join("assets/empty.txt"), "");
+    write(&game.join("assets/big.txt"), &"0123456789".repeat(30_000)); // more than one read
+    // The dot is part of the folder name, not an extension.
+    let out = orr(&game, &["pack", "--zip", "--out", "../a/내 게임 1.2", "--json"], &[]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    let folder = tmp.path().join("a/내 게임 1.2");
+    let zip = tmp.path().join("a/내 게임 1.2.zip");
+    assert_eq!(names(&tmp.path().join("a")), ["내 게임 1.2", "내 게임 1.2.zip"], "no temporary file is left");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(json["zip"].as_str().unwrap().ends_with("내 게임 1.2.zip"), "{json}");
+    let bytes = fs::read(&zip).unwrap();
+    let files = unzip(&bytes);
+    let listed: Vec<String> = json["files"].as_array().unwrap().iter().map(|f| format!("내 게임 1.2/{}", f.as_str().unwrap())).collect();
+    assert_eq!(files.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), listed);
+    for (name, mode, content) in &files {
+        assert!(*content == fs::read(tmp.path().join("a").join(name)).unwrap(), "{name} differs");
+        let runs = name.ends_with(&format!("/{}", program("tiny")));
+        assert_eq!(*mode, if runs { 0o100_755 } else { 0o100_644 }, "{name}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode(&zip), mode(&folder.join("licenses/LICENSES.txt")), "others may read it like any new file");
+    }
+
+    // An older ZIP is kept, and is noticed before the build.
+    fs::remove_dir_all(&folder).unwrap();
+    fs::write(&zip, "kept").unwrap();
+    let out = orr(&game, &["pack", "--zip", "--out", "../a/내 게임 1.2"], &[]);
+    assert_eq!(code(&out), 1);
+    assert!(err(&out).contains("1.2.zip already exists") && !err(&out).contains("building"), "{}", err(&out));
+    assert_eq!(fs::read_to_string(&zip).unwrap(), "kept");
+    assert!(!folder.exists());
+
+    fs::remove_file(&zip).unwrap();
+    let out = orr(&game, &["pack", "--zip", "--out", "../a/내 게임 1.2"], &[]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("who unpacks it and double-clicks"));
+    assert!(fs::read(&zip).unwrap() == bytes, "the same files give the same bytes");
 }
 
 #[test]
