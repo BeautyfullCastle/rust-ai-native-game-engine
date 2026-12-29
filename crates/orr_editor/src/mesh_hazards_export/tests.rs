@@ -70,7 +70,7 @@ impl Fixture {
     }
 }
 #[test]
-fn roundtrip_exact_three_files_for_both_runtime_platforms() {
+fn roundtrip_exact_three_files_and_licenses_for_both_runtime_platforms() {
     for platform in [RuntimePlatform::WindowsX86_64, RuntimePlatform::LinuxX86_64] {
         let fixture = Fixture::new(platform);
         let dest = fixture.root.join("Game with spaces & Unicode 한글");
@@ -87,10 +87,17 @@ fn roundtrip_exact_three_files_for_both_runtime_platforms() {
             fs::read(&bundle.runtime).unwrap(),
             fs::read(&fixture.runtime).unwrap()
         );
-        assert_eq!(fs::read_dir(&dest).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 4);
         assert!(fixture.export(&dest, true).is_err());
         assert_eq!(open_bundle(&dest).unwrap(), bundle);
     }
+}
+#[test]
+fn license_notices_are_exported_and_cannot_be_left_out_or_changed() {
+    let fixture = Fixture::new(RuntimePlatform::LinuxX86_64);
+    let dest = fixture.root.join("game");
+    let receipt = fixture.export(&dest, true).unwrap();
+    crate::mesh_export::tests::check_notices(&dest, &receipt.manifest, &|| open_bundle(&dest).map(|_| ()));
 }
 #[test]
 fn trust_and_changed_checksum_refuse_before_writes() {
@@ -241,7 +248,7 @@ fn malformed_runtime_never_publishes_or_leaves_staging() {
     let fixture = Fixture::new(RuntimePlatform::LinuxX86_64);
     fs::write(
         &fixture.runtime,
-        b"not an executable ORR_MESH_HAZARDS_PLAYER_V1",
+        b"not an executable ORR_MESH_HAZARDS_PLAYER_V2",
     )
     .unwrap();
     assert!(fixture.export(&fixture.root.join("out"), true).is_err());
@@ -336,9 +343,14 @@ fn published_stage_releases_old_path_before_bundle_revalidation() {
         .tempdir_in(&fixture.root)
         .unwrap();
     let former = stage.path().to_path_buf();
-    for entry in fs::read_dir(&original).unwrap() {
-        let entry = entry.unwrap();
-        fs::copy(entry.path(), stage.path().join(entry.file_name())).unwrap();
+    fs::create_dir(stage.path().join("licenses")).unwrap();
+    for folder in ["", "licenses"] {
+        for entry in fs::read_dir(original.join(folder)).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().is_file() {
+                fs::copy(entry.path(), stage.path().join(folder).join(entry.file_name())).unwrap();
+            }
+        }
     }
     let published = fixture.root.join("published");
     assert_eq!(io::publish_stage(stage, &published).unwrap(), former);
@@ -419,7 +431,7 @@ impl Fixture {
 }
 
 #[test]
-fn camera_v2_rebinds_only_exported_copy_and_relocates_exact_four_files() {
+fn camera_v2_rebinds_only_exported_copy_and_relocates_exact_four_files_and_licenses() {
     for platform in [RuntimePlatform::LinuxX86_64, RuntimePlatform::WindowsX86_64] {
         let fixture = Fixture::new(platform);
         let source_bytes = fixture.add_camera(platform);
@@ -429,7 +441,7 @@ fn camera_v2_rebinds_only_exported_copy_and_relocates_exact_four_files() {
             serde_json::from_slice(&fs::read(&receipt.manifest).unwrap()).unwrap();
         assert_eq!(manifest["schema"], 2);
         assert_eq!(manifest["camera"]["name"], CAMERA_FILENAME);
-        assert_eq!(fs::read_dir(&destination).unwrap().count(), 4);
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 5);
         assert_eq!(fs::read(fixture.camera_path()).unwrap(), source_bytes);
         let camera_bytes = fs::read(destination.join(CAMERA_FILENAME)).unwrap();
         assert_ne!(camera_bytes, source_bytes);

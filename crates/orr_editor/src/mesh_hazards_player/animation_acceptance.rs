@@ -174,7 +174,7 @@ fn scenario(native: bool) {
     assert!(bundle.animation_sha256.is_some());
     assert_eq!(bundle.animation_sha256, receipt.animation_sha256);
     let before = inventory(&relocated);
-    assert_eq!(before.len(), 4);
+    assert_eq!(before.len(), 5);
     let mut editor = Editor::open_game(&bundle.scene, EditorGame::MeshHazardsV1).unwrap();
     editor.sync();
     let mut animation = crate::mesh_animation_panel::Panel::default();

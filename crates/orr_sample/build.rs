@@ -3,7 +3,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     #[cfg(feature = "project-export")]
-    if let Err(error) = orr_licenses::for_exported_players() {
+    if let Err(error) = orr_licenses::for_exported_players(&[]) {
         panic!("cannot collect the license notices for exported games: {error}");
     }
 }

@@ -746,6 +746,7 @@ fn export_if_requested(
         format!("{scene_name}.mesh-animation.json"),
         format!("{scene_name}.mesh-lighting.json"),
         format!("{scene_name}.mesh-hud.json"),
+        "licenses".to_owned(),
         "orr.mesh-bundle.json".to_owned(),
         "orr_mesh_player.exe".to_owned(),
     ]);
@@ -753,10 +754,10 @@ fn export_if_requested(
         .unwrap()
         .map(|entry| entry.unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(export_entries.len(), 9);
+    assert_eq!(export_entries.len(), 10);
     assert!(export_entries
         .iter()
-        .all(|entry| entry.file_type().unwrap().is_file()));
+        .all(|entry| entry.file_type().unwrap().is_file() || entry.file_name() == "licenses"));
     let actual_files = export_entries
         .into_iter()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())

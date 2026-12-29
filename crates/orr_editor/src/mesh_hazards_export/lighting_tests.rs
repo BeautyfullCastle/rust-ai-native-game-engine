@@ -145,7 +145,7 @@ fn lighting_roundtrips_all_attachment_combinations_without_changing_legacy_schem
                         );
                         assert_eq!(
                             fs::read_dir(&dest).unwrap().count(),
-                            3 + usize::from(camera) + usize::from(art) + usize::from(lighting)
+                            4 + usize::from(camera) + usize::from(art) + usize::from(lighting)
                         );
                         assert_eq!(fs::read(&f.scene).unwrap(), source_scene);
                         assert_eq!(capture_sources(&f.scene).unwrap(), source_attachments);

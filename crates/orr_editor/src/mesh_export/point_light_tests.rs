@@ -1,7 +1,7 @@
 use super::*;
 fn point_runtime() -> Vec<u8> {
     runtime_with_mission_marker(test_runtime_with_sections(&[
-        (b".orrmesh", b"ORR_MESH_PLAYER_V1"),
+        (b".orrmesh", b"ORR_MESH_PLAYER_V2"),
         (b".orrlit\0", b"ORR_MESH_LIGHTING_V1"),
         (b".orrpntl", b"ORR_MESH_POINT_LIGHT_V1"),
     ]))

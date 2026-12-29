@@ -541,6 +541,7 @@ fn export_bundle(
         .collect::<Vec<_>>();
     names.sort();
     let mut expected = vec![
+        "licenses".to_owned(),
         "orr.mesh-bundle.json".to_owned(),
         scene_name,
         animation_name,

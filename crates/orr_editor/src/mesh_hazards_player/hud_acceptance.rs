@@ -326,7 +326,7 @@ fn scenario(gpu: bool, native: bool) {
         .query_by_label_contains("Player was not launched.")
         .is_some());
     let staged_before = inventory(&staging);
-    assert_eq!(staged_before.len(), 4);
+    assert_eq!(staged_before.len(), 5);
     if gpu {
         capture_frame(&mut fresh, &evidence, "03-editor-export-complete.png");
     }

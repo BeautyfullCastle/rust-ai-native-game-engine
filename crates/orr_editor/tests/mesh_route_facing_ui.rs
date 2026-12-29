@@ -498,6 +498,7 @@ fn export_bundle(
             "{}.mesh-animation.json",
             fixture.scene.file_name().unwrap().to_string_lossy()
         ),
+        "licenses".into(),
         "orr.mesh-bundle.json".into(),
         "orr_mesh_player.exe".into(),
     ];

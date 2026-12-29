@@ -505,6 +505,7 @@ fn mesh_game_hud_applies_renders_saves_reopens_and_exports() {
         .collect::<Vec<_>>();
     export_names.sort();
     let mut expected_names = vec![
+        "licenses".to_owned(),
         "orr.mesh-bundle.json".to_owned(),
         "orr_mesh_player.exe".to_owned(),
         scene_name.clone(),

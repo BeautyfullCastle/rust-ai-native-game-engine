@@ -692,6 +692,7 @@ fn raw_glb_is_cooked_staged_saved_reopened_played_and_exported_without_sources()
     export_names.sort();
     let mut expected = vec![
         scene_name.into_owned(),
+        "licenses".into(),
         "orr.mesh-bundle.json".into(),
         "orr_mesh_player.exe".into(),
     ];

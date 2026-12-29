@@ -75,7 +75,7 @@ fn legacy_test_runtime() -> Vec<u8> {
     bytes[0x158..0x15c].copy_from_slice(&64u32.to_le_bytes());
     bytes[0x15c..0x160].copy_from_slice(&0x180u32.to_le_bytes());
     bytes[0x16c..0x170].copy_from_slice(&0x4000_0040u32.to_le_bytes());
-    bytes[0x180..0x180 + b"ORR_MESH_PLAYER_V1".len()].copy_from_slice(b"ORR_MESH_PLAYER_V1");
+    bytes[0x180..0x180 + b"ORR_MESH_PLAYER_V2".len()].copy_from_slice(b"ORR_MESH_PLAYER_V2");
     bytes
 }
 
@@ -97,7 +97,7 @@ fn runtime_with_mission_marker(bytes: Vec<u8>) -> Vec<u8> {
 
 fn test_runtime_with_input() -> Vec<u8> {
     let bytes = test_runtime_with_sections(&[
-        (b".orrmesh", b"ORR_MESH_PLAYER_V1"),
+        (b".orrmesh", b"ORR_MESH_PLAYER_V2"),
         (b".orrctrl", b"ORR_MESH_INPUT_V1"),
     ]);
     runtime_with_mission_marker(bytes)
@@ -105,7 +105,7 @@ fn test_runtime_with_input() -> Vec<u8> {
 
 fn test_runtime_with_lighting() -> Vec<u8> {
     let bytes = test_runtime_with_sections(&[
-        (b".orrmesh", b"ORR_MESH_PLAYER_V1"),
+        (b".orrmesh", b"ORR_MESH_PLAYER_V2"),
         (b".orrlit\0", b"ORR_MESH_LIGHTING_V1"),
     ]);
     runtime_with_mission_marker(bytes)
@@ -195,7 +195,7 @@ fn section_payload(bytes: &[u8], name: &[u8; 8]) -> usize {
 
 fn test_runtime_with_all_presentations() -> Vec<u8> {
     let sections: [(&[u8; 8], &[u8]); 8] = [
-        (b".orrmesh", b"ORR_MESH_PLAYER_V1"),
+        (b".orrmesh", b"ORR_MESH_PLAYER_V2"),
         (b".orrprop", b"ORR_MESH_PROPS_V1"),
         (b".orrrot\0", b"ORR_MESH_ROTATION_V1"),
         (b".orrcam\0", b"ORR_MESH_CAMERA_V1"),
@@ -254,7 +254,7 @@ fn complete_presentation_bundles_admit_seven_and_eight_files_but_no_extra_invent
         export(&scene, checksum, &destination, &runtime).unwrap();
         assert_eq!(
             fs::read_dir(&destination).unwrap().count(),
-            if include_lighting { 8 } else { 7 }
+            if include_lighting { 9 } else { 8 }
         );
         let reopened = open_bundle(&destination).unwrap();
         assert_eq!(reopened.checksum, checksum);
@@ -291,7 +291,7 @@ fn lighting_bundle_requires_an_explicit_runtime_marker_and_preserves_source_free
         receipt.lighting_sha256,
         Some(super::digest(&lighting_bytes))
     );
-    assert_eq!(fs::read_dir(&destination).unwrap().count(), 4);
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 5);
     let copied_lighting = destination.join("walk.scene.yaml.mesh-lighting.json");
     assert_eq!(fs::read(&copied_lighting).unwrap(), lighting_bytes);
     let admitted = open_bundle(&destination).unwrap();
@@ -424,7 +424,7 @@ fn lighting_capability_cannot_be_advertised_by_an_unsectioned_or_shifted_marker(
 
 fn test_runtime_with_props() -> Vec<u8> {
     runtime_with_mission_marker(test_runtime_with_sections(&[
-        (b".orrmesh", b"ORR_MESH_PLAYER_V1"),
+        (b".orrmesh", b"ORR_MESH_PLAYER_V2"),
         (b".orrprop", b"ORR_MESH_PROPS_V1"),
     ]))
 }
@@ -845,9 +845,9 @@ fn runtime_validation_requires_x64_pe32_plus_and_marker() {
 #[test]
 fn runtime_marker_outside_executable_section_is_not_accepted() {
     let mut runtime = test_runtime();
-    runtime[0x100..0x100 + b"ORR_MESH_PLAYER_V1".len()].copy_from_slice(b"ORR_MESH_PLAYER_V1");
+    runtime[0x100..0x100 + b"ORR_MESH_PLAYER_V2".len()].copy_from_slice(b"ORR_MESH_PLAYER_V2");
     let payload = section_payload(&runtime, b".orrmesh");
-    runtime[payload..payload + b"ORR_MESH_PLAYER_V1".len()].fill(0);
+    runtime[payload..payload + b"ORR_MESH_PLAYER_V2".len()].fill(0);
 
     assert!(validate_runtime(&runtime, false).is_err());
 }
@@ -957,6 +957,67 @@ fn dense_prop_marker_is_structural_and_legacy_runtime_remains_valid_at_six_props
     let destination = temporary.path().join("legacy-six-props");
     export(&scene, checksum, &destination, &runtime).unwrap();
     assert_eq!(open_bundle(&destination).unwrap().checksum, checksum);
+}
+
+/// `open` must refuse the bundle at `root` once its license notices or their manifest records are not as exported.
+pub(crate) fn check_notices(root: &std::path::Path, manifest: &std::path::Path, open: &dyn Fn() -> Result<(), String>) {
+    let text = fs::read_to_string(root.join("licenses/LICENSES.txt")).unwrap();
+    assert!(text.contains("\neframe ") && text.contains("PolyForm Noncommercial"));
+    // The player may be for the other system.
+    assert!(text.contains("\nwindows-sys ") && text.contains("\nwayland-client "));
+    open().unwrap();
+
+    let exported = fs::read(manifest).unwrap();
+    let edited = |change: &dyn Fn(&mut Vec<serde_json::Value>)| {
+        let mut value: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+        change(value["notices"].as_array_mut().unwrap());
+        fs::write(manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+        open()
+    };
+    edited(&|_| ()).unwrap();
+    assert!(edited(&Vec::clear).is_err());
+    assert!(edited(&|notices| notices[0]["name"] = "licenses/other.txt".into()).is_err());
+    assert!(edited(&|notices| notices[0]["name"] = "../LICENSES.txt".into()).is_err());
+    assert!(edited(&|notices| notices[0]["bytes"] = 1.into()).is_err());
+    let mut without: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+    without.as_object_mut().unwrap().remove("notices");
+    fs::write(manifest, serde_json::to_vec(&without).unwrap()).unwrap();
+    assert!(open().is_err());
+    fs::write(manifest, &exported).unwrap();
+
+    let extra = root.join("licenses/extra.txt");
+    fs::write(&extra, "x").unwrap();
+    assert!(open().is_err());
+    fs::remove_file(&extra).unwrap();
+    open().unwrap();
+    fs::write(root.join("licenses/LICENSES.txt"), text.replacen("eframe", "eframf", 1)).unwrap();
+    assert!(open().is_err());
+    fs::remove_file(root.join("licenses/LICENSES.txt")).unwrap();
+    assert!(open().is_err());
+    fs::remove_dir_all(root.join("licenses")).unwrap();
+    assert!(open().is_err());
+    fs::write(root.join("licenses"), "not a folder").unwrap();
+    assert!(open().is_err());
+}
+
+#[test]
+fn license_notices_are_exported_and_cannot_be_left_out_or_changed() {
+    let (temporary, scene, runtime, checksum) = fixture();
+    let destination = temporary.path().join("bundle");
+    let receipt = export(&scene, checksum, &destination, &runtime).unwrap();
+    check_notices(&destination, &receipt.manifest, &|| open_bundle(&destination).map(|_| ()));
+}
+
+#[test]
+fn a_player_from_before_the_license_notices_is_refused_before_output() {
+    let (temporary, scene, runtime, checksum) = fixture();
+    let mut bytes = test_runtime();
+    let payload = section_payload(&bytes, b".orrmesh");
+    bytes[payload..payload + b"ORR_MESH_PLAYER_V1".len()].copy_from_slice(b"ORR_MESH_PLAYER_V1");
+    fs::write(&runtime, bytes).unwrap();
+    let destination = temporary.path().join("bundle");
+    assert!(export(&scene, checksum, &destination, &runtime).is_err());
+    assert!(!destination.exists());
 }
 
 #[test]
@@ -1358,6 +1419,7 @@ fn interactive_export_records_and_reopens_input_profile() {
     assert_eq!(
         bundle_names,
         [
+            "licenses",
             "orr.mesh-bundle.json",
             "orr_mesh_player.exe",
             "walk.scene.yaml"

@@ -25,6 +25,11 @@ This opt-in route is separate from legacy mesh export.
 
 ## Bundle contract
 
+Every bundle also has a `licenses` folder with the notices of the software in the
+player, as in [mesh exports](editor-mesh-export.md). The manifest binds it, a
+bundle without it is refused, and players built before it existed
+(`ORR_MESH_HAZARDS_PLAYER_V1`) have to be rebuilt. The file counts below leave it out.
+
 Attachment-free exports retain schema 1 and exactly three files: `game.scene.yaml`,
 `orr.mesh-hazards-bundle.json`, and the x86-64 PE/ELF hazard player. Camera-only
 exports use schema 2 and exactly one additional file:

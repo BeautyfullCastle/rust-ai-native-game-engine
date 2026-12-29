@@ -7,7 +7,7 @@ fn main() {
     {
         let target = |name: &str| std::env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
         if target("OS") == "linux" && target("ARCH") == "x86_64" {
-            if let Err(error) = orr_licenses::for_exported_players() {
+            if let Err(error) = orr_licenses::for_exported_players(&[]) {
                 panic!("cannot collect the license notices for navigation bundles: {error}");
             }
         }

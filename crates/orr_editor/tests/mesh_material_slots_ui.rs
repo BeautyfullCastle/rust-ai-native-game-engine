@@ -816,6 +816,7 @@ fn material_slot_overrides_survive_save_reopen_play_and_source_free_export() {
     export_names.sort();
     let mut expected = vec![
         scene_name,
+        "licenses".into(),
         "orr.mesh-bundle.json".into(),
         "orr_mesh_player.exe".into(),
         sidecar.file_name().unwrap().to_string_lossy().into_owned(),

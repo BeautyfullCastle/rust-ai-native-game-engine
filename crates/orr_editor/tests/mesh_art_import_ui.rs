@@ -524,6 +524,7 @@ fn verify_bundle(
     assert_eq!(
         file_inventory(&fixture.bundle_output),
         vec![
+            "licenses".to_owned(),
             "orr.mesh-bundle.json".to_owned(),
             scene_record["name"].as_str().unwrap().to_owned(),
             sidecar_record["name"].as_str().unwrap().to_owned(),

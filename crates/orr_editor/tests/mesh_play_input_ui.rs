@@ -515,6 +515,7 @@ fn mesh_play_goal_input_retargets_only_through_managed_gameplay() {
     );
     let expected_bundle_files = [
         "interactive-mesh.scene.yaml",
+        "licenses",
         "orr.mesh-bundle.json",
         "orr_mesh_player.exe",
     ];

@@ -1021,6 +1021,7 @@ fn prop_prefab_rebinds_across_mesh_graphs_and_exports_source_free() {
     let expected = [
         scene_name.to_string(),
         format!("{scene_name}.mesh-props.json"),
+        "licenses".into(),
         "orr.mesh-bundle.json".into(),
         "orr_mesh_player.exe".into(),
     ];

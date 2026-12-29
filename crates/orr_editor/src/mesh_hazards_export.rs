@@ -1,5 +1,6 @@
 //! Explicit MeshHazardsV1 bundles with optional authored camera, static art, lighting and HUD.
 //! Schemas 1–6 remain unchanged; embedded animated characters require schema 7.
+use crate::mesh_export::notices;
 use orr_bridge::FrameView;
 use orr_remote::mesh_navigation::{hazards, mesh_from_view};
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,7 @@ struct Manifest {
     platform: RuntimePlatform,
     scene: BundleFile,
     runtime: BundleFile,
+    notices: Vec<notices::Notice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     camera: Option<BundleFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,6 +346,11 @@ fn export_sources_with_recheck(
             .ok_or("destination leaf missing")?,
     );
     io::refuse_existing(&destination)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".orr-hazards-stage-")
+        .tempdir_in(&parent)
+        .map_err(|error| error.to_string())?;
+    let notices = notices::write(stage.path())?;
     let manifest = Manifest {
         schema: if animation_bytes.is_some() {
             7
@@ -365,6 +372,7 @@ fn export_sources_with_recheck(
         platform,
         scene: record(SCENE_FILENAME, &scene_bytes),
         runtime: record(platform.runtime_filename(), &runtime_bytes),
+        notices,
         camera: camera_bytes
             .as_deref()
             .map(|bytes| record(CAMERA_FILENAME, bytes)),
@@ -387,10 +395,6 @@ fn export_sources_with_recheck(
         graph_revision,
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
-    let stage = tempfile::Builder::new()
-        .prefix(".orr-hazards-stage-")
-        .tempdir_in(&parent)
-        .map_err(|error| error.to_string())?;
     io::write_new_file(&stage.path().join(SCENE_FILENAME), &scene_bytes)?;
     if let Some(bytes) = &camera_bytes {
         io::write_new_file(&stage.path().join(CAMERA_FILENAME), bytes)?;
@@ -522,6 +526,7 @@ pub(crate) fn open_bundle(root: &Path) -> Result<PreparedBundle, String> {
     let mut expected = BTreeSet::from([
         SCENE_FILENAME.to_owned(),
         MANIFEST_FILENAME.to_owned(),
+        notices::FOLDER.to_owned(),
         manifest.platform.runtime_filename().to_owned(),
     ]);
     if manifest.animation.is_some() {
@@ -548,6 +553,7 @@ pub(crate) fn open_bundle(root: &Path) -> Result<PreparedBundle, String> {
                 .into(),
         );
     }
+    notices::verify(&root, &manifest.notices)?;
     let scene = root.join(SCENE_FILENAME);
     let runtime_path = root.join(manifest.platform.runtime_filename());
     let scene_bytes = io::read_bounded(&scene, MAX_SCENE_BYTES, "bundled hazard scene")?;
@@ -778,6 +784,7 @@ pub(crate) fn open_bundle(root: &Path) -> Result<PreparedBundle, String> {
     {
         return Err("hazard bundle changed during admission".into());
     }
+    notices::verify(&root, &manifest.notices)?;
     Ok(PreparedBundle {
         root,
         scene,

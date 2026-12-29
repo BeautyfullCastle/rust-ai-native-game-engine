@@ -4,6 +4,7 @@ use super::{
     manifest::*,
     source::SavedSource,
 };
+use crate::player_notices;
 use orr_sample::trusted_runtime::{publish_no_replace, run_bounded, validate_elf};
 use std::{
     ffi::OsString,
@@ -163,6 +164,11 @@ pub(crate) fn export_checked(
         }
         write(&stage, RUNTIME_NAME, &runtime.bytes, 0o755)?;
         files.push(Descriptor::new(RUNTIME_NAME.into(), &runtime.bytes, 0o755));
+        fs::create_dir(stage.join(player_notices::FOLDER)).map_err(|e| e.to_string())?;
+        for (name, bytes) in player_notices::files() {
+            write(&stage, name, bytes, 0o644)?;
+            files.push(Descriptor::new(name.into(), bytes, 0o644));
+        }
         let manifest = Manifest::new(
             source.files[0].0.clone(),
             source.initial_checksum(),
@@ -215,9 +221,11 @@ pub(crate) fn export_checked(
         same_dir(&stage, &stage_meta)?;
         same_dir(parent, &parent_meta)?;
         io::recheck_directory(parent, &parent_fd)?;
-        File::open(&stage)
-            .and_then(|f| f.sync_all())
-            .map_err(|e| e.to_string())?;
+        for folder in [&stage.join(player_notices::FOLDER), &stage] {
+            File::open(folder)
+                .and_then(|f| f.sync_all())
+                .map_err(|e| e.to_string())?;
+        }
         fresh_output(&output, source_root, &runtime_path)?;
         publish_no_replace(&stage, &output)?;
         published = true;

@@ -997,6 +997,7 @@ fn mesh_grid_authoring_builds_hole_and_preserves_a_playable_mission() {
     export_names.sort();
     let mut expected_names = vec![
         scene_name.clone(),
+        "licenses".into(),
         "orr.mesh-bundle.json".into(),
         "orr_mesh_player.exe".into(),
     ];

@@ -46,7 +46,9 @@ alone does not establish GPU availability.
 The independent `mesh.prop.bundle.json` manifest identifies
 `MeshNavigationShadedPropsHeadlessV1`, Linux x86-64, scene checksum, graph revision,
 file modes, byte lengths and SHA-256 digests. Inventory is closed: exact scene,
-required props, optional camera/lighting, bundled executable and manifest only.
+required props, optional camera/lighting, bundled executable, the `licenses` folder
+with the notices of the software in the player, and manifest only. A bundle without
+the notices is refused, so export older deliveries again.
 The running player must be the executable at that bundle's declared path.
 
 Mission/hazard/nonbase authored profiles and agent-art, animation and HUD

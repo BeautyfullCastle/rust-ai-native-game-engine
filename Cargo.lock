@@ -3351,6 +3351,7 @@ dependencies = [
  "orr_gfx",
  "orr_gfx_view",
  "orr_input",
+ "orr_licenses",
  "orr_model",
  "orr_model_bindings",
  "orr_navigation",

@@ -69,9 +69,9 @@ mesh-navigation = ["models", "orr_remote/mesh-navigation", "dep:orr_navigation"]
 mesh-patrol = ["mesh-navigation", "orr_remote/mesh-patrol"]
 mesh-mission = ["mesh-navigation", "orr_remote/mesh-mission"]
 mesh-hazards = ["mesh-mission", "orr_remote/mesh-hazards"]
-mesh-export = ["mesh-navigation"]
+mesh-export = ["mesh-navigation", "dep:orr_licenses"]
 # Separate Linux deterministic headless shaded-prop delivery.
-mesh-prop-delivery = ["mesh-prop-shading", "dep:rustix", "orr_sample/runtime-export-support"]
+mesh-prop-delivery = ["mesh-prop-shading", "dep:orr_licenses", "dep:rustix", "orr_sample/runtime-export-support"]
 # Optional static-prop scalar shading authoring/preview; export remains unsupported.
 mesh-prop-shading = ["mesh-navigation", "orr_render/metallic-roughness"]
 mesh-hazards-export = ["mesh-hazards", "mesh-export"]
@@ -145,6 +145,10 @@ png = "0.17"
 # that picks the license of an imported model.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+# The license notices of `mesh-export` and `mesh-prop-delivery` (build.rs).
+orr_licenses = { path = "../orr_licenses", optional = true }
 
 [dev-dependencies]
 # Parse Cargo manifests in dependency-boundary regression guards.

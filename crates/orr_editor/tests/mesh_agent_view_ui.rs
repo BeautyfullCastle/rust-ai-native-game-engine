@@ -545,8 +545,8 @@ fn export_if_requested(
     );
     assert_eq!(
         fs::read_dir(&export.output).unwrap().count(),
-        6,
-        "rotation bundle contains scene, art, props, camera, player, and manifest"
+        7,
+        "rotation bundle contains scene, art, props, camera, player, licenses, and manifest"
     );
     assert_eq!(manifest["sidecar"]["name"], sidecar_name);
     assert_eq!(manifest["props"]["name"], props_name);

@@ -6,6 +6,7 @@
 //! concurrently replacing an ancestor between the checks and the operation.
 //! Native rename is required solely for atomic no-replace directory publication.
 use super::MAX_SCENE_BYTES;
+use crate::mesh_export::notices;
 use std::{
     collections::BTreeSet,
     fs::{self, Metadata, OpenOptions},
@@ -26,7 +27,11 @@ pub(super) fn inventory_names(
     for entry in fs::read_dir(root).map_err(|error| format!("read bundle inventory: {error}"))? {
         let entry = entry.map_err(|error| format!("read bundle entry: {error}"))?;
         let metadata = fs::symlink_metadata(entry.path()).map_err(|error| error.to_string())?;
-        if !regular_file(&metadata) {
+        let expected_kind = match entry.file_name() == notices::FOLDER {
+            true => regular_directory(&metadata),
+            false => regular_file(&metadata),
+        };
+        if !expected_kind {
             return Err("hazard bundle entries must be regular non-reparse files".into());
         }
         let name = entry

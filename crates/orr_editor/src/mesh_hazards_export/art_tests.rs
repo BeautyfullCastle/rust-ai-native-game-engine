@@ -109,7 +109,7 @@ fn art_roundtrips_rebinds_only_filename_and_relocates_with_optional_camera() {
             assert_eq!(manifest["schema"], 3);
             assert_eq!(
                 fs::read_dir(&dest).unwrap().count(),
-                if camera { 5 } else { 4 }
+                if camera { 6 } else { 5 }
             );
             let exported = fs::read(dest.join(ART_FILENAME)).unwrap();
             let mut original: serde_json::Value = serde_json::from_slice(&source).unwrap();

@@ -115,7 +115,7 @@ fn hud_roundtrips_all_attachment_combinations_and_relocates() {
                     assert_eq!(manifest["schema"], 5);
                     assert_eq!(
                         fs::read_dir(&dest).unwrap().count(),
-                        4 + usize::from(camera) + usize::from(art) + usize::from(lighting)
+                        5 + usize::from(camera) + usize::from(art) + usize::from(lighting)
                     );
                     assert_eq!(capture_sources(&f.scene).unwrap(), snapshot);
                     let exported = fs::read(dest.join(HUD_FILENAME)).unwrap();

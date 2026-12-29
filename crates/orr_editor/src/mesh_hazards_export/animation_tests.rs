@@ -55,7 +55,7 @@ fn animation_bundle_rebinds_only_filename_and_relocates_for_both_platforms() {
             serde_json::from_slice(&fs::read(dest.join(MANIFEST_FILENAME)).unwrap()).unwrap();
         assert_eq!(manifest["schema"], 7);
         assert!(manifest.get("art").is_none());
-        assert_eq!(fs::read_dir(&dest).unwrap().count(), 4);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 5);
         fs::remove_file(fixture.animation_path()).unwrap();
         fs::remove_file(&fixture.scene).unwrap();
         fs::remove_file(&fixture.runtime).unwrap();
@@ -254,7 +254,7 @@ fn animation_bundle_retains_optional_camera_lighting_hud_and_props() {
     assert!(receipt.hud_sha256.is_some());
     assert!(receipt.props_sha256.is_some());
     assert!(receipt.art_sha256.is_none());
-    assert_eq!(fs::read_dir(&dest).unwrap().count(), 8);
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 9);
     assert_eq!(
         open_bundle(&dest).unwrap().animation_sha256,
         receipt.animation_sha256

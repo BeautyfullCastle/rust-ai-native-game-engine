@@ -70,7 +70,7 @@ fn licenses(manifest: &Path) -> Result<Licenses, String> {
     let intro = "The game in this folder is built from the software listed here, under the licenses that follow.\n\
                  The list covers every optional part of its project, so the game may not contain all of it.";
     let failed = |e: String| format!("cannot collect the license notices: {e}");
-    let notices = orr_licenses::of_package(intro, manifest, TARGET).map_err(failed)?;
+    let notices = orr_licenses::of_package(intro, manifest, &[TARGET]).map_err(failed)?;
     if !notices.unknown.is_empty() {
         eprintln!("warning: no license text found for {}; add it before you share the game", notices.unknown.join(", "));
     }

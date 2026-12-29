@@ -379,7 +379,7 @@ fn export_bundle(harness: &mut Harness<'_, EditorApp>, fixture: &Fixture) -> ser
             && props_copy.is_file()
             && runtime_copy.is_file()
     );
-    assert_eq!(fs::read_dir(&export.output).unwrap().count(), 5);
+    assert_eq!(fs::read_dir(&export.output).unwrap().count(), 6);
     assert!(manifest_path.is_file());
     assert_eq!(manifest["scene"]["name"], scene_name);
     assert_eq!(manifest["sidecar"]["name"], art_name);

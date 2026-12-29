@@ -533,6 +533,7 @@ fn export_if_requested(
         files,
         BTreeSet::from([
             scene_name.clone(),
+            "licenses".to_owned(),
             "orr.mesh-bundle.json".to_owned(),
             "orr_mesh_player.exe".to_owned(),
         ])
