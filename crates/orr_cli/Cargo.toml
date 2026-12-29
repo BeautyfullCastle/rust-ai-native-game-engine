@@ -30,7 +30,7 @@ orr_model = { path = "../orr_model", features = ["animation", "import"] }
 orr_physics3d = { path = "../orr_physics3d" }
 
 [dev-dependencies]
-# tests/template_3d.rs compiles the 3D template of `orr new`.
+# tests/template_2d.rs and template_3d.rs compile the templates of `orr new`.
 bytemuck = { version = "1", features = ["derive"] }
 orr_app = { path = "../orr_app", default-features = false }
 orr_ecs = { path = "../orr_ecs" }

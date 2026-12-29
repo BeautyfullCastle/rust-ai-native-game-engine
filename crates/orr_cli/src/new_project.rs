@@ -38,6 +38,8 @@ const TEMPLATES: &[Template] = &[
         crates: &["orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"],
     },
 ];
+/// The pickup sound of both templates: the CC0 one of the tutorial.
+const PICKUP_WAV: &[u8] = include_bytes!("../../../tutorial/star_pick/assets/pickup.wav");
 const GITIGNORE: &str = "/target\n/dist\n";
 
 /// The profiles of the engine's root `Cargo.toml`: `iterate` inherits `release`, so both are needed.
@@ -202,6 +204,7 @@ fn project_files(name: &str, engine: &Path, template: &Template) -> Result<Vec<(
         ("src/main.rs", template.main_rs.replace("{{name}}", name).into_bytes()),
         ("scenes/level.scene.yaml", template.level.as_bytes().to_vec()),
         ("assets/icon.png", template.icon.to_vec()),
+        ("assets/pickup.wav", PICKUP_WAV.to_vec()),
         (".gitignore", GITIGNORE.as_bytes().to_vec()),
         ("README.md", template.readme.replace("{{name}}", name).into_bytes()),
     ];

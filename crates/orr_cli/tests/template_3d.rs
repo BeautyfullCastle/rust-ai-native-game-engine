@@ -9,7 +9,8 @@
 #[allow(dead_code)]
 mod game;
 
-use game::{Move, Roll, Score};
+use game::{Move, Picked, Roll, Score};
+use orr_app::{InputContext, PadAxis, PadEvent};
 use orr_physics3d::{Body, Collider};
 use orr_reflect::{Scene, TypeRegistry};
 use orr_sim::{fp, FPVec3, PlayerSlot, Simulation, TickInputs, FP};
@@ -33,10 +34,11 @@ fn start() -> Simulation<Roll> {
     })
 }
 
-fn tick(sim: &mut Simulation<Roll>, input: Move) {
+/// Steps once and returns the events for the window.
+fn tick(sim: &mut Simulation<Roll>, input: Move) -> Vec<Picked> {
     let mut inputs = TickInputs::<Move, ()>::new(sim.tick() + 1, 1);
     inputs.set_input(PlayerSlot(0), input);
-    sim.step(&inputs);
+    sim.step(&inputs).into_iter().map(|event| event.payload).collect()
 }
 
 /// Positions of the bodies on a collision layer.
@@ -91,15 +93,20 @@ fn the_keys_roll_the_ball_and_the_walls_keep_it_inside() {
 }
 
 #[test]
-fn touching_a_gem_collects_it() {
+fn touching_a_gem_collects_it_and_tells_the_window_once() {
     let mut sim = start();
+    let mut heard = Vec::new();
     for _ in 0..240 {
         if sim.frame().singleton::<Score>().gems > 0 {
             break;
         }
         let ball = at(&sim, PLAYER_LAYER)[0];
-        tick(&mut sim, toward(ball, fp!(-3.5), fp!(3))); // gem_1
+        heard.extend(tick(&mut sim, toward(ball, fp!(-3.5), fp!(3)))); // gem_1
     }
+    for _ in 0..30 {
+        heard.extend(tick(&mut sim, Move::default()));
+    }
+    assert_eq!(heard, [Picked { gems: 1 }]);
     assert_eq!(sim.frame().singleton::<Score>().gems, 1);
     assert_eq!(at(&sim, GEM_LAYER).len(), 4);
 }
@@ -113,4 +120,12 @@ fn the_ball_pushes_a_crate() {
     }
     let moved = at(&sim, 1).iter().zip(&crates).filter(|(now, was)| (**now - **was).length_sq() > fp!(1)).count();
     assert!(moved > 0, "no crate moved");
+}
+
+#[test]
+fn a_stick_pushed_up_rolls_away_from_the_camera() {
+    let mut keys = InputContext::default();
+    assert_eq!(game::read_input(&keys), Move::default());
+    keys.apply_pad(PadEvent::Axis { pad: 0, axis: PadAxis::LeftY, value: 1.0 });
+    assert_eq!(game::read_input(&keys), Move { dx: 0, dz: -1 });
 }

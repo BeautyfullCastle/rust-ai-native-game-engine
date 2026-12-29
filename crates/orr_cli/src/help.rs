@@ -54,7 +54,7 @@ The folder must be new or empty; nothing is overwritten.
   --engine PATH  the engine repository (default: found from where orr is, then from the current folder)
 
 Files: Cargo.toml, Cargo.lock (copied from the engine), src/main.rs, scenes/level.scene.yaml,
-assets/icon.png (the icon of the window), .gitignore, README.md.
+assets/icon.png (the icon of the window), assets/pickup.wav, .gitignore, README.md.
 Then: cargo run --profile iterate   (inside the folder); orr pack to share it
 
 Examples:

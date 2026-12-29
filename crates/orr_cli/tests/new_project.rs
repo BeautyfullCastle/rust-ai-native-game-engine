@@ -78,6 +78,8 @@ fn writes_the_project_without_a_host() {
     assert!(read("src/main.rs").contains(".icon(data_file(\"assets/icon.png\"))"));
     assert!(read("src/main.rs").contains(".crash_report(\"my_game\", env!(\"CARGO_PKG_VERSION\"))"));
     assert!(fs::read(project.join("assets/icon.png")).unwrap().starts_with(b"\x89PNG"));
+    assert!(read("src/main.rs").contains(".sound_file(\"pickup\", data_file(\"assets/pickup.wav\"))"));
+    assert!(orr_app::clip_from_wav(&fs::read(project.join("assets/pickup.wav")).unwrap()).is_ok());
     assert_eq!(fs::read(project.join("Cargo.lock")).unwrap(), fs::read(repo().join("Cargo.lock")).unwrap());
 }
 
@@ -98,6 +100,8 @@ fn the_3d_template_writes_a_complete_project() {
     assert!(read("src/main.rs").contains(".quality_key(KeyCode::F10)"));
     assert!(read("src/main.rs").contains(".with_graphics(GraphicsWords::default())"));
     assert!(fs::read(project.join("assets/icon.png")).unwrap().starts_with(b"\x89PNG"));
+    assert!(read("src/main.rs").contains(".sound_file(\"pickup\", data_file(\"assets/pickup.wav\"))"));
+    assert!(project.join("assets/pickup.wav").is_file());
     assert!(project.join("Cargo.lock").is_file());
 }
 
@@ -106,7 +110,7 @@ fn the_default_template_is_2d() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(code(&orr(tmp.path(), &["new", "plain", "--name", "game"])), 0);
     assert_eq!(code(&orr(tmp.path(), &["new", "named", "--name", "game", "--template=2d"])), 0);
-    for file in ["Cargo.toml", "src/main.rs", "scenes/level.scene.yaml", "assets/icon.png", "README.md"] {
+    for file in ["Cargo.toml", "src/main.rs", "scenes/level.scene.yaml", "assets/icon.png", "assets/pickup.wav", "README.md"] {
         assert_eq!(fs::read(tmp.path().join("plain").join(file)).unwrap(), fs::read(tmp.path().join("named").join(file)).unwrap(), "{file}");
     }
 }

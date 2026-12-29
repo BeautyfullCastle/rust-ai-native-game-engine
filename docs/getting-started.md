@@ -203,7 +203,7 @@ target\release\orr_editor.exe --game yard3d
 
 ## 5. 내 프로젝트 만들고 실행하기
 
-Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `assets/icon.png`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`를 붙입니다(기본은 `2d`).
+Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `assets/icon.png`, `assets/pickup.wav`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`를 붙입니다(기본은 `2d`).
 
 ```powershell
 target\release\orr.exe new C:\Games\my_game
@@ -217,7 +217,7 @@ cargo run --profile iterate
 target\release\orr.exe pack C:\Games\my_game
 ```
 
-두 템플릿 모두 P로 멈춥니다. 그 화면에서 R은 처음부터 다시 시작하고([설명](app-saves-audio.md#처음부터-다시-시작)), G는 전체 화면과 그림 품질(3D)을 고르는 화면을 엽니다.
+두 템플릿 모두 P로 멈춥니다. 그 화면에서 R은 처음부터 다시 시작하고([설명](app-saves-audio.md#처음부터-다시-시작)), G는 전체 화면과 그림 품질(3D)을, V는 소리 크기를 고르는 화면을 엽니다. 키보드 대신 게임패드(왼쪽 스틱이나 십자키, Start로 멈춤)로도 할 수 있습니다. 동전과 보석을 모으면 `assets/pickup.wav`가 납니다. 규칙이 이벤트를 보내고 창이 소리를 내는 방법은 [이벤트 소리](app-saves-audio.md#이벤트-소리)에 있습니다.
 
 3D 템플릿은 방향키나 W A S D로 공을 굴려 상자를 밀고 보석 다섯 개를 모으는 3D 물리 게임입니다. 카메라는 공을 따라갑니다. F10은 약한 그래픽을 위해 그림을 단순하게 바꿉니다([그림 품질](app-saves-audio.md#그림-품질)).
 
