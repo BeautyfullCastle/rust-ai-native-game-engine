@@ -20,6 +20,7 @@ mod new_project;
 mod ops;
 mod pack;
 mod profile;
+mod zip;
 
 use std::io::Write;
 use std::process::ExitCode;

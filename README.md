@@ -51,6 +51,8 @@ cargo run --profile iterate
 C:\orrery\target\release\orr.exe pack
 ```
 
+`--zip`을 붙이면 보내거나 올리기 좋은 `dist\my_game.zip` 하나도 함께 만듭니다. 받는 사람은 압축을 먼저 푼 뒤 실행해야 합니다.
+
 방향키나 WASD로 움직여 동전을 모으는 게임이 생깁니다. 폴더 이름을 크레이트 이름으로 쓸 수 없으면 `--name`을 붙입니다. Room 프로젝트는 다음과 같이 만듭니다.
 
 ```powershell

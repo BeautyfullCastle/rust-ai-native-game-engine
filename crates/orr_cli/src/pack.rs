@@ -20,7 +20,7 @@ const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 const STATIC_CRT: &str = "-Ctarget-feature=+crt-static";
 
 pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
-    let p = args::parse(rest, &[("--out", true)], false)?;
+    let p = args::parse(rest, &[("--out", true), ("--zip", false)], false)?;
     let folder = match p.pos.as_slice() {
         [] => ".",
         [folder] if !folder.is_empty() => folder,
@@ -34,13 +34,17 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
         None => project.join("dist").join(&name),
     };
     refuse_existing(&dest)?;
+    let zip = if p.has("--zip") { Some(zip_path(&dest)?) } else { None };
+    if let Some(zip) = &zip {
+        refuse_existing(zip)?;
+    }
     if let Some(data) = data_folder_holding(&project, &dest) {
         return Err(CliErr::Erp(format!("the output folder cannot be inside '{data}', which is copied into it")));
     }
     let notices = read_licenses(&project)?;
     eprintln!("building '{name}' in release (a first build compiles the engine and takes several minutes)");
     let program = build(&project, &game)?;
-    let (files, bytes) = assemble(&project, &program, &notices, &dest)?;
+    let (files, bytes) = assemble(&project, &program, &notices, &dest, zip.as_deref())?;
     if !notices.unknown.is_empty() {
         eprintln!("warning: no license text found for {}; add it to {LICENSES} before you share the game", notices.unknown.join(", "));
     }
@@ -49,10 +53,18 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
     }
     let program_name = program.file_name().unwrap_or_default().to_string_lossy().into_owned();
     if as_json {
-        out(&json!({"folder": dest.to_string_lossy(), "program": program_name, "files": files, "bytes": bytes}).to_string());
+        let mut result = json!({"folder": dest.to_string_lossy(), "program": program_name, "files": files, "bytes": bytes});
+        if let Some(zip) = &zip {
+            result["zip"] = zip.to_string_lossy().into();
+        }
+        out(&result.to_string());
     } else {
+        let give = match &zip {
+            Some(zip) => format!("give {} to the player, who unpacks it and double-clicks {program_name}", zip.display()),
+            None => format!("give the whole folder to the player, who double-clicks {program_name}"),
+        };
         out(&format!(
-            "packed '{name}' into {}\n{} file(s), {}.{} MB\ngive the whole folder to the player, who double-clicks {program_name}",
+            "packed '{name}' into {}\n{} file(s), {}.{} MB\n{give}",
             dest.display(),
             files.len(),
             bytes / 1_000_000,
@@ -64,6 +76,13 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
 
 fn absolute(path: &str) -> Result<PathBuf, CliErr> {
     std::path::absolute(path).map_err(|e| CliErr::Erp(format!("cannot resolve '{path}': {e}")))
+}
+
+/// `<dest>.zip`. A dot in the folder name, as in `game 1.2`, stays.
+fn zip_path(dest: &Path) -> Result<PathBuf, CliErr> {
+    let name = dest.file_name().and_then(|name| name.to_str());
+    let name = name.ok_or_else(|| CliErr::Erp(format!("{} cannot name a ZIP file; pass another --out", dest.display())))?;
+    Ok(dest.with_file_name(format!("{name}.zip")))
 }
 
 /// The data folder that `dest` is inside, by where the folders really are and in any letter case.
@@ -245,8 +264,8 @@ fn refuse_existing(dest: &Path) -> Result<(), CliErr> {
     }
 }
 
-/// Fills a temporary folder next to `dest` and renames it, so `dest` is never half made.
-fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path) -> Result<(Vec<String>, u64), CliErr> {
+/// Fills a temporary folder next to `dest` and renames it, so `dest` is never half made. The same goes for `zip`.
+fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path, zip: Option<&Path>) -> Result<(Vec<String>, u64), CliErr> {
     let failed = |what: &Path, e: std::io::Error| CliErr::Erp(format!("cannot pack {}: {e}", what.display()));
     let parent = dest.parent().ok_or_else(|| CliErr::Erp(format!("{} is not a usable output folder", dest.display())))?;
     fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
@@ -271,8 +290,32 @@ fn assemble(project: &Path, program: &Path, notices: &Notices, dest: &Path) -> R
         bytes += fs::copy(rust, folder.join("rust-standard-library.html")).map_err(|e| failed(rust, e))?;
         files.push(format!("{LICENSES}/rust-standard-library.html"));
     }
+    let zipped = match zip {
+        Some(path) => {
+            let mut file = tempfile::Builder::new().prefix(".orr-pack-").tempfile_in(parent).map_err(|e| failed(parent, e))?;
+            let top = dest.file_name().unwrap_or_default().to_string_lossy();
+            crate::zip::write(file.as_file_mut(), stage.path(), &top, &files, &files[0]).map_err(|e| failed(path, e))?;
+            // A temporary file is private to its owner; give it the rights of any new file.
+            #[cfg(unix)]
+            {
+                let probe = stage.path().join(LICENSES).join("LICENSES.txt");
+                let rights = fs::metadata(&probe).map_err(|e| failed(&probe, e))?.permissions();
+                fs::set_permissions(file.path(), rights).map_err(|e| failed(path, e))?;
+            }
+            Some((file, path))
+        }
+        None => None,
+    };
     refuse_existing(dest)?;
-    fs::rename(stage.path(), dest).map_err(|e| failed(dest, e))?;
+    if let Some((file, path)) = zipped {
+        file.persist_noclobber(path).map_err(|e| failed(path, e.error))?;
+    }
+    if let Err(e) = fs::rename(stage.path(), dest) {
+        if let Some(path) = zip {
+            let _ = fs::remove_file(path); // made just above
+        }
+        return Err(failed(dest, e));
+    }
     Ok((files, bytes))
 }
 

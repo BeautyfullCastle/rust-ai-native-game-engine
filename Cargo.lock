@@ -3284,6 +3284,7 @@ name = "orr_cli"
 version = "0.0.1"
 dependencies = [
  "bytemuck",
+ "flate2",
  "orr_app",
  "orr_bridge",
  "orr_ecs",
