@@ -176,6 +176,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+# What Windows shows about the program that `orr pack` makes, with the version above. More keys: company, copyright.
+[package.metadata.orrery]
+title = "{name}"
+
 [dependencies]
 bytemuck = {{ version = "1", features = ["derive"] }}
 {crates}

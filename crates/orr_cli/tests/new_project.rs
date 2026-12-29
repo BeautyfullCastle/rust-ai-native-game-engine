@@ -65,6 +65,7 @@ fn writes_the_project_without_a_host() {
     let read = |f: &str| fs::read_to_string(project.join(f)).unwrap();
     let manifest = read("Cargo.toml");
     assert!(manifest.contains("name = \"my_game\""), "{manifest}");
+    assert!(manifest.contains("[package.metadata.orrery]\ntitle = \"my_game\"\n"), "{manifest}");
     assert!(manifest.contains("bytemuck = { version = \"1\", features = [\"derive\"] }"), "{manifest}");
     assert!(manifest.lines().any(|l| l == "[workspace]"), "{manifest}");
     let engine_manifest = fs::read_to_string(repo().join("Cargo.toml")).unwrap();

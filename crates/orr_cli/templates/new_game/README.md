@@ -76,6 +76,8 @@ Restart (`R` on the pause screen) only works in a game you play alone. For a net
 - When `read_input` reads a new key, add a `KeyRow` for it in `screens`, so that players can change it too.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024 (256x256 is a good size). Windows and Linux with X11 show it.
   On Windows `orr pack` also makes it the icon of the program file.
+- `version` and `[package.metadata.orrery]` (`title`, `company`, `copyright`) in `Cargo.toml` are what Windows shows in
+  the properties of the packed program. The title of the window is `.title(..)` in `src/main.rs`.
 - `assets/pickup.wav` is the pickup sound (CC0, free to use): replace it with your own WAV or Ogg Vorbis file. For another sound add a
   `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.
 - `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
