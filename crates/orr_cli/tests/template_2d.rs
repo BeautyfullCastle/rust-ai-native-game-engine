@@ -9,10 +9,13 @@
 #[allow(dead_code)]
 mod game;
 
+use std::path::Path;
+
 use game::{Coin, Collect, Move, Picked, Pos, Score};
-use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, Screen};
+use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, SaveStore, Screen, Screens, Views};
+use orr_bridge::{Bridge, BridgeConfig, InProc, PlayConfig, PlayHost, PlaySession};
 use orr_reflect::{Scene, TypeRegistry};
-use orr_sim::{fp, PlayerSlot, Simulation, TickInputs};
+use orr_sim::{fp, Frame, PlayerSlot, Simulation, TickInputs};
 
 fn start() -> Simulation<Collect> {
     let mut types = TypeRegistry::new();
@@ -95,4 +98,66 @@ fn the_pause_screen_opens_the_keys_of_the_game() {
     let words: Vec<&str> = overlay.texts().iter().flat_map(|item| item.text.split_whitespace()).collect();
     let rows: Vec<&str> = "UP W DOWN S LEFT A RIGHT D PAUSE P".split(' ').collect();
     assert!(words.windows(rows.len()).any(|part| part == rows), "{words:?}");
+}
+
+/// A new run of the window half of the game, without a window: the HUD with its screens, and save slots in `folder`.
+fn run_from(first: &Frame, screens: &Screens, folder: &Path) -> (Run, Views<Collect>) {
+    let mut views = Views::<Collect>::new();
+    views.enable_saves(SaveStore::at(folder, "game", 1).unwrap(), 1, 60);
+    views.scene_view(game::Hud(screens.clone()));
+    (bridge(PlaySession::from_frame(PlayConfig::new(1, 42, 60), first).unwrap()), views)
+}
+
+type Run = InProc<Collect, PlayHost<Collect>>;
+
+fn bridge(session: PlaySession<Collect>) -> Run {
+    InProc::new(PlayHost::new(session, PlayerSlot(0)), BridgeConfig::default())
+}
+
+/// Shows `ticks` frames, as the app does. A load that the player asked for replaces the run.
+fn show(run: &mut Run, views: &mut Views<Collect>, ticks: u32, input: Move) {
+    for _ in 0..ticks {
+        run.set_input(PlayerSlot(0), input).unwrap();
+        run.step(1);
+        let update = run.poll_view();
+        views.dispatch(run, &update, &[]);
+        if let Some(save) = views.take_load() {
+            *run = bridge(save.into_session::<Collect>(42).unwrap());
+            views.session_replaced();
+        }
+    }
+}
+
+#[test]
+fn the_pause_screen_saves_the_game_and_loads_it_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let screens = game::screens();
+    let (mut run, mut views) = run_from(start().frame(), &screens, folder.path());
+    let player = |run: &Run| {
+        let snapshot = run.snapshot().unwrap();
+        let frame = snapshot.verified().unwrap();
+        let at = frame.iter::<Score>().map(|(entity, _)| frame.get::<Pos>(entity).unwrap().x).next().unwrap();
+        at
+    };
+    let right = Move { dx: 1, dy: 0 };
+    show(&mut run, &mut views, 10, right);
+
+    assert!(screens.pause() && screens.act(Action::Save));
+    show(&mut run, &mut views, 1, Move::default());
+    assert!(screens.act(Action::Confirm), "into the first slot");
+    show(&mut run, &mut views, 1, Move::default());
+    let saves = SaveStore::at(folder.path(), "game", 1).unwrap().list().unwrap();
+    assert_eq!(saves.iter().map(|save| save.slot.as_str()).collect::<Vec<_>>(), ["slot1"]);
+    assert_eq!(saves[0].info.as_ref().unwrap().label, "SCORE 0");
+    let saved_at = player(&run);
+
+    screens.resume();
+    show(&mut run, &mut views, 10, right);
+    assert!(player(&run) > saved_at);
+    assert!(screens.pause() && screens.act(Action::Load));
+    show(&mut run, &mut views, 1, Move::default());
+    assert!(screens.act(Action::Confirm));
+    show(&mut run, &mut views, 2, Move::default());
+    assert_eq!(player(&run), saved_at);
+    assert_eq!(screens.screen(), Screen::Playing, "the menu is closed");
 }

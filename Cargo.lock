@@ -3285,6 +3285,7 @@ version = "0.0.1"
 dependencies = [
  "bytemuck",
  "orr_app",
+ "orr_bridge",
  "orr_ecs",
  "orr_edit",
  "orr_fp",

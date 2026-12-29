@@ -73,6 +73,7 @@ fn writes_the_project_without_a_host() {
     }
     assert!(read("src/main.rs").contains(".title(\"my_game\")"));
     assert!(read("src/main.rs").contains(".remember_keys(\"my_game\", &screens)"));
+    assert!(read("src/main.rs").contains(".saves(\"my_game\", SAVE_VERSION)"));
     assert!(read("README.md").starts_with("# my_game"));
     assert_eq!(read(".gitignore"), "/target\n/dist\n");
     assert!(read("scenes/level.scene.yaml").starts_with("schema: orr.scene/1"));
@@ -96,6 +97,7 @@ fn the_3d_template_writes_a_complete_project() {
     assert_eq!(crates, ["bytemuck", "orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"]);
     assert!(read("src/main.rs").contains(".title(\"ball_game\")"));
     assert!(read("src/main.rs").contains(".remember_keys(\"ball_game\", &screens)"));
+    assert!(read("src/main.rs").contains(".saves(\"ball_game\", SAVE_VERSION)"));
     assert!(read("README.md").starts_with("# ball_game"));
     assert_eq!(read(".gitignore"), "/target\n/dist\n");
     assert!(read("scenes/level.scene.yaml").contains("orr_physics3d::Body"));

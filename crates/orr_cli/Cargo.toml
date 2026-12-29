@@ -33,6 +33,7 @@ orr_physics3d = { path = "../orr_physics3d" }
 # tests/template_2d.rs and template_3d.rs compile the templates of `orr new`.
 bytemuck = { version = "1", features = ["derive"] }
 orr_app = { path = "../orr_app", default-features = false }
+orr_bridge = { path = "../orr_bridge" }
 orr_ecs = { path = "../orr_ecs" }
 orr_gfx = { path = "../orr_gfx" }
 orr_games = { path = "../orr_games", features = ["coop-defense"] }
