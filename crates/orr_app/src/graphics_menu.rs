@@ -1,4 +1,5 @@
-//! The graphics screen of [`crate::Screens`]: window or whole screen, and the quality of the 3D pictures.
+//! The graphics screen of [`crate::Screens`]: window or whole screen, vertical sync, and the
+//! quality of the 3D pictures.
 //!
 //! This file is the menu without keys or drawing. The presses are kept until `Screens::serve_graphics` gives them
 //! to the views of the run, and [`crate::App`] carries them out. `screens.rs` owns when the menu is shown.
@@ -18,6 +19,9 @@ pub struct GraphicsWords {
     pub menu_hint: String,
     /// The row that switches between the window and the whole screen.
     pub fullscreen: String,
+    /// The row that waits for the display or not (see [`ViewContext::set_vsync`](crate::ViewContext::set_vsync)).
+    /// Shown only where the system can do without.
+    pub vsync: String,
     pub on: String,
     pub off: String,
     /// The row of the quality. Only a 3D game shows it.
@@ -34,6 +38,7 @@ impl Default for GraphicsWords {
             open_hint: "G: GRAPHICS".to_string(),
             menu_hint: "UP DOWN: CHOOSE   LEFT RIGHT: CHANGE   BACKSPACE: BACK".to_string(),
             fullscreen: "FULL SCREEN".to_string(),
+            vsync: "VSYNC".to_string(),
             on: "ON".to_string(),
             off: "OFF".to_string(),
             quality: "QUALITY".to_string(),
@@ -47,6 +52,7 @@ impl Default for GraphicsWords {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
     Fullscreen(bool),
+    Vsync(bool),
     Quality(Quality),
 }
 
@@ -66,7 +72,8 @@ impl GraphicsMenu {
     }
 
     fn list(&self) -> Vec<Row> {
-        self.shown.fullscreen.map(Row::Fullscreen).into_iter().chain(self.shown.quality.map(Row::Quality)).collect()
+        let Picture { fullscreen, vsync, quality } = self.shown;
+        [fullscreen.map(Row::Fullscreen), vsync.map(Row::Vsync), quality.map(Row::Quality)].into_iter().flatten().collect()
     }
 
     /// Whether there is a row to show and a view that serves the screen.
@@ -87,6 +94,9 @@ impl GraphicsMenu {
             (_, Action::Down) => self.cursor = (self.cursor + 1) % rows.len(),
             (Row::Fullscreen(on), Action::Left | Action::Right | Action::Confirm) => {
                 (self.shown.fullscreen, self.asked.fullscreen) = (Some(!on), Some(!on));
+            }
+            (Row::Vsync(on), Action::Left | Action::Right | Action::Confirm) => {
+                (self.shown.vsync, self.asked.vsync) = (Some(!on), Some(!on));
             }
             (Row::Quality(quality), Action::Left | Action::Right | Action::Confirm) => {
                 let to = match action {
@@ -135,6 +145,7 @@ impl GraphicsMenu {
         self.list().into_iter().enumerate().map(|(i, row)| {
             let (name, value) = match row {
                 Row::Fullscreen(on) => (&words.fullscreen, if on { &words.on } else { &words.off }),
+                Row::Vsync(on) => (&words.vsync, if on { &words.on } else { &words.off }),
                 Row::Quality(Quality::Low) => (&words.quality, &words.low),
                 Row::Quality(Quality::Medium) => (&words.quality, &words.medium),
                 Row::Quality(Quality::High) => (&words.quality, &words.high),
@@ -148,7 +159,7 @@ impl GraphicsMenu {
 mod tests {
     use super::*;
 
-    const NOW: Picture = Picture { fullscreen: Some(false), quality: Some(Quality::High) };
+    const NOW: Picture = Picture { fullscreen: Some(false), quality: Some(Quality::High), vsync: None };
 
     fn menu(now: Picture) -> GraphicsMenu {
         let mut menu = GraphicsMenu::new(GraphicsWords::default());
@@ -185,10 +196,24 @@ mod tests {
         let mut menu = menu(NOW);
         menu.act(Action::Confirm);
         let asked = menu.serve(NOW);
-        assert_eq!(asked, Picture { fullscreen: Some(true), quality: None }, "only what the player changed");
+        assert_eq!(asked, Picture { fullscreen: Some(true), ..Picture::default() }, "only what the player changed");
         assert_eq!(values(&menu), ["ON", "HIGH"], "not a frame of the old value");
         assert_eq!(menu.serve(NOW), Picture::default());
         assert_eq!(values(&menu), ["OFF", "HIGH"], "the system refused it, or a key changed it back");
+    }
+
+    #[test]
+    fn the_vsync_row_is_there_only_where_the_system_can_do_without() {
+        let mut menu = menu(Picture { vsync: Some(true), ..NOW });
+        assert_eq!(menu.rows().map(|(name, _, _)| name).collect::<Vec<_>>(), ["FULL SCREEN", "VSYNC", "QUALITY"]);
+        menu.act(Action::Down);
+        for value in ["OFF", "ON", "OFF"] {
+            assert!(menu.act(Action::Left));
+            assert_eq!(values(&menu), ["OFF", value, "HIGH"]);
+        }
+        assert_eq!(menu.serve(NOW), Picture { vsync: Some(false), ..Picture::default() });
+        assert_eq!(menu.serve(NOW), Picture::default());
+        assert_eq!(values(&menu), ["OFF", "HIGH"]);
     }
 
     #[test]

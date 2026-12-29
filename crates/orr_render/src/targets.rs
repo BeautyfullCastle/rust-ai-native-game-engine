@@ -241,6 +241,16 @@ impl WindowRenderer<Wgpu> {
         let (rhi, surface) = Wgpu::for_window(window, size, vsync, WgpuOptions { allow_software_fallback: false, ..Default::default() })?;
         Ok(Self::from_parts(rhi, surface, size))
     }
+
+    /// Whether [`set_vsync`](Self::set_vsync) can turn the waiting off here.
+    pub fn can_skip_vsync(&self) -> bool {
+        self.surface.can_skip_vsync()
+    }
+
+    /// Waits for the display with the next frames, or not.
+    pub fn set_vsync(&mut self, vsync: bool) {
+        self.renderer.rhi().set_vsync(&mut self.surface, vsync);
+    }
 }
 
 /// A window surface and the 3D renderer that draws to it.
@@ -371,5 +381,15 @@ impl WindowRenderer3D<Wgpu> {
         let (rhi, surface) =
             Wgpu::for_window(window, size, vsync, WgpuOptions { allow_software_fallback: false, ..Default::default() })?;
         Ok(Self::from_parts(rhi, surface, size, settings))
+    }
+
+    /// Whether [`set_vsync`](Self::set_vsync) can turn the waiting off here.
+    pub fn can_skip_vsync(&self) -> bool {
+        self.surface.can_skip_vsync()
+    }
+
+    /// Waits for the display with the next frames, or not.
+    pub fn set_vsync(&mut self, vsync: bool) {
+        self.renderer.rhi().set_vsync(&mut self.surface, vsync);
     }
 }

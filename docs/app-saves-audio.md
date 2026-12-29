@@ -324,7 +324,7 @@ App::<Game>::new()
 
 ## 화면 설정 화면
 
-`Screens`를 쓰는 게임은 플레이어가 메뉴에서 전체 화면과 그림 품질을 고르게 할 수 있습니다. `fullscreen_key`나 `quality_key`가 없어도 됩니다.
+`Screens`를 쓰는 게임은 플레이어가 메뉴에서 전체 화면, 수직 동기, 그림 품질을 고르게 할 수 있습니다. `fullscreen_key`나 `quality_key`가 없어도 됩니다.
 
 ```rust
 let screens = Screens::new(labels).with_graphics(GraphicsWords::default());
@@ -341,8 +341,10 @@ screens.serve_graphics(ctx);
 
 - 품질 줄은 3D 게임(`.view3d`)에만 나옵니다. 고른 값은 바로 적용되고 `remember_window`가 있으면 다음 실행에도 남습니다.
 - 마우스로는 줄을 눌러 고르고, 고른 줄을 다시 눌러 바꿉니다.
-- 해상도와 모니터, 수직 동기는 고를 수 없습니다. `serve_graphics`를 부르지 않으면 화면도 안내 글도 나오지 않습니다.
-- 메뉴를 직접 그리는 게임은 `ctx.fullscreen()`, `ctx.set_fullscreen(..)`, `ctx.quality()`, `ctx.set_quality(..)`를 씁니다. 창 없는 `Views`에서는 아무 일도 하지 않습니다.
+- **수직 동기** 줄은 화면 주사율을 기다릴지 고릅니다. 처음에는 켜져 있습니다. 끄면 조작이 화면에 조금 더 빨리 보이지만, 그림이 가로로 어긋나 보일 수 있고 그래픽 카드가 쉬지 않고 그립니다(메뉴와 일시정지에서도). 시뮬레이션 속도는 그대로입니다. 기다리지 않고 그릴 수 없는 시스템에서는 이 줄이 나오지 않습니다. 프레임 수를 정해 제한하는 설정은 없습니다.
+- `--no-vsync`는 그 실행에만 쓰고 기억한 값을 바꾸지 않습니다. `vsync off` 줄을 모르는 옛 빌드는 `window.txt`를 통째로 쓰지 않습니다.
+- 해상도와 모니터는 고를 수 없습니다. `serve_graphics`를 부르지 않으면 화면도 안내 글도 나오지 않습니다.
+- 메뉴를 직접 그리는 게임은 `ctx.fullscreen()`, `ctx.set_fullscreen(..)`, `ctx.quality()`, `ctx.set_quality(..)`, `ctx.vsync()`, `ctx.set_vsync(..)`를 씁니다. 창 없는 `Views`에서는 아무 일도 하지 않습니다.
 - 이 화면을 넣은 게임에서는 G를 일시정지 키로 고를 수 없습니다. 예제: `look3d`(3D), 튜토리얼 2단계(2D).
 
 ## 처음부터 다시 시작
