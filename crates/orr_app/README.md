@@ -62,6 +62,7 @@ App::<PhysGame>::with_config(PhysConfig::new(600, SceneMode::Rain))
 | `.input(f)` | `f(&InputContext, PlayerSlot) -> G::Input`. 매 프레임 **로컬 슬롯마다 한 번씩** 그 슬롯 번호와 함께 부른다. `InputContext`는 `held(key)`, `any_held(keys)`, `axis(neg, pos)`, `stick_for_slot(slot)`, `stick(&KeyLayout)`, 패드와 마우스(`mouse_held`, `pointer_world`, `mouse_motion`, `mouse_wheel`)를 준다 |
 | `.capture_pointer(f)` | `f()`가 `true`인 동안 커서를 숨기고 창에 가둔다 (위 "마우스로 시점 돌리기") |
 | `.fullscreen_key(key)`, `.fullscreen()`, `.remember_window(game)` | 전체 화면과 창을 바꾸는 키, 처음부터 전체 화면, 고른 쪽과 창 크기 기억하기 ([전체 화면](../../docs/app-saves-audio.md#전체-화면)) |
+| `.quality(q)`, `.quality_key(key)` | 3D 그림의 품질(`Low`, `Medium`, `High`)과 플레이어가 바꾸는 키. `remember_window`가 고른 것을 기억한다 ([그림 품질](../../docs/app-saves-audio.md#그림-품질)) |
 | `.bot(f)` | 로컬이 아닌 슬롯마다 매 틱 `f(slot, tick)`을 부른다 |
 | `.view(v)` | `v`는 `View2D`: `Extractor`(엔티티 읽기) + `camera(frame)` + `backdrop(frame, out)` |
 | `.view3d(v)` | `v`는 `View3D`: `Extractor3` + `camera(frame)` + `lighting(frame)`. 기본은 `Look3D::default()`. `.view(v)`와 같이 쓸 수 없다 |
@@ -92,7 +93,7 @@ fn main() -> Result<(), orr_app::Error> {
 - **기본 조명.** 씬에 `orr_gfx::Light`, `Environment`, 후처리가 있으면 `orr_gfx_view::scene_look`이 읽은 그 값이 이긴다. 없으면 낮게 뜬 오후 해와 그림자(`default_lighting()`, 원점 둘레 36 단위)다. `Look3D::default().lighting(..)`으로 바꾼다.
 - **직접 만들기.** `View3D`는 `Extractor3`에 `camera(frame) -> Camera3D`와 `lighting(frame) -> Lighting`을 더한 트레이트다. 둘 다 기본 구현이 있어서 `Extractor3`만 쓰면 된다. 기본 추출은 `extract_default(frame, out)`로 부를 수 있다.
 - **그림이 같다.** `--screenshot --ticks 300`의 Yard3D 그림은 Yard3D 샘플의 그리기 경로(`YardExtractor`, `fill_list`, `scene_look`, `yard_camera`)로 같은 틱을 그린 그림과 픽셀까지 같다(900x900, MSAA 4, 같은 GPU). `Look3D`의 색과 바닥 규칙은 `YardExtractor`와 같게 맞췄다.
-- **렌더러 설정은 `Settings3D::default()`다**(MSAA 4, 그림자 지도 2048). 바꾸는 옵션은 아직 없다.
+- **그림 품질.** 기본은 `Quality::High`다(MSAA 4, 그림자 지도 2048). `.quality(Quality::Low)`, `.quality_key(KeyCode::F10)`, `--quality low`로 낮춘다. 단계마다 무엇이 바뀌는지는 [그림 품질](../../docs/app-saves-audio.md#그림-품질)에 있다.
 
 ## ViewRef, 뷰 에셋, 프리팹 (6b단계)
 
@@ -299,6 +300,7 @@ cargo run -p orr_app --release --example roster -- --connect 127.0.0.1:7777
 --ticks <n>         시뮬레이션을 n틱까지 돌리고 거기서 멈춘다
 --size <WxH>        창 크기이자 그림 크기 (기본 900x900)
 --no-vsync          화면 주사율을 기다리지 않는다
+--quality <단계>    이 실행의 3D 그림 품질: low, medium, high
 --host [포트|주소]  릴레이 서버를 이 프로세스에서 띄우고 접속한다 (기본 127.0.0.1:7777)
 --connect <주소>    릴레이 서버에 접속한다 (host:port)
 --slot <n>          --connect와 함께: 이 슬롯을 요청한다

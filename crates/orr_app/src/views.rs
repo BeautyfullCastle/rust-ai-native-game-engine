@@ -23,7 +23,8 @@ use crate::audio_settings::AudioFile;
 use crate::font::FontHandle;
 use crate::overlay::Overlay;
 use crate::player_file::Place;
-use crate::save::{LoadedSave, SaveDesk, SaveEntry, SaveError, SaveInfo, SaveNotice, SaveStore};
+use crate::quality::Quality;
+use crate::save::{LoadedSave, SaveDesk, SaveEntry, SaveError, SaveInfo, SaveNotice, SaveStore, NOTICE_TIME};
 
 /// What happened to an event, as the scene view sees it. Same meaning as
 /// `orr_session::EventStatus`, without the payload (the payload is a separate argument).
@@ -48,6 +49,30 @@ pub struct ViewContext<'a, G: Game> {
     overlay: &'a mut Overlay,
     audio: &'a mut Audio,
     saves: &'a mut SaveDesk,
+    quality: QualityState,
+}
+
+/// What the views can say about the quality of the pictures.
+#[derive(Clone, Copy, Default)]
+struct QualityState {
+    /// `None` until the first frame.
+    level: Option<Quality>,
+    /// How long the views still tell the player about the last change.
+    told_for: Duration,
+}
+
+impl QualityState {
+    /// The level of a frame that is `time` long.
+    fn frame(&mut self, level: Quality, time: Duration) {
+        self.told_for = match self.level.replace(level) {
+            Some(before) if before != level => NOTICE_TIME,
+            _ => self.told_for.saturating_sub(time),
+        };
+    }
+
+    fn notice(&self) -> Option<Quality> {
+        self.level.filter(|_| !self.told_for.is_zero())
+    }
 }
 
 impl<'a, G: Game> ViewContext<'a, G> {
@@ -101,6 +126,17 @@ impl<'a, G: Game> ViewContext<'a, G> {
     /// How much larger than in a small window the text of the game should be (see [`Overlay::ui_scale`]).
     pub fn ui_scale(&self) -> f32 {
         self.overlay.ui_scale()
+    }
+
+    /// The quality of the pictures now (see [`crate::App::quality`]). It means nothing in a 2D game.
+    pub fn quality(&self) -> Quality {
+        self.quality.level.unwrap_or_default()
+    }
+
+    /// The quality that the player chose with [`crate::App::quality_key`], for [`NOTICE_TIME`](crate::NOTICE_TIME)
+    /// after the key: draw it, because a lower quality is hard to see. `None` at other times.
+    pub fn quality_notice(&self) -> Option<Quality> {
+        self.quality.notice()
     }
 
     /// Plays and stops sounds (see [`crate::Audio`]). Without an audio device the calls do nothing.
@@ -346,6 +382,7 @@ pub struct Views<G: Game> {
     /// Where the volumes of the player are kept (see [`Views::remember_audio`]).
     audio_file: Option<AudioFile>,
     saves: SaveDesk,
+    quality: QualityState,
     /// How long a call of [`Views::dispatch`] stands for (see [`Views::set_frame_seconds`]).
     frame_time: Duration,
     /// `session_replaced` was called: the next frame of view calls starts with a resync.
@@ -488,7 +525,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -522,6 +559,12 @@ impl<G: Game> Views<G> {
     /// second, so a window-free run does not depend on the clock.
     pub fn set_frame_seconds(&mut self, seconds: f32) {
         self.frame_time = Duration::try_from_secs_f32(seconds).unwrap_or_default();
+    }
+
+    /// The quality of the pictures of the next frame, once per frame and after [`Views::set_frame_seconds`]:
+    /// [`ViewContext::quality_notice`] starts with a change. [`crate::App`] calls it.
+    pub(crate) fn set_quality(&mut self, quality: Quality) {
+        self.quality.frame(quality, self.frame_time);
     }
 
     /// Registers a clip under `name` for `ctx.audio().play_named(name)`. Replaces a clip of the same name.
@@ -703,7 +746,7 @@ impl<G: Game> Views<G> {
         let mut overlay = std::mem::take(&mut self.overlay);
         let mut audio = std::mem::take(&mut self.audio);
         let mut saves = std::mem::take(&mut self.saves);
-        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves };
+        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality };
 
         if std::mem::take(&mut self.replaced) {
             // A new session: what the views remember of the old one is void, as after a resync.
@@ -824,5 +867,23 @@ impl<G: Game> Views<G> {
         for scene in &mut self.scenes {
             scene.on_session(ctx, note);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_quality_is_told_for_a_while_and_the_first_one_is_not() {
+        let mut state = QualityState::default();
+        let step = NOTICE_TIME / 2;
+        state.frame(Quality::Low, step);
+        assert_eq!(state.notice(), None, "the game started with it");
+        state.frame(Quality::High, step);
+        state.frame(Quality::High, step);
+        assert_eq!(state.notice(), Some(Quality::High));
+        state.frame(Quality::High, step);
+        assert_eq!(state.notice(), None);
     }
 }

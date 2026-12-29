@@ -161,6 +161,11 @@ impl SceneView<Roll> for ScoreText {
         // A dark copy behind the text keeps it readable on any color.
         for (offset, color) in [(3.0, [0.0, 0.0, 0.0, 0.8]), (0.0, [1.0, 0.9, 0.3, 1.0])] {
             ctx.draw().text([(20.0 + offset) * scale, (18.0 + offset) * scale], 30.0 * scale, color, &text);
+            // For a moment after F10.
+            if let Some(quality) = ctx.quality_notice() {
+                let text = format!("Graphics: {}", quality.name());
+                ctx.draw().text([(20.0 + offset) * scale, (66.0 + offset) * scale], 20.0 * scale, color, &text);
+            }
         }
     }
 }
@@ -192,6 +197,8 @@ fn main() -> Result<(), orr_app::Error> {
         .scene_view(ScoreText)
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
+        .quality_key(KeyCode::F10) // simpler pictures for a slow computer
+        .remember_window("{{name}}") // the quality and the window size, for the next run
         .crash_report("{{name}}", env!("CARGO_PKG_VERSION"))
         .run()
 }

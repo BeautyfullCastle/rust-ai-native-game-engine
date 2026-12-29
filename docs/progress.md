@@ -1,9 +1,10 @@
 # Orrery 현재 상태
 
-갱신: 2026-12-28 · [설계 v2](design-v2.md) · [상위 추적 #2](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/2) · [게임 제작 #94](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/94)
+갱신: 2026-12-29 · [설계 v2](design-v2.md) · [상위 추적 #2](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/2) · [게임 제작 #94](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/94)
 
 ## 지금 되는 것
 
+- **3D 게임의 그림 품질 (2026-12-29, #104)**: `orr_app` 3D 게임이 `App::quality_key(키)`로 플레이어에게 High·Medium·Low를 고르게 하고 `remember_window`가 기억한다(`App::quality`는 처음 단계, `--quality`는 한 실행만). 전에는 MSAA 4와 그림자 2048로 고정이라 약한 그래픽에서 낮출 방법이 없었다. 소프트웨어 렌더링(Lavapipe)에서 `yard3d` 한 프레임이 약 155 → 87 → 30 ms다. 모델(`ViewRef`)이 보이는 프레임은 거의 빨라지지 않고 2D는 그대로다. `orr new`의 3D 템플릿은 F10으로 켜져 있다(리눅스 Xvfb 창에서 확인). 실제 그래픽 카드와 윈도우에서는 확인하지 않았다. 설명은 [app-saves-audio.md](app-saves-audio.md#그림-품질)다.
 - **게임이 죽은 이유 남기기 (2026-12-28, #104)**: `orr_app` 게임이 `App::crash_report(게임, 버전)`을 쓰면 패닉(모든 스레드, 백트레이스 포함)이나 실행 오류의 이유를 `saves` 옆 `crash.txt`에 적고, 플레이어가 보는 알림에 파일 자리를 넣는다. 전 실행의 기록은 `crash-old.txt`에 하나 남는다. 아무 데도 보내지 않는다. `orr new`의 두 템플릿은 켜져 있다. 스택 넘침, 드라이버 안의 죽음, 강제 종료는 남지 않는다. 윈도우에서는 실행해 보지 않았다. 설명은 [app-saves-audio.md](app-saves-audio.md)의 "죽은 이유 남기기"다.
 - **게임 창의 아이콘 (2026-12-28, #104)**: `orr_app` 게임이 `App::icon(경로)`로 창 아이콘을 정한다(정사각형 PNG, 1024×1024까지). `orr new`의 2D·3D 템플릿이 `assets/icon.png`를 만들어 쓰고 `orr pack`이 함께 묶는다. 전에는 정할 방법이 없어 기본 아이콘만 나왔다. 윈도우와 리눅스 X11에서만 되고, Wayland·macOS와 실행 파일 자체의 아이콘(탐색기)은 아직이다. 리눅스 Xvfb에서 묶은 게임의 창 속성으로 확인했고, 윈도우는 타입 검사만 했다.
 - **터레인 내비게이션 묶음의 라이선스 고지 (2026-12-28, #646)**: `navigation_export`(에디터의 Navigation export와 순찰 포함)와 `navigation_surface_export`가 만드는 폴더에도 `licenses`가 들어가고 manifest가 그 파일을 묶는다. 고지가 빠지거나 바뀐 묶음은 플레이어가 열지 않는다. `authored-bundle` 기능의 빌드 스크립트가 고지를 모으므로 플레이어와 내보내기 도구를 같은 체크아웃에서 함께 빌드해야 하고, 전에 빌드한 플레이어로는 내보내기가 멈춘다. 리눅스 전용 기능이라 윈도우는 해당 없다. 메시 게임에는 아직 없다. 설명은 [navigation-bundle.md](navigation-bundle.md)다.

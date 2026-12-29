@@ -13,7 +13,7 @@ use orr_bridge::{Bridge, BridgeConfig, BridgeError, BridgeEvent, FrameView, InPr
 use orr_ecs::Component;
 use orr_reflect::{Scene, TypeRegistry};
 use orr_render::orr_rhi::Wgpu;
-use orr_render::{Camera, Camera3D, RenderList, RenderList3D, Settings3D, WindowRenderer, WindowRenderer3D};
+use orr_render::{Camera, Camera3D, RenderList, RenderList3D, Renderer3D, WindowRenderer, WindowRenderer3D};
 use orr_session::{PlayConfig, PlaySession};
 use orr_sim::{Game, Players, Simulation};
 use orr_view::{RenderItem, RenderItem3, ViewConfig, ViewWorld, ViewWorld3};
@@ -43,6 +43,7 @@ use crate::view2d::{fill_draw_list, SharedView, View2D};
 use crate::view3d::{fill_draw_list3, ModelDraw, SharedView3, View3D};
 use crate::views::{EntityFactory, SceneView, Views};
 use crate::window_mode::WindowMode;
+use crate::quality::Quality;
 
 /// Why a run could not start or ended badly.
 #[derive(Debug)]
@@ -313,6 +314,9 @@ pub struct App<G: Game> {
     /// See [`App::fullscreen_key`], [`App::fullscreen`] and [`App::remember_window`].
     fullscreen_key: Option<KeyCode>,
     fullscreen: bool,
+    /// See [`App::quality_key`] and [`App::quality`].
+    quality_key: Option<KeyCode>,
+    quality: Quality,
     window_place: Option<Place>,
     /// See [`App::crash_report`]: the place and the version of the game.
     crash_place: Option<(Place, String)>,
@@ -378,6 +382,8 @@ impl<G: Game> App<G> {
             mouse_place: None,
             fullscreen_key: None,
             fullscreen: false,
+            quality_key: None,
+            quality: Quality::High,
             window_place: None,
             crash_place: None,
             saves: None,
@@ -642,8 +648,23 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Keeps what the player chose with [`App::fullscreen_key`], the size of the window that the player resized and
-    /// whether it was maximized for the next run (`--size` wins over the remembered size), in `window.txt` beside the
+    /// How much work the pictures of a 3D game take when it starts; [`Quality::High`] without this. The choice of
+    /// the player ([`App::quality_key`]) and `--quality` win over it. The simulation does not depend on it.
+    pub fn quality(mut self, quality: Quality) -> Self {
+        self.quality = quality;
+        self
+    }
+
+    /// `key` makes the pictures of a 3D game one level simpler, and after the lowest the best again:
+    /// `quality_key(KeyCode::F10)`. Like [`App::fullscreen_key`] the game does not see it. A view can tell the
+    /// player the level: [`ViewContext::quality_notice`](crate::ViewContext::quality_notice).
+    pub fn quality_key(mut self, key: KeyCode) -> Self {
+        self.quality_key = Some(key);
+        self
+    }
+
+    /// Keeps what the player chose with [`App::fullscreen_key`] and [`App::quality_key`], the size of the window that
+    /// the player resized and whether it was maximized for the next run (`--size` and `--quality` win over it), in `window.txt` beside the
     /// `saves` folder of `game` (the id of [`App::saves`]). A damaged file is said once on stderr and not used.
     /// Networked runs remember too; a `--screenshot` run neither reads nor writes.
     pub fn remember_window(mut self, game: &str) -> Self {
@@ -990,7 +1011,7 @@ impl<G: Game> App<G> {
     fn resolve_keys(&mut self, screenshot: bool) -> Result<(), Error> {
         match self.keys_place.take() {
             Some((screens, place)) if !screenshot => {
-                let taken = self.hotkeys.iter().map(|(key, _)| *key).chain(self.fullscreen_key).collect();
+                let taken = self.hotkeys.iter().map(|(key, _)| *key).chain(self.fullscreen_key).chain(self.quality_key).collect();
                 screens.remember_keys_in(place, taken).map_err(|e| Error(format!("remembered keys: {e}")))
             }
             _ => Ok(()),
@@ -1008,9 +1029,9 @@ impl<G: Game> App<G> {
     /// Window or whole screen (see [`App::fullscreen_key`]). A screenshot is always made in a window.
     fn resolve_window(&mut self, args: &Args) -> Result<WindowMode, Error> {
         if args.screenshot.is_some() {
-            return Ok(WindowMode::default());
+            return Ok(WindowMode::default().with_quality(None, self.quality, args.quality));
         }
-        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen, args.size_given);
+        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen, args.size_given).with_quality(self.quality_key, self.quality, args.quality);
         if let Some(place) = self.window_place.take() {
             mode.remember(place).map_err(|e| Error(format!("remembered window settings: {e}")))?;
         }
@@ -1283,7 +1304,7 @@ impl Display3 {
         }
         if self.scene.is_none() {
             let renderer = &self.renderer.as_ref()?.renderer;
-            match ModelScene::new(renderer.rhi().clone(), renderer.format()) {
+            match ModelScene::new(renderer.rhi().clone(), renderer.format(), renderer.settings()) {
                 Ok(scene) => self.scene = Some(scene),
                 Err(error) => {
                     eprintln!("models are not drawn: {error}");
@@ -1297,7 +1318,7 @@ impl Display3 {
 
 impl Display {
     /// Creates the renderer of the look for `window`.
-    fn open(&mut self, window: Arc<Window>, size: (u32, u32), vsync: bool) -> Result<(), String> {
+    fn open(&mut self, window: Arc<Window>, size: (u32, u32), vsync: bool, quality: Quality) -> Result<(), String> {
         match self {
             Display::D2(d) => {
                 let renderer = WindowRenderer::new(window, size, vsync)?;
@@ -1305,12 +1326,24 @@ impl Display {
                 d.renderer = Some(renderer);
             }
             Display::D3(d) => {
-                let renderer = WindowRenderer3D::new(window, size, vsync, Settings3D::default())?;
+                let renderer = WindowRenderer3D::new(window, size, vsync, quality.settings())?;
                 d.text = Some(TextPass::new(renderer.renderer.rhi().clone(), renderer.renderer.format()));
                 d.renderer = Some(renderer);
             }
         }
         Ok(())
+    }
+
+    /// Draws the next pictures in another quality. A 2D look has only one.
+    fn set_quality(&mut self, quality: Quality) {
+        let Display::D3(d) = self else { return };
+        if let Some(window) = &mut d.renderer {
+            let (rhi, format) = (window.renderer.rhi().clone(), window.renderer.format());
+            window.renderer = Renderer3D::with_settings(rhi, format, quality.settings());
+        }
+        if let Some(scene) = &mut d.scene {
+            scene.set_settings(quality.settings());
+        }
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -1540,6 +1573,7 @@ impl<G: Game> Runner<G> {
         let screen = self.screen_size();
         self.views.set_screen_size(screen);
         self.views.set_frame_seconds(self.pacer.frame_dt(real.as_secs_f32(), self.bridge.tick_rate()));
+        self.views.set_quality(self.window_mode.quality());
         if !self.views.is_empty() {
             self.display.dispatch(&mut self.views, &mut self.bridge, &update);
         }
@@ -1621,6 +1655,10 @@ impl<G: Game> Runner<G> {
                 let fullscreen = self.window_mode.toggle(window.fullscreen().is_some());
                 window.set_fullscreen(borderless(fullscreen));
             }
+        } else if self.window_mode.is_quality_key(code) {
+            if down && !repeat {
+                self.display.set_quality(self.window_mode.next_quality());
+            }
         } else {
             if down && !repeat {
                 self.hot.extend(self.hotkeys.iter().filter(|(key, _)| *key == code).map(|(_, hot)| hot.clone()));
@@ -1691,7 +1729,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             }
         };
         let size = window.inner_size();
-        match self.display.open(window.clone(), (size.width, size.height), self.args.vsync) {
+        match self.display.open(window.clone(), (size.width, size.height), self.args.vsync, self.window_mode.quality()) {
             Ok(()) => {
                 self.window = Some(window);
                 self.last_frame = Instant::now();
@@ -2241,12 +2279,22 @@ mod tests {
             assert!(!opened.fullscreen() && !opened.is_key(KeyCode::F11));
         }
         assert!(physics().fullscreen().resolve_window(&Args::default()).unwrap().fullscreen());
+
+        // A screenshot has the quality of the game or of the command line, never the one of the player.
+        std::fs::write(&path, "orrery-window 1\nfullscreen off\nquality low\n").unwrap();
+        let app = || app().quality(Quality::Medium).quality_key(KeyCode::F10);
+        let opened = |args: &Args| app().resolve_window(args).unwrap().quality();
+        assert_eq!((opened(&Args::default()), opened(&shot)), (Quality::Low, Quality::Medium));
+        assert_eq!(opened(&Args { quality: Some(Quality::High), ..shot.clone() }), Quality::High);
+        assert!(!app().resolve_window(&shot).unwrap().is_quality_key(KeyCode::F10));
         assert!(physics().remember_window("../physics").resolve_window(&Args::default()).is_err());
 
         // The player cannot give this key to an action of the game.
         std::fs::write(&path, "orrery-keys 1\nKeyW KeyI\n").unwrap();
         let screens = Screens::default().with_keys(&[crate::KeyRow::new(KeyCode::KeyW, "UP")], crate::KeyWords::default());
         physics().remember_keys_file(&path, &screens).fullscreen_key(KeyCode::KeyI).resolve_keys(false).unwrap();
+        assert_eq!(screens.key(KeyCode::KeyW), KeyCode::KeyW);
+        physics().remember_keys_file(&path, &screens).quality_key(KeyCode::KeyI).resolve_keys(false).unwrap();
         assert_eq!(screens.key(KeyCode::KeyW), KeyCode::KeyW);
         let _ = std::fs::remove_file(path);
     }

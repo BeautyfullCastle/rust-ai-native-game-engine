@@ -4,6 +4,8 @@ use std::iter::Peekable;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use crate::quality::Quality;
+
 /// Frames drawn before a screenshot when `--frames` is not given.
 pub const DEFAULT_FRAMES: u32 = 30;
 /// Window and screenshot size when `--size` is not given.
@@ -15,6 +17,7 @@ pub const USAGE: &str = "options:
   --ticks <n>         run the sim to tick n, then hold it there
   --size <WxH>        window size, and the size of the picture (default 900x900)
   --no-vsync          do not wait for the display
+  --quality <level>   low, medium or high: how much work the 3D pictures of this run take
   --host [port|addr]  run a relay server in this process and play on it (default 127.0.0.1:7777;
                       use 0.0.0.0:7777 for other PCs); the game starts when every player joined
   --connect <addr>    play on a relay server (host:port), for example one started with --host
@@ -44,6 +47,8 @@ pub struct Args {
     /// `size` came from `--size`; a remembered window size is not used then.
     pub size_given: bool,
     pub vsync: bool,
+    /// `--quality`; a remembered one is neither used nor changed then.
+    pub quality: Option<Quality>,
     pub help: bool,
     /// `--host`: the address text after it (empty for the default).
     pub host: Option<String>,
@@ -78,6 +83,7 @@ impl Default for Args {
             size: DEFAULT_SIZE,
             size_given: false,
             vsync: true,
+            quality: None,
             help: false,
             host: None,
             connect: None,
@@ -108,6 +114,10 @@ impl Args {
                     out.size_given = true;
                 }
                 "--no-vsync" => out.vsync = false,
+                "--quality" => {
+                    let name = value(&mut args, "--quality")?;
+                    out.quality = Some(Quality::from_name(&name).ok_or_else(|| format!("--quality needs low, medium or high, got '{name}'"))?);
+                }
                 // The address is optional: the next word is one unless it is another option.
                 "--host" => out.host = Some(args.next_if(|next| !next.starts_with("--")).unwrap_or_default()),
                 "--connect" => out.connect = Some(value(&mut args, "--connect")?),
@@ -211,9 +221,10 @@ mod tests {
 
     #[test]
     fn every_option_is_read() {
-        let a = parse("--screenshot out.png --frames 12 --ticks 90 --size 640x480 --no-vsync").unwrap();
+        let a = parse("--screenshot out.png --frames 12 --ticks 90 --size 640x480 --no-vsync --quality low").unwrap();
         assert_eq!(a.screenshot, Some(PathBuf::from("out.png")));
         assert_eq!((a.frames, a.ticks, a.size, a.size_given, a.vsync), (12, Some(90), (640, 480), true, false));
+        assert_eq!(a.quality, Some(Quality::Low));
     }
 
     #[test]
@@ -223,6 +234,7 @@ mod tests {
         assert!(parse("--ticks -1").is_err());
         assert!(parse("--size 640").is_err());
         assert!(parse("--size 0x10").is_err());
+        assert!(parse("--quality best").unwrap_err().contains("low, medium or high"));
         assert!(parse("--bogus").unwrap_err().contains("unknown option"));
     }
 

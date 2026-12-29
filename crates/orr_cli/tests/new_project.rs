@@ -95,6 +95,7 @@ fn the_3d_template_writes_a_complete_project() {
     assert!(read("README.md").starts_with("# ball_game"));
     assert_eq!(read(".gitignore"), "/target\n/dist\n");
     assert!(read("scenes/level.scene.yaml").contains("orr_physics3d::Body"));
+    assert!(read("src/main.rs").contains(".quality_key(KeyCode::F10)"));
     assert!(fs::read(project.join("assets/icon.png")).unwrap().starts_with(b"\x89PNG"));
     assert!(project.join("Cargo.lock").is_file());
 }
