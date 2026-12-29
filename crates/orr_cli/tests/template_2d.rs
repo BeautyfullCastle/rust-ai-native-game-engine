@@ -9,10 +9,15 @@
 #[allow(dead_code)]
 mod game;
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 
 use game::{Coin, Collect, Move, Picked, Pos, Score};
-use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, SaveStore, Screen, Screens, Views};
+use orr_app::{
+    Action, AudioConfig, Bus, Clip, InputContext, Listener, OfflineAudio, Overlay, PadAxis, PadEvent, SaveStore, Screen, Screens, SoundHandle, SoundOut,
+    Views,
+};
 use orr_bridge::{Bridge, BridgeConfig, InProc, PlayConfig, PlayHost, PlaySession};
 use orr_reflect::{Scene, TypeRegistry};
 use orr_sim::{fp, Frame, PlayerSlot, Simulation, TickInputs};
@@ -160,4 +165,83 @@ fn the_pause_screen_saves_the_game_and_loads_it_again() {
     show(&mut run, &mut views, 2, Move::default());
     assert_eq!(player(&run), saved_at);
     assert_eq!(screens.screen(), Screen::Playing, "the menu is closed");
+}
+
+/// An output that counts what the game starts and stops.
+struct Counted {
+    out: OfflineAudio,
+    started: u32,
+    stopped: u32,
+}
+
+impl Counted {
+    /// The loudest sample of the next half second.
+    fn loudest(&mut self) -> f32 {
+        let mut heard = vec![0.0; 44_100];
+        self.out.render(&mut heard).unwrap();
+        heard.iter().fold(0.0, |top, sample| sample.abs().max(top))
+    }
+}
+
+impl SoundOut for Counted {
+    fn play(&mut self, clip: &Clip) -> Option<SoundHandle> {
+        self.started += 1;
+        SoundOut::play(&mut self.out, clip)
+    }
+    fn stop(&mut self, handle: SoundHandle) {
+        self.stopped += 1;
+        SoundOut::stop(&mut self.out, handle);
+    }
+    fn is_playing(&self, handle: SoundHandle) -> bool {
+        SoundOut::is_playing(&self.out, handle)
+    }
+    fn set_bus_volume(&mut self, bus: Bus, volume: f32) {
+        SoundOut::set_bus_volume(&mut self.out, bus, volume);
+    }
+    fn set_listener(&mut self, listener: Listener) {
+        SoundOut::set_listener(&mut self.out, listener);
+    }
+}
+
+#[test]
+fn the_music_starts_once_repeats_and_follows_its_volume() {
+    let folder = tempfile::tempdir().unwrap();
+    let screens = game::screens();
+    let (mut run, mut views) = run_from(start().frame(), &screens, folder.path());
+    let out = OfflineAudio::new_offline(AudioConfig::default(), 44_100).unwrap();
+    let sound = Rc::new(RefCell::new(Counted { out, started: 0, stopped: 0 }));
+    views.set_sound_out(sound.clone());
+    views.sound("theme", orr_app::clip_from_ogg(include_bytes!("../templates/theme.ogg")).unwrap());
+    views.sound_bus("theme", Bus::Music);
+
+    show(&mut run, &mut views, 5, Move::default());
+    assert!(sound.borrow_mut().loudest() > 0.05);
+    // Another session, as after a restart or a load, and the pause screen.
+    run = bridge(PlaySession::from_frame(PlayConfig::new(1, 42, 60), start().frame()).unwrap());
+    views.session_replaced();
+    assert!(screens.pause());
+    show(&mut run, &mut views, 5, Move::default());
+    for half_second in 0..40 {
+        assert!(sound.borrow_mut().loudest() > 0.05, "silent at {half_second}, the music is 32 half seconds long");
+    }
+    assert_eq!((sound.borrow().started, sound.borrow().stopped), (1, 0));
+
+    views.bus_volume(Bus::Music, 0.0);
+    sound.borrow_mut().loudest(); // the change fades
+    assert_eq!(sound.borrow_mut().loudest(), 0.0);
+}
+
+#[test]
+fn the_sound_screen_has_a_row_for_the_music_and_one_for_the_effects() {
+    let folder = tempfile::tempdir().unwrap();
+    let screens = game::screens();
+    let (mut run, mut views) = run_from(start().frame(), &screens, folder.path());
+    show(&mut run, &mut views, 1, Move::default());
+    assert!(screens.pause() && screens.act(Action::Sound));
+    let mut overlay = Overlay::default();
+    overlay.set_screen_size([1280.0, 720.0]);
+    screens.draw(&mut overlay);
+    for row in ["ALL", "MUSIC", "EFFECTS"] {
+        assert!(overlay.texts().iter().any(|item| item.text.split_whitespace().any(|word| word == row)), "{row}");
+    }
 }

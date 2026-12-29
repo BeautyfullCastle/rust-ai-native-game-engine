@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, solid_quad, Anchor, App, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow,
+    fp_to_f32, solid_quad, Anchor, App, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow,
     KeyWords, Labels, RenderItem, SaveNotice, SaveWords, SceneView, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2, View2D,
     ViewContext, Volume,
 };
@@ -162,6 +162,11 @@ impl View2D for Look {
 pub struct Hud(pub Screens);
 
 impl SceneView<Collect> for Hud {
+    /// The music plays from the first picture on, also on the pause screen, until the window closes.
+    fn on_start(&mut self, ctx: &mut ViewContext<'_, Collect>) {
+        ctx.audio().play_named_with("theme", 1.0, true); // full volume, in a loop
+    }
+
     fn on_update(&mut self, ctx: &mut ViewContext<'_, Collect>) {
         let Some(frame) = ctx.verified() else { return };
         let points: u32 = frame.iter::<Score>().map(|(_, score)| score.points).sum();
@@ -203,7 +208,11 @@ pub fn read_input(keys: &InputContext) -> Move {
 /// `Screens::new` in place of `Screens::playing` starts with a title screen. `Labels` holds the words.
 /// The docs of `orr_app::Screens` list the other menus, such as the one for the mouse.
 pub fn screens() -> Screens {
-    let volume = SoundRow::new(Volume::Master, "VOLUME").sample("pickup");
+    let volumes = [
+        SoundRow::new(Volume::Master, "ALL"),
+        SoundRow::new(Volume::Bus(Bus::Music), "MUSIC"),
+        SoundRow::new(Volume::Bus(Bus::Effects), "EFFECTS").sample("pickup"), // heard after each change
+    ];
     // The keys the player can change. `read_input` keeps reading the ones written here; add a row for each key you add there.
     // The arrow keys have no row, so they always work unless the player picks one for a row.
     let keys = [
@@ -216,7 +225,7 @@ pub fn screens() -> Screens {
     Screens::playing(Labels::default())
         .with_saves(&[("slot1", "SLOT 1"), ("slot2", "SLOT 2"), ("slot3", "SLOT 3")], SaveWords::default())
         .with_graphics(GraphicsWords::default())
-        .with_sound(&[volume], SoundWords::default())
+        .with_sound(&volumes, SoundWords::default())
         .with_keys(&keys, KeyWords::default())
 }
 
@@ -257,7 +266,10 @@ fn main() -> Result<(), orr_app::Error> {
         .keep_autosaves(3) // the two before the newest are `auto-2` and `auto-3`
         .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
         .on_event_sound(|_: &Picked| Some("pickup"))
-        .remember_audio("{{name}}") // the volume, for the next run
+        .sound_file("theme", data_file("assets/theme.ogg"))
+        .sound_bus("theme", Bus::Music) // the MUSIC row of the sound settings
+        .bus_volume(Bus::Music, 0.5) // until the player chooses another volume
+        .remember_audio("{{name}}") // the volumes, for the next run
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
         .remember_window("{{name}}") // the window size and full screen, for the next run
