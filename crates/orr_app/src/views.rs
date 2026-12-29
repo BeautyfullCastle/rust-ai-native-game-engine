@@ -61,12 +61,14 @@ pub(crate) struct Picture {
     /// The window fills the whole screen.
     pub(crate) fullscreen: Option<bool>,
     pub(crate) quality: Option<Quality>,
+    /// The pictures wait for the display. `None` also where the system cannot do without.
+    pub(crate) vsync: Option<bool>,
 }
 
 impl Picture {
     /// These settings, and those of `under` where there is none.
     pub(crate) fn over(self, under: Self) -> Self {
-        Self { fullscreen: self.fullscreen.or(under.fullscreen), quality: self.quality.or(under.quality) }
+        Self { fullscreen: self.fullscreen.or(under.fullscreen), quality: self.quality.or(under.quality), vsync: self.vsync.or(under.vsync) }
     }
 }
 
@@ -183,6 +185,19 @@ impl<'a, G: Game> ViewContext<'a, G> {
         self.ask_picture(Picture { fullscreen: Some(on), ..Picture::default() });
     }
 
+    /// Whether the pictures wait for the display (vertical sync). `None` for a window-free `Views` and where the
+    /// system cannot do without waiting.
+    pub fn vsync(&self) -> Option<bool> {
+        self.picture.asked.over(self.picture.now).vsync
+    }
+
+    /// Waits for the display with the next pictures, or not: [`crate::App::remember_window`] keeps it. Without
+    /// waiting the picture answers sooner, but it can tear and the graphics card works all the time. The simulation
+    /// keeps its speed. Does nothing where [`ViewContext::vsync`] is `None`.
+    pub fn set_vsync(&mut self, on: bool) {
+        self.ask_picture(Picture { vsync: Some(on), ..Picture::default() });
+    }
+
     /// The window and the pictures at the start of the frame.
     pub(crate) fn picture(&self) -> Picture {
         self.picture.now
@@ -191,7 +206,13 @@ impl<'a, G: Game> ViewContext<'a, G> {
     /// Asks for the settings in `picture` that this run has.
     pub(crate) fn ask_picture(&mut self, picture: Picture) {
         let desk = &mut *self.picture;
-        desk.asked = Picture { fullscreen: desk.now.fullscreen.and(picture.fullscreen), quality: desk.now.quality.and(picture.quality) }.over(desk.asked);
+        let now = desk.now;
+        desk.asked = Picture {
+            fullscreen: now.fullscreen.and(picture.fullscreen),
+            quality: now.quality.and(picture.quality),
+            vsync: now.vsync.and(picture.vsync),
+        }
+        .over(desk.asked);
     }
 
     /// The quality that the player chose with [`crate::App::quality_key`] or on the graphics screen, for [`NOTICE_TIME`](crate::NOTICE_TIME)

@@ -44,8 +44,8 @@
 //! game, opened with `C` from every screen but the game itself. The input function of the game does not
 //! change: [`Screens::input`] shows it the chosen key as the one it was written with.
 //!
-//! **Graphics.** [`Screens::with_graphics`] adds a screen with full screen on or off and, in a 3D game, the quality of
-//! the pictures, opened with `G` from every screen but the game itself. The view calls [`Screens::serve_graphics`]
+//! **Graphics.** [`Screens::with_graphics`] adds a screen with full screen and vertical sync on or off and,
+//! in a 3D game, the quality of the pictures, opened with `G` from every screen but the game itself. The view calls [`Screens::serve_graphics`]
 //! before [`Screens::draw`].
 //!
 //! **Mouse.** A left click does what the words under the pointer say. The hints are the buttons: two or more
@@ -111,7 +111,7 @@ pub enum Screen {
     Keys,
     /// The speed of the mouse (see [`Screens::with_mouse`]).
     Mouse,
-    /// Full screen and the quality of the pictures (see [`Screens::with_graphics`]).
+    /// Full screen, vertical sync and the quality of the pictures (see [`Screens::with_graphics`]).
     Graphics,
 }
 
@@ -762,8 +762,8 @@ impl Screens {
         }
     }
 
-    /// Adds a screen where the player goes to the whole screen and back, and chooses the quality of the pictures of
-    /// a 3D game (see [`crate::App::quality`]; a 2D game has no such row). Needs a [`Screens::serve_graphics`] call
+    /// Adds a screen where the player goes to the whole screen and back, turns vertical sync on and off, and
+    /// chooses the quality of the pictures of a 3D game (see [`crate::App::quality`]; a 2D game has no such row). Needs a [`Screens::serve_graphics`] call
     /// per frame. The choice lasts for the run; [`crate::App::remember_window`] keeps it for the next one. The keys
     /// of [`crate::App::fullscreen_key`] and [`crate::App::quality_key`] work beside it, but the game needs neither.
     pub fn with_graphics(self, words: GraphicsWords) -> Self {
@@ -1753,7 +1753,7 @@ mod tests {
         }
     }
 
-    const WINDOWED: crate::views::Picture = crate::views::Picture { fullscreen: Some(false), quality: Some(crate::Quality::High) };
+    const WINDOWED: crate::views::Picture = crate::views::Picture { fullscreen: Some(false), quality: Some(crate::Quality::High), vsync: Some(true) };
 
     /// Screens whose graphics screen a view served once, in a window with sharp pictures.
     fn with_graphics(start: Screen) -> Screens {
@@ -1784,13 +1784,13 @@ mod tests {
 
         let screens = with_graphics(Screen::Paused);
         let mut input = InputContext::default();
-        for button in [PadButton::LeftStick, PadButton::DPadDown, PadButton::DPadLeft] {
+        for button in [PadButton::LeftStick, PadButton::DPadUp, PadButton::DPadLeft] {
             for down in [true, false] {
                 input.apply_pad(PadEvent::Button { pad: 0, button, down });
                 screens.input(&input, |_| ());
             }
         }
-        assert_eq!(serve_graphics(&screens), crate::views::Picture { fullscreen: None, quality: Some(crate::Quality::Medium) });
+        assert_eq!(serve_graphics(&screens), crate::views::Picture { quality: Some(crate::Quality::Medium), ..Default::default() });
     }
 
     #[test]
@@ -1805,7 +1805,7 @@ mod tests {
             assert!(overlay.missing_glyphs().is_empty(), "{:?}", overlay.missing_glyphs());
             let texts: Vec<_> = overlay.texts().iter().map(|t| t.text.as_str()).collect();
             if size[0] >= 640.0 {
-                assert_eq!(texts[..6], ["GRAPHICS", "-", "FULL SCREEN", "OFF", "QUALITY", "HIGH"]);
+                assert_eq!(texts[..8], ["GRAPHICS", "-", "FULL SCREEN", "OFF", "VSYNC", "ON", "QUALITY", "HIGH"]);
             }
             for item in overlay.texts() {
                 let [w, h] = overlay.measure(&item.text, item.size);

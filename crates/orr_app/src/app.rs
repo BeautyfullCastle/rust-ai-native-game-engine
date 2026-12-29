@@ -674,8 +674,8 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Keeps what the player chose with [`App::fullscreen_key`], [`App::quality_key`] and [`Screens::with_graphics`], the size of the window that
-    /// the player resized and whether it was maximized for the next run (`--size` and `--quality` win over it), in `window.txt` beside the
+    /// Keeps what the player chose with [`App::fullscreen_key`], [`App::quality_key`] and [`Screens::with_graphics`] (vertical sync too), the size of the window that
+    /// the player resized and whether it was maximized for the next run (`--size`, `--quality` and `--no-vsync` win over it), in `window.txt` beside the
     /// `saves` folder of `game` (the id of [`App::saves`]). A damaged file is said once on stderr and not used.
     /// Networked runs remember too; a `--screenshot` run neither reads nor writes.
     pub fn remember_window(mut self, game: &str) -> Self {
@@ -1040,10 +1040,11 @@ impl<G: Game> App<G> {
 
     /// Window or whole screen (see [`App::fullscreen_key`]). A screenshot is always made in a window.
     fn resolve_window(&mut self, args: &Args) -> Result<WindowMode, Error> {
+        let vsync = (!args.vsync).then_some(false);
         if args.screenshot.is_some() {
-            return Ok(WindowMode::default().with_quality(None, self.quality, args.quality));
+            return Ok(WindowMode::default().with_quality(None, self.quality, args.quality).with_vsync(vsync));
         }
-        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen, args.size_given).with_quality(self.quality_key, self.quality, args.quality);
+        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen, args.size_given).with_quality(self.quality_key, self.quality, args.quality).with_vsync(vsync);
         if let Some(place) = self.window_place.take() {
             mode.remember(place).map_err(|e| Error(format!("remembered window settings: {e}")))?;
         }
@@ -1361,6 +1362,21 @@ impl Display {
         }
     }
 
+    /// `false` where the system cannot show a picture without waiting for the display.
+    fn can_skip_vsync(&self) -> bool {
+        match self {
+            Display::D2(d) => d.renderer.as_ref().is_some_and(|r| r.can_skip_vsync()),
+            Display::D3(d) => d.renderer.as_ref().is_some_and(|r| r.can_skip_vsync()),
+        }
+    }
+
+    fn set_vsync(&mut self, on: bool) {
+        match self {
+            Display::D2(d) => d.renderer.iter_mut().for_each(|r| r.set_vsync(on)),
+            Display::D3(d) => d.renderer.iter_mut().for_each(|r| r.set_vsync(on)),
+        }
+    }
+
     fn resize(&mut self, width: u32, height: u32) {
         match self {
             Display::D2(d) => d.renderer.iter_mut().for_each(|r| r.resize(width, height)),
@@ -1589,7 +1605,8 @@ impl<G: Game> Runner<G> {
         self.views.set_screen_size(screen);
         self.views.set_frame_seconds(self.pacer.frame_dt(real.as_secs_f32(), self.bridge.tick_rate()));
         let quality = matches!(self.display, Display::D3(_)).then(|| self.window_mode.quality());
-        self.views.set_picture(Picture { fullscreen: self.on_whole_screen(), quality });
+        let vsync = self.display.can_skip_vsync().then(|| self.window_mode.vsync());
+        self.views.set_picture(Picture { fullscreen: self.on_whole_screen(), quality, vsync });
         if !self.views.is_empty() {
             self.display.dispatch(&mut self.views, &mut self.bridge, &update);
         }
@@ -1696,6 +1713,10 @@ impl<G: Game> Runner<G> {
         if let Some(quality) = asked.quality.filter(|quality| *quality != self.window_mode.quality()) {
             self.set_quality(quality);
         }
+        if let Some(on) = asked.vsync.filter(|on| *on != self.window_mode.vsync()) {
+            self.window_mode.choose_vsync(on);
+            self.display.set_vsync(on);
+        }
     }
 
     fn key(&mut self, code: KeyCode, down: bool, repeat: bool, event_loop: &ActiveEventLoop) {
@@ -1779,7 +1800,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             }
         };
         let size = window.inner_size();
-        match self.display.open(window.clone(), (size.width, size.height), self.args.vsync, self.window_mode.quality()) {
+        match self.display.open(window.clone(), (size.width, size.height), self.window_mode.vsync(), self.window_mode.quality()) {
             Ok(()) => {
                 self.window = Some(window);
                 self.last_frame = Instant::now();
@@ -2338,6 +2359,9 @@ mod tests {
         assert_eq!((opened(&Args::default()), opened(&shot)), (Quality::Low, Quality::Medium));
         assert_eq!(opened(&Args { quality: Some(Quality::High), ..shot.clone() }), Quality::High);
         assert!(!app().resolve_window(&shot).unwrap().is_quality_key(KeyCode::F10));
+        std::fs::write(&path, "orrery-window 1\nfullscreen off\nvsync off\n").unwrap();
+        assert!(!app().resolve_window(&Args::default()).unwrap().vsync() && app().resolve_window(&shot).unwrap().vsync());
+        assert!(!app().resolve_window(&Args { vsync: false, ..shot.clone() }).unwrap().vsync());
         assert!(physics().remember_window("../physics").resolve_window(&Args::default()).is_err());
 
         // The player cannot give this key to an action of the game.
@@ -2360,12 +2384,13 @@ mod tests {
                 if ctx.tick() == 2 {
                     ctx.set_fullscreen(true);
                     ctx.set_quality(Quality::Low);
+                    ctx.set_vsync(false);
                 }
             }
         }
-        let has = Picture { fullscreen: Some(false), quality: Some(Quality::High) };
-        let wants = Picture { fullscreen: Some(true), quality: Some(Quality::Low) };
-        for (now, own) in [(has, wants), (Picture { quality: None, ..has }, Picture { quality: None, ..wants }), (Picture::default(), Picture::default())] {
+        let has = Picture { fullscreen: Some(false), quality: Some(Quality::High), vsync: Some(true) };
+        let wants = Picture { fullscreen: Some(true), quality: Some(Quality::Low), vsync: Some(false) };
+        for (now, own) in [(has, wants), (Picture { quality: None, vsync: None, ..has }, Picture { quality: None, vsync: None, ..wants }), (Picture::default(), Picture::default())] {
             let screens = Screens::default().with_graphics(crate::GraphicsWords::default());
             let mut bridge = physics().build_bridge().unwrap();
             let mut views = Views::<PhysGame>::new();
@@ -2384,7 +2409,7 @@ mod tests {
             assert_eq!(frame(&[]), own, "{now:?}");
             assert_eq!(frame(&[]), Picture::default(), "asked once");
             assert_eq!(screens.act(Action::Graphics), now != Picture::default());
-            let toggled = Picture { fullscreen: now.fullscreen.map(|on| !on), quality: None };
+            let toggled = Picture { fullscreen: now.fullscreen.map(|on| !on), ..Picture::default() };
             assert_eq!(frame(&[Action::Confirm]), toggled, "{now:?}");
         }
     }

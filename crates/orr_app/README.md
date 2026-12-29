@@ -299,7 +299,7 @@ cargo run -p orr_app --release --example roster -- --connect 127.0.0.1:7777
 --frames <n>        그림 전에 그리는 프레임 수 (기본 30)
 --ticks <n>         시뮬레이션을 n틱까지 돌리고 거기서 멈춘다
 --size <WxH>        창 크기이자 그림 크기 (기본 900x900)
---no-vsync          화면 주사율을 기다리지 않는다
+--no-vsync          이 실행은 화면 주사율을 기다리지 않는다 (플레이어는 `Screens::with_graphics`의 화면에서 고른다)
 --quality <단계>    이 실행의 3D 그림 품질: low, medium, high
 --host [포트|주소]  릴레이 서버를 이 프로세스에서 띄우고 접속한다 (기본 127.0.0.1:7777)
 --connect <주소>    릴레이 서버에 접속한다 (host:port)

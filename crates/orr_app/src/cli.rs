@@ -16,7 +16,7 @@ pub const USAGE: &str = "options:
   --frames <n>        frames drawn before the picture (default 30)
   --ticks <n>         run the sim to tick n, then hold it there
   --size <WxH>        window size, and the size of the picture (default 900x900)
-  --no-vsync          do not wait for the display
+  --no-vsync          do not wait for the display in this run
   --quality <level>   low, medium or high: how much work the 3D pictures of this run take
   --host [port|addr]  run a relay server in this process and play on it (default 127.0.0.1:7777;
                       use 0.0.0.0:7777 for other PCs); the game starts when every player joined
@@ -46,6 +46,7 @@ pub struct Args {
     pub size: (u32, u32),
     /// `size` came from `--size`; a remembered window size is not used then.
     pub size_given: bool,
+    /// `--no-vsync` clears it; the remembered choice is neither used nor changed then.
     pub vsync: bool,
     /// `--quality`; a remembered one is neither used nor changed then.
     pub quality: Option<Quality>,

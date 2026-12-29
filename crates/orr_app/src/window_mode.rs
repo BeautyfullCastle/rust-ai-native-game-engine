@@ -1,8 +1,8 @@
-//! Window or whole screen, as the player chose it (see [`crate::App::fullscreen_key`]), the size of the window and
-//! the quality of the pictures (see [`crate::App::quality_key`]).
+//! Window or whole screen, as the player chose it (see [`crate::App::fullscreen_key`]), the size of the window, the
+//! quality of the pictures (see [`crate::App::quality_key`]) and vertical sync.
 //!
-//! The choice can be kept in a small text file, `window.txt`. The last three lines are there only after the player
-//! resized or maximized the window or chose a quality:
+//! The choice can be kept in a small text file, `window.txt`. The last four lines are there only after the player
+//! resized or maximized the window, chose a quality or turned vertical sync off:
 //!
 //! ```text
 //! orrery-window 1
@@ -10,6 +10,7 @@
 //! size 1280x720
 //! maximized on
 //! quality low
+//! vsync off
 //! ```
 
 use std::time::{Duration, Instant};
@@ -38,6 +39,8 @@ struct Choice {
     maximized: bool,
     /// `None` until the player chose one.
     quality: Option<Quality>,
+    /// The pictures do not wait for the display.
+    no_vsync: bool,
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +60,8 @@ pub(crate) struct WindowMode {
     game_quality: Quality,
     /// The run was given a quality (`--quality`), or the player changed that one in this run.
     fixed_quality: Option<Quality>,
+    /// Like `fixed_quality`, for `--no-vsync`.
+    fixed_vsync: Option<bool>,
 }
 
 impl WindowMode {
@@ -69,6 +74,26 @@ impl WindowMode {
     pub(crate) fn with_quality(mut self, key: Option<KeyCode>, game: Quality, fixed: Option<Quality>) -> Self {
         (self.quality_key, self.game_quality, self.fixed_quality) = (key, game, fixed);
         self
+    }
+
+    /// `fixed`: what the command line says, if it does.
+    pub(crate) fn with_vsync(mut self, fixed: Option<bool>) -> Self {
+        self.fixed_vsync = fixed;
+        self
+    }
+
+    pub(crate) fn vsync(&self) -> bool {
+        self.fixed_vsync.unwrap_or(!self.choice.no_vsync)
+    }
+
+    /// The player wants the pictures to wait for the display, or not.
+    pub(crate) fn choose_vsync(&mut self, on: bool) {
+        if self.fixed_vsync.is_some() {
+            self.fixed_vsync = Some(on);
+        } else {
+            self.choice.no_vsync = !on;
+            self.write();
+        }
     }
 
     pub(crate) fn is_quality_key(&self, key: KeyCode) -> bool {
@@ -173,6 +198,9 @@ fn encode(choice: &Choice) -> String {
     if let Some(quality) = choice.quality {
         text += &format!("quality {}\n", quality.name());
     }
+    if choice.no_vsync {
+        text += "vsync off\n";
+    }
     text
 }
 
@@ -184,6 +212,7 @@ fn decode(text: &str) -> Result<Choice, String> {
             Some(("fullscreen", value)) => choice.fullscreen = value == "on",
             Some(("maximized", value)) => choice.maximized = value == "on",
             Some(("quality", value)) => choice.quality = Quality::from_name(value),
+            Some(("vsync", value)) => choice.no_vsync = value == "off",
             Some(("size", value)) => {
                 choice.size = value
                     .split_once('x')
@@ -300,6 +329,35 @@ mod tests {
         std::fs::write(&path, "orrery-window 1\nfullscreen on\nquality best\n").unwrap();
         let bad = run(Quality::High, None);
         assert_eq!((bad.quality(), bad.fullscreen()), (Quality::High, false), "a file is used as a whole or not at all");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn vsync_stays_as_the_player_left_it_and_the_command_line_changes_one_run() {
+        let path = std::env::temp_dir().join(format!("orr_app_window_vsync_{}", std::process::id()));
+        std::fs::write(&path, "orrery-window 1\nfullscreen off\nquality low\n").unwrap();
+        let run = |fixed| {
+            let mut mode = WindowMode::new(None, false, false).with_vsync(fixed);
+            mode.remember(Place::File(path.clone())).unwrap();
+            mode
+        };
+        assert!(run(None).vsync(), "on until the player turns it off");
+        run(None).choose_vsync(false);
+        assert_eq!((run(None).vsync(), run(None).quality()), (false, Quality::Low));
+        run(None).choose_vsync(true);
+        assert!(run(None).vsync());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "orrery-window 1\nfullscreen off\nquality low\n");
+
+        let mut fixed = run(Some(false));
+        assert!(!fixed.vsync());
+        fixed.choose_vsync(true);
+        assert!(fixed.vsync());
+        fixed.choose_vsync(false);
+        fixed.choose_fullscreen(true);
+        assert!(run(None).vsync() && run(None).fullscreen(), "the choice of the player stays");
+
+        std::fs::write(&path, "orrery-window 1\nfullscreen on\nvsync on\n").unwrap();
+        assert!(!run(None).fullscreen(), "not a text that this build writes");
         let _ = std::fs::remove_file(path);
     }
 

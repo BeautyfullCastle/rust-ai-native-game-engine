@@ -42,6 +42,25 @@ pub struct WgpuSurface {
     format: TextureFormat,
     /// The surface textures can be copied from (screenshots).
     can_copy: bool,
+    present_modes: Vec<wgpu::PresentMode>,
+}
+
+impl WgpuSurface {
+    /// Whether this surface can show frames without waiting for the display.
+    pub fn can_skip_vsync(&self) -> bool {
+        self.present_modes.iter().any(|mode| matches!(mode, wgpu::PresentMode::Immediate | wgpu::PresentMode::Mailbox))
+    }
+}
+
+/// `vsync` off falls back to waiting when the surface can do nothing else.
+fn present_mode(vsync: bool, modes: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    if vsync {
+        wgpu::PresentMode::Fifo
+    } else if modes.contains(&wgpu::PresentMode::Immediate) {
+        wgpu::PresentMode::Immediate
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    }
 }
 
 /// One acquired surface frame.
@@ -292,18 +311,20 @@ impl Wgpu {
         if can_copy {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
-        let modes = caps.present_modes;
-        config.present_mode = if vsync {
-            wgpu::PresentMode::Fifo
-        } else if modes.contains(&wgpu::PresentMode::Immediate) {
-            wgpu::PresentMode::Immediate
-        } else {
-            wgpu::PresentMode::AutoNoVsync
-        };
+        config.present_mode = present_mode(vsync, &caps.present_modes);
         let format =
             from_wgpu_format(config.format).ok_or_else(|| format!("unsupported surface format {:?}", config.format))?;
         surface.configure(&self.device, &config);
-        Ok(WgpuSurface { surface, config, format, can_copy })
+        Ok(WgpuSurface { surface, config, format, can_copy, present_modes: caps.present_modes })
+    }
+
+    /// Waits for the display with the next frames, or not. Call it between frames, never while one is acquired.
+    pub fn set_vsync(&self, surface: &mut WgpuSurface, vsync: bool) {
+        let mode = present_mode(vsync, &surface.present_modes);
+        if surface.config.present_mode != mode {
+            surface.config.present_mode = mode;
+            surface.surface.configure(&self.device, &surface.config);
+        }
     }
 
     /// Wraps a device that someone else created (for example eframe's
