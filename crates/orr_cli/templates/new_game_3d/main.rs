@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, fp_to_transform3, App, Camera3D, Extracted3, Extractor3, FrameView, InputContext, InterpMode, KeyCode, RenderItem3,
-    SceneView, Shape3, Style3, View3D, ViewContext,
+    fp_to_f32, fp_to_transform3, App, Camera3D, Extracted3, Extractor3, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, Labels,
+    RenderItem3, SceneView, Screens, Shape3, Style3, View3D, ViewContext,
 };
 use orr_physics3d::{Body, Collider, PhysicsSystem, BODY_STATIC, SHAPE_BOX, SHAPE_CAPSULE, SHAPE_SPHERE};
 use orr_reflect::TypeRegistry;
@@ -148,10 +148,10 @@ impl View3D for Look {
     }
 }
 
-/// Writes the score in the top left corner.
-struct ScoreText;
+/// The score in the top left corner, and the pause and win screens.
+struct Hud(Screens);
 
-impl SceneView<Roll> for ScoreText {
+impl SceneView<Roll> for Hud {
     fn on_update(&mut self, ctx: &mut ViewContext<'_, Roll>) {
         let Some(frame) = ctx.verified() else { return };
         let taken = frame.singleton::<Score>().gems;
@@ -167,6 +167,13 @@ impl SceneView<Roll> for ScoreText {
                 ctx.draw().text([(20.0 + offset) * scale, (66.0 + offset) * scale], 20.0 * scale, color, &text);
             }
         }
+        if self.0.take_restart() {
+            ctx.restart_game(); // back to the start of the level
+        } else if left == 0 && ctx.can_restart() {
+            self.0.win(); // "YOU WIN" and play again; a game on a server only shows the text above
+        }
+        self.0.serve_graphics(ctx);
+        self.0.draw(ctx.draw());
     }
 }
 
@@ -190,15 +197,23 @@ fn data_file(path: &str) -> PathBuf {
 
 fn main() -> Result<(), orr_app::Error> {
     let level = data_file("scenes/level.scene.yaml");
+    // P pauses, and G on that screen opens the graphics settings. `Screens::new` starts with a title screen,
+    // and `Labels` holds the words. The docs of `orr_app::Screens` list the menus for sound, keys and saves.
+    let screens = Screens::playing(Labels::default()).with_graphics(GraphicsWords::default());
+    let (for_input, for_pause, for_leave) = (screens.clone(), screens.clone(), screens.clone());
     App::<Roll>::new()
         .scene(level, scene_types)
-        .input(|keys, _slot| read_keys(keys))
+        .pause_when(move || for_pause.is_paused())
+        .on_leave(move || {
+            for_leave.pause(); // when the player goes to another window
+        })
+        .input(move |keys, _slot| for_input.input(keys, read_keys))
         .view3d(Look)
-        .scene_view(ScoreText)
+        .scene_view(Hud(screens))
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
         .quality_key(KeyCode::F10) // simpler pictures for a slow computer
-        .remember_window("{{name}}") // the quality and the window size, for the next run
+        .remember_window("{{name}}") // the quality, the window size and full screen, for the next run
         .crash_report("{{name}}", env!("CARGO_PKG_VERSION"))
         .run()
 }

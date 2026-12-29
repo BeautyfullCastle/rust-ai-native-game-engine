@@ -217,6 +217,8 @@ cargo run --profile iterate
 target\release\orr.exe pack C:\Games\my_game
 ```
 
+두 템플릿 모두 P로 멈춥니다. 그 화면에서 R은 처음부터 다시 시작하고([설명](app-saves-audio.md#처음부터-다시-시작)), G는 전체 화면과 그림 품질(3D)을 고르는 화면을 엽니다.
+
 3D 템플릿은 방향키나 W A S D로 공을 굴려 상자를 밀고 보석 다섯 개를 모으는 3D 물리 게임입니다. 카메라는 공을 따라갑니다. F10은 약한 그래픽을 위해 그림을 단순하게 바꿉니다([그림 품질](app-saves-audio.md#그림-품질)).
 
 ```powershell

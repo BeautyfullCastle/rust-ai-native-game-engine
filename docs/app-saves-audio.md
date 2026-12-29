@@ -345,6 +345,21 @@ screens.serve_graphics(ctx);
 - 메뉴를 직접 그리는 게임은 `ctx.fullscreen()`, `ctx.set_fullscreen(..)`, `ctx.quality()`, `ctx.set_quality(..)`를 씁니다. 창 없는 `Views`에서는 아무 일도 하지 않습니다.
 - 이 화면을 넣은 게임에서는 G를 일시정지 키로 고를 수 없습니다. 예제: `look3d`(3D), 튜토리얼 2단계(2D).
 
+## 처음부터 다시 시작
+
+```rust
+// 씬 뷰의 on_update에서:
+if screens.take_restart() {
+    ctx.restart_game();
+}
+```
+
+- `ctx.restart_game()`은 게임을 첫 프레임(시작할 때 읽은 씬 파일이나 `Game::setup`)부터 다시 시작합니다. 되돌리는 `Command`를 만들 필요가 없습니다. 레벨 파일은 다시 읽지 않습니다.
+- 난수도 처음과 같아서 새 판에 같은 것이 나옵니다. 판마다 다르게 하려면 튜토리얼 2단계처럼 프레임을 되돌리는 `Command`를 씁니다.
+- 씬 뷰는 불러오기 때처럼 `on_resync`와 `on_load`를 받습니다.
+- 혼자 하는 실행에서만 됩니다. `--host`·`--connect`·`--erp` 실행에서는 `false`를 돌려주고 아무 일도 하지 않습니다. 미리 알려면 `ctx.can_restart()`를 봅니다.
+- `orr new`의 2D·3D 템플릿이 이 방법을 씁니다: P로 멈추고 R로 다시 시작합니다. 3D는 보석을 다 모으면 승리 화면이 나옵니다.
+
 ## 죽은 이유 남기기
 
 ```rust

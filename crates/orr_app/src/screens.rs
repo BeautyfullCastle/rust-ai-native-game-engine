@@ -21,13 +21,13 @@
 //!    screen is shown, unless the game stops it: `App::pause_when(move || screens.is_paused())`.
 //! 2. **Result.** A view reads the game (an event, the verified frame) and calls
 //!    [`Screens::win`] or [`Screens::lose`].
-//! 3. **Restart.** A restart is a command to the simulation, not a new session. The game
-//!    defines a `Command` that resets its frame (despawn, reset scores), and a view sends it
+//! 3. **Restart.** The short way is `if screens.take_restart() { ctx.restart_game(); }` in a view: the
+//!    app starts the game over from its first frame, with the same random numbers (offline runs only, see
+//!    [`ViewContext::restart_game`]). The other way is a command to the simulation, which also works in a
+//!    networked game. The game defines a `Command` that resets its frame (despawn, reset scores), and a view sends it
 //!    when [`Screens::take_restart`] says `true`. The reset is part of the recorded game, so
 //!    a replay and a networked match restart the same way. It keeps the random generator
 //!    of the frame running, so a new round deals new random numbers from the same seed.
-//!    A new `PlaySession` with the same seed would replay round one exactly; the app does not
-//!    build one while it runs.
 //!
 //! A load of a save is not a new round: from any screen, [`Screens::resume`] goes to `Playing` and
 //! drops a pending new round. A game calls it from `SceneView::on_load`.
@@ -824,7 +824,7 @@ impl Screens {
     }
 
     /// `true` once for each new round (the start from the title, a restart): the view then
-    /// sends the game's reset command.
+    /// calls [`ViewContext::restart_game`] or sends the game's reset command.
     pub fn take_restart(&self) -> bool {
         std::mem::take(&mut self.0.borrow_mut().machine.restart)
     }

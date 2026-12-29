@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use orr_audio::{Bus, Clip};
 use orr_bridge::{Bridge, BridgeConfig, BridgeError, BridgeEvent, FrameView, InProc, PlayHost, PlayerSlot, Snapshot, Threaded, ViewUpdate};
-use orr_ecs::Component;
+use orr_ecs::{Component, Frame};
 use orr_reflect::{Scene, TypeRegistry};
 use orr_render::orr_rhi::Wgpu;
 use orr_render::{Camera, Camera3D, RenderList, RenderList3D, Renderer3D, WindowRenderer, WindowRenderer3D};
@@ -229,8 +229,11 @@ enum Hot {
 /// A bot that the host of every offline session (also one that a load starts) calls.
 type SharedBot<G> = Rc<RefCell<BotFn<G>>>;
 
-/// What an offline run needs to start a session again, from a save.
+/// What an offline run needs to start a session again, from a save or from the beginning.
 struct Parts<G: Game> {
+    /// The frame before the first tick.
+    first: Frame,
+    player_data: Vec<u8>,
     players: u8,
     local_players: u8,
     seed: u64,
@@ -257,6 +260,13 @@ impl<G: Game> Parts<G> {
     /// A new offline bridge that continues from `save`.
     fn bridge_from_save(&self, save: &LoadedSave) -> Result<Offline<G>, SaveError> {
         Ok(self.bridge(save.into_session::<G>(self.seed)?, None))
+    }
+
+    /// A new offline bridge that plays the run again from its first frame.
+    fn bridge_from_start(&self) -> Offline<G> {
+        let cfg = PlayConfig::new(self.players, self.seed, self.tick_rate);
+        let session = PlaySession::<G>::from_frame(cfg, &self.first).expect("the first frame is one of this game");
+        self.bridge(session, Some(self.player_data.clone()))
     }
 }
 
@@ -915,15 +925,16 @@ impl<G: Game> App<G> {
             None => PlaySession::<G>::new(cfg, self.config.take().ok_or_else(|| Error("the app was already run".to_string()))?),
         };
         // Offline, the app is the "server": it announces every player in tick 1.
-        let data = std::mem::take(&mut self.player_data);
         let parts = Parts {
+            first: session.simulation().frame().clone(),
+            player_data: std::mem::take(&mut self.player_data),
             players,
             local_players: self.local_players,
             seed: self.seed,
             tick_rate: self.tick_rate,
             bot: self.bot.take().map(|bot| Rc::new(RefCell::new(bot))),
         };
-        let bridge = parts.bridge(session, Some(data));
+        let bridge = parts.bridge(session, Some(parts.player_data.clone()));
         self.parts = Some(parts);
         Ok(bridge)
     }
@@ -1067,7 +1078,10 @@ impl<G: Game> App<G> {
         };
         let parts = self.parts.take();
         match &parts {
-            Some(parts) => self.resolve_saves(parts)?,
+            Some(parts) => {
+                self.resolve_saves(parts)?;
+                self.views.allow_restart();
+            }
             None if self.saves.is_some() && tools => eprintln!("save slots: a run with --erp has none"),
             None if self.saves.is_some() => eprintln!("save slots: a networked run has none (networked games do not load saves)"),
             None => {}
@@ -1579,7 +1593,7 @@ impl<G: Game> Runner<G> {
             self.display.dispatch(&mut self.views, &mut self.bridge, &update);
         }
         self.run_hotkeys();
-        self.apply_load();
+        self.change_session();
         self.change_picture();
         // Late in the frame: the input and the views may have opened or closed a screen.
         if let Some(window) = &self.window {
@@ -1620,20 +1634,24 @@ impl<G: Game> Runner<G> {
         }
     }
 
-    /// A load that was accepted this frame: a new offline session replaces the old one.
-    fn apply_load(&mut self) {
-        let Some(save) = self.views.take_load() else { return };
+    /// A load that was accepted this frame, or a restart: a new offline session replaces the old one.
+    fn change_session(&mut self) {
+        let restart = self.views.take_restart();
+        let load = self.views.take_load();
         let Some(parts) = &self.parts else { return };
-        match parts.bridge_from_save(&save) {
-            Ok(bridge) => {
-                self.bridge = Driver::Offline(Box::new(bridge));
-                self.epoch = None;
-                self.display.reset();
-                self.local.forget();
-                self.views.session_replaced();
-            }
-            Err(error) => self.views.report_save_failure(error),
-        }
+        let bridge = match load {
+            Some(save) => match parts.bridge_from_save(&save) {
+                Ok(bridge) => bridge,
+                Err(error) => return self.views.report_save_failure(error),
+            },
+            None if restart => parts.bridge_from_start(),
+            None => return,
+        };
+        self.bridge = Driver::Offline(Box::new(bridge));
+        self.epoch = None;
+        self.display.reset();
+        self.local.forget();
+        self.views.session_replaced();
     }
 
     /// The size in pixels that the overlay lays its text out for: the picture of `--screenshot`,
@@ -2407,6 +2425,66 @@ mod tests {
         assert_eq!(restarted.snapshot().unwrap().tick(), 60);
         assert_eq!(restarted.snapshot().unwrap().predicted().checksum(), straight_sum, "30 ticks, a save, a load and 30 ticks are 60 ticks");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_restart_plays_the_run_again_from_its_first_frame() {
+        let mut app = physics().scene(DEMO_SCENE, register_reflect);
+        let mut bridge = app.build_bridge().unwrap();
+        let parts = app.parts.take().unwrap();
+        let first = bridge.snapshot().unwrap().predicted().checksum();
+        bridge.step(40);
+        let sum = bridge.snapshot().unwrap().predicted().checksum();
+        assert_ne!(sum, first);
+
+        let mut again = parts.bridge_from_start();
+        assert_eq!((again.snapshot().unwrap().tick(), again.snapshot().unwrap().predicted().checksum()), (0, first));
+        again.step(40);
+        assert_eq!(again.snapshot().unwrap().predicted().checksum(), sum);
+    }
+
+    #[test]
+    fn a_restart_announces_the_players_with_their_data_again() {
+        let mut app = App::<Roster>::new().players(3).local_players(2).player_data(Profile { color: 5, _pad: 0 });
+        let mut bridge = app.build_bridge().unwrap();
+        bridge.step(5);
+        let mut again = app.parts.take().unwrap().bridge_from_start();
+        again.step(5);
+        let sum = |bridge: &Offline<Roster>| bridge.snapshot().unwrap().predicted().checksum();
+        assert_eq!(sum(&again), sum(&bridge));
+        assert_eq!(again.snapshot().unwrap().predicted().dense::<Avatar>().1.len(), 3);
+    }
+
+    #[test]
+    fn a_view_can_restart_only_where_the_run_allows_it() {
+        struct Again(Rc<Cell<(bool, u32)>>);
+        impl crate::SceneView<PhysGame> for Again {
+            fn on_load(&mut self, _ctx: &mut ViewContext<'_, PhysGame>) {
+                self.0.set((self.0.get().0, self.0.get().1 + 1));
+            }
+            fn on_update(&mut self, ctx: &mut ViewContext<'_, PhysGame>) {
+                assert_eq!(ctx.can_restart(), self.0.get().0);
+                assert_eq!(ctx.restart_game(), ctx.can_restart());
+            }
+        }
+        let seen = Rc::new(Cell::new((false, 0)));
+        let mut bridge = physics().build_bridge().unwrap();
+        let mut views = Views::<PhysGame>::new();
+        views.scene_view(Again(seen.clone()));
+        let mut frame = |views: &mut Views<PhysGame>| {
+            let update = bridge.poll_view();
+            views.dispatch(&mut bridge, &update, &[]);
+            views.take_restart()
+        };
+        assert!(!frame(&mut views), "a run on a server or with tools");
+        views.allow_restart();
+        seen.set((true, 0));
+        assert!(frame(&mut views));
+        assert!(!views.take_restart(), "asked once");
+        assert_eq!(seen.get().1, 0);
+        views.session_replaced();
+        frame(&mut views);
+        assert_eq!(seen.get().1, 1, "the views hear of it as of a load");
     }
 
     #[test]

@@ -9,6 +9,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
+P pauses the game. On that screen R starts over and G switches full screen, which is remembered. Escape quits.
 To save a picture of the game after 240 ticks without playing:
 
 ```sh
@@ -62,10 +63,14 @@ run one with `--host` (or `--host 0.0.0.0:7777` for another PC) and one with `--
 Every player needs the same `scenes` folder and build. The second player moves nothing until
 `move_player` in `src/main.rs` reads `PlayerSlot(1)`.
 
+Restart (`R` on the pause screen) only works in a game you play alone. For a networked game write a
+`Command` that resets the frame; `docs/tutorial/step2-solo.md` in the engine folder has one.
+
 ## Change
 
 - `scenes/level.scene.yaml` is the start of the level: where the player and the first coins are.
 - `src/main.rs` holds the whole game: the rules first, then the drawing.
+- `Screens` in `main` is the pause screen. `Screens::new` in place of `Screens::playing` adds a title screen.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024. Windows and Linux with X11 show it.
 - When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
   `~/.local/share/orrery/games/{{name}}` on Linux. Ask your players for this file; nothing is sent by itself.
