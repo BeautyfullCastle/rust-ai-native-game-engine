@@ -9,8 +9,9 @@ use orr_sim::{Game, Simulation, TickInputs};
 
 use crate::app::{parse_scene, DEFAULT_SEED, DEFAULT_TICK_RATE};
 
-/// Runs the rules of a game from its level in a test, as [`crate::App`] runs them without a server: 60 ticks per
-/// second, and every player joins in the first tick.
+/// Runs the rules of a game from its level in a test, as [`crate::App`] runs them without a server: every player joins
+/// in the first tick. A game that calls [`crate::App::seed`] gives the test the same seed, with [`RulesTest::seed`].
+/// [`crate::App::tick_rate`] changes nothing here: rules count ticks and cannot read how many of them make a second.
 ///
 /// ```ignore
 /// let mut game = RulesTest::<Collect>::new(include_str!("../scenes/level.scene.yaml"), scene_types, 1);
@@ -25,13 +26,22 @@ use crate::app::{parse_scene, DEFAULT_SEED, DEFAULT_TICK_RATE};
 ///
 /// It is for tests, so what goes wrong is a panic that says why.
 pub struct RulesTest<G: Game> {
+    /// Makes the first frame again, for another seed.
+    make: Make<G>,
+    /// A tick or an edit came after the first frame.
+    begun: bool,
     sim: Simulation<G>,
-    /// `None` for a game without a level.
-    names: Option<BTreeMap<String, Option<Entity>>>,
+    names: Names,
     /// The inputs, commands and signals of the next tick.
     next: TickInputs<G::Input, G::Command>,
     parts: Vec<Part<G>>,
 }
+
+/// The entities by their names in the level, or `None` for a game without a level.
+type Names = Option<BTreeMap<String, Option<Entity>>>;
+
+/// The first frame, from the seed.
+type Make<G> = Box<dyn Fn(u64) -> (Simulation<G>, Names) + Send>;
 
 /// What one tick got, and the checksum after it.
 type Ticked<G> = (TickInputs<<G as Game>::Input, <G as Game>::Command>, u64);
@@ -47,17 +57,20 @@ impl<G: Game> RulesTest<G> {
     /// takes, and `players` the number of seats.
     pub fn new(level: &str, register: fn(&mut TypeRegistry), players: u8) -> Self {
         let (scene, types) = parse_scene::<G>(level, "the level", register).unwrap_or_else(|why| panic!("{why}"));
-        let mut names = BTreeMap::new();
-        let sim = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, DEFAULT_SEED, 0, |frame| {
-            let index = scene.bake(&types, frame).unwrap_or_else(|why| panic!("the level: {why}"));
-            for (guid, entity) in &scene.entities {
-                if let (Some(name), Some(entity)) = (&entity.name, index.entity(guid)) {
-                    // A name that two entities have names none of them.
-                    names.entry(name.clone()).and_modify(|known| *known = None).or_insert(Some(entity));
+        let make = move |seed| {
+            let mut names = BTreeMap::new();
+            let sim = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, seed, 0, |frame| {
+                let index = scene.bake(&types, frame).unwrap_or_else(|why| panic!("the level: {why}"));
+                for (guid, entity) in &scene.entities {
+                    if let (Some(name), Some(entity)) = (&entity.name, index.entity(guid)) {
+                        // A name that two entities have names none of them.
+                        names.entry(name.clone()).and_modify(|known| *known = None).or_insert(Some(entity));
+                    }
                 }
-            }
-        });
-        Self::start(sim, Some(names), players)
+            });
+            (sim, Some(names))
+        };
+        Self::start(Box::new(make), players)
     }
 
     /// The first frame that [`Game::setup`] makes from `config`, for a game that calls no [`crate::App::scene`].
@@ -67,15 +80,35 @@ impl<G: Game> RulesTest<G> {
     /// let (player, _) = game.frame().iter::<Score>().next().unwrap(); // a setup gives no names
     /// ```
     pub fn from_setup(config: G::Config, players: u8) -> Self {
-        Self::start(Simulation::new(config, DEFAULT_TICK_RATE, DEFAULT_SEED), None, players)
+        let make = move |seed| {
+            let sim = Simulation::with_setup(DEFAULT_TICK_RATE, seed, 0, |frame| G::setup(frame, &config));
+            (sim, None)
+        };
+        Self::start(Box::new(make), players)
     }
 
-    fn start(sim: Simulation<G>, names: Option<BTreeMap<String, Option<Entity>>>, players: u8) -> Self {
+    fn start(make: Make<G>, players: u8) -> Self {
         assert!(players > 0, "a game has at least one player");
         let mut next = TickInputs::new(1, players);
         (0..players).for_each(|slot| next.push_signal(RawPlayerSignal::added(PlayerSlot(slot))));
+        let (sim, names) = make(DEFAULT_SEED);
         let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
-        Self { sim, names, next, parts }
+        Self { make, begun: false, sim, names, next, parts }
+    }
+
+    /// The seed of the random numbers, as in [`crate::App::seed`] (default 42). Right after the start, before the
+    /// first [`RulesTest::run`] or [`RulesTest::edit`]: the first frame is made again.
+    ///
+    /// ```ignore
+    /// for seed in 0..20 {
+    ///     let mut game = RulesTest::<Collect>::new(LEVEL, scene_types, 1).seed(seed);
+    /// }
+    /// ```
+    pub fn seed(mut self, seed: u64) -> Self {
+        assert!(!self.begun, "`seed` comes right after the start of the test, before the first `run` or `edit`");
+        (self.sim, self.names) = (self.make)(seed);
+        self.parts = vec![Part { first: self.sim.frame().clone(), ticks: Vec::new() }];
+        self
     }
 
     /// The entity with this name in the level. It may be gone by now: `frame().exists(entity)` says so.
@@ -120,6 +153,7 @@ impl<G: Game> RulesTest<G> {
 
     /// Changes the state between two ticks, to set up what the test is about.
     pub fn edit(&mut self, change: impl FnOnce(&mut Frame)) {
+        self.begun = true;
         change(self.sim.frame_mut());
         let first = self.sim.frame().clone();
         match self.parts.last_mut() {
@@ -132,6 +166,7 @@ impl<G: Game> RulesTest<G> {
     pub fn run(&mut self, ticks: u32) -> Vec<G::Event> {
         let mut events = Vec::new();
         for _ in 0..ticks {
+            self.begun = true;
             // Inputs stay for the ticks after this one, commands and signals do not.
             let mut after = TickInputs::new(self.sim.tick() + 2, self.next.player_count());
             for slot in (0..after.player_count()).map(PlayerSlot) {
@@ -242,7 +277,7 @@ mod tests {
         }
     }
 
-    /// An input of 100 uses the hidden state.
+    /// An input of 100 uses the hidden state, one of 200 a random number.
     fn count(ctx: &mut SimContext<Counting>) {
         let (one, two) = (*ctx.inputs.input(ONE), *ctx.inputs.input(TWO));
         let sent: u32 = ctx.inputs.commands().iter().map(|(slot, ping)| ping.0 * u32::from(slot.0)).sum();
@@ -252,6 +287,10 @@ mod tests {
             if one == 100 {
                 count.inputs += HIDDEN.replace(HIDDEN.get() + 1);
             }
+        }
+        if one == 200 {
+            let drawn = ctx.rng().next_u32();
+            ctx.emit(drawn);
         }
         if sent > 0 {
             ctx.emit(sent);
@@ -302,13 +341,18 @@ mod tests {
         game.check_replay();
     }
 
+    /// What `App` runs without a server.
+    fn window(seed: u64, start: u32) -> orr_session::PlaySession<Counting> {
+        let config = orr_session::PlayConfig::new(2, seed, DEFAULT_TICK_RATE);
+        let mut window = orr_session::PlaySession::new(config, start);
+        window.announce_players().unwrap();
+        window
+    }
+
     #[test]
     fn a_game_without_a_level_starts_from_its_setup_and_plays_like_the_window() {
         let mut game = RulesTest::<Counting>::from_setup(500, 2);
-        // What `App` runs without a server.
-        let config = orr_session::PlayConfig::new(2, DEFAULT_SEED, DEFAULT_TICK_RATE);
-        let mut window = orr_session::PlaySession::<Counting>::new(config, 500);
-        window.announce_players().unwrap();
+        let mut window = window(DEFAULT_SEED, 500);
         assert_eq!(game.sim.checksum(), window.simulation().checksum(), "the first frame");
         for input in 1..=5 {
             game.hold(TWO, input);
@@ -320,6 +364,49 @@ mod tests {
         let (_, count) = game.frame().iter::<Count>().next().unwrap();
         assert_eq!(*count, Count { inputs: 650, joined: 2, ..Count::default() });
         game.check_replay();
+    }
+
+    #[test]
+    fn a_seed_gives_the_random_numbers_that_the_window_gives_with_it() {
+        let drawn = |mut game: RulesTest<Counting>| {
+            game.hold(ONE, 200);
+            let events = game.run(4);
+            game.check_replay();
+            events
+        };
+        let level = || RulesTest::<Counting>::new(LEVEL, types, 2);
+        assert_eq!(drawn(level()), drawn(level().seed(DEFAULT_SEED)));
+        assert_ne!(drawn(level()), drawn(level().seed(7)));
+        let named = level().seed(7);
+        assert!(named.frame().get::<Count>(named.entity("counter")).is_some(), "the names stay");
+
+        let mut game = RulesTest::<Counting>::from_setup(3, 2).seed(7);
+        let mut window = window(7, 3);
+        assert_eq!(game.sim.checksum(), window.simulation().checksum(), "the first frame");
+        game.hold(ONE, 200);
+        window.set_input(ONE, 200);
+        for tick in 1..=4 {
+            game.run(1);
+            window.step_now().unwrap();
+            assert_eq!(game.sim.checksum(), window.simulation().checksum(), "tick {tick}");
+        }
+        game.check_replay();
+    }
+
+    #[test]
+    #[should_panic(expected = "`seed` comes right after the start")]
+    fn a_seed_after_a_tick_is_refused() {
+        let (mut game, _) = start();
+        game.run(1);
+        let _ = game.seed(7);
+    }
+
+    #[test]
+    #[should_panic(expected = "`seed` comes right after the start")]
+    fn a_seed_after_an_edit_is_refused() {
+        let (mut game, _) = start();
+        game.edit(|_| {});
+        let _ = game.seed(7);
     }
 
     #[test]
