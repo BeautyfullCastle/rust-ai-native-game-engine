@@ -21,10 +21,13 @@ use crate::app::{parse_scene, DEFAULT_SEED, DEFAULT_TICK_RATE};
 /// game.check_replay();
 /// ```
 ///
+/// A game that starts from [`Game::setup`] and has no scene file starts with [`RulesTest::from_setup`].
+///
 /// It is for tests, so what goes wrong is a panic that says why.
 pub struct RulesTest<G: Game> {
     sim: Simulation<G>,
-    names: BTreeMap<String, Option<Entity>>,
+    /// `None` for a game without a level.
+    names: Option<BTreeMap<String, Option<Entity>>>,
     /// The inputs, commands and signals of the next tick.
     next: TickInputs<G::Input, G::Command>,
     parts: Vec<Part<G>>,
@@ -43,7 +46,6 @@ impl<G: Game> RulesTest<G> {
     /// The first frame of `level`, the text of a scene file. `register` is the function that [`crate::App::scene`]
     /// takes, and `players` the number of seats.
     pub fn new(level: &str, register: fn(&mut TypeRegistry), players: u8) -> Self {
-        assert!(players > 0, "a game has at least one player");
         let (scene, types) = parse_scene::<G>(level, "the level", register).unwrap_or_else(|why| panic!("{why}"));
         let mut names = BTreeMap::new();
         let sim = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, DEFAULT_SEED, 0, |frame| {
@@ -55,6 +57,21 @@ impl<G: Game> RulesTest<G> {
                 }
             }
         });
+        Self::start(sim, Some(names), players)
+    }
+
+    /// The first frame that [`Game::setup`] makes from `config`, for a game that calls no [`crate::App::scene`].
+    ///
+    /// ```ignore
+    /// let mut game = RulesTest::<StarPick>::from_setup((), 1);
+    /// let (player, _) = game.frame().iter::<Score>().next().unwrap(); // a setup gives no names
+    /// ```
+    pub fn from_setup(config: G::Config, players: u8) -> Self {
+        Self::start(Simulation::new(config, DEFAULT_TICK_RATE, DEFAULT_SEED), None, players)
+    }
+
+    fn start(sim: Simulation<G>, names: Option<BTreeMap<String, Option<Entity>>>, players: u8) -> Self {
+        assert!(players > 0, "a game has at least one player");
         let mut next = TickInputs::new(1, players);
         (0..players).for_each(|slot| next.push_signal(RawPlayerSignal::added(PlayerSlot(slot))));
         let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
@@ -63,10 +80,13 @@ impl<G: Game> RulesTest<G> {
 
     /// The entity with this name in the level. It may be gone by now: `frame().exists(entity)` says so.
     pub fn entity(&self, name: &str) -> Entity {
-        match self.names.get(name) {
+        let Some(names) = &self.names else {
+            panic!("no entity has the name {name:?}: `Game::setup` gives no names. Find it by its components, with `frame().iter()`")
+        };
+        match names.get(name) {
             Some(Some(entity)) => *entity,
             Some(None) => panic!("the level has more than one entity with the name {name:?}"),
-            None => panic!("the level has no entity {name:?}, only {:?}", self.names.keys().collect::<Vec<_>>()),
+            None => panic!("the level has no entity {name:?}, only {:?}", names.keys().collect::<Vec<_>>()),
         }
     }
 
@@ -194,11 +214,15 @@ mod tests {
         type Input = u32;
         type Command = Ping;
         type Event = u32;
-        type Config = ();
+        type Config = u32;
         fn register(builder: &mut ComponentRegistryBuilder) {
             builder.register_component::<Count>("Count");
         }
-        fn setup(_frame: &mut Frame, _config: &()) {}
+        /// Not called for a level: its counter starts at 0.
+        fn setup(frame: &mut Frame, start: &u32) {
+            let counter = frame.spawn();
+            frame.add(counter, Count { inputs: *start, ..Count::default() });
+        }
         fn systems() -> Vec<Box<dyn System<Self>>> {
             let mut systems = vec![player_signals::<Self>()];
             systems.extend(fn_systems([count]));
@@ -276,6 +300,32 @@ mod tests {
         game.run(1);
         assert_eq!(count(&game).inputs, 10);
         game.check_replay();
+    }
+
+    #[test]
+    fn a_game_without_a_level_starts_from_its_setup_and_plays_like_the_window() {
+        let mut game = RulesTest::<Counting>::from_setup(500, 2);
+        // What `App` runs without a server.
+        let config = orr_session::PlayConfig::new(2, DEFAULT_SEED, DEFAULT_TICK_RATE);
+        let mut window = orr_session::PlaySession::<Counting>::new(config, 500);
+        window.announce_players().unwrap();
+        assert_eq!(game.sim.checksum(), window.simulation().checksum(), "the first frame");
+        for input in 1..=5 {
+            game.hold(TWO, input);
+            window.set_input(TWO, input);
+            game.run(1);
+            window.step_now().unwrap();
+            assert_eq!(game.sim.checksum(), window.simulation().checksum(), "tick {input}");
+        }
+        let (_, count) = game.frame().iter::<Count>().next().unwrap();
+        assert_eq!(*count, Count { inputs: 650, joined: 2, ..Count::default() });
+        game.check_replay();
+    }
+
+    #[test]
+    #[should_panic(expected = "`Game::setup` gives no names")]
+    fn a_name_in_a_game_without_a_level_says_how_to_find_the_entity() {
+        RulesTest::<Counting>::from_setup(0, 2).entity("counter");
     }
 
     #[test]
