@@ -29,6 +29,7 @@ use winit::window::{Fullscreen, Icon, Window, WindowId};
 
 use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
+use crate::clipboard::{self, Clipboard, Edit};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::frame_limit::{FrameClock, FrameLimit};
 use crate::overlay::{Overlay, TextPass};
@@ -1204,6 +1205,7 @@ impl<G: Game> App<G> {
             title: std::mem::take(&mut self.title),
             icon,
             window: None,
+            clipboard: Clipboard::default(),
             window_mode,
             frame_clock: FrameClock::default(),
             epoch: None,
@@ -1629,6 +1631,7 @@ struct Runner<G: Game> {
     title: String,
     icon: Option<Icon>,
     window: Option<Arc<Window>>,
+    clipboard: Clipboard,
     window_mode: WindowMode,
     frame_clock: FrameClock,
     /// The last session and timeline epoch shown (a change means a jump, not a movement).
@@ -2030,6 +2033,26 @@ impl<G: Game> Runner<G> {
         }
     }
 
+    /// Ctrl+V in the address of the menu, and Ctrl+C in the window that waits for the other players.
+    fn edit(&mut self, edit: Edit) {
+        let done = match (edit, &mut self.bridge, &mut self.menu) {
+            (Edit::Paste, Driver::Choosing, Some(menu)) if menu.takes_text() => {
+                let read = self.clipboard.read();
+                // A picture is no address either.
+                menu.paste(read.as_deref().unwrap_or_default());
+                read.map(drop)
+            }
+            (Edit::Copy, Driver::Joining(lobby), _) => {
+                let Some(invite) = lobby.invite() else { return };
+                self.clipboard.write(invite).map(|()| lobby.copied())
+            }
+            _ => return,
+        };
+        if let Err(e) = done {
+            eprintln!("clipboard: {e}");
+        }
+    }
+
     fn key(&mut self, code: KeyCode, down: bool, repeat: bool, event_loop: &ActiveEventLoop) {
         if code == KeyCode::Escape && down {
             // A held Escape goes back one screen, not out of the game.
@@ -2116,6 +2139,9 @@ impl<G: Game> ApplicationHandler for Runner<G> {
         let size = window.inner_size();
         match self.display.open(window.clone(), (size.width, size.height), self.window_mode.vsync(), self.window_mode.quality()) {
             Ok(()) => {
+                if self.menu.is_some() || self.server.is_some() {
+                    self.clipboard = Clipboard::of(&window);
+                }
                 self.window = Some(window);
                 self.last_frame = Instant::now();
                 self.window_mode.resized(self.last_frame);
@@ -2153,6 +2179,12 @@ impl<G: Game> ApplicationHandler for Runner<G> {
                     let shortcut = [KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight];
                     if let Some(menu) = self.menu.as_mut().filter(|_| matches!(self.bridge, Driver::Choosing) && event.state == ElementState::Pressed) {
                         menu.key(code, event.text.as_deref().filter(|_| !self.keys.any_held(&shortcut)).unwrap_or_default());
+                    }
+                    let alone = !self.keys.any_held(&[KeyCode::AltLeft, KeyCode::AltRight]);
+                    if event.state == ElementState::Pressed && !event.repeat && alone && self.keys.any_held(&shortcut) {
+                        if let Some(edit) = clipboard::edit(&event.logical_key, code) {
+                            self.edit(edit);
+                        }
                     }
                     self.key(code, event.state == ElementState::Pressed, event.repeat, event_loop);
                 }

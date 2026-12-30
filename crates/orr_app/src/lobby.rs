@@ -34,6 +34,10 @@ pub struct JoinWords {
     pub host_here: String,
     /// In a `--connect` window; `{address}` is the server.
     pub server: String,
+    /// Below the address of a `--host` window; Ctrl+C (or Command+C) copies the address.
+    pub copy: String,
+    /// Replaces `copy` when the address is in the clipboard.
+    pub copied: String,
     pub hint: String,
 }
 
@@ -47,6 +51,8 @@ impl Default for JoinWords {
             host: "OTHER PLAYERS CONNECT TO {address}".to_string(),
             host_here: "OTHER WINDOWS ON THIS COMPUTER CONNECT TO {address}".to_string(),
             server: "HOST: {address}".to_string(),
+            copy: "CTRL C: COPY THE ADDRESS".to_string(),
+            copied: "THE ADDRESS IS COPIED".to_string(),
             hint: "ESC: QUIT".to_string(),
         }
     }
@@ -68,15 +74,18 @@ pub(crate) struct Lobby<G: Game> {
     words: JoinWords,
     /// The line with the address.
     address: String,
+    /// What the other players need, in a `--host` window; `true` when it was copied.
+    invite: Option<(String, bool)>,
 }
 
 impl<G: Game> Lobby<G> {
     /// `hosted`: where the server of this process listens; `None` for `--connect`.
     pub(crate) fn start(to: Join, hosted: Option<SocketAddr>, config: G::Config, scene: Option<NetScene>, words: JoinWords) -> Result<Self, String> {
-        let address = match hosted {
-            Some(addr) if addr.ip().is_loopback() => words.host_here.replace("{address}", &addr.to_string()),
-            Some(addr) => words.host.replace("{address}", &reachable(addr).to_string()),
-            None => words.server.replace("{address}", &to.addr),
+        let invite = hosted.map(|addr| reachable(addr).to_string());
+        let address = match (&invite, hosted) {
+            (Some(invite), Some(addr)) if addr.ip().is_loopback() => words.host_here.replace("{address}", invite),
+            (Some(invite), _) => words.host.replace("{address}", invite),
+            (None, _) => words.server.replace("{address}", &to.addr),
         };
         let watch = Watch::default();
         let (tell, result) = channel();
@@ -88,7 +97,7 @@ impl<G: Game> Lobby<G> {
                 let _ = tell.send(join::<G>(to, config, scene, &watched));
             })
             .map_err(|e| format!("start the join thread: {e}"))?;
-        Ok(Self { result, watch, failure: None, words, address })
+        Ok(Self { result, watch, failure: None, words, address, invite: invite.map(|invite| (invite, false)) })
     }
 
     pub(crate) fn poll(&mut self) -> Progress<G> {
@@ -105,6 +114,18 @@ impl<G: Game> Lobby<G> {
         Progress::Failed(failure)
     }
 
+    /// The address for the other players, while they can still join.
+    pub(crate) fn invite(&self) -> Option<&str> {
+        self.invite.as_ref().filter(|_| self.failure.is_none()).map(|(address, _)| address.as_str())
+    }
+
+    /// The address is in the clipboard.
+    pub(crate) fn copied(&mut self) {
+        if let Some((_, copied)) = &mut self.invite {
+            *copied = true;
+        }
+    }
+
     /// Fills `overlay` with the whole screen.
     pub(crate) fn draw(&self, overlay: &mut Overlay) {
         overlay.clear();
@@ -119,7 +140,17 @@ impl<G: Game> Lobby<G> {
         };
         let mut area = screen.inset(24.0 * scale);
         area.y = screen.h * 0.3;
-        let lines = [(head.as_str(), 24.0, color), (self.failure.as_deref().unwrap_or_default(), 14.0, white), (&self.address, 14.0, soft), (&self.words.hint, 12.0, soft)];
+        let copy = match &self.invite {
+            Some((_, copied)) if self.failure.is_none() => if *copied { &self.words.copied } else { &self.words.copy },
+            _ => "",
+        };
+        let lines = [
+            (head.as_str(), 24.0, color),
+            (self.failure.as_deref().unwrap_or_default(), 14.0, white),
+            (&self.address, 14.0, soft),
+            (copy, 12.0, soft),
+            (&self.words.hint, 12.0, soft),
+        ];
         for (text, size, color) in lines {
             let [_, used] = overlay.text_box(ScreenRect { ..area }, size * scale, color, text, Align::Center);
             if used > 0.0 {
@@ -230,7 +261,13 @@ mod tests {
         until(&mut first, |lobby, _| shown(lobby).contains("WAITING FOR THE OTHER PLAYERS"));
         assert!(shown(&first).contains(&format!("THIS COMPUTER CONNECT TO {}", server.addr())), "{}", shown(&first));
 
+        assert_eq!(first.invite(), Some(server.addr().to_string().as_str()));
+        assert!(shown(&first).contains("CTRL C: COPY THE ADDRESS"), "{}", shown(&first));
+        first.copied();
+        assert!(shown(&first).contains("IS COPIED") && !shown(&first).contains("CTRL C"), "{}", shown(&first));
+
         let mut second = enter(server.client_address(), None, None);
+        assert!(second.invite().is_none() && !shown(&second).contains("CTRL C"), "only the host has an address to give");
         assert!(shown(&second).contains(&format!("HOST: {}", server.addr())), "{}", shown(&second));
         for (lobby, slot) in [(&mut first, 0), (&mut second, 1)] {
             let Progress::Joined(joined) = until(lobby, |_, progress| !matches!(progress, Progress::Waiting)) else { panic!("{}", shown(lobby)) };

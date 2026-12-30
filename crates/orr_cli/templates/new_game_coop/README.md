@@ -25,7 +25,8 @@ cargo run --profile iterate -- --ticks 240 --screenshot shot.png
 
 Each player has a window and can use W A S D, the arrow keys or a gamepad in it. One player chooses `HOST A NETWORK GAME` in the menu.
 The other player chooses `JOIN A NETWORK GAME`, which lists the games of the local network and of this computer, and picks one. When it
-is not in the list, type the address that the window of the host shows, such as `192.168.0.5:7777`. This also works in a packed game.
+is not in the list, type the address that the window of the host shows, such as `192.168.0.5:7777`, or copy it there with Ctrl+C,
+send it, and paste it with Ctrl+V. This also works in a packed game.
 The firewall of the host must let the program in on port 7777 (TCP for the game, UDP for the list).
 The command line does the same without the menu:
 
