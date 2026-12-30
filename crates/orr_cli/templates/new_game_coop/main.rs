@@ -304,7 +304,11 @@ impl SceneView<Together> for Hud {
             ctx.draw().text([16.0 * scale, y], 18.0 * scale, color_of(player), &text);
         }
 
+        self.screens.serve_start_menu(ctx);
         if ctx.connection_lost() {
+            // On the pause screen the left trigger goes to the start menu, whatever screen was open.
+            self.screens.resume();
+            self.screens.pause();
             let has_menu = ctx.has_start_menu();
             draw_connection_lost(ctx.draw(), has_menu);
             return; // the game stands still from now on, so no screen of it is of use
@@ -332,7 +336,7 @@ fn draw_connection_lost(overlay: &mut Overlay, has_menu: bool) {
     overlay.panel(screen, [0.0, 0.0, 0.0, 0.6]);
     let mut area = ScreenRect::new(24.0 * scale, screen.h * 0.35, (screen.w - 48.0 * scale).max(0.0), 0.0);
     // A window that `--connect` opened has no menu to go back to.
-    let escape = if has_menu { "Press Escape to go back to the menu." } else { "Press Escape to close this window." };
+    let escape = if has_menu { "Press Escape or the left trigger to go back to the menu." } else { "Press Escape to close this window." };
     let lines = [(40.0, "CONNECTION LOST"), (20.0, "The host closed the game, or the network failed."), (20.0, escape)];
     for (size, text) in lines {
         let [_, used] = overlay.text_box(area, size * scale, [1.0; 4], text, Align::Center);
@@ -383,6 +387,7 @@ pub fn screens() -> Screens {
         .with_graphics(GraphicsWords::default())
         .with_sound(&volumes, SoundWords::default())
         .with_keys(&keys, KeyWords::default())
+        .with_start_menu("LEFT TRIGGER: START MENU") // a click on it works too; only in a game from the start menu
 }
 
 /// A data file of the game: next to the program (`orr pack`), else in the project folder (`cargo run`).

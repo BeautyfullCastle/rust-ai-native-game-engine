@@ -14,7 +14,7 @@ The window starts with a menu: `PLAY ON THIS COMPUTER` is the game on one screen
 Player 1 (blue) moves with W A S D, player 2 (orange) with the arrow keys or the first gamepad. A second gamepad moves player 1.
 P (Start on a gamepad) pauses the game. On that screen R starts a new round, G sets full screen, vertical sync and a frame limit,
 V sets the volume of the music and the effects and C changes the keys. The last three are remembered. Escape goes back to the menu,
-and in the menu it quits. Every game from the menu starts from the beginning.
+and in the menu it quits. On a gamepad it is Start and then the left trigger, or the left trigger alone on the win screen. Every game from the menu starts from the beginning.
 To save a picture of the game after 240 ticks without playing:
 
 ```sh
@@ -42,7 +42,7 @@ The menu always hosts for the whole network, on port 7777; `--host` alone is for
 - The pause screen does not stop the game, because the other player still plays. Either player can start a new round.
 - A player who loses the connection turns gray and stands still. To take the seat again, press Escape (or start the game again) and choose
   `GO BACK TO` in the menu (`.remember_join(..)` keeps the last game), or use the `--slot` and `--token` that the terminal printed. When the host closes the game or goes back to the menu, it is over for both.
-- A window that lost the host stands still and says CONNECTION LOST; Escape goes back to the menu. `draw_connection_lost` in `src/main.rs` draws it.
+- A window that lost the host stands still and says CONNECTION LOST; Escape or the left trigger goes back to the menu. `draw_connection_lost` in `src/main.rs` draws it.
 - The connection is not encrypted: it is for the same computer or a network you trust. `docs/tutorial/step4-local-server.md` and
   `step5-reconnect.md` in the engine folder explain how it works.
 

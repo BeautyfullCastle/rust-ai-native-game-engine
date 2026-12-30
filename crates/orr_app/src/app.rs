@@ -2978,6 +2978,56 @@ mod tests {
         assert_eq!((diary.now.get(), diary.starts.get()), ((3, true, true, true, 1), 1));
     }
 
+    /// Two games on the same [`Screens`], each left with a pad.
+    #[test]
+    fn a_pad_goes_from_the_screens_to_the_start_menu() {
+        struct Menus(Screens);
+        impl crate::SceneView<Roster> for Menus {
+            fn on_load(&mut self, _ctx: &mut ViewContext<'_, Roster>) {
+                self.0.resume();
+            }
+            fn on_update(&mut self, ctx: &mut ViewContext<'_, Roster>) {
+                self.0.serve_start_menu(ctx);
+                self.0.draw(ctx.draw());
+            }
+        }
+        for (args, from_menu) in [(Args::default(), true), (Args { ticks: Some(60), ..Args::default() }, false)] {
+            let screens = Screens::playing(crate::Labels::default()).with_start_menu("LEFT TRIGGER: START MENU");
+            let for_input = screens.clone();
+            let mut runner = App::<Roster>::new()
+                .start_menu(StartWords::default())
+                .bitmap_font()
+                .input(move |keys, _| for_input.input(keys, |_| Default::default()))
+                .view(Nothing)
+                .scene_view(Menus(screens.clone()))
+                .into_runner(args)
+                .unwrap();
+            for _ in 0..if from_menu { 2 } else { 1 } {
+                if from_menu {
+                    runner.enter(RunMode::Offline, None, 0).unwrap();
+                }
+                let mut tap = |button| {
+                    let mut goes_on = true;
+                    for down in [true, false] {
+                        runner.keys.apply_pad(crate::PadEvent::Button { pad: 0, button, down });
+                        runner.local.send(&runner.keys, &mut runner.bridge);
+                        runner.keys.ticked();
+                        runner.bridge.step(1);
+                        goes_on = show(&mut runner);
+                        if !goes_on {
+                            break;
+                        }
+                    }
+                    goes_on
+                };
+                assert!(tap(crate::PadButton::LeftTrigger) && screens.is_playing(), "a free button in the game");
+                assert!(tap(crate::PadButton::Start) && screens.is_paused());
+                assert_eq!(tap(crate::PadButton::LeftTrigger), !from_menu, "to the menu, when there is one");
+                runner.keys.apply_pad(crate::PadEvent::Button { pad: 0, button: crate::PadButton::LeftTrigger, down: false });
+            }
+        }
+    }
+
     #[test]
     fn a_run_from_the_command_line_has_no_menu_to_go_back_to() {
         let args = Args { ticks: Some(5), ..Args::default() };
