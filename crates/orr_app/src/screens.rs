@@ -306,8 +306,12 @@ impl ActionMap {
         ScreenKeys { back: self.back_keys.clone(), pause: written_pause.to_vec(), others }
     }
 
-    fn is_down(&self, action: Action, input: &InputContext) -> bool {
-        input.any_held(self.keys(action)) || self.buttons(action).iter().any(|b| input.any_pad_button(*b)) || Self::stick_is(action, input)
+    pub(crate) fn is_down(&self, action: Action, input: &InputContext) -> bool {
+        input.any_held(self.keys(action)) || self.on_pad(action, input)
+    }
+
+    pub(crate) fn on_pad(&self, action: Action, input: &InputContext) -> bool {
+        self.buttons(action).iter().any(|b| input.any_pad_button(*b)) || Self::stick_is(action, input)
     }
 
     /// The left stick of any pad as the four directions of a list.
@@ -936,8 +940,8 @@ impl Screens {
     }
 }
 
-const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
-const SOFT: [f32; 4] = [0.8, 0.85, 1.0, 0.95];
+pub(crate) const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+pub(crate) const SOFT: [f32; 4] = [0.8, 0.85, 1.0, 0.95];
 const GOLD: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
 const MARGIN: f32 = 48.0;
 /// Capital height of the hints and of the rows of a list.
@@ -946,24 +950,24 @@ const HINT: f32 = 21.0;
 const WIDEST: f32 = 620.0;
 
 /// The sizes of a list in the pixels of this window: the constants times [`Overlay::ui_scale`].
-struct Sizes {
-    scale: f32,
+pub(crate) struct Sizes {
+    pub(crate) scale: f32,
     margin: f32,
-    head: f32,
+    pub(crate) head: f32,
     /// Capital height of a row.
-    row: f32,
+    pub(crate) row: f32,
     /// From one row to the next.
-    pitch: f32,
+    pub(crate) pitch: f32,
 }
 
 impl Sizes {
-    fn of(overlay: &Overlay) -> Self {
+    pub(crate) fn of(overlay: &Overlay) -> Self {
         let scale = overlay.ui_scale();
         Self { scale, margin: MARGIN * scale, head: 40.0 * scale, row: HINT * scale, pitch: 36.0 * scale }
     }
 
     /// Where the heading of a list goes, `down` of the window height from the top.
-    fn area(&self, screen: ScreenRect, down: f32) -> ScreenRect {
+    pub(crate) fn area(&self, screen: ScreenRect, down: f32) -> ScreenRect {
         ScreenRect::new(self.margin, (screen.h * down).max(48.0 * self.scale), (screen.w - 2.0 * self.margin).max(0.0), 0.0)
     }
 }
@@ -993,7 +997,7 @@ fn draw_list(overlay: &mut Overlay, clicks: &mut Clicks, menu: &SaveMenu, save: 
     draw_hint(overlay, clicks, ScreenRect { y: y + sizes.pitch * 0.5, ..area }, sizes.row * 0.8, if asks { GOLD } else { SOFT }, hint, does);
 }
 
-fn row_color(on: bool, hover: bool) -> [f32; 4] {
+pub(crate) fn row_color(on: bool, hover: bool) -> [f32; 4] {
     match (on, hover) {
         (true, _) => GOLD,
         (false, true) => HOVER,
@@ -1119,7 +1123,7 @@ fn draw_keys(overlay: &mut Overlay, clicks: &mut Clicks, menu: &KeyMenu) {
 }
 
 /// `text` with capitals `size` pixels high, cut to one line of `width` pixels. A window without a size cuts nothing.
-fn one_line(overlay: &Overlay, mut text: String, size: f32, width: f32) -> String {
+pub(crate) fn one_line(overlay: &Overlay, mut text: String, size: f32, width: f32) -> String {
     if width <= 0.0 || overlay.measure(&text, size)[0] <= width {
         return text;
     }

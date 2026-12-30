@@ -1,8 +1,11 @@
 //! The builder and the window loop.
 
 use std::cell::RefCell;
+use std::collections::hash_map::RandomState;
 use std::fmt;
+use std::hash::BuildHasher;
 use std::io::Read;
+use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -30,14 +33,15 @@ use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::frame_limit::{FrameClock, FrameLimit};
 use crate::overlay::{Overlay, TextPass};
 use crate::input::{Device, InputContext};
-use crate::lobby::{JoinWords, Lobby, Progress};
+use crate::lobby::{JoinWords, Lobby, NoGame, Progress};
 use crate::net::{self, Hosted, Join, Joined, NetScene};
 use crate::pace::{presses_seen, Advance, Outcome, Pacer};
 use crate::models::ModelScene;
 use crate::mouse::{Eye, WheelEcho};
-use crate::player_file::Place;
+use crate::player_file::{Place, PlayerFile};
 use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::screens::Screens;
+use crate::start_menu::{self, Choice, StartMenu, StartWords};
 use crate::ogg_vorbis::{clip_from_ogg, is_ogg};
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
@@ -71,6 +75,7 @@ const DEFAULT_TICK_RATE: u32 = 60;
 const DEFAULT_SEED: u64 = 42;
 
 type InputFn<G> = Box<dyn FnMut(&InputContext, PlayerSlot) -> <G as Game>::Input>;
+type CopyFn<G> = fn(&<G as Game>::Config) -> <G as Game>::Config;
 type BotFn<G> = Box<dyn FnMut(PlayerSlot, u64) -> <G as Game>::Input>;
 type Offline<G> = InProc<G, PlayHost<G>>;
 
@@ -80,6 +85,8 @@ enum Driver<G: Game> {
     Net(Box<Threaded<G>>),
     /// A relay client whose game has not started: the window shows how far it is.
     Joining(Box<Lobby<G>>),
+    /// The menu of [`App::start_menu`] is shown: nobody chose a game yet.
+    Choosing,
     /// `--erp`: a host that tools can reach, on a thread of this process.
     #[cfg(feature = "erp")]
     Tools(Box<crate::erp::Tools<G>>),
@@ -92,7 +99,7 @@ impl<G: Game> Driver<G> {
         match self {
             Driver::Offline(bridge) => bridge.step(n),
             Driver::Net(bridge) => bridge.step(n),
-            Driver::Joining(_) => {}
+            Driver::Joining(_) | Driver::Choosing => {}
             #[cfg(feature = "erp")]
             Driver::Tools(_) => {}
         }
@@ -102,7 +109,7 @@ impl<G: Game> Driver<G> {
     /// `false`: not told yet (the game has no session), say it again.
     fn set_paused(&self, _paused: bool) -> bool {
         match self {
-            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) => true,
+            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) | Driver::Choosing => true,
             #[cfg(feature = "erp")]
             Driver::Tools(tools) => tools.set_paused(_paused),
         }
@@ -111,7 +118,7 @@ impl<G: Game> Driver<G> {
     /// A tool paused or stopped the game: no tick will see what is pressed now.
     fn held_by_tools(&self) -> bool {
         match self {
-            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) => false,
+            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) | Driver::Choosing => false,
             #[cfg(feature = "erp")]
             Driver::Tools(tools) => !tools.is_running(),
         }
@@ -120,7 +127,7 @@ impl<G: Game> Driver<G> {
     /// Changes when a tool stopped or started the game (its epochs start again).
     fn sessions(&self) -> u64 {
         match self {
-            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) => 0,
+            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) | Driver::Choosing => 0,
             #[cfg(feature = "erp")]
             Driver::Tools(tools) => tools.sessions(),
         }
@@ -139,7 +146,7 @@ impl<G: Game> Driver<G> {
     /// Fails when the tool host of `--erp` is gone.
     fn report(&mut self) -> Result<(), String> {
         match self {
-            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) => Ok(()),
+            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) | Driver::Choosing => Ok(()),
             #[cfg(feature = "erp")]
             Driver::Tools(tools) => tools.report(),
         }
@@ -151,7 +158,7 @@ macro_rules! delegate {
         match $self {
             Driver::Offline(bridge) => bridge.$method($($arg),*),
             Driver::Net(bridge) => bridge.$method($($arg),*),
-            Driver::Joining(bridge) => bridge.$method($($arg),*),
+            Driver::Joining(_) | Driver::Choosing => NoGame::<G>(PhantomData).$method($($arg),*),
             #[cfg(feature = "erp")]
             Driver::Tools(bridge) => bridge.$method($($arg),*),
         }
@@ -204,6 +211,7 @@ enum FontChoice {
     File(PathBuf),
 }
 
+#[derive(Clone)]
 pub(crate) struct SceneSource {
     pub(crate) path: PathBuf,
     pub(crate) register: fn(&mut TypeRegistry),
@@ -343,6 +351,12 @@ pub struct App<G: Game> {
     autosave: Option<AutosaveSetup>,
     /// See [`App::join_words`].
     join_words: JoinWords,
+    /// See [`App::start_menu`].
+    start_words: Option<StartWords>,
+    /// Copies the config, so that a join that failed can be tried again from the menu.
+    copy_config: Option<CopyFn<G>>,
+    /// See [`App::remember_join`].
+    join_place: Option<Place>,
     /// See [`App::keep_autosaves`].
     keep_autosaves: usize,
     /// See [`App::capture_pointer`].
@@ -409,6 +423,9 @@ impl<G: Game> App<G> {
             hotkeys: Vec::new(),
             autosave: None,
             join_words: JoinWords::default(),
+            start_words: None,
+            copy_config: None,
+            join_place: None,
             keep_autosaves: 1,
             capture: None,
             pause: None,
@@ -841,6 +858,34 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Opens the window with a menu before the game: play on this computer, host a network game, or join one by typing
+    /// the address of its host. So a player needs no command line for what `--host` and `--connect` do. A hosted game
+    /// listens on port 7777 of every network of the computer. Escape goes back to the menu while the window waits for
+    /// the other players; the game itself does not come back to it. A run with `--host`, `--connect`, `--erp`,
+    /// `--ticks` or `--screenshot` has no menu.
+    pub fn start_menu(mut self, words: StartWords) -> Self
+    where
+        G::Config: Clone,
+    {
+        self.start_words = Some(words);
+        self.copy_config = Some(G::Config::clone);
+        self
+    }
+
+    /// Remembers the last game that this computer joined from the menu of [`App::start_menu`]: the menu then offers the
+    /// address of its host again, and a row that takes back the seat of a player who lost the connection or closed the
+    /// window. `game` is the id of [`App::saves`]; the file is `join.txt` beside its `saves` folder.
+    pub fn remember_join(mut self, game: &str) -> Self {
+        self.join_place = Some(Place::Game(game.to_string()));
+        self
+    }
+
+    /// [`App::remember_join`] with an explicit file instead of the one in the per-user data folder.
+    pub fn remember_join_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.join_place = Some(Place::File(path.into()));
+        self
+    }
+
     /// Reads the command line (see `--help`) and runs until the window closes,
     /// Escape is pressed, or the requested screenshot is saved.
     pub fn run(self) -> Result<(), Error> {
@@ -922,7 +967,7 @@ impl<G: Game> App<G> {
     }
 
     /// The save slots of an offline run (see [`App::saves`]). Errors name what is wrong.
-    fn resolve_saves(&mut self, parts: &Parts<G>) -> Result<(), Error> {
+    fn resolve_saves(&mut self, views: &mut Views<G>, parts: &Parts<G>) -> Result<(), Error> {
         let Some(setup) = self.saves.take() else { return Ok(()) };
         let store = match setup.folder {
             Some(folder) => SaveStore::at(folder, &setup.game, setup.version),
@@ -930,7 +975,7 @@ impl<G: Game> App<G> {
         }
         .and_then(|store| store.with_migrations(std::mem::take(&mut self.migrations)))
         .map_err(|e| Error(format!("save slots: {e}")))?;
-        self.views.enable_saves(store, parts.players, parts.tick_rate);
+        views.enable_saves(store, parts.players, parts.tick_rate);
         Ok(())
     }
 
@@ -971,8 +1016,12 @@ impl<G: Game> App<G> {
     /// config of the game, and its scene file.
     fn net_parts(&mut self) -> Result<(u8, G::Config, Option<NetScene>), Error> {
         self.check_player_data()?;
-        let scene = self.scene.take().map(|source| NetScene::load::<G>(&source)).transpose()?;
-        let config = self.config.take().ok_or_else(|| Error("the app was already run".to_string()))?;
+        let scene = self.scene.as_ref().map(NetScene::load::<G>).transpose()?;
+        let config = match self.copy_config {
+            Some(copy) => self.config.as_ref().map(copy),
+            None => self.config.take(),
+        };
+        let config = config.ok_or_else(|| Error("the app was already run".to_string()))?;
         Ok((self.players.max(self.local_players), config, scene))
     }
 
@@ -980,17 +1029,18 @@ impl<G: Game> App<G> {
     fn build_hosted(&mut self, bind: std::net::SocketAddr) -> Result<(Driver<G>, Hosted), Error> {
         let (players, config, scene) = self.net_parts()?;
         let room = net::room_config::<G>(players, self.tick_rate, self.seed, scene.as_ref());
-        let server = Hosted::start(bind, room, self.seed)?;
+        // The tokens of an earlier game on this address must not name a seat of this one.
+        let server = Hosted::start(bind, room, RandomState::new().hash_one(bind))?;
         eprintln!("hosting {players} players on {} (other windows: --connect {})", server.addr(), server.client_address());
-        let join = Join { addr: server.client_address(), slot: Some(0), token: 0, player_data: std::mem::take(&mut self.player_data) };
+        let join = Join { addr: server.client_address(), slot: Some(0), token: 0, player_data: self.player_data.clone() };
         let lobby = Lobby::start(join, Some(server.addr()), config, scene, self.join_words.clone())?;
         Ok((Driver::Joining(Box::new(lobby)), server))
     }
 
     /// `--connect`: this window is a client of the server at `addr`.
-    fn build_joined(&mut self, addr: String, args: &Args) -> Result<Driver<G>, Error> {
+    fn build_joined(&mut self, addr: String, slot: Option<u8>, token: u64) -> Result<Driver<G>, Error> {
         let (_, config, scene) = self.net_parts()?;
-        let join = Join { addr, slot: args.slot, token: args.token, player_data: std::mem::take(&mut self.player_data) };
+        let join = Join { addr, slot, token, player_data: self.player_data.clone() };
         Ok(Driver::Joining(Box::new(Lobby::start(join, None, config, scene, self.join_words.clone())?)))
     }
 
@@ -1063,6 +1113,20 @@ impl<G: Game> App<G> {
         Ok(mode)
     }
 
+    /// The menu before the game (see [`App::start_menu`]); `None` when the command line says what to run.
+    fn resolve_menu(&mut self, args: &Args, mode: &RunMode) -> Result<Option<StartMenu>, Error> {
+        let Some(words) = self.start_words.take().filter(|_| is_played(args, *mode != RunMode::Offline) && args.erp.is_none()) else {
+            return Ok(None);
+        };
+        let file = match self.join_place.take() {
+            Some(place) => PlayerFile::locate(place, "join.txt", "last network game").map_err(|e| Error(format!("remembered network game: {e}")))?,
+            None => None,
+        };
+        let menu = StartMenu::new(words, &self.title, file);
+        self.join_words.hint = menu.back_hint().to_string();
+        Ok(Some(menu))
+    }
+
     fn run_window(mut self, args: Args) -> Result<(), Error> {
         let display = match (self.view.take(), self.view3.take()) {
             (Some(view), None) => Display::D2(Box::new(Display2::new(view))),
@@ -1080,75 +1144,56 @@ impl<G: Game> App<G> {
         let window_mode = self.resolve_window(&args)?;
         let icon = self.icon.take().map(|path| crate::icon::read(&path)).transpose().map_err(Error)?;
         let mode = args.mode()?;
-        let tools = args.erp.is_some();
-        let (bridge, server) = match &mode {
-            RunMode::Offline if tools => (self.tool_driver(&args)?, None),
-            RunMode::Offline => (Driver::Offline(Box::new(self.build_bridge()?)), None),
-            RunMode::Host { bind } => {
-                let (bridge, server) = self.build_hosted(*bind)?;
-                (bridge, Some(server))
-            }
-            RunMode::Connect { addr } => (self.build_joined(addr.clone(), &args)?, None),
-        };
-        let parts = self.parts.take();
-        match &parts {
-            Some(parts) => {
-                self.resolve_saves(parts)?;
-                self.views.allow_restart();
-            }
-            None if self.saves.is_some() && tools => eprintln!("save slots: a run with --erp has none"),
-            None if self.saves.is_some() => eprintln!("save slots: a networked run has none (networked games do not load saves)"),
-            None => {}
-        }
-        let event_loop = EventLoop::new().map_err(|e| Error(format!("event loop: {e}")))?;
-        event_loop.set_control_flow(ControlFlow::Poll);
-        let networked = mode != RunMode::Offline;
-        // A networked window has no slots until it gets its seat.
-        let local = LocalInput::new(input, bridge.local_slots());
-        if args.screenshot.is_some() {
-            self.views.mute_sound();
-        } else {
-            self.views.use_sound_device();
-        }
+        let menu = self.resolve_menu(&args, &mode)?;
         let mut keys = InputContext::default();
         for (slot, device) in &self.devices {
             keys.assign(*slot, *device);
         }
         let capture = Capture::new(self.capture.take().filter(|_| args.screenshot.is_none()));
-        // With --erp the player leaves the window to use the tools; the game must go on.
-        let leave = self.leave.take().filter(|_| is_played(&args, networked) && !tools);
-        if let Some((slot, every, label)) = self.autosave.take().filter(|_| is_played(&args, networked) && !tools) {
-            self.views.autosave_keeping(&slot, every, self.keep_autosaves, label);
+        let mut views = std::mem::take(&mut self.views);
+        if args.screenshot.is_some() {
+            views.mute_sound();
+        } else {
+            views.use_sound_device();
         }
         let mut runner = Runner {
-            bridge,
+            bridge: Driver::Choosing,
             display,
-            local,
+            local: LocalInput::new(input, Vec::new()),
             keys,
             #[cfg(feature = "gamepad")]
             pads: crate::gamepad::Pads::open(),
-            pacer: if networked { Pacer::new(&args).following_clock() } else { Pacer::new(&args) },
+            pacer: Pacer::new(&args),
             args,
-            title: self.title,
+            title: std::mem::take(&mut self.title),
             icon,
             window: None,
             window_mode,
             frame_clock: FrameClock::default(),
             epoch: None,
-            views: self.views,
-            parts,
-            hotkeys: if networked || tools { Vec::new() } else { std::mem::take(&mut self.hotkeys) },
+            views,
+            parts: None,
+            hotkeys: Vec::new(),
             hot: Vec::new(),
             capture,
             pause: self.pause.take(),
             told_paused: false,
-            leave,
+            leave: None,
             focus: Focus::default(),
             wheel_echo: WheelEcho::default(),
             last_frame: Instant::now(),
             error: None,
-            _server: server,
+            app: self,
+            joining_at: None,
+            menu,
+            server: None,
         };
+        if runner.menu.is_none() {
+            let (slot, token) = (runner.args.slot, runner.args.token);
+            runner.enter(mode, slot, token)?;
+        }
+        let event_loop = EventLoop::new().map_err(|e| Error(format!("event loop: {e}")))?;
+        event_loop.set_control_flow(ControlFlow::Poll);
         let ran = event_loop.run_app(&mut runner).map_err(|e| Error(format!("run: {e}")));
         runner.bridge.warn_unsaved();
         runner.views.store_audio();
@@ -1226,6 +1271,12 @@ impl<G: Game> LocalInput<G> {
         let polled = slots.clone();
         let sent = vec![None; slots.len()];
         Self { poll, slots, polled, sent }
+    }
+
+    /// The window has these seats from now on, and the input function gets the slots themselves.
+    fn own(&mut self, slots: Vec<PlayerSlot>) {
+        self.seated(slots);
+        self.polled.clone_from(&self.slots);
     }
 
     /// The new bridge knows no input yet: send every input again.
@@ -1570,11 +1621,118 @@ struct Runner<G: Game> {
     wheel_echo: WheelEcho,
     last_frame: Instant,
     error: Option<String>,
+    /// What the builder set and no run took yet: a choice in the menu starts from it.
+    app: App<G>,
+    /// The menu before the game (see [`App::start_menu`]); gone when the game runs.
+    menu: Option<StartMenu>,
+    /// The server that this window joins or joined, unless it is its own.
+    joining_at: Option<String>,
     /// The relay server of `--host`. Declared last so it stops after the bridge left the room.
-    _server: Option<Hosted>,
+    server: Option<Hosted>,
 }
 
 impl<G: Game> Runner<G> {
+    /// Starts the game, or its join. `slot` and `token` are for [`RunMode::Connect`]. After an error nothing
+    /// changed that another choice in the menu needs.
+    fn enter(&mut self, mode: RunMode, slot: Option<u8>, token: u64) -> Result<(), Error> {
+        let app = &mut self.app;
+        let (tools, networked) = (self.args.erp.is_some(), mode != RunMode::Offline);
+        self.joining_at = None;
+        match mode {
+            RunMode::Offline if tools => self.bridge = app.tool_driver(&self.args)?,
+            RunMode::Offline => self.bridge = Driver::Offline(Box::new(app.build_bridge()?)),
+            RunMode::Host { bind } => {
+                let (bridge, server) = app.build_hosted(bind)?;
+                (self.bridge, self.server) = (bridge, Some(server));
+            }
+            RunMode::Connect { addr } => {
+                self.bridge = app.build_joined(addr.clone(), slot, token)?;
+                self.joining_at = Some(addr);
+            }
+        }
+        self.parts = app.parts.take();
+        match &self.parts {
+            Some(parts) => {
+                app.resolve_saves(&mut self.views, parts)?;
+                self.views.allow_restart();
+            }
+            None if app.saves.is_some() && tools => eprintln!("save slots: a run with --erp has none"),
+            None if app.saves.is_some() => eprintln!("save slots: a networked run has none (networked games do not load saves)"),
+            None => {}
+        }
+        // A networked window has no slots until it gets its seat.
+        self.local.own(self.bridge.local_slots());
+        self.pacer = if networked { Pacer::new(&self.args).following_clock() } else { Pacer::new(&self.args) };
+        if !networked && !tools {
+            self.hotkeys = std::mem::take(&mut app.hotkeys);
+        }
+        // With --erp the player leaves the window to use the tools; the game must go on.
+        if is_played(&self.args, networked) && !tools {
+            self.leave = app.leave.take();
+            if let Some((slot, every, label)) = app.autosave.take() {
+                self.views.autosave_keeping(&slot, every, app.keep_autosaves, label);
+            }
+        }
+        Ok(())
+    }
+
+    /// Shows the menu and does what the player chose there.
+    fn choosing(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(menu) = &mut self.menu else { return };
+        let (mode, token) = match menu.frame(&self.keys) {
+            Some(Choice::Here) => (RunMode::Offline, 0),
+            Some(Choice::Host) => (RunMode::Host { bind: (std::net::Ipv4Addr::UNSPECIFIED, start_menu::PORT).into() }, 0),
+            Some(Choice::Join { address, token }) => (RunMode::Connect { addr: address }, token),
+            None => {
+                let mut overlay = self.blank_overlay();
+                if let Some(menu) = &mut self.menu {
+                    menu.draw(&mut overlay);
+                }
+                return self.display.draw_without_game(&overlay);
+            }
+        };
+        let offline = mode == RunMode::Offline;
+        match self.enter(mode, None, token) {
+            Ok(()) if offline => {
+                self.menu = None;
+                // The key that chose the row is not for the game.
+                self.keys.release_all();
+            }
+            Ok(()) => {}
+            // The builder gave its parts away: there is no second try.
+            Err(e) if offline => {
+                self.error = Some(e.0);
+                event_loop.exit();
+            }
+            Err(e) => {
+                eprintln!("could not start the network game: {e}");
+                if let Some(menu) = &mut self.menu {
+                    menu.failed(&e.0);
+                }
+            }
+        }
+    }
+
+    /// Escape in the menu or in a join that began there. `false`: there is nothing to go back to.
+    fn go_back(&mut self) -> bool {
+        let Some(menu) = &mut self.menu else { return false };
+        if matches!(self.bridge, Driver::Choosing) {
+            return menu.back();
+        }
+        self.bridge = Driver::Choosing;
+        // After the bridge left the room.
+        self.server = None;
+        true
+    }
+
+    /// The overlay of a screen without a game.
+    fn blank_overlay(&self) -> Overlay {
+        let mut overlay = Overlay::default();
+        overlay.set_font(self.views.overlay().font().cloned());
+        overlay.set_screen_size(self.screen_size());
+        overlay
+    }
+
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         let real = now - self.last_frame;
@@ -1592,7 +1750,13 @@ impl<G: Game> Runner<G> {
                 }
             }
         }
-        if self.joining(event_loop) {
+        let before_game = if matches!(self.bridge, Driver::Choosing) {
+            self.choosing(event_loop);
+            true
+        } else {
+            self.joining(event_loop)
+        };
+        if before_game {
             // What is pressed on this screen is not for the game.
             self.keys.end_motion();
             self.keys.ticked();
@@ -1690,9 +1854,11 @@ impl<G: Game> Runner<G> {
             Progress::Failed(reason) => eprintln!("could not join: {reason}"),
             Progress::Waiting => {}
         }
-        let mut overlay = Overlay::default();
-        overlay.set_font(self.views.overlay().font().cloned());
-        overlay.set_screen_size(self.screen_size());
+        if self.menu.as_mut().is_some_and(|menu| menu.leaves(&self.keys)) {
+            self.go_back();
+            return true;
+        }
+        let mut overlay = self.blank_overlay();
         if let Driver::Joining(lobby) = &self.bridge {
             lobby.draw(&mut overlay);
         }
@@ -1701,7 +1867,11 @@ impl<G: Game> Runner<G> {
     }
 
     fn take_seat(&mut self, joined: Joined<G>) {
-        if let Some(addr) = &self.args.connect {
+        if let (Some(addr), Some(menu)) = (&self.joining_at, &mut self.menu) {
+            menu.seated(addr, joined.token);
+        }
+        self.menu = None;
+        if let Some(addr) = &self.joining_at {
             eprintln!(
                 "playing as slot {} of {}. To take the seat again after closing this window: --connect {} --slot {} --token {}",
                 joined.slot, joined.players, addr, joined.slot, joined.token
@@ -1800,7 +1970,10 @@ impl<G: Game> Runner<G> {
 
     fn key(&mut self, code: KeyCode, down: bool, repeat: bool, event_loop: &ActiveEventLoop) {
         if code == KeyCode::Escape && down {
-            event_loop.exit();
+            // A held Escape goes back one screen, not out of the game.
+            if !repeat && !self.go_back() {
+                event_loop.exit();
+            }
         } else if self.window_mode.is_key(code) {
             if let Some(on) = self.on_whole_screen().filter(|_| down && !repeat) {
                 self.set_fullscreen(!on);
@@ -1915,6 +2088,10 @@ impl<G: Game> ApplicationHandler for Runner<G> {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
+                    let shortcut = [KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight];
+                    if let Some(menu) = self.menu.as_mut().filter(|_| matches!(self.bridge, Driver::Choosing) && event.state == ElementState::Pressed) {
+                        menu.key(code, event.text.as_deref().filter(|_| !self.keys.any_held(&shortcut)).unwrap_or_default());
+                    }
                     self.key(code, event.state == ElementState::Pressed, event.repeat, event_loop);
                 }
             }
@@ -1959,7 +2136,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
                 self.window_mode.settled((size.width, size.height), window.is_maximized());
             }
             // The screen before the game stands still, so it needs few pictures.
-            let limit = if matches!(self.bridge, Driver::Joining(_)) { FrameLimit::new(Some(30)) } else { self.window_mode.limit() };
+            let limit = if matches!(self.bridge, Driver::Joining(_) | Driver::Choosing) { FrameLimit::new(Some(30)) } else { self.window_mode.limit() };
             if self.frame_clock.tick(Instant::now(), limit) {
                 window.request_redraw();
             }
