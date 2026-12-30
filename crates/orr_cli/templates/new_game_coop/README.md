@@ -1,0 +1,109 @@
+# {{name}}
+
+A small 2D game for two players made with the Orrery engine, on one screen or over the network.
+Collect 30 points together. A yellow coin is 1 point. A big green coin needs both players at the same time and gives 3 points to each.
+
+## Run
+
+```sh
+cargo run --profile iterate
+```
+
+The first build compiles the engine and takes several minutes. Later builds only compile what changed.
+Player 1 (blue) moves with W A S D, player 2 (orange) with the arrow keys or the first gamepad. A second gamepad moves player 1.
+P (Start on a gamepad) pauses the game. On that screen R starts a new round, G sets full screen, vertical sync and a frame limit,
+V sets the volume of the music and the effects and C changes the keys. The last three are remembered. Escape quits.
+To save a picture of the game after 240 ticks without playing:
+
+```sh
+cargo run --profile iterate -- --ticks 240 --screenshot shot.png
+```
+
+## Play over the network
+
+Each player has a window and can use W A S D, the arrow keys or a gamepad in it. Start one with `--host` and the other with `--connect`:
+
+```sh
+cargo run --profile iterate -- --host
+cargo run --profile iterate -- --connect 127.0.0.1:7777     # in another terminal
+```
+
+For two computers in the same network use `--host 0.0.0.0:7777`, and give `--connect` the address of the host, such as `192.168.0.5:7777`.
+A packed game takes the same options. The firewall of the host must let the program in.
+
+- No window opens until both players are there. The terminal says what the program waits for.
+- Both need the same build and the same `scenes` folder, else the host refuses the other window.
+- The pause screen does not stop the game, because the other player still plays. Either player can start a new round.
+- A player who loses the connection turns gray and stands still. The terminal of that player printed the `--slot` and `--token` that take
+  the seat again. When the host closes the game, it is over for both: the other window stands still without a message.
+- The connection is not encrypted: it is for the same computer or a network you trust. `docs/tutorial/step4-local-server.md` and
+  `step5-reconnect.md` in the engine folder explain how it works.
+
+## Look at the running game
+
+```sh
+cargo run --profile iterate --features orr_app/erp -- --erp --erp-dev
+```
+
+The editor can attach to the game while it runs. In the engine folder:
+
+```sh
+cargo run --release -p orr_editor -- --connect ws://127.0.0.1:7777
+```
+
+It shows your entities and components. Press `Stop` to change the level, then `File > Save`.
+The viewport shows a marker where each entity is, which you can pick and drag. The shapes and colors are in the game window.
+
+The game runs as usual and also answers `orr` from another terminal (`orr` is the engine tool that made this project):
+
+```sh
+orr scene --components          # entities and your components
+orr sim stop                    # stop to change the level; the window shows it
+orr set player_1 Pos.x=3
+orr save --write                # keep it in scenes/level.scene.yaml
+orr sim start
+orr sim play
+```
+
+`orr undo` takes a change back, and `orr sim pause` and `orr sim step` stop and step a running game.
+`--erp-dev` lets every program on this computer do this. `orr pack` builds the game without it.
+
+## Share
+
+```sh
+orr pack
+```
+
+`orr` is the engine tool that made this project. If it is not on your PATH, type its full path.
+Builds a release version into `dist/{{name}}`: the program, the `scenes` and `assets` folders,
+and `licenses` with the license texts players must get.
+Give the whole folder to the player, who double-clicks the program. `orr pack --zip` also writes
+`dist/{{name}}.zip`, one file to send or upload; the player unpacks it first. `orr help pack` has the details.
+
+## Change
+
+- `scenes/level.scene.yaml` is the start of the level: where the players and the first coins are.
+- `src/main.rs` holds the whole game: the rules first, then the drawing.
+- The rules may only use the frame, the inputs, the commands and `ctx.rng()`. A rule that reads the clock, a file or a value of the view
+  gives another result on the other computer.
+- A window changes the game in two ways: the input (`read_input`) for what a player holds, and a command (`Restart`) for what happens once.
+- `on_player` in `src/main.rs` decides what happens when a player leaves or comes back.
+- For more players raise `PLAYERS`, add a `Player` with the next `slot` to the level, a color to `COLORS` and controls to `read_input`.
+  The host waits until all of them are there.
+- `screens` in `src/main.rs` is the pause screen. `Screens::new` in place of `Screens::playing` adds a title screen.
+- When `read_input` reads a new key, add a `KeyRow` for it in `screens`, so that players can change it too.
+- This game has no saves, because a networked game cannot load one. The 2D template (`orr new <folder>`) shows them.
+- `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024 (256x256 is a good size). Windows and Linux with X11 show it.
+  On Windows `orr pack` also makes it the icon of the program file.
+- `version` and `[package.metadata.orrery]` (`title`, `company`, `copyright`) in `Cargo.toml` are what Windows shows in
+  the properties of the packed program. The title of the window is `.title(..)` in `src/main.rs`.
+- `assets/pickup.wav` is the pickup sound (CC0, free to use): replace it with your own WAV or Ogg Vorbis file. For another sound add a
+  `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.
+- `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
+  `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
+  the `theme` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.
+- When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
+  `~/.local/share/orrery/games/{{name}}` on Linux. Ask your players for this file; nothing is sent by itself.
+- Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.
+- `Cargo.toml` points at the engine folder. Update the two `path` values if you move the engine.
+- The engine tutorial is in `docs/tutorial` of the engine folder.

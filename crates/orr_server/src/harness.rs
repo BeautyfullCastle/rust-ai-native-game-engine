@@ -6,11 +6,12 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use orr_proto::netsim::{PathParams, SimEndpoint, SimLink, SimNet};
 use orr_proto::{Bundle, Welcome};
 use orr_session::{ClientState, DumpCollector, RelayClient, RelayClientConfig};
-use orr_sim::{Game, PlayerSlot, SimCommand, Simulation, TickInputs};
+use orr_sim::{Frame, Game, PlayerSlot, SimCommand, Simulation, TickInputs};
 
 use crate::{AcceptAll, AuthoritativeConfig, InputValidator, RelayServer, RoomConfig, ServerSim, SharedDumps};
 
@@ -67,6 +68,9 @@ impl<G: Game> HarnessClient<G> {
     }
 }
 
+/// Makes the first frame of every client, as a level file does.
+pub type FirstFrame = Arc<dyn Fn(&mut Frame) + Send + Sync>;
+
 type ConfigFn<G> = Rc<dyn Fn(&Welcome) -> <G as Game>::Config>;
 
 pub struct Harness<G: Game> {
@@ -79,6 +83,8 @@ pub struct Harness<G: Game> {
     pub room: u64,
     /// Length of one harness step.
     pub step_us: u64,
+    /// The clients added from now on start from this frame in place of `Game::setup` (`None`: `Game::setup`).
+    pub first_frame: Option<FirstFrame>,
     script: Script<G>,
     make_config: ConfigFn<G>,
 }
@@ -155,6 +161,7 @@ impl<G: Game> Harness<G> {
             now_us: 0,
             room,
             step_us: 1000,
+            first_frame: None,
             script,
             make_config: Rc::new(make_config),
         }
@@ -177,7 +184,10 @@ impl<G: Game> Harness<G> {
         }
         let dumps = DumpCollector::new();
         let make = self.make_config.clone();
-        let client = RelayClient::<G, SimLink>::new(cfg, link, move |w| make(w), dumps.clone());
+        let mut client = RelayClient::<G, SimLink>::new(cfg, link, move |w| make(w), dumps.clone());
+        if let Some(fill) = self.first_frame.clone() {
+            client = client.with_first_frame(move |frame| fill(frame));
+        }
         self.clients.push(HarnessClient { client, link: conn, dumps, clock_ppm: spec.clock_ppm, started_at_us: self.now_us });
         idx
     }
