@@ -48,6 +48,10 @@
 //! in a 3D game, the quality of the pictures, opened with `G` from every screen but the game itself. The view calls [`Screens::serve_graphics`]
 //! before [`Screens::draw`].
 //!
+//! **Start menu.** [`Screens::with_start_menu`] adds a way back to the menu of [`crate::App::start_menu`] to every screen but the
+//! game itself: the left trigger of a pad, or a click on its hint. The view calls [`Screens::serve_start_menu`] before
+//! [`Screens::draw`]. Escape goes there from the game too, without the screens.
+//!
 //! **Mouse.** A left click does what the words under the pointer say. The hints are the buttons: two or more
 //! spaces divide a hint into parts, and its **last** parts are, in this order,
 //!
@@ -57,6 +61,7 @@
 //! | [`Labels::paused_hint`] | resume, restart |
 //! | [`SaveWords::save_hint`] | open the list that saves, open the one that loads |
 //! | [`SaveWords::load_hint`], [`SoundWords::open_hint`], [`KeyWords::open_hint`], [`GraphicsWords::open_hint`] | open that screen |
+//! | the hint of [`Screens::with_start_menu`] | go to the start menu |
 //! | [`SaveWords::menu_hint`], [`KeyWords::menu_hint`] | Enter, X, back |
 //! | [`SoundWords::menu_hint`] | Enter, back |
 //! | [`GraphicsWords::menu_hint`] | back |
@@ -148,9 +153,11 @@ pub enum Action {
     Mouse,
     /// Open the graphics screen, from any screen but the game itself.
     Graphics,
+    /// Leave the game for the menu of [`crate::App::start_menu`], from any screen but the game itself.
+    StartMenu,
 }
 
-const ACTIONS: [Action; 15] = [
+const ACTIONS: [Action; 16] = [
     Action::Confirm,
     Action::Pause,
     Action::Restart,
@@ -166,6 +173,7 @@ const ACTIONS: [Action; 15] = [
     Action::Keys,
     Action::Mouse,
     Action::Graphics,
+    Action::StartMenu,
 ];
 
 impl Action {
@@ -210,6 +218,9 @@ pub struct ActionMap {
     pub mouse_screen_buttons: Vec<PadButton>,
     pub graphics_keys: Vec<KeyCode>,
     pub graphics_buttons: Vec<PadButton>,
+    /// Escape goes to the start menu without a key here.
+    pub start_menu_keys: Vec<KeyCode>,
+    pub start_menu_buttons: Vec<PadButton>,
 }
 
 impl Default for ActionMap {
@@ -219,7 +230,7 @@ impl Default for ActionMap {
     /// button erase; Backspace or the east button go back. V or the right bumper opens the volumes, where
     /// the left and right arrow keys, A and D, the D-pad or the left stick turn one down and up.
     /// C or the left bumper opens the keys of the game. M or the right stick, pressed in, opens the speed of the mouse.
-    /// G or the left stick, pressed in, opens the graphics screen. A key may serve two actions that belong to different
+    /// G or the left stick, pressed in, opens the graphics screen. The left trigger goes to the start menu. A key may serve two actions that belong to different
     /// screens: one press does one of them.
     fn default() -> Self {
         Self {
@@ -253,6 +264,8 @@ impl Default for ActionMap {
             mouse_screen_buttons: vec![PadButton::RightStick],
             graphics_keys: vec![KeyCode::KeyG],
             graphics_buttons: vec![PadButton::LeftStick],
+            start_menu_keys: Vec::new(),
+            start_menu_buttons: vec![PadButton::LeftTrigger],
         }
     }
 }
@@ -275,6 +288,7 @@ impl ActionMap {
             Action::Keys => &self.keys_keys,
             Action::Mouse => &self.mouse_screen_keys,
             Action::Graphics => &self.graphics_keys,
+            Action::StartMenu => &self.start_menu_keys,
         }
     }
 
@@ -295,6 +309,7 @@ impl ActionMap {
             Action::Keys => &self.keys_buttons,
             Action::Mouse => &self.mouse_screen_buttons,
             Action::Graphics => &self.graphics_buttons,
+            Action::StartMenu => &self.start_menu_buttons,
         }
     }
 
@@ -355,6 +370,15 @@ impl Default for Labels {
     }
 }
 
+/// The way back to the start menu.
+#[derive(Debug)]
+struct WayBack {
+    hint: String,
+    /// The game was chosen in a start menu, and a view serves this.
+    enabled: bool,
+    asked: bool,
+}
+
 /// The state machine without keys, text or sharing.
 #[derive(Debug)]
 struct Machine {
@@ -367,6 +391,7 @@ struct Machine {
     keys: Option<KeyMenu>,
     mouse: Option<MouseMenu>,
     graphics: Option<GraphicsMenu>,
+    start_menu: Option<WayBack>,
 }
 
 impl Machine {
@@ -434,6 +459,13 @@ impl Machine {
         true
     }
 
+    /// Asks for the start menu, when this game was chosen there. The screen stays until the game is over.
+    fn ask_start_menu(&mut self) -> bool {
+        let Some(back) = self.start_menu.as_mut().filter(|back| back.enabled) else { return false };
+        back.asked = true;
+        true
+    }
+
     /// The pause screen, or a screen that goes back to it.
     fn paused(&self) -> bool {
         match self.screen {
@@ -489,6 +521,7 @@ impl Machine {
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Keys) => return self.open_keys(),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Mouse) => return self.open_mouse(),
             (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::Graphics) => return self.open_graphics(),
+            (Screen::Title | Screen::Paused | Screen::Win | Screen::Lose, Action::StartMenu) => return self.ask_start_menu(),
             _ => {}
         }
         let (next, restart) = match (self.screen, action) {
@@ -601,7 +634,7 @@ impl Screens {
 
     fn from_screen(screen: Screen, labels: Labels) -> Self {
         Self(Rc::new(RefCell::new(State {
-            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None, keys: None, mouse: None, graphics: None },
+            machine: Machine { screen, restart: false, from: screen, saves: None, sound: None, keys: None, mouse: None, graphics: None, start_menu: None },
             map: ActionMap::default(),
             written_pause: ActionMap::default().pause_keys,
             labels,
@@ -784,6 +817,26 @@ impl Screens {
         }
     }
 
+    /// Adds a way back to the menu of [`crate::App::start_menu`] to the title, the pause and the end screens: the left
+    /// trigger of a pad, or a click on `hint`, which stands below the other hints. Needs a [`Screens::serve_start_menu`]
+    /// call per frame, and [`Screens::resume`] in `SceneView::on_load`, because the next game begins on the same screens.
+    /// A game that the command line started has no such menu, and shows no hint.
+    pub fn with_start_menu(self, hint: &str) -> Self {
+        self.0.borrow_mut().machine.start_menu = Some(WayBack { hint: hint.to_string(), enabled: false, asked: false });
+        self
+    }
+
+    /// Leaves the game for the start menu when the player asked for it (see [`ViewContext::open_start_menu`]). Call it
+    /// once per frame from a view, before [`Screens::draw`]. The hint does not show without it.
+    pub fn serve_start_menu<G: Game>(&self, ctx: &mut ViewContext<'_, G>) {
+        if let Some(back) = &mut self.0.borrow_mut().machine.start_menu {
+            back.enabled = ctx.has_start_menu();
+            if std::mem::take(&mut back.asked) {
+                ctx.open_start_menu();
+            }
+        }
+    }
+
     pub fn screen(&self) -> Screen {
         self.0.borrow().machine.screen
     }
@@ -932,6 +985,9 @@ impl Screens {
         }
         if let Some(menu) = machine.graphics.as_ref().filter(|menu| menu.enabled()) {
             hints.push((&menu.words.open_hint, &[Action::Graphics]));
+        }
+        if let Some(back) = machine.start_menu.as_ref().filter(|back| back.enabled) {
+            hints.push((&back.hint, &[Action::StartMenu]));
         }
         let mut y = below;
         for (hint, does) in hints {
@@ -1824,6 +1880,40 @@ mod tests {
         assert_eq!(serve_graphics(&screens).quality, Some(crate::Quality::Medium));
         click(&screens, "BACK");
         assert_eq!(screens.screen(), Screen::Paused);
+    }
+
+    #[test]
+    fn the_start_menu_is_asked_for_with_a_pad_or_a_click_from_every_screen_but_the_game() {
+        let on = |start: Screen, enabled: bool| {
+            let screens = Screens::from_screen(start, Labels::default()).with_graphics(GraphicsWords::default()).with_start_menu("LEFT TRIGGER: START MENU");
+            serve_graphics(&screens);
+            screens.0.borrow_mut().machine.start_menu.as_mut().unwrap().enabled = enabled;
+            screens
+        };
+        // Stands in for `Screens::serve_start_menu`.
+        let asked = |screens: &Screens| std::mem::take(&mut screens.0.borrow_mut().machine.start_menu.as_mut().unwrap().asked);
+        let mut trigger = InputContext::default();
+        trigger.apply_pad(PadEvent::Button { pad: 1, button: PadButton::LeftTrigger, down: true });
+        for start in [Screen::Title, Screen::Paused, Screen::Win, Screen::Lose] {
+            let screens = on(start, true);
+            screens.input(&trigger, |_| ());
+            assert!(asked(&screens), "{start:?}");
+            screens.input(&trigger, |_| ());
+            assert!(!asked(&screens), "still down");
+            assert_eq!((screens.screen(), screens.take_restart()), (start, false));
+            click(&screens, "START MENU");
+            assert!(asked(&screens), "a click on {start:?}");
+        }
+        for (start, enabled) in [(Screen::Playing, true), (Screen::Graphics, true), (Screen::Paused, false)] {
+            let screens = on(start, enabled);
+            screens.input(&trigger, |_| ());
+            assert!(!asked(&screens), "{start:?}");
+            let mut overlay = Overlay::default();
+            overlay.set_screen_size([1280.0, 720.0]);
+            screens.draw(&mut overlay);
+            assert!(!overlay.texts().iter().any(|item| item.text.contains("START MENU")), "{start:?}");
+        }
+        assert!(!Screens::from_screen(Screen::Paused, Labels::default()).act(Action::StartMenu));
     }
 
     #[test]

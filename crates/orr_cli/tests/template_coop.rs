@@ -200,9 +200,21 @@ fn a_window_that_lost_the_host_says_so_in_place_of_its_screens() {
     show(&mut run, &mut views, 5);
     assert!(drawn(&views, "CONNECTION LOST"), "and it stays");
     assert!(drawn(&views, "close this window"), "this run has no start menu");
+    // The left trigger of a pad works on the pause screen, so that is where the screens stay.
+    for action in [Action::Confirm, Action::Sound] {
+        screens.act(action);
+        show(&mut run, &mut views, 1);
+        assert_eq!(screens.screen(), Screen::Paused);
+    }
 
-    // Another game from the start menu begins without the screens of the last one.
-    screens.pause();
+}
+
+#[test]
+fn another_game_from_the_start_menu_begins_without_the_screens_of_the_last_one() {
+    let screens = game::screens();
+    let (mut run, mut views, _) = window(&screens, |_| {});
+    show(&mut run, &mut views, 2);
+    assert!(screens.pause());
     views.session_replaced();
     show(&mut run, &mut views, 1);
     assert_eq!(screens.screen(), Screen::Playing);

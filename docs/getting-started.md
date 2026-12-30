@@ -225,7 +225,7 @@ target\release\orr.exe pack C:\Games\my_game
 target\release\orr.exe new C:\Games\my_3d_game --template 3d
 ```
 
-협동 템플릿(`coop`)은 둘이 동전을 모아 함께 30점을 채우는 게임입니다. 초록색 큰 동전은 둘이 같이 닿아야 얻습니다. 실행하면 시작 메뉴가 나옵니다. `PLAY ON THIS COMPUTER`는 한 화면에서 W A S D와 방향키(또는 게임패드)로 둘이 하고, `HOST A NETWORK GAME`과 `JOIN A NETWORK GAME`은 창마다 한 명씩 합니다. 호스트의 창에 나온 주소를 상대가 입력합니다. 묶은 게임도 같습니다. 게임 중에 Escape를 누르면 메뉴로 돌아가고, 메뉴에서 누르면 끝납니다. 끊긴 플레이어는 메뉴의 `GO BACK TO`로 자기 자리에 돌아옵니다. 명령줄의 `--host`와 `--connect`는 메뉴 없이 같은 일을 합니다. 네트워크에서 달라지는 규칙은 없습니다. 연결이 끊긴 플레이어는 회색으로 멈추고, 호스트가 게임을 닫거나 메뉴로 돌아가면 상대 창에 `CONNECTION LOST`가 나옵니다. 누구나 새 판을 시작할 수 있습니다.
+협동 템플릿(`coop`)은 둘이 동전을 모아 함께 30점을 채우는 게임입니다. 초록색 큰 동전은 둘이 같이 닿아야 얻습니다. 실행하면 시작 메뉴가 나옵니다. `PLAY ON THIS COMPUTER`는 한 화면에서 W A S D와 방향키(또는 게임패드)로 둘이 하고, `HOST A NETWORK GAME`과 `JOIN A NETWORK GAME`은 창마다 한 명씩 합니다. 호스트의 창에 나온 주소를 상대가 입력합니다. 묶은 게임도 같습니다. 게임 중에 Escape를 누르면 메뉴로 돌아가고, 메뉴에서 누르면 끝납니다. 게임패드로는 일시정지(Start)한 뒤 왼쪽 트리거로 돌아갑니다. 끊긴 플레이어는 메뉴의 `GO BACK TO`로 자기 자리에 돌아옵니다. 명령줄의 `--host`와 `--connect`는 메뉴 없이 같은 일을 합니다. 네트워크에서 달라지는 규칙은 없습니다. 연결이 끊긴 플레이어는 회색으로 멈추고, 호스트가 게임을 닫거나 메뉴로 돌아가면 상대 창에 `CONNECTION LOST`가 나옵니다. 누구나 새 판을 시작할 수 있습니다.
 
 ```powershell
 target\release\orr.exe new C:\Games\our_game --template coop
