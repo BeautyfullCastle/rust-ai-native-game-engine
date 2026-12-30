@@ -10,6 +10,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
+The window starts with a menu: `PLAY ON THIS COMPUTER` is the game on one screen.
 Player 1 (blue) moves with W A S D, player 2 (orange) with the arrow keys or the first gamepad. A second gamepad moves player 1.
 P (Start on a gamepad) pauses the game. On that screen R starts a new round, G sets full screen, vertical sync and a frame limit,
 V sets the volume of the music and the effects and C changes the keys. The last three are remembered. Escape quits.
@@ -21,7 +22,10 @@ cargo run --profile iterate -- --ticks 240 --screenshot shot.png
 
 ## Play over the network
 
-Each player has a window and can use W A S D, the arrow keys or a gamepad in it. Start one with `--host` and the other with `--connect`:
+Each player has a window and can use W A S D, the arrow keys or a gamepad in it. One player chooses `HOST A NETWORK GAME` in the menu.
+The window shows an address, such as `192.168.0.5:7777`. The other player chooses `JOIN A NETWORK GAME` and types it (two windows on
+one computer use `127.0.0.1`). This also works in a packed game. The firewall of the host must let the program in.
+The command line does the same without the menu:
 
 ```sh
 cargo run --profile iterate -- --host
@@ -29,14 +33,14 @@ cargo run --profile iterate -- --connect 127.0.0.1:7777     # in another termina
 ```
 
 For two computers in the same network use `--host 0.0.0.0:7777`, and give `--connect` the address of the host, such as `192.168.0.5:7777`.
-A packed game takes the same options. The firewall of the host must let the program in.
+The menu always hosts for the whole network, on port 7777; `--host` alone is for this computer only.
 
-- Until both players are there, the window says that it waits and which address the other one connects to. Escape quits.
-  `.join_words(..)` in `src/main.rs` can change the words.
+- Until both players are there, the window says that it waits and which address the other one connects to. Escape goes back
+  to the menu. `.join_words(..)` and `.start_menu(..)` in `src/main.rs` can change the words.
 - Both need the same build and the same `scenes` folder, else the host refuses the other window.
 - The pause screen does not stop the game, because the other player still plays. Either player can start a new round.
-- A player who loses the connection turns gray and stands still. The terminal of that player printed the `--slot` and `--token` that take
-  the seat again. When the host closes the game, it is over for both.
+- A player who loses the connection turns gray and stands still. To take the seat again, start the game again and choose
+  `GO BACK TO` in the menu (`.remember_join(..)` keeps the last game), or use the `--slot` and `--token` that the terminal printed. When the host closes the game, it is over for both.
 - A window that lost the host stands still and says CONNECTION LOST. `draw_connection_lost` in `src/main.rs` draws it.
 - The connection is not encrypted: it is for the same computer or a network you trust. `docs/tutorial/step4-local-server.md` and
   `step5-reconnect.md` in the engine folder explain how it works.

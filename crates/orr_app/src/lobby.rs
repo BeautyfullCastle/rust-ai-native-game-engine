@@ -2,6 +2,7 @@
 //! far it is, where the others connect to, and why it failed. The views of the game need a first frame and a seat,
 //! so this screen is drawn without them.
 
+use std::marker::PhantomData;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
@@ -152,7 +153,9 @@ fn reachable(addr: SocketAddr) -> SocketAddr {
 }
 
 /// A bridge without a game: no snapshot, no events, and nothing takes input.
-impl<G: Game> Bridge<G> for Lobby<G> {
+pub(crate) struct NoGame<G>(pub(crate) PhantomData<G>);
+
+impl<G: Game> Bridge<G> for NoGame<G> {
     fn tick_rate(&self) -> u32 {
         60
     }
@@ -179,7 +182,7 @@ impl<G: Game> Bridge<G> for Lobby<G> {
         Vec::new()
     }
     fn is_alive(&self) -> bool {
-        self.failure.is_none()
+        true
     }
 }
 
@@ -224,7 +227,6 @@ mod tests {
     fn a_window_shows_that_it_waits_and_gets_its_seat_when_the_room_is_full() {
         let server = server(2);
         let mut first = enter(server.client_address(), Some(0), Some(server.addr()));
-        assert!(first.snapshot().is_none());
         until(&mut first, |lobby, _| shown(lobby).contains("WAITING FOR THE OTHER PLAYERS"));
         assert!(shown(&first).contains(&format!("THIS COMPUTER CONNECT TO {}", server.addr())), "{}", shown(&first));
 

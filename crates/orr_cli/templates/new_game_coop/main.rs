@@ -7,7 +7,8 @@ use std::rc::Rc;
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
     fp_to_f32, solid_quad, Align, App, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
-    Labels, Overlay, RenderItem, SceneView, Screen, ScreenRect, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2, View2D, ViewContext, Volume,
+    Labels, Overlay, RenderItem, SceneView, Screen, ScreenRect, Screens, Shape, SoundRow, SoundWords, StartWords, Style, Transform2,
+    Vec2, View2D, ViewContext, Volume,
 };
 use orr_reflect::{Reflect, TypeRegistry};
 use orr_sim::{
@@ -392,7 +393,9 @@ fn main() -> Result<(), orr_app::Error> {
     let for_hud = alone.clone();
     App::<Together>::new()
         .scene(level, scene_types)
-        .local_players(PLAYERS) // on one screen; with `--host` or `--connect` each window has one of them
+        .start_menu(StartWords::default()) // before the game: on this computer, host, or join; the words can be changed
+        .remember_join("{{name}}") // the last host and the seat there, to come back after a lost connection
+        .local_players(PLAYERS) // on one screen; over the network each window has one of them
         .pause_when(move || for_pause.is_paused()) // over the network the game goes on: the other player still plays
         .on_leave(move || {
             for_leave.pause(); // when the players go to another window
