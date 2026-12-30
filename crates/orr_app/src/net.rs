@@ -183,12 +183,15 @@ mod scene_tests;
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::time::Instant;
 
     use orr_bridge::{Bridge, BridgeEvent, EventStatus, SignalKind};
     use orr_testgame::roster::{Census, Roster, RosterInput};
 
     use super::*;
+    use crate::{SceneView, ViewContext, Views};
 
     type Seen = Vec<(u64, SignalKind, u8)>;
 
@@ -271,5 +274,36 @@ mod tests {
             let c = census(window);
             assert_eq!((c.added, c.disconnected, c.reconnected, c.removed), (2, 1, 1, 0));
         }
+    }
+    struct LostView(Rc<Cell<bool>>);
+
+    impl SceneView<Roster> for LostView {
+        fn on_update(&mut self, ctx: &mut ViewContext<'_, Roster>) {
+            self.0.set(ctx.connection_lost());
+        }
+    }
+
+    #[test]
+    fn a_window_sees_that_the_host_closed_the_game() {
+        let server = local_server(1);
+        let mut window = join_slot(&server, 0, 0).unwrap();
+        let lost = Rc::new(Cell::new(false));
+        let mut views = Views::<Roster>::new();
+        views.scene_view(LostView(lost.clone()));
+        let mut show = |views: &mut Views<Roster>, until: Duration| {
+            let end = Instant::now() + until;
+            while Instant::now() < end && !lost.get() {
+                let update = window.bridge.poll_view();
+                views.dispatch(&mut window.bridge, &update, &[]);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            lost.get()
+        };
+        assert!(!show(&mut views, Duration::from_millis(300)), "the host is there");
+        drop(server);
+        assert!(show(&mut views, Duration::from_secs(5)));
+        // The note came once; the state stays.
+        lost.set(false);
+        assert!(show(&mut views, Duration::from_secs(1)));
     }
 }

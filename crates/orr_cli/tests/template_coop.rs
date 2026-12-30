@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use game::{Coin, Hud, Move, Picked, Player, Pos, Restart, Together, GOAL};
 use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, Screen, Screens, Views};
-use orr_bridge::{Bridge, BridgeConfig, InProc, PlayConfig, PlayHost, PlaySession};
+use orr_bridge::{Bridge, BridgeConfig, BridgeEvent, InProc, Lifecycle, PlayConfig, PlayHost, PlaySession};
 use orr_proto::netsim::{LinkParams, PathParams};
 use orr_reflect::{Scene, TypeRegistry};
 use orr_server::harness::{ClientSpec, Harness};
@@ -181,6 +181,24 @@ fn a_new_round_of_the_other_player_closes_the_win_screen() {
     show(&mut run, &mut views, 3);
     assert_eq!(screens.screen(), Screen::Playing);
     assert!(!screens.take_restart(), "and asks for no second one");
+}
+
+#[test]
+fn a_window_that_lost_the_host_says_so_in_place_of_its_screens() {
+    let screens = game::screens();
+    let (mut run, mut views, _) = window(&screens, |_| {});
+    views.set_screen_size([900.0, 900.0]);
+    let drawn = |views: &Views<Together>, what: &str| views.overlay().texts().iter().any(|item| item.text.contains(what));
+    assert!(screens.pause());
+    show(&mut run, &mut views, 2);
+    assert!(drawn(&views, "PAUSED") && !drawn(&views, "CONNECTION LOST"));
+
+    let mut update = run.poll_view();
+    update.events.push(BridgeEvent::Lifecycle(Lifecycle::Disconnected));
+    views.dispatch(&mut run, &update, &[]);
+    assert!(drawn(&views, "CONNECTION LOST") && drawn(&views, "Escape") && !drawn(&views, "PAUSED"));
+    show(&mut run, &mut views, 5);
+    assert!(drawn(&views, "CONNECTION LOST"), "and it stays");
 }
 
 #[test]

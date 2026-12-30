@@ -35,7 +35,8 @@ A packed game takes the same options. The firewall of the host must let the prog
 - Both need the same build and the same `scenes` folder, else the host refuses the other window.
 - The pause screen does not stop the game, because the other player still plays. Either player can start a new round.
 - A player who loses the connection turns gray and stands still. The terminal of that player printed the `--slot` and `--token` that take
-  the seat again. When the host closes the game, it is over for both: the other window stands still without a message.
+  the seat again. When the host closes the game, it is over for both.
+- A window that lost the host stands still and says CONNECTION LOST. `draw_connection_lost` in `src/main.rs` draws it.
 - The connection is not encrypted: it is for the same computer or a network you trust. `docs/tutorial/step4-local-server.md` and
   `step5-reconnect.md` in the engine folder explain how it works.
 

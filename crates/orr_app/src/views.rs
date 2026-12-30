@@ -53,6 +53,7 @@ pub struct ViewContext<'a, G: Game> {
     quality: QualityState,
     picture: &'a mut PictureDesk,
     restart: &'a mut RestartDesk,
+    connection_lost: bool,
 }
 
 /// The window and the pictures, as they are or as a view wants them. `None`: there is no such thing (no window, or
@@ -251,6 +252,14 @@ impl<'a, G: Game> ViewContext<'a, G> {
     /// Sends a one-off command to the simulation (same as [`Bridge::send_command`]).
     pub fn send_command(&mut self, command: G::Command) -> Result<(), BridgeError> {
         self.bridge.send_command(command)
+    }
+
+    /// Whether the window lost its server: the host closed the game, the network failed, or the server removed this
+    /// player. It stays `true`, because a window does not connect again by itself: the game stands still, so tell the
+    /// player. Always `false` offline. It is about this window only; that another player dropped out is a player
+    /// signal ([`SceneView::on_player`]). The moment itself is `Lifecycle::Disconnected` in [`SceneView::on_session`].
+    pub fn connection_lost(&self) -> bool {
+        self.connection_lost
     }
 
     /// Whether [`ViewContext::restart_game`] works: only offline. A `--host`, `--connect` or `--erp` run cannot start
@@ -508,6 +517,8 @@ pub struct Views<G: Game> {
     picture: PictureDesk,
     restart: RestartDesk,
     /// How long a call of [`Views::dispatch`] stands for (see [`Views::set_frame_seconds`]).
+    /// See [`ViewContext::connection_lost`].
+    connection_lost: bool,
     frame_time: Duration,
     /// `session_replaced` was called: the next frame of view calls starts with a resync.
     replaced: bool,
@@ -649,7 +660,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: RestartDesk::default(), frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: RestartDesk::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -890,7 +901,7 @@ impl<G: Game> Views<G> {
         let mut saves = std::mem::take(&mut self.saves);
         let mut picture = std::mem::take(&mut self.picture);
         let mut restart = self.restart;
-        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality, picture: &mut picture, restart: &mut restart };
+        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality, picture: &mut picture, restart: &mut restart, connection_lost: self.connection_lost };
 
         if std::mem::take(&mut self.replaced) {
             // A new session: what the views remember of the old one is void, as after a resync.
@@ -1010,6 +1021,10 @@ impl<G: Game> Views<G> {
     }
 
     fn session_note(&mut self, ctx: &mut ViewContext<'_, G>, note: Lifecycle) {
+        if note == Lifecycle::Disconnected {
+            self.connection_lost = true;
+            ctx.connection_lost = true;
+        }
         for scene in &mut self.scenes {
             scene.on_session(ctx, note);
         }

@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, solid_quad, App, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
-    Labels, RenderItem, SceneView, Screen, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2, View2D, ViewContext, Volume,
+    fp_to_f32, solid_quad, Align, App, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
+    Labels, Overlay, RenderItem, SceneView, Screen, ScreenRect, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2, View2D, ViewContext, Volume,
 };
 use orr_reflect::{Reflect, TypeRegistry};
 use orr_sim::{
@@ -297,6 +297,10 @@ impl SceneView<Together> for Hud {
             ctx.draw().text([16.0 * scale, y], 18.0 * scale, color_of(player), &text);
         }
 
+        if ctx.connection_lost() {
+            draw_connection_lost(ctx.draw());
+            return; // the game stands still from now on, so no screen of it is of use
+        }
         if self.screens.take_restart() {
             self.asked = ctx.send_command(Restart { unused: 0 }).is_ok();
         }
@@ -311,6 +315,18 @@ impl SceneView<Together> for Hud {
         self.screens.serve_graphics(ctx);
         self.screens.serve_sound(ctx);
         self.screens.draw(ctx.draw());
+    }
+}
+
+/// Over the network: the host closed the game, or this window lost its connection.
+fn draw_connection_lost(overlay: &mut Overlay) {
+    let (screen, scale) = (overlay.screen_rect(), overlay.ui_scale());
+    overlay.panel(screen, [0.0, 0.0, 0.0, 0.6]);
+    let mut area = ScreenRect::new(24.0 * scale, screen.h * 0.35, (screen.w - 48.0 * scale).max(0.0), 0.0);
+    let lines = [(40.0, "CONNECTION LOST"), (20.0, "The host closed the game, or the network failed."), (20.0, "Press Escape to close this window.")];
+    for (size, text) in lines {
+        let [_, used] = overlay.text_box(area, size * scale, [1.0; 4], text, Align::Center);
+        area.y += used + 12.0 * scale;
     }
 }
 
