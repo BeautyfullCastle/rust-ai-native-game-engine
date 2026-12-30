@@ -15,7 +15,7 @@
 //!
 //! `Instant` is fine here: this crate is not a sim crate.
 
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -119,6 +119,8 @@ pub enum ConnectError {
     Failed(String),
     /// The room did not start in time (not enough players).
     Timeout,
+    /// [`RelayHostOptions::cancel`] was set.
+    Canceled,
 }
 
 impl core::fmt::Display for ConnectError {
@@ -128,6 +130,7 @@ impl core::fmt::Display for ConnectError {
             ConnectError::Disconnected => write!(f, "could not reach the server (connection closed before the game started)"),
             ConnectError::Failed(e) => write!(f, "the join failed: {e}"),
             ConnectError::Timeout => write!(f, "timed out waiting for the room to start"),
+            ConnectError::Canceled => write!(f, "the join was canceled"),
         }
     }
 }
@@ -149,11 +152,13 @@ pub struct RelayHostOptions<G: Game> {
     pub commands_from_input: Option<Derive<G>>,
     /// Shared numbers for a window title or a log.
     pub metrics: Option<Arc<RelayMetrics>>,
+    /// Set to `true` from another thread to give up while connecting.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl<G: Game> Default for RelayHostOptions<G> {
     fn default() -> Self {
-        Self { connect_timeout: Duration::from_secs(60), on_status: None, commands_from_input: None, metrics: None }
+        Self { connect_timeout: Duration::from_secs(60), on_status: None, commands_from_input: None, metrics: None, cancel: None }
     }
 }
 
@@ -198,6 +203,9 @@ impl<G: Game, L: Link> RelayHost<G, L> {
                 ClientState::Disconnected => return Err(ConnectError::Disconnected),
                 ClientState::Failed(e) => return Err(ConnectError::Failed(e.clone())),
                 _ => {}
+            }
+            if opts.cancel.as_ref().is_some_and(|cancel| cancel.load(Relaxed)) {
+                return Err(ConnectError::Canceled);
             }
             if start.elapsed() > opts.connect_timeout {
                 return Err(ConnectError::Timeout);

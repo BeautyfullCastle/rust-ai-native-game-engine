@@ -8,7 +8,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -130,9 +130,71 @@ pub(crate) struct Joined<G: Game> {
     pub token: u64,
 }
 
+/// How far a join is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Connecting,
+    /// This window has a seat; the game starts when the others are there too.
+    Waiting,
+    /// The game runs already, and this window gets it from another player.
+    Loading,
+}
+
+impl Stage {
+    /// The stage of a status line of [`RelayHost::connect`], which names the `ClientState`.
+    fn of(state: &str) -> Self {
+        match state {
+            "Connecting" | "Handshake" => Stage::Connecting,
+            "AwaitSnapshot" | "CatchingUp" => Stage::Loading,
+            _ => Stage::Waiting,
+        }
+    }
+}
+
+/// Looks at a [`join`] from another thread and can stop it.
+#[derive(Clone, Default)]
+pub(crate) struct Watch {
+    cancel: Arc<AtomicBool>,
+    stage: Arc<AtomicU8>,
+}
+
+impl Watch {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stage(&self) -> Stage {
+        [Stage::Connecting, Stage::Waiting, Stage::Loading][usize::from(self.stage.load(Ordering::Relaxed))]
+    }
+
+    fn reached(&self, stage: Stage) {
+        self.stage.store(stage as u8, Ordering::Relaxed);
+    }
+}
+
+/// Why a join failed, for the player.
+fn reason(error: ConnectError, addr: &str, has_scene: bool) -> String {
+    match error {
+        ConnectError::Rejected(RejectReason::BuildHashMismatch { .. }) if has_scene => {
+            "the server refused this window: the scene files differ, or the programs do. \
+             Every player needs the same scenes folder and the same build of the game"
+                .to_string()
+        }
+        ConnectError::Rejected(RejectReason::BuildHashMismatch { .. } | RejectReason::InputSizeMismatch { .. } | RejectReason::BadVersion { .. }) => {
+            "the server refused this window: every player needs the same build of the game".to_string()
+        }
+        ConnectError::Rejected(RejectReason::RoomFull) => "the game is full".to_string(),
+        ConnectError::Rejected(RejectReason::SlotTaken) => "the seat is taken by another player".to_string(),
+        ConnectError::Disconnected => format!("could not reach the host at {addr}, or it closed the game"),
+        ConnectError::Timeout => format!("the game did not start within {} minutes", WAIT_FOR_PLAYERS.as_secs() / 60),
+        other => other.to_string(),
+    }
+}
+
 /// Connects to the server and waits until the game has started. Blocks: with an unfilled room
-/// that means until the other players joined.
-pub(crate) fn join<G: Game>(join: Join, config: G::Config, scene: Option<NetScene>) -> Result<Joined<G>, String> {
+/// that means until the other players joined, or until `watch` cancels it.
+pub(crate) fn join<G: Game>(join: Join, config: G::Config, scene: Option<NetScene>, watch: &Watch) -> Result<Joined<G>, String> {
+    let watch = watch.clone();
     let (seat_tx, seat_rx) = mpsc::channel();
     let bridge = Threaded::try_spawn(
         move || {
@@ -152,20 +214,18 @@ pub(crate) fn join<G: Game>(join: Join, config: G::Config, scene: Option<NetScen
             if let Some(scene) = scene {
                 client = client.with_first_frame(scene.bake);
             }
+            let cancel = watch.cancel.clone();
             let options = RelayHostOptions::<G> {
                 connect_timeout: WAIT_FOR_PLAYERS,
-                on_status: Some(Box::new(|state: &str| eprintln!("[net] {state}")) as StatusFn),
+                on_status: Some(Box::new(move |state: &str| {
+                    watch.reached(Stage::of(state));
+                    eprintln!("[net] {state}");
+                }) as StatusFn),
                 commands_from_input: None,
                 metrics: None,
+                cancel: Some(cancel),
             };
-            let host = RelayHost::connect(client, options).map_err(|e| match e {
-                ConnectError::Rejected(RejectReason::BuildHashMismatch { .. }) if has_scene => {
-                    "the server refused this window: the scene files differ, or the programs do. \
-                     Every player needs the same scenes folder and the same build of the game"
-                        .to_string()
-                }
-                other => other.to_string(),
-            })?;
+            let host = RelayHost::connect(client, options).map_err(|e| reason(e, &join.addr, has_scene))?;
             let welcome = host.client().welcome().ok_or("the server sent no welcome")?;
             let _ = seat_tx.send((welcome.slot, welcome.player_count, welcome.token));
             Ok(host)
@@ -201,7 +261,7 @@ mod tests {
     }
 
     fn join_slot(server: &Hosted, slot: u8, token: u64) -> Result<Joined<Roster>, String> {
-        join::<Roster>(Join { addr: server.client_address(), slot: Some(slot), token, player_data: Vec::new() }, (), None)
+        join::<Roster>(Join { addr: server.client_address(), slot: Some(slot), token, player_data: Vec::new() }, (), None, &Watch::default())
     }
 
     /// Plays `window` for `ms` milliseconds of real time and keeps the verified signals it saw.
@@ -234,9 +294,21 @@ mod tests {
     }
 
     #[test]
+    fn the_stages_follow_the_states_of_the_client() {
+        use orr_session::ClientState::{AwaitSnapshot, CatchingUp, Connecting, Handshake, Syncing};
+        let stages = [Connecting, Handshake, Syncing, AwaitSnapshot, CatchingUp].map(|state| Stage::of(&format!("{state:?}")));
+        assert_eq!(stages, [Stage::Connecting, Stage::Connecting, Stage::Waiting, Stage::Loading, Stage::Loading]);
+        let watch = Watch::default();
+        for stage in stages {
+            watch.reached(stage);
+            assert_eq!(watch.stage(), stage);
+        }
+    }
+
+    #[test]
     fn a_window_that_cannot_reach_a_server_fails_with_a_message() {
         let nobody = Join { addr: "127.0.0.1:1".to_string(), slot: None, token: 0, player_data: Vec::new() };
-        let error = join::<Roster>(nobody, (), None).err().unwrap();
+        let error = join::<Roster>(nobody, (), None, &Watch::default()).err().unwrap();
         assert!(!error.is_empty());
     }
 

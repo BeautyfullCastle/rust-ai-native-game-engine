@@ -188,6 +188,7 @@ impl NetArgs {
             on_status: (!self.quiet).then(|| Box::new(move |s: &str| eprintln!("[{tag}] {s}")) as StatusFn),
             commands_from_input: None,
             metrics: Some(metrics),
+            cancel: None,
         }
     }
 }

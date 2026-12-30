@@ -31,7 +31,8 @@ cargo run --profile iterate -- --connect 127.0.0.1:7777     # in another termina
 For two computers in the same network use `--host 0.0.0.0:7777`, and give `--connect` the address of the host, such as `192.168.0.5:7777`.
 A packed game takes the same options. The firewall of the host must let the program in.
 
-- No window opens until both players are there. The terminal says what the program waits for.
+- Until both players are there, the window says that it waits and which address the other one connects to. Escape quits.
+  `.join_words(..)` in `src/main.rs` can change the words.
 - Both need the same build and the same `scenes` folder, else the host refuses the other window.
 - The pause screen does not stop the game, because the other player still plays. Either player can start a new round.
 - A player who loses the connection turns gray and stands still. The terminal of that player printed the `--slot` and `--token` that take
