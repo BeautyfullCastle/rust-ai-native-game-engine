@@ -62,7 +62,7 @@ impl Default for StartWords {
             rejoin: "GO BACK TO {address}".to_string(),
             hint: "UP DOWN: CHOOSE   ENTER: START   ESC: QUIT".to_string(),
             address: "HOST ADDRESS".to_string(),
-            address_hint: "SUCH AS 192.168.0.5:7777   ENTER: JOIN   ESC: BACK".to_string(),
+            address_hint: "SUCH AS 192.168.0.5:7777   CTRL V: PASTE   ENTER: JOIN   ESC: BACK".to_string(),
             bad_address: "THIS IS NOT AN ADDRESS".to_string(),
             looking: "LOOKING FOR GAMES IN THIS NETWORK".to_string(),
             found: "GAMES IN THIS NETWORK   UP DOWN: CHOOSE".to_string(),
@@ -211,11 +211,28 @@ impl StartMenu {
             (self.problem, self.picked) = (None, None);
             return;
         }
-        for c in text.chars().filter(|c| c.is_ascii_alphanumeric() || ".:-_[]".contains(*c)) {
+        for c in text.chars().filter(|c| in_address(*c)) {
             if typed.len() < LONGEST {
                 typed.push(c);
                 (self.problem, self.picked) = (None, None);
             }
+        }
+    }
+
+    /// Whether a pasted text has a place here.
+    pub(crate) fn takes_text(&self) -> bool {
+        self.typed.is_some()
+    }
+
+    /// A pasted text replaces the address. One that is not an address changes nothing: it says so.
+    pub(crate) fn paste(&mut self, text: &str) {
+        let Some(typed) = &mut self.typed else { return };
+        let text = text.trim();
+        if text.len() <= LONGEST && text.chars().all(in_address) && with_port(text).is_some() {
+            *typed = text.to_string();
+            (self.problem, self.picked) = (None, None);
+        } else {
+            self.problem = Some(self.words.bad_address.clone());
         }
     }
 
@@ -377,6 +394,11 @@ impl StartMenu {
     }
 }
 
+/// The characters of a name, an IP address and a port.
+fn in_address(c: char) -> bool {
+    c.is_ascii_alphanumeric() || ".:-_[]".contains(c)
+}
+
 /// `text` as `host:port`; `None` when it cannot be an address.
 fn with_port(text: &str) -> Option<String> {
     if text.parse::<Ipv6Addr>().is_ok() {
@@ -535,6 +557,24 @@ mod tests {
         menu.seat = Some(Seat { address: "10.0.0.2:7777".to_string(), token: 3 });
         let _games = open_with(&mut menu, &mut input, 1);
         assert_eq!(press(&mut menu, &mut input, KeyCode::Enter, "\r"), Some(Choice::Join { address: "10.0.0.2:7777".to_string(), token: 0 }));
+    }
+
+    #[test]
+    fn a_pasted_address_replaces_the_typed_one_and_other_text_changes_nothing() {
+        let (mut menu, mut input) = (menu(None), InputContext::default());
+        menu.paste("10.0.0.2");
+        assert!(menu.typed.is_none(), "the list takes no text");
+        menu.seat = Some(Seat { address: "10.0.0.2:7777".to_string(), token: 3 });
+        let _games = open_with(&mut menu, &mut input, 1);
+        press(&mut menu, &mut input, KeyCode::ArrowDown, "");
+        for wrong in ["", "come and play", "http://10.0.0.9/", "10.0.0.9:7777\n10.0.0.8:7777", "가:1", &"a".repeat(LONGEST + 1)] {
+            menu.paste(wrong);
+            let picture = words(&shown(&mut menu, [900.0, 900.0]));
+            assert!(picture.contains("10.0.0.2:7777_") && picture.contains("NOT AN ADDRESS"), "{wrong:?}: {picture}");
+        }
+        menu.paste(" 192.168.0.5:9000\r\n");
+        assert!(!words(&shown(&mut menu, [900.0, 900.0])).contains("NOT AN ADDRESS"));
+        assert_eq!(press(&mut menu, &mut input, KeyCode::Enter, "\r"), Some(Choice::Join { address: "192.168.0.5:9000".to_string(), token: 0 }), "not the game of the list");
     }
 
     #[test]

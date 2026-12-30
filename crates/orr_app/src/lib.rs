@@ -18,6 +18,7 @@ mod audio_settings;
 mod capture;
 mod cli;
 mod clicks;
+mod clipboard;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(target_os = "linux", path = "console_linux.rs")]
 mod console;

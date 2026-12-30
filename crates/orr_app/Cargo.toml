@@ -57,6 +57,14 @@ png = "0.18"
 # Overlay text: reads TrueType and OpenType files and rasterizes glyphs (MIT OR Apache-2.0; already in the lock file through egui).
 ab_glyph = "0.2"
 
+# The clipboard for the address of a network game (MIT OR Apache-2.0; already in the lock file through egui).
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+arboard = { version = "3.6", default-features = false }
+
+# The same on Wayland (MIT; already in the lock file through egui).
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-clipboard = "0.7.2"
+
 # A game built without a console still says why it failed (`console.rs`).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
