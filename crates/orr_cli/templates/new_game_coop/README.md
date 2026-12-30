@@ -24,8 +24,9 @@ cargo run --profile iterate -- --ticks 240 --screenshot shot.png
 ## Play over the network
 
 Each player has a window and can use W A S D, the arrow keys or a gamepad in it. One player chooses `HOST A NETWORK GAME` in the menu.
-The window shows an address, such as `192.168.0.5:7777`. The other player chooses `JOIN A NETWORK GAME` and types it (two windows on
-one computer use `127.0.0.1`). This also works in a packed game. The firewall of the host must let the program in.
+The other player chooses `JOIN A NETWORK GAME`, which lists the games of the local network and of this computer, and picks one. When it
+is not in the list, type the address that the window of the host shows, such as `192.168.0.5:7777`. This also works in a packed game.
+The firewall of the host must let the program in on port 7777 (TCP for the game, UDP for the list).
 The command line does the same without the menu:
 
 ```sh

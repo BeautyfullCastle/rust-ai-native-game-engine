@@ -21,6 +21,8 @@ use orr_server::{RelayServer, RoomConfig};
 use orr_session::{RelayClient, RelayClientConfig};
 use orr_sim::{build_hash_of, frame_build_id, Frame, Game, PlayerSlot};
 
+use crate::finder::Beacon;
+
 /// The one room of an in-process server.
 const ROOM: u64 = 1;
 /// How long a window waits for the other players before it gives up.
@@ -45,10 +47,15 @@ pub(crate) fn build_id<G: Game>(scene: Option<&NetScene>) -> u64 {
     frame_build_id(hash | 1)
 }
 
+/// What a server compares when a window joins.
+pub(crate) fn build_hash<G: Game>(scene: Option<&NetScene>) -> u64 {
+    build_hash_of(build_id::<G>(scene), 0)
+}
+
 /// The room of `--host`: `players` seats, and the game starts when all of them are taken.
 pub(crate) fn room_config<G: Game>(players: u8, tick_rate: u32, seed: u64, scene: Option<&NetScene>) -> RoomConfig {
     let mut cfg = RoomConfig::new(players, tick_rate, seed, std::mem::size_of::<G::Input>() as u32);
-    cfg.build_hash = build_hash_of(build_id::<G>(scene), 0);
+    cfg.build_hash = build_hash::<G>(scene);
     cfg
 }
 
@@ -77,9 +84,17 @@ impl Hosted {
                 };
                 let addr = endpoint.local_addr();
                 let mut server = RelayServer::new(endpoint, token_seed ^ 0x0BAD_5EED_0BAD_5EED);
+                let mut beacon = Beacon::start(addr, room.build_hash)
+                    .inspect_err(|e| eprintln!("[net] other computers do not find this game by themselves: {e}"))
+                    .ok();
                 server.create_room(ROOM, room);
                 let _ = ready_tx.send(Ok(addr));
-                run_wall_clock(&mut server, &flag, Duration::from_millis(1), |_, _| {});
+                run_wall_clock(&mut server, &flag, Duration::from_millis(1), |server, now_us| {
+                    if let Some(beacon) = &mut beacon {
+                        // Not before the window of the host has its seat: a player who is faster would take it.
+                        beacon.answer(now_us, || matches!(server.seats(ROOM), (1.., 1..)));
+                    }
+                });
             })
             .map_err(|e| format!("start the relay server thread: {e}"))?;
         let addr = ready_rx.recv().map_err(|_| "the relay server thread ended at once".to_string())??;
@@ -251,6 +266,7 @@ mod tests {
     use orr_testgame::roster::{Census, Roster, RosterInput};
 
     use super::*;
+    use crate::finder::Finder;
     use crate::{SceneView, ViewContext, Views};
 
     type Seen = Vec<(u64, SignalKind, u8)>;
@@ -347,6 +363,29 @@ mod tests {
             assert_eq!((c.added, c.disconnected, c.reconnected, c.removed), (2, 1, 1, 0));
         }
     }
+
+    #[test]
+    fn a_hosted_game_is_found_while_it_has_a_free_seat() {
+        let server = local_server(2);
+        let look = |time: u64| {
+            let mut finder = Finder::asking(build_hash::<Roster>(None), vec![server.addr()]).unwrap();
+            let end = Instant::now() + Duration::from_millis(time);
+            while Instant::now() < end && finder.found().is_empty() {
+                finder.poll(Instant::now());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            finder.found().iter().map(|game| game.address).collect::<Vec<_>>()
+        };
+        assert_eq!(look(300), [], "the window of the host has no seat yet");
+        std::thread::scope(|scope| {
+            let host = scope.spawn(|| join_slot(&server, 0, 0).unwrap());
+            assert_eq!(look(10_000), [server.addr()]);
+            let other = join_slot(&server, 1, 0).unwrap();
+            assert_eq!(look(300), [], "every seat is taken");
+            drop((host.join().unwrap(), other));
+        });
+    }
+
     struct LostView(Rc<Cell<bool>>);
 
     impl SceneView<Roster> for LostView {

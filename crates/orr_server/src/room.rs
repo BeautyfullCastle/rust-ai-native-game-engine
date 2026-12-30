@@ -570,6 +570,15 @@ impl Room {
         self.slots.iter().filter(|s| s.player.is_some()).count()
     }
 
+    /// Seats that a new player gets: not taken, not kept for a player who may come back, not the server's own.
+    pub fn free_count(&self) -> usize {
+        self.slots.iter().filter(|s| self.is_free(s)).count()
+    }
+
+    fn is_free(&self, s: &Slot) -> bool {
+        s.player.is_none() && !s.reserved.is_some_and(|(_, until)| until > self.finalized) && !s.server_owned
+    }
+
     pub fn slot_of(&self, conn: ConnId) -> Option<u8> {
         self.slots.iter().position(|s| s.player.as_ref().is_some_and(|p| p.conn == conn)).map(|i| i as u8)
     }
@@ -590,8 +599,6 @@ impl Room {
     /// out, and a stale connection of the same player that must be closed.
     fn pick_slot(&mut self, h: &Hello, new_token: u64) -> Result<(u8, u64, Option<ConnId>), RejectReason> {
         let n = self.slots.len();
-        let now_tick = self.finalized;
-        let live_reservation = |s: &Slot| s.reserved.is_some_and(|(_, until)| until > now_tick);
         // Reclaim by token: a vacant slot reserved for it, or a still
         // "connected" slot of the same token (the old connection is stale).
         if h.token != 0 {
@@ -610,14 +617,13 @@ impl Room {
             if i >= n {
                 return Err(RejectReason::BadRequest);
             }
-            let s = &self.slots[i];
-            if s.player.is_some() || live_reservation(s) || s.server_owned {
+            if !self.is_free(&self.slots[i]) {
                 return Err(RejectReason::SlotTaken);
             }
             return Ok((h.want_slot, new_token, None));
         }
         for (i, s) in self.slots.iter().enumerate() {
-            if s.player.is_none() && !live_reservation(s) && !s.server_owned {
+            if self.is_free(s) {
                 return Ok((i as u8, new_token, None));
             }
         }

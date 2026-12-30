@@ -128,9 +128,13 @@ fn a_seat_that_runs_out_gives_removed_and_the_slot_can_be_taken_again() {
     assert!(h.run_until_all_playing(10_000_000));
     assert!(h.run_until_tick(200, 60_000_000));
 
+    assert_eq!(h.server.seats(h.room), (2, 0));
     h.cut(1);
     let cut_tick = h.server.finalized_tick(h.room).unwrap();
+    assert!(h.run_until_tick(cut_tick + 60, 60_000_000));
+    assert_eq!(h.server.seats(h.room).1, 0, "the seat is kept for the player who left");
     assert!(h.run_until_tick(cut_tick + 300, 60_000_000));
+    assert_eq!(h.server.seats(h.room), (1, 1));
 
     // A new player takes the free slot.
     let fresh = h.add_client(&ClientSpec::new(p));
