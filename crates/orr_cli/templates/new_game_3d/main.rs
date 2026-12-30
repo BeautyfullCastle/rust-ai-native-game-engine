@@ -288,7 +288,7 @@ fn main() -> Result<(), orr_app::Error> {
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
         .quality_key(KeyCode::F10) // simpler pictures for a slow computer
-        .remember_window("{{name}}") // the quality, the window size, full screen and vertical sync, for the next run
+        .remember_window("{{name}}") // the quality, the window size, full screen, vertical sync and the frame limit, for the next run
         .crash_report("{{name}}", env!("CARGO_PKG_VERSION"))
         .run()
 }

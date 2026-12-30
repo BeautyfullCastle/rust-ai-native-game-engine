@@ -1,8 +1,8 @@
 //! Window or whole screen, as the player chose it (see [`crate::App::fullscreen_key`]), the size of the window, the
-//! quality of the pictures (see [`crate::App::quality_key`]) and vertical sync.
+//! quality of the pictures (see [`crate::App::quality_key`]), vertical sync and the frame limit.
 //!
-//! The choice can be kept in a small text file, `window.txt`. The last four lines are there only after the player
-//! resized or maximized the window, chose a quality or turned vertical sync off:
+//! The choice can be kept in a small text file, `window.txt`. The last five lines are there only after the player
+//! resized or maximized the window, chose a quality or a frame limit or turned vertical sync off:
 //!
 //! ```text
 //! orrery-window 1
@@ -11,12 +11,14 @@
 //! maximized on
 //! quality low
 //! vsync off
+//! fps 60
 //! ```
 
 use std::time::{Duration, Instant};
 
 use winit::keyboard::KeyCode;
 
+use crate::frame_limit::FrameLimit;
 use crate::player_file::{Place, PlayerFile};
 use crate::quality::Quality;
 use crate::save::SaveError;
@@ -41,6 +43,7 @@ struct Choice {
     quality: Option<Quality>,
     /// The pictures do not wait for the display.
     no_vsync: bool,
+    limit: FrameLimit,
 }
 
 #[derive(Debug, Default)]
@@ -62,6 +65,8 @@ pub(crate) struct WindowMode {
     fixed_quality: Option<Quality>,
     /// Like `fixed_quality`, for `--no-vsync`.
     fixed_vsync: Option<bool>,
+    /// Like `fixed_quality`, for `--fps-limit`.
+    fixed_limit: Option<FrameLimit>,
 }
 
 impl WindowMode {
@@ -92,6 +97,26 @@ impl WindowMode {
             self.fixed_vsync = Some(on);
         } else {
             self.choice.no_vsync = !on;
+            self.write();
+        }
+    }
+
+    /// `fixed`: what the command line says, if it does.
+    pub(crate) fn with_limit(mut self, fixed: Option<FrameLimit>) -> Self {
+        self.fixed_limit = fixed;
+        self
+    }
+
+    pub(crate) fn limit(&self) -> FrameLimit {
+        self.fixed_limit.unwrap_or(self.choice.limit)
+    }
+
+    /// The player wants at most so many pictures in a second.
+    pub(crate) fn choose_limit(&mut self, limit: FrameLimit) {
+        if self.fixed_limit.is_some() {
+            self.fixed_limit = Some(limit);
+        } else {
+            self.choice.limit = limit;
             self.write();
         }
     }
@@ -201,6 +226,9 @@ fn encode(choice: &Choice) -> String {
     if choice.no_vsync {
         text += "vsync off\n";
     }
+    if let Some(fps) = choice.limit.fps() {
+        text += &format!("fps {fps}\n");
+    }
     text
 }
 
@@ -213,6 +241,7 @@ fn decode(text: &str) -> Result<Choice, String> {
             Some(("maximized", value)) => choice.maximized = value == "on",
             Some(("quality", value)) => choice.quality = Quality::from_name(value),
             Some(("vsync", value)) => choice.no_vsync = value == "off",
+            Some(("fps", value)) => choice.limit = FrameLimit::new(value.parse().ok()),
             Some(("size", value)) => {
                 choice.size = value
                     .split_once('x')
@@ -358,6 +387,36 @@ mod tests {
 
         std::fs::write(&path, "orrery-window 1\nfullscreen on\nvsync on\n").unwrap();
         assert!(!run(None).fullscreen(), "not a text that this build writes");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_frame_limit_stays_as_the_player_left_it_and_the_command_line_changes_one_run() {
+        let path = std::env::temp_dir().join(format!("orr_app_window_fps_{}", std::process::id()));
+        std::fs::write(&path, "orrery-window 1\nfullscreen off\nvsync off\n").unwrap();
+        let run = |fixed| {
+            let mut mode = WindowMode::new(None, false, false).with_limit(fixed);
+            mode.remember(Place::File(path.clone())).unwrap();
+            mode
+        };
+        let (none, sixty) = (FrameLimit::NONE, FrameLimit::new(Some(60)));
+        assert_eq!(run(None).limit(), none, "a file of an older build");
+        run(None).choose_limit(sixty);
+        assert_eq!((run(None).limit(), run(None).vsync()), (sixty, false));
+
+        let mut fixed = run(Some(none));
+        assert_eq!(fixed.limit(), none);
+        fixed.choose_limit(FrameLimit::new(Some(30)));
+        assert_eq!(fixed.limit(), FrameLimit::new(Some(30)));
+        fixed.choose_fullscreen(true);
+        assert_eq!((run(None).limit(), run(None).fullscreen()), (sixty, true), "the choice of the player stays");
+
+        run(None).choose_limit(none);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "orrery-window 1\nfullscreen on\nvsync off\n");
+        for bad in ["5", "060", "off", "99999"] {
+            std::fs::write(&path, format!("orrery-window 1\nfullscreen on\nfps {bad}\n")).unwrap();
+            assert_eq!((run(None).limit(), run(None).fullscreen()), (none, false), "{bad}");
+        }
         let _ = std::fs::remove_file(path);
     }
 

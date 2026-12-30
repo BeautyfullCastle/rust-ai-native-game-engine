@@ -9,7 +9,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-Close the window or press Escape to quit. P (Start on a gamepad) pauses: on that screen R starts over, S saves the game, L loads a save, G sets full screen, vertical sync and quality, V sets the volume of the music and the effects and C changes the keys. The last three are remembered.
+Close the window or press Escape to quit. P (Start on a gamepad) pauses: on that screen R starts over, S saves the game, L loads a save, G sets full screen, vertical sync, a frame limit and quality, V sets the volume of the music and the effects and C changes the keys. The last three are remembered.
 The game also saves by itself every 30 seconds and when the window closes: the last three of these are `auto`, `auto-2` and `auto-3` in the list of L.
 After the last gem, Enter plays again. F10 makes the graphics simpler for a slow computer (high, medium, low) and is remembered. To save a picture of the game after 60 ticks without playing:
 
