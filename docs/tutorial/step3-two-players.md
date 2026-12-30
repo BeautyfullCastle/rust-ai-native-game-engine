@@ -148,13 +148,21 @@ cargo run -p star_pick --release --bin step3
 
 ## 창 없이 확인하기
 
-`tests/step3.rs`:
+`tests/step3.rs`는 규칙만 시험하므로 `orr_app::RulesTest`를 씁니다. `from_setup`은 `setup`이 만든 첫 프레임에서 시작합니다. 내 게임의 `src/tests.rs`에서도 똑같이 씁니다([규칙 시험하기](../getting-started.md#규칙-시험하기)).
+
+```rust
+let mut game = RulesTest::<StarPick>::from_setup((), PLAYERS);
+game.hold(PlayerSlot(0), Move { dx: 1, dy: 0 }); // 다음 hold까지 누르고 있기
+let picked = game.run(10);                       // 10틱을 돌리고 이벤트를 받는다
+let points: Vec<u32> = game.frame().iter::<Score>().map(|(_, score)| score.points).collect();
+game.check_replay();                             // 같은 입력으로 다시 돌려 같은지 본다
+```
 
 | 테스트 | 확인하는 것 |
 |---|---|
 | `the_two_slots_move_independently` | 슬롯 0은 오른쪽으로, 슬롯 1은 위로 10틱 가면 각자 그만큼만 움직인다. 슬롯 0의 입력만 끄면 슬롯 0만 멈춘다 |
 | `each_slot_scores_for_its_own_player` | 슬롯 0만 별을 쫓아도 이벤트의 `slot`과 각 플레이어의 점수가 맞다 |
-| `two_runs_end_the_same` | 같은 입력이면 체크섬이 같다 |
+| `two_runs_end_the_same` | 두 플레이어가 600틱을 움직인 뒤 `check_replay`로 같은 입력을 다시 돌리면 틱마다 체크섬이 같다 |
 
 ```powershell
 cargo test --release -p star_pick --test step3

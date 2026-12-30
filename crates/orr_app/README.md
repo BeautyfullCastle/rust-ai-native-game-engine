@@ -22,7 +22,7 @@ fn main() -> Result<(), orr_app::Error> {
 
 전체 예제: [examples/physics2d.rs](examples/physics2d.rs). `cargo run -p orr_app --release --example physics2d`
 
-규칙은 창 없이 `RulesTest`로 시험한다: 씬 파일에서 시작해 입력을 넣고 틱을 돌린다. 쓰는 법은 [Getting Started](../../docs/getting-started.md#규칙-시험하기)에 있다.
+규칙은 창 없이 `RulesTest`로 시험한다: 씬 파일(`new`)이나 `Game::setup`(`from_setup`)에서 시작해 입력을 넣고 틱을 돌린다. 쓰는 법은 [Getting Started](../../docs/getting-started.md#규칙-시험하기)에 있다.
 
 ## 한 화면 여러 명
 
