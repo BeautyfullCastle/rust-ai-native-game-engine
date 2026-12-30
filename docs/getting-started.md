@@ -225,7 +225,7 @@ target\release\orr.exe pack C:\Games\my_game
 target\release\orr.exe new C:\Games\my_3d_game --template 3d
 ```
 
-협동 템플릿(`coop`)은 둘이 동전을 모아 함께 30점을 채우는 게임입니다. 초록색 큰 동전은 둘이 같이 닿아야 얻습니다. 그냥 실행하면 한 화면에서 W A S D와 방향키(또는 게임패드)로 둘이 하고, 같은 프로그램을 `--host`와 `--connect`로 실행하면 창마다 한 명씩 합니다. 네트워크에서 달라지는 규칙은 없습니다. 연결이 끊긴 플레이어는 회색으로 멈추고, 누구나 새 판을 시작할 수 있습니다.
+협동 템플릿(`coop`)은 둘이 동전을 모아 함께 30점을 채우는 게임입니다. 초록색 큰 동전은 둘이 같이 닿아야 얻습니다. 그냥 실행하면 한 화면에서 W A S D와 방향키(또는 게임패드)로 둘이 하고, 같은 프로그램을 `--host`와 `--connect`로 실행하면 창마다 한 명씩 합니다. 네트워크에서 달라지는 규칙은 없습니다. 연결이 끊긴 플레이어는 회색으로 멈추고, 호스트가 게임을 닫으면 상대 창에 `CONNECTION LOST`가 나옵니다. 누구나 새 판을 시작할 수 있습니다.
 
 ```powershell
 target\release\orr.exe new C:\Games\our_game --template coop

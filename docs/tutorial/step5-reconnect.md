@@ -124,6 +124,8 @@ fn on_player(&mut self, _ctx: &mut ViewContext<'_, StarPick>, signal: &RawPlayer
 
 신호도 이벤트처럼 `Predicted`, `Verified`, `Canceled`로 옵니다. 되돌릴 수 없는 안내는 `Verified`에서 합니다. 게임 규칙은 이미 `on_player`에서 `Frame`에 적용되어 있습니다. 뷰의 `on_player`는 화면 쪽 반응(안내 글자, 소리)을 위한 것입니다.
 
+이 신호는 남아 있는 플레이어가 받습니다. 호스트가 게임을 닫았거나 이 창의 연결이 끊기면 신호가 오지 않고 게임이 멈춥니다. 그때는 `ctx.connection_lost()`가 `true`이므로 `on_update`에서 화면에 알립니다. `orr new --template coop`의 `draw_connection_lost`가 그 예입니다.
+
 ## 실행
 
 터미널 세 개를 씁니다.
