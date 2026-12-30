@@ -28,6 +28,7 @@ mod erp;
 #[cfg(all(test, feature = "erp"))]
 mod erp_tests;
 mod font;
+mod frame_limit;
 mod gamepad;
 mod glyphs;
 mod graphics_menu;

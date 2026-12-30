@@ -272,7 +272,7 @@ fn main() -> Result<(), orr_app::Error> {
         .remember_audio("{{name}}") // the volumes, for the next run
         .title("{{name}}")
         .icon(data_file("assets/icon.png"))
-        .remember_window("{{name}}") // the window size, full screen and vertical sync, for the next run
+        .remember_window("{{name}}") // the window size, full screen, vertical sync and the frame limit, for the next run
         .crash_report("{{name}}", env!("CARGO_PKG_VERSION"))
         .run()
 }

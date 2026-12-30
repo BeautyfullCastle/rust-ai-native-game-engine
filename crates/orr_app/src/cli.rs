@@ -4,6 +4,7 @@ use std::iter::Peekable;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use crate::frame_limit::FrameLimit;
 use crate::quality::Quality;
 
 /// Frames drawn before a screenshot when `--frames` is not given.
@@ -17,6 +18,7 @@ pub const USAGE: &str = "options:
   --ticks <n>         run the sim to tick n, then hold it there
   --size <WxH>        window size, and the size of the picture (default 900x900)
   --no-vsync          do not wait for the display in this run
+  --fps-limit <n>     draw at most n pictures a second in this run (30 to 1000; 0: no limit)
   --quality <level>   low, medium or high: how much work the 3D pictures of this run take
   --host [port|addr]  run a relay server in this process and play on it (default 127.0.0.1:7777;
                       use 0.0.0.0:7777 for other PCs); the game starts when every player joined
@@ -48,6 +50,8 @@ pub struct Args {
     pub size_given: bool,
     /// `--no-vsync` clears it; the remembered choice is neither used nor changed then.
     pub vsync: bool,
+    /// `--fps-limit`; a remembered one is neither used nor changed then.
+    pub(crate) fps_limit: Option<FrameLimit>,
     /// `--quality`; a remembered one is neither used nor changed then.
     pub quality: Option<Quality>,
     pub help: bool,
@@ -84,6 +88,7 @@ impl Default for Args {
             size: DEFAULT_SIZE,
             size_given: false,
             vsync: true,
+            fps_limit: None,
             quality: None,
             help: false,
             host: None,
@@ -115,6 +120,7 @@ impl Args {
                     out.size_given = true;
                 }
                 "--no-vsync" => out.vsync = false,
+                "--fps-limit" => out.fps_limit = Some(FrameLimit::from_option(&value(&mut args, "--fps-limit")?)?),
                 "--quality" => {
                     let name = value(&mut args, "--quality")?;
                     out.quality = Some(Quality::from_name(&name).ok_or_else(|| format!("--quality needs low, medium or high, got '{name}'"))?);
@@ -222,10 +228,10 @@ mod tests {
 
     #[test]
     fn every_option_is_read() {
-        let a = parse("--screenshot out.png --frames 12 --ticks 90 --size 640x480 --no-vsync --quality low").unwrap();
+        let a = parse("--screenshot out.png --frames 12 --ticks 90 --size 640x480 --no-vsync --fps-limit 75 --quality low").unwrap();
         assert_eq!(a.screenshot, Some(PathBuf::from("out.png")));
         assert_eq!((a.frames, a.ticks, a.size, a.size_given, a.vsync), (12, Some(90), (640, 480), true, false));
-        assert_eq!(a.quality, Some(Quality::Low));
+        assert_eq!((a.quality, a.fps_limit), (Some(Quality::Low), Some(FrameLimit::new(Some(75)))));
     }
 
     #[test]
@@ -236,6 +242,7 @@ mod tests {
         assert!(parse("--size 640").is_err());
         assert!(parse("--size 0x10").is_err());
         assert!(parse("--quality best").unwrap_err().contains("low, medium or high"));
+        assert!(parse("--fps-limit 5").unwrap_err().contains("30 to 1000"));
         assert!(parse("--bogus").unwrap_err().contains("unknown option"));
     }
 

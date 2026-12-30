@@ -1,10 +1,13 @@
-//! The graphics screen of [`crate::Screens`]: window or whole screen, vertical sync, and the
-//! quality of the 3D pictures.
+//! The graphics screen of [`crate::Screens`]: window or whole screen, vertical sync, the frame
+//! limit, and the quality of the 3D pictures.
 //!
 //! This file is the menu without keys or drawing. The presses are kept until `Screens::serve_graphics` gives them
 //! to the views of the run, and [`crate::App`] carries them out. `screens.rs` owns when the menu is shown.
 
+use std::borrow::Cow;
+
 use crate::clicks::roll;
+use crate::frame_limit::FrameLimit;
 use crate::quality::Quality;
 use crate::screens::Action;
 use crate::views::Picture;
@@ -22,6 +25,9 @@ pub struct GraphicsWords {
     /// The row that waits for the display or not (see [`ViewContext::set_vsync`](crate::ViewContext::set_vsync)).
     /// Shown only where the system can do without.
     pub vsync: String,
+    /// The row of the most pictures in a second (see [`ViewContext::set_fps_limit`](crate::ViewContext::set_fps_limit)).
+    /// Without a limit it shows `off`.
+    pub fps_limit: String,
     pub on: String,
     pub off: String,
     /// The row of the quality. Only a 3D game shows it.
@@ -39,6 +45,7 @@ impl Default for GraphicsWords {
             menu_hint: "UP DOWN: CHOOSE   LEFT RIGHT: CHANGE   BACKSPACE: BACK".to_string(),
             fullscreen: "FULL SCREEN".to_string(),
             vsync: "VSYNC".to_string(),
+            fps_limit: "FPS LIMIT".to_string(),
             on: "ON".to_string(),
             off: "OFF".to_string(),
             quality: "QUALITY".to_string(),
@@ -53,6 +60,7 @@ impl Default for GraphicsWords {
 enum Row {
     Fullscreen(bool),
     Vsync(bool),
+    Limit(FrameLimit),
     Quality(Quality),
 }
 
@@ -72,8 +80,8 @@ impl GraphicsMenu {
     }
 
     fn list(&self) -> Vec<Row> {
-        let Picture { fullscreen, vsync, quality } = self.shown;
-        [fullscreen.map(Row::Fullscreen), vsync.map(Row::Vsync), quality.map(Row::Quality)].into_iter().flatten().collect()
+        let Picture { fullscreen, vsync, limit, quality } = self.shown;
+        [fullscreen.map(Row::Fullscreen), vsync.map(Row::Vsync), limit.map(Row::Limit), quality.map(Row::Quality)].into_iter().flatten().collect()
     }
 
     /// Whether there is a row to show and a view that serves the screen.
@@ -97,6 +105,14 @@ impl GraphicsMenu {
             }
             (Row::Vsync(on), Action::Left | Action::Right | Action::Confirm) => {
                 (self.shown.vsync, self.asked.vsync) = (Some(!on), Some(!on));
+            }
+            (Row::Limit(limit), Action::Left | Action::Right | Action::Confirm) => {
+                let to = match action {
+                    Action::Left => limit.lower(),
+                    Action::Right => limit.higher(),
+                    _ => limit.next(),
+                };
+                (self.shown.limit, self.asked.limit) = (Some(to), Some(to));
             }
             (Row::Quality(quality), Action::Left | Action::Right | Action::Confirm) => {
                 let to = match action {
@@ -140,17 +156,19 @@ impl GraphicsMenu {
     }
 
     /// The rows from the first: the name, the value, and whether the cursor is on it.
-    pub(crate) fn rows(&self) -> impl Iterator<Item = (&str, &str, bool)> {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (&str, Cow<'_, str>, bool)> {
         let words = &self.words;
-        self.list().into_iter().enumerate().map(|(i, row)| {
+        let on_or_off = move |on| Cow::from(if on { &words.on } else { &words.off });
+        self.list().into_iter().enumerate().map(move |(i, row)| {
             let (name, value) = match row {
-                Row::Fullscreen(on) => (&words.fullscreen, if on { &words.on } else { &words.off }),
-                Row::Vsync(on) => (&words.vsync, if on { &words.on } else { &words.off }),
-                Row::Quality(Quality::Low) => (&words.quality, &words.low),
-                Row::Quality(Quality::Medium) => (&words.quality, &words.medium),
-                Row::Quality(Quality::High) => (&words.quality, &words.high),
+                Row::Limit(limit) => (&words.fps_limit, limit.fps().map_or(Cow::from(&words.off), |fps| fps.to_string().into())),
+                Row::Fullscreen(on) => (&words.fullscreen, on_or_off(on)),
+                Row::Vsync(on) => (&words.vsync, on_or_off(on)),
+                Row::Quality(Quality::Low) => (&words.quality, Cow::from(&words.low)),
+                Row::Quality(Quality::Medium) => (&words.quality, Cow::from(&words.medium)),
+                Row::Quality(Quality::High) => (&words.quality, Cow::from(&words.high)),
             };
-            (name.as_str(), value.as_str(), i == self.cursor)
+            (name.as_str(), value, i == self.cursor)
         })
     }
 }
@@ -159,7 +177,7 @@ impl GraphicsMenu {
 mod tests {
     use super::*;
 
-    const NOW: Picture = Picture { fullscreen: Some(false), quality: Some(Quality::High), vsync: None };
+    const NOW: Picture = Picture { fullscreen: Some(false), quality: Some(Quality::High), vsync: None, limit: None };
 
     fn menu(now: Picture) -> GraphicsMenu {
         let mut menu = GraphicsMenu::new(GraphicsWords::default());
@@ -168,7 +186,7 @@ mod tests {
         menu
     }
 
-    fn values(menu: &GraphicsMenu) -> Vec<&str> {
+    fn values(menu: &GraphicsMenu) -> Vec<Cow<'_, str>> {
         menu.rows().map(|(_, value, _)| value).collect()
     }
 
@@ -214,6 +232,26 @@ mod tests {
         assert_eq!(menu.serve(NOW), Picture { vsync: Some(false), ..Picture::default() });
         assert_eq!(menu.serve(NOW), Picture::default());
         assert_eq!(values(&menu), ["OFF", "HIGH"]);
+    }
+
+    #[test]
+    fn the_row_of_the_frame_limit_shows_the_number_and_only_no_limit_is_past_the_highest() {
+        let mut menu = menu(Picture { limit: Some(FrameLimit::NONE), ..NOW });
+        assert_eq!(menu.rows().map(|(name, _, _)| name).collect::<Vec<_>>(), ["FULL SCREEN", "FPS LIMIT", "QUALITY"]);
+        menu.act(Action::Down);
+        for (action, value) in [
+            (Action::Right, "OFF"),
+            (Action::Left, "240"),
+            (Action::Left, "165"),
+            (Action::Right, "240"),
+            (Action::Right, "OFF"),
+            (Action::Confirm, "240"),
+        ] {
+            assert!(menu.act(action));
+            assert_eq!(values(&menu), ["OFF", value, "HIGH"], "{action:?}");
+        }
+        assert_eq!(menu.serve(NOW), Picture { limit: Some(FrameLimit::new(Some(240))), ..Picture::default() });
+        assert_eq!(menu.serve(NOW), Picture::default());
     }
 
     #[test]

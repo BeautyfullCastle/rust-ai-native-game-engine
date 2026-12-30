@@ -21,6 +21,7 @@ use orr_view::{RenderItem, RenderItem3, Transform2, Transform3};
 use crate::audio::{Audio, SoundHandle, SoundOut};
 use crate::audio_settings::AudioFile;
 use crate::font::FontHandle;
+use crate::frame_limit::FrameLimit;
 use crate::overlay::Overlay;
 use crate::player_file::Place;
 use crate::quality::Quality;
@@ -63,12 +64,19 @@ pub(crate) struct Picture {
     pub(crate) quality: Option<Quality>,
     /// The pictures wait for the display. `None` also where the system cannot do without.
     pub(crate) vsync: Option<bool>,
+    /// `None` without a window; no limit is a [`FrameLimit`] too.
+    pub(crate) limit: Option<FrameLimit>,
 }
 
 impl Picture {
     /// These settings, and those of `under` where there is none.
     pub(crate) fn over(self, under: Self) -> Self {
-        Self { fullscreen: self.fullscreen.or(under.fullscreen), quality: self.quality.or(under.quality), vsync: self.vsync.or(under.vsync) }
+        Self {
+            fullscreen: self.fullscreen.or(under.fullscreen),
+            quality: self.quality.or(under.quality),
+            vsync: self.vsync.or(under.vsync),
+            limit: self.limit.or(under.limit),
+        }
     }
 }
 
@@ -198,6 +206,19 @@ impl<'a, G: Game> ViewContext<'a, G> {
         self.ask_picture(Picture { vsync: Some(on), ..Picture::default() });
     }
 
+    /// The most pictures in a second. `None`: no limit, or a window-free `Views`.
+    pub fn fps_limit(&self) -> Option<u32> {
+        self.picture.asked.over(self.picture.now).limit.and_then(FrameLimit::fps)
+    }
+
+    /// Draws at most `fps` pictures in a second from now on, or as many as it can with `None`:
+    /// [`crate::App::remember_window`] keeps it. The graphics card rests between them, which matters most without
+    /// vertical sync ([`ViewContext::set_vsync`]). A number outside 30 to 1000 counts as the nearest one inside. The
+    /// simulation keeps its speed. Does nothing without a window.
+    pub fn set_fps_limit(&mut self, fps: Option<u32>) {
+        self.ask_picture(Picture { limit: Some(FrameLimit::new(fps)), ..Picture::default() });
+    }
+
     /// The window and the pictures at the start of the frame.
     pub(crate) fn picture(&self) -> Picture {
         self.picture.now
@@ -211,6 +232,7 @@ impl<'a, G: Game> ViewContext<'a, G> {
             fullscreen: now.fullscreen.and(picture.fullscreen),
             quality: now.quality.and(picture.quality),
             vsync: now.vsync.and(picture.vsync),
+            limit: now.limit.and(picture.limit),
         }
         .over(desk.asked);
     }

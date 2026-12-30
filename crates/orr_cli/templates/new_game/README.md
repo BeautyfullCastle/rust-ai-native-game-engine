@@ -9,7 +9,7 @@ cargo run --profile iterate
 ```
 
 The first build compiles the engine and takes several minutes. Later builds only compile what changed.
-P (Start on a gamepad) pauses the game. On that screen R starts over, S saves the game, L loads a save, G sets full screen and vertical sync, V sets the volume of the music and the effects and C changes the keys. The last three are remembered. Escape quits.
+P (Start on a gamepad) pauses the game. On that screen R starts over, S saves the game, L loads a save, G sets full screen, vertical sync and a frame limit, V sets the volume of the music and the effects and C changes the keys. The last three are remembered. Escape quits.
 The game also saves by itself every 30 seconds and when the window closes: the last three of these are `auto`, `auto-2` and `auto-3` in the list of L.
 To save a picture of the game after 240 ticks without playing:
 

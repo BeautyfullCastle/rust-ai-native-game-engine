@@ -27,6 +27,7 @@ use winit::window::{Fullscreen, Icon, Window, WindowId};
 use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
+use crate::frame_limit::FrameClock;
 use crate::overlay::{Overlay, TextPass};
 use crate::input::{Device, InputContext};
 use crate::net::{self, Hosted, Join, NetScene};
@@ -674,8 +675,8 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Keeps what the player chose with [`App::fullscreen_key`], [`App::quality_key`] and [`Screens::with_graphics`] (vertical sync too), the size of the window that
-    /// the player resized and whether it was maximized for the next run (`--size`, `--quality` and `--no-vsync` win over it), in `window.txt` beside the
+    /// Keeps what the player chose with [`App::fullscreen_key`], [`App::quality_key`] and [`Screens::with_graphics`] (vertical sync and the frame limit too), the size of the window that
+    /// the player resized and whether it was maximized for the next run (`--size`, `--quality`, `--no-vsync` and `--fps-limit` win over it), in `window.txt` beside the
     /// `saves` folder of `game` (the id of [`App::saves`]). A damaged file is said once on stderr and not used.
     /// Networked runs remember too; a `--screenshot` run neither reads nor writes.
     pub fn remember_window(mut self, game: &str) -> Self {
@@ -1042,9 +1043,9 @@ impl<G: Game> App<G> {
     fn resolve_window(&mut self, args: &Args) -> Result<WindowMode, Error> {
         let vsync = (!args.vsync).then_some(false);
         if args.screenshot.is_some() {
-            return Ok(WindowMode::default().with_quality(None, self.quality, args.quality).with_vsync(vsync));
+            return Ok(WindowMode::default().with_quality(None, self.quality, args.quality).with_vsync(vsync).with_limit(args.fps_limit));
         }
-        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen, args.size_given).with_quality(self.quality_key, self.quality, args.quality).with_vsync(vsync);
+        let mut mode = WindowMode::new(self.fullscreen_key, self.fullscreen, args.size_given).with_quality(self.quality_key, self.quality, args.quality).with_vsync(vsync).with_limit(args.fps_limit);
         if let Some(place) = self.window_place.take() {
             mode.remember(place).map_err(|e| Error(format!("remembered window settings: {e}")))?;
         }
@@ -1124,6 +1125,7 @@ impl<G: Game> App<G> {
             icon,
             window: None,
             window_mode,
+            frame_clock: FrameClock::default(),
             epoch: None,
             views: self.views,
             parts,
@@ -1520,6 +1522,7 @@ struct Runner<G: Game> {
     icon: Option<Icon>,
     window: Option<Arc<Window>>,
     window_mode: WindowMode,
+    frame_clock: FrameClock,
     /// The last session and timeline epoch shown (a change means a jump, not a movement).
     epoch: Option<(u64, u64)>,
     views: Views<G>,
@@ -1606,7 +1609,8 @@ impl<G: Game> Runner<G> {
         self.views.set_frame_seconds(self.pacer.frame_dt(real.as_secs_f32(), self.bridge.tick_rate()));
         let quality = matches!(self.display, Display::D3(_)).then(|| self.window_mode.quality());
         let vsync = self.display.can_skip_vsync().then(|| self.window_mode.vsync());
-        self.views.set_picture(Picture { fullscreen: self.on_whole_screen(), quality, vsync });
+        let limit = self.window.as_ref().map(|_| self.window_mode.limit());
+        self.views.set_picture(Picture { fullscreen: self.on_whole_screen(), quality, vsync, limit });
         if !self.views.is_empty() {
             self.display.dispatch(&mut self.views, &mut self.bridge, &update);
         }
@@ -1716,6 +1720,9 @@ impl<G: Game> Runner<G> {
         if let Some(on) = asked.vsync.filter(|on| *on != self.window_mode.vsync()) {
             self.window_mode.choose_vsync(on);
             self.display.set_vsync(on);
+        }
+        if let Some(limit) = asked.limit.filter(|limit| *limit != self.window_mode.limit()) {
+            self.window_mode.choose_limit(limit);
         }
     }
 
@@ -1870,7 +1877,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(window) = &self.window {
             if self.window_mode.has_settled(Instant::now())
                 && window.fullscreen().is_none()
@@ -1879,7 +1886,10 @@ impl<G: Game> ApplicationHandler for Runner<G> {
                 let size = window.inner_size().to_logical::<u32>(window.scale_factor());
                 self.window_mode.settled((size.width, size.height), window.is_maximized());
             }
-            window.request_redraw();
+            if self.frame_clock.tick(Instant::now(), self.window_mode.limit()) {
+                window.request_redraw();
+            }
+            event_loop.set_control_flow(self.frame_clock.due().map_or(ControlFlow::Poll, ControlFlow::WaitUntil));
         }
     }
 }
@@ -1892,6 +1902,7 @@ mod tests {
     use orr_testgame::roster::{Avatar, Profile, Roster};
 
     use super::*;
+    use crate::frame_limit::FrameLimit;
     use crate::screens::{Action, Labels, Screens};
     use crate::views::ViewContext;
 
@@ -2385,11 +2396,13 @@ mod tests {
                     ctx.set_fullscreen(true);
                     ctx.set_quality(Quality::Low);
                     ctx.set_vsync(false);
+                    ctx.set_fps_limit(Some(60));
+                    assert_eq!(ctx.fps_limit(), ctx.fullscreen().and(Some(60)));
                 }
             }
         }
-        let has = Picture { fullscreen: Some(false), quality: Some(Quality::High), vsync: Some(true) };
-        let wants = Picture { fullscreen: Some(true), quality: Some(Quality::Low), vsync: Some(false) };
+        let has = Picture { fullscreen: Some(false), quality: Some(Quality::High), vsync: Some(true), limit: Some(FrameLimit::NONE) };
+        let wants = Picture { fullscreen: Some(true), quality: Some(Quality::Low), vsync: Some(false), limit: Some(FrameLimit::new(Some(60))) };
         for (now, own) in [(has, wants), (Picture { quality: None, vsync: None, ..has }, Picture { quality: None, vsync: None, ..wants }), (Picture::default(), Picture::default())] {
             let screens = Screens::default().with_graphics(crate::GraphicsWords::default());
             let mut bridge = physics().build_bridge().unwrap();

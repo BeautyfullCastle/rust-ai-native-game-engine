@@ -460,6 +460,7 @@ fn graphics_words() -> GraphicsWords {
         menu_hint: "Enter: 바꾸기   Backspace: 뒤로".to_string(),
         fullscreen: "전체 화면".to_string(),
         vsync: "수직 동기".to_string(),
+        fps_limit: "프레임 제한".to_string(),
         on: "켜짐".to_string(),
         off: "꺼짐".to_string(),
         ..GraphicsWords::default()
