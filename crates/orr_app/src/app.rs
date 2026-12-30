@@ -27,10 +27,11 @@ use winit::window::{Fullscreen, Icon, Window, WindowId};
 use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
-use crate::frame_limit::FrameClock;
+use crate::frame_limit::{FrameClock, FrameLimit};
 use crate::overlay::{Overlay, TextPass};
 use crate::input::{Device, InputContext};
-use crate::net::{self, Hosted, Join, NetScene};
+use crate::lobby::{JoinWords, Lobby, Progress};
+use crate::net::{self, Hosted, Join, Joined, NetScene};
 use crate::pace::{presses_seen, Advance, Outcome, Pacer};
 use crate::models::ModelScene;
 use crate::mouse::{Eye, WheelEcho};
@@ -77,6 +78,8 @@ type Offline<G> = InProc<G, PlayHost<G>>;
 enum Driver<G: Game> {
     Offline(Box<Offline<G>>),
     Net(Box<Threaded<G>>),
+    /// A relay client whose game has not started: the window shows how far it is.
+    Joining(Box<Lobby<G>>),
     /// `--erp`: a host that tools can reach, on a thread of this process.
     #[cfg(feature = "erp")]
     Tools(Box<crate::erp::Tools<G>>),
@@ -89,6 +92,7 @@ impl<G: Game> Driver<G> {
         match self {
             Driver::Offline(bridge) => bridge.step(n),
             Driver::Net(bridge) => bridge.step(n),
+            Driver::Joining(_) => {}
             #[cfg(feature = "erp")]
             Driver::Tools(_) => {}
         }
@@ -98,7 +102,7 @@ impl<G: Game> Driver<G> {
     /// `false`: not told yet (the game has no session), say it again.
     fn set_paused(&self, _paused: bool) -> bool {
         match self {
-            Driver::Offline(_) | Driver::Net(_) => true,
+            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) => true,
             #[cfg(feature = "erp")]
             Driver::Tools(tools) => tools.set_paused(_paused),
         }
@@ -107,7 +111,7 @@ impl<G: Game> Driver<G> {
     /// A tool paused or stopped the game: no tick will see what is pressed now.
     fn held_by_tools(&self) -> bool {
         match self {
-            Driver::Offline(_) | Driver::Net(_) => false,
+            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) => false,
             #[cfg(feature = "erp")]
             Driver::Tools(tools) => !tools.is_running(),
         }
@@ -116,7 +120,7 @@ impl<G: Game> Driver<G> {
     /// Changes when a tool stopped or started the game (its epochs start again).
     fn sessions(&self) -> u64 {
         match self {
-            Driver::Offline(_) | Driver::Net(_) => 0,
+            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) => 0,
             #[cfg(feature = "erp")]
             Driver::Tools(tools) => tools.sessions(),
         }
@@ -135,7 +139,7 @@ impl<G: Game> Driver<G> {
     /// Fails when the tool host of `--erp` is gone.
     fn report(&mut self) -> Result<(), String> {
         match self {
-            Driver::Offline(_) | Driver::Net(_) => Ok(()),
+            Driver::Offline(_) | Driver::Net(_) | Driver::Joining(_) => Ok(()),
             #[cfg(feature = "erp")]
             Driver::Tools(tools) => tools.report(),
         }
@@ -147,6 +151,7 @@ macro_rules! delegate {
         match $self {
             Driver::Offline(bridge) => bridge.$method($($arg),*),
             Driver::Net(bridge) => bridge.$method($($arg),*),
+            Driver::Joining(bridge) => bridge.$method($($arg),*),
             #[cfg(feature = "erp")]
             Driver::Tools(bridge) => bridge.$method($($arg),*),
         }
@@ -336,6 +341,8 @@ pub struct App<G: Game> {
     hotkeys: Vec<(KeyCode, Hot)>,
     /// See [`App::autosave`].
     autosave: Option<AutosaveSetup>,
+    /// See [`App::join_words`].
+    join_words: JoinWords,
     /// See [`App::keep_autosaves`].
     keep_autosaves: usize,
     /// See [`App::capture_pointer`].
@@ -401,6 +408,7 @@ impl<G: Game> App<G> {
             migrations: Vec::new(),
             hotkeys: Vec::new(),
             autosave: None,
+            join_words: JoinWords::default(),
             keep_autosaves: 1,
             capture: None,
             pause: None,
@@ -825,6 +833,14 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// The words that a `--host` or `--connect` window shows until its game starts. The window opens at once: it says
+    /// that it connects or waits for the other players, and where they connect to. A join that failed is said
+    /// there too, until the player closes the window. A run with `--ticks` or `--screenshot` ends with an error instead.
+    pub fn join_words(mut self, words: JoinWords) -> Self {
+        self.join_words = words;
+        self
+    }
+
     /// Reads the command line (see `--help`) and runs until the window closes,
     /// Escape is pressed, or the requested screenshot is saved.
     pub fn run(self) -> Result<(), Error> {
@@ -967,20 +983,15 @@ impl<G: Game> App<G> {
         let server = Hosted::start(bind, room, self.seed)?;
         eprintln!("hosting {players} players on {} (other windows: --connect {})", server.addr(), server.client_address());
         let join = Join { addr: server.client_address(), slot: Some(0), token: 0, player_data: std::mem::take(&mut self.player_data) };
-        let joined = net::join::<G>(join, config, scene)?;
-        Ok((Driver::Net(Box::new(joined.bridge)), server))
+        let lobby = Lobby::start(join, Some(server.addr()), config, scene, self.join_words.clone())?;
+        Ok((Driver::Joining(Box::new(lobby)), server))
     }
 
     /// `--connect`: this window is a client of the server at `addr`.
     fn build_joined(&mut self, addr: String, args: &Args) -> Result<Driver<G>, Error> {
         let (_, config, scene) = self.net_parts()?;
-        let join = Join { addr: addr.clone(), slot: args.slot, token: args.token, player_data: std::mem::take(&mut self.player_data) };
-        let joined = net::join::<G>(join, config, scene)?;
-        eprintln!(
-            "playing as slot {} of {}. To take the seat again after closing this window: --connect {} --slot {} --token {}",
-            joined.slot, joined.players, addr, joined.slot, joined.token
-        );
-        Ok(Driver::Net(Box::new(joined.bridge)))
+        let join = Join { addr, slot: args.slot, token: args.token, player_data: std::mem::take(&mut self.player_data) };
+        Ok(Driver::Joining(Box::new(Lobby::start(join, None, config, scene, self.join_words.clone())?)))
     }
 
     /// `--erp`: the game runs in a host that tools can reach, and this window is its view.
@@ -1092,11 +1103,8 @@ impl<G: Game> App<G> {
         let event_loop = EventLoop::new().map_err(|e| Error(format!("event loop: {e}")))?;
         event_loop.set_control_flow(ControlFlow::Poll);
         let networked = mode != RunMode::Offline;
-        let local = if networked {
-            LocalInput::networked(input, bridge.local_slots())
-        } else {
-            LocalInput::new(input, bridge.local_slots())
-        };
+        // A networked window has no slots until it gets its seat.
+        let local = LocalInput::new(input, bridge.local_slots());
         if args.screenshot.is_some() {
             self.views.mute_sound();
         } else {
@@ -1220,17 +1228,17 @@ impl<G: Game> LocalInput<G> {
         Self { poll, slots, polled, sent }
     }
 
-    /// A relay client: the server picked the slot, so the input function gets the number of the
-    /// local player instead (0 for the one player of this window, which is the WASD layout).
-    fn networked(poll: InputFn<G>, slots: Vec<PlayerSlot>) -> Self {
-        let polled = (0..slots.len()).map(|i| PlayerSlot(i as u8)).collect();
-        let sent = vec![None; slots.len()];
-        Self { poll, slots, polled, sent }
-    }
-
     /// The new bridge knows no input yet: send every input again.
     fn forget(&mut self) {
         self.sent.iter_mut().for_each(|sent| *sent = None);
+    }
+
+    /// The server gave this window its seat. It picked the slot, so the input function gets the number of the
+    /// local player instead (0 for the one player of this window, which is the WASD layout).
+    fn seated(&mut self, slots: Vec<PlayerSlot>) {
+        self.polled = (0..slots.len()).map(|i| PlayerSlot(i as u8)).collect();
+        self.sent = vec![None; slots.len()];
+        self.slots = slots;
     }
 
     /// Polls every local slot and sends the inputs that changed.
@@ -1473,6 +1481,26 @@ impl Display {
         }
     }
 
+    /// Draws only `overlay`: there is no game yet.
+    fn draw_without_game(&mut self, overlay: &Overlay) {
+        match self {
+            Display::D2(d) => {
+                let d = &mut **d;
+                let (Some(renderer), Some(text)) = (d.renderer.as_mut(), d.text.as_mut()) else { return };
+                renderer.render_with_overlay(&RenderList::new(), &d.camera, |_, view, size| text.draw(view, size, overlay));
+            }
+            Display::D3(d) => {
+                let d = &mut **d;
+                let (Some(renderer), Some(text)) = (d.renderer.as_mut(), d.text.as_mut()) else { return };
+                let camera = Camera3D::perspective([0.0, 0.0, 5.0], [0.0; 3], 60.0);
+                renderer.render_with(false, |renderer3, target, size| {
+                    renderer3.draw(target, size, &RenderList3D::new(), &camera);
+                    text.draw(target, size, overlay);
+                });
+            }
+        }
+    }
+
     /// The camera of the last picture.
     fn eye(&self) -> Option<Eye> {
         match self {
@@ -1564,6 +1592,12 @@ impl<G: Game> Runner<G> {
                 }
             }
         }
+        if self.joining(event_loop) {
+            // What is pressed on this screen is not for the game.
+            self.keys.end_motion();
+            self.keys.ticked();
+            return;
+        }
         self.keys.set_frame_seconds(real.as_secs_f32());
         self.local.send(&self.keys, &mut self.bridge);
         self.keys.end_motion();
@@ -1637,6 +1671,44 @@ impl<G: Game> Runner<G> {
             }
             event_loop.exit();
         }
+    }
+
+    /// Shows how far the join of a networked window is. `false` when there is a game to show.
+    fn joining(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        let Driver::Joining(lobby) = &mut self.bridge else { return false };
+        match lobby.poll() {
+            Progress::Joined(joined) => {
+                self.take_seat(*joined);
+                return false;
+            }
+            // Nobody closes the window of such a run.
+            Progress::Failed(reason) if self.args.ticks.is_some() || self.args.screenshot.is_some() => {
+                self.error = Some(reason);
+                event_loop.exit();
+                return true;
+            }
+            Progress::Failed(reason) => eprintln!("could not join: {reason}"),
+            Progress::Waiting => {}
+        }
+        let mut overlay = Overlay::default();
+        overlay.set_font(self.views.overlay().font().cloned());
+        overlay.set_screen_size(self.screen_size());
+        if let Driver::Joining(lobby) = &self.bridge {
+            lobby.draw(&mut overlay);
+        }
+        self.display.draw_without_game(&overlay);
+        true
+    }
+
+    fn take_seat(&mut self, joined: Joined<G>) {
+        if let Some(addr) = &self.args.connect {
+            eprintln!(
+                "playing as slot {} of {}. To take the seat again after closing this window: --connect {} --slot {} --token {}",
+                joined.slot, joined.players, addr, joined.slot, joined.token
+            );
+        }
+        self.bridge = Driver::Net(Box::new(joined.bridge));
+        self.local.seated(self.bridge.local_slots());
     }
 
     fn player_left(&mut self) {
@@ -1886,7 +1958,9 @@ impl<G: Game> ApplicationHandler for Runner<G> {
                 let size = window.inner_size().to_logical::<u32>(window.scale_factor());
                 self.window_mode.settled((size.width, size.height), window.is_maximized());
             }
-            if self.frame_clock.tick(Instant::now(), self.window_mode.limit()) {
+            // The screen before the game stands still, so it needs few pictures.
+            let limit = if matches!(self.bridge, Driver::Joining(_)) { FrameLimit::new(Some(30)) } else { self.window_mode.limit() };
+            if self.frame_clock.tick(Instant::now(), limit) {
                 window.request_redraw();
             }
             event_loop.set_control_flow(self.frame_clock.due().map_or(ControlFlow::Poll, ControlFlow::WaitUntil));
