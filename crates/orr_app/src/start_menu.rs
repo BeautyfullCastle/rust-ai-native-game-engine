@@ -145,6 +145,12 @@ impl StartMenu {
         rows
     }
 
+    /// The player comes back from a game: the list, and what is still pressed there does nothing here.
+    pub(crate) fn reopen(&mut self, input: &InputContext) {
+        (self.typed, self.problem) = (None, None);
+        self.pressed(input);
+    }
+
     /// Escape: from the address to the list. `false` in the list: there is nothing to go back to.
     pub(crate) fn back(&mut self) -> bool {
         self.problem = None;
@@ -407,6 +413,24 @@ mod tests {
         for text in ["", ":7777", "a:", "a:0", "a:70000", "a:b", "a:1:2", "[a]:1", "[::1]x", "a]", "[::1"] {
             assert_eq!(with_port(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_key_that_ended_the_game_does_not_choose_a_row() {
+        let (mut menu, mut input) = (menu(None), InputContext::default());
+        menu.typed = Some("a".to_string());
+        input.set(KeyCode::Enter, true);
+        input.set_mouse(MouseButton::Left, true);
+        menu.reopen(&input);
+        assert!(!words(&shown(&mut menu, [900.0, 900.0])).contains("a_"), "the list, not the address of the last join");
+        input.move_pointer(Some([450.0, 200.0]));
+        assert_eq!(menu.frame(&input), None, "still down");
+        input.ticked();
+        input.set(KeyCode::Enter, false);
+        input.set_mouse(MouseButton::Left, false);
+        assert_eq!(menu.frame(&input), None);
+        input.set(KeyCode::Enter, true);
+        assert_eq!(menu.frame(&input), Some(Choice::Here), "a new press");
     }
 
     #[test]

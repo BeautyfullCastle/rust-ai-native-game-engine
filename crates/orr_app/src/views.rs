@@ -52,7 +52,8 @@ pub struct ViewContext<'a, G: Game> {
     saves: &'a mut SaveDesk,
     quality: QualityState,
     picture: &'a mut PictureDesk,
-    restart: &'a mut RestartDesk,
+    restart: &'a mut Wish,
+    menu: &'a mut Wish,
     connection_lost: bool,
 }
 
@@ -88,9 +89,9 @@ struct PictureDesk {
     asked: Picture,
 }
 
-/// Whether the run can start over, and whether a view asked for it.
+/// Whether the run can do something (start over, go to the start menu), and whether a view asked for it.
 #[derive(Clone, Copy, Default)]
-struct RestartDesk {
+struct Wish {
     allowed: bool,
     asked: bool,
 }
@@ -280,6 +281,21 @@ impl<'a, G: Game> ViewContext<'a, G> {
         self.restart.allowed
     }
 
+    /// Whether [`ViewContext::open_start_menu`] works: the game was chosen in the menu of [`crate::App::start_menu`], and
+    /// Escape goes back to it. `false` in a run that the command line started, where Escape closes the window.
+    pub fn has_start_menu(&self) -> bool {
+        self.menu.allowed
+    }
+
+    /// Ends the game when the current frame ends and shows the menu of [`crate::App::start_menu`], as Escape does. A
+    /// networked window leaves its game, and a game that this window hosts is over for the other players too. An offline
+    /// game writes its autosave ([`crate::App::autosave`]). The entity views get `on_destroy`. The scene views stay: with the first frame of the next game they get `on_resync` and `on_load`, and no second
+    /// `on_start`. Returns `false` and does nothing when [`ViewContext::has_start_menu`] is `false`.
+    pub fn open_start_menu(&mut self) -> bool {
+        self.menu.asked |= self.menu.allowed;
+        self.menu.allowed
+    }
+
     /// Saves the newest verified frame into the slot `slot` (1 to 32 letters, digits, `-`, `_`), with
     /// a short `label` for a slot list. An older save of the slot is replaced as a whole or not at all.
     /// Needs [`crate::App::saves`] and an offline run. The result also becomes [`ViewContext::save_notice`].
@@ -402,7 +418,7 @@ pub trait SceneView<G: Game> {
         let _ = ctx;
     }
 
-    /// A load of a save, or [`ViewContext::restart_game`], replaced the session. Called once with the first frame of the new session,
+    /// A load of a save, [`ViewContext::restart_game`], or another game from the start menu replaced the session. Called once with the first frame of the new session,
     /// right after `on_resync` (which is also called then). A plain resync does not call it. Use it
     /// to put the screens of the game in line with the loaded state, for example to leave the title, and
     /// to drop what the entity views remember of the way here (a trail): an entity that is in both
@@ -453,6 +469,8 @@ trait EntityLayer<G: Game> {
     /// Calls `on_destroy` for entities that left the predicted frame, then `on_create` for new ones.
     fn sync(&mut self, ctx: &mut ViewContext<'_, G>);
     fn update(&mut self, ctx: &mut ViewContext<'_, G>, poses: &PoseMap);
+    /// Calls `on_destroy` for every entity.
+    fn clear(&mut self, ctx: &mut ViewContext<'_, G>);
 }
 
 /// The live views of one component type, keyed by entity `(index, version)`.
@@ -489,6 +507,12 @@ impl<G: Game, C: Component, F: EntityFactory<G>> EntityLayer<G> for Layer<G, C, 
             }
         }
     }
+
+    fn clear(&mut self, ctx: &mut ViewContext<'_, G>) {
+        for (entity, mut view) in std::mem::take(&mut self.live) {
+            view.on_destroy(ctx, entity);
+        }
+    }
 }
 
 /// All entity views and scene views of one run, and the state they need to be called right.
@@ -515,7 +539,9 @@ pub struct Views<G: Game> {
     saves: SaveDesk,
     quality: QualityState,
     picture: PictureDesk,
-    restart: RestartDesk,
+    restart: Wish,
+    /// See [`ViewContext::open_start_menu`].
+    menu: Wish,
     /// How long a call of [`Views::dispatch`] stands for (see [`Views::set_frame_seconds`]).
     /// See [`ViewContext::connection_lost`].
     connection_lost: bool,
@@ -660,7 +686,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: RestartDesk::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: Wish::default(), menu: Wish::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -828,6 +854,34 @@ impl<G: Game> Views<G> {
         std::mem::take(&mut self.restart.asked)
     }
 
+    /// The game was chosen in the start menu, so [`ViewContext::open_start_menu`] works.
+    pub(crate) fn allow_menu(&mut self) {
+        self.menu.allowed = true;
+    }
+
+    /// Asks for the start menu like a view. `false` when there is none.
+    pub(crate) fn ask_menu(&mut self) -> bool {
+        self.menu.asked |= self.menu.allowed;
+        self.menu.allowed
+    }
+
+    pub(crate) fn take_menu(&mut self) -> bool {
+        std::mem::take(&mut self.menu.asked)
+    }
+
+    /// The game is over and the start menu opens. The next game can be of another kind, so nothing of this one stays:
+    /// no save slots, no restart, no lost connection.
+    pub(crate) fn game_left(&mut self) {
+        if let Err(error) = self.finish_autosave() {
+            eprintln!("the last autosave was not written: {error}");
+        }
+        self.session_replaced();
+        self.saves.disable();
+        self.game_paused(false);
+        self.restart = Wish::default();
+        self.connection_lost = false;
+    }
+
     /// The session of the run was replaced (a load, a restart): the next frame of view calls starts with a resync, the
     /// remembered events and their sounds are dropped, and the views see the new snapshot first.
     pub fn session_replaced(&mut self) {
@@ -901,7 +955,8 @@ impl<G: Game> Views<G> {
         let mut saves = std::mem::take(&mut self.saves);
         let mut picture = std::mem::take(&mut self.picture);
         let mut restart = self.restart;
-        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality, picture: &mut picture, restart: &mut restart, connection_lost: self.connection_lost };
+        let mut menu = self.menu;
+        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality, picture: &mut picture, restart: &mut restart, menu: &mut menu, connection_lost: self.connection_lost };
 
         if std::mem::take(&mut self.replaced) {
             // A new session: what the views remember of the old one is void, as after a resync.
@@ -978,12 +1033,19 @@ impl<G: Game> Views<G> {
         for scene in &mut self.scenes {
             scene.on_update(&mut ctx);
         }
+        if ctx.menu.asked {
+            // The last frame of this game: an entity of the next one can have the same key.
+            for layer in &mut self.layers {
+                layer.clear(&mut ctx);
+            }
+        }
         drop(ctx);
         self.overlay = overlay;
         self.audio = audio;
         self.saves = saves;
         self.picture = picture;
         self.restart = restart;
+        self.menu = menu;
         // After the views: they may just have opened a screen, or gone on from a load.
         if let Some(label) = &self.autosave {
             self.saves.autosave(snapshot.verified(), label());

@@ -278,6 +278,12 @@ impl SceneView<Together> for Hud {
         ctx.audio().play_named_with("theme", 1.0, true); // full volume, in a loop
     }
 
+    /// Another game from the start menu: the screens of the last one are over.
+    fn on_load(&mut self, _ctx: &mut ViewContext<'_, Together>) {
+        self.screens.resume();
+        self.asked = false;
+    }
+
     fn on_update(&mut self, ctx: &mut ViewContext<'_, Together>) {
         self.alone.set(ctx.local_players().len() == 1);
         // The verified frame has the real inputs of all players, so these points never go back.
@@ -299,7 +305,8 @@ impl SceneView<Together> for Hud {
         }
 
         if ctx.connection_lost() {
-            draw_connection_lost(ctx.draw());
+            let has_menu = ctx.has_start_menu();
+            draw_connection_lost(ctx.draw(), has_menu);
             return; // the game stands still from now on, so no screen of it is of use
         }
         if self.screens.take_restart() {
@@ -320,11 +327,13 @@ impl SceneView<Together> for Hud {
 }
 
 /// Over the network: the host closed the game, or this window lost its connection.
-fn draw_connection_lost(overlay: &mut Overlay) {
+fn draw_connection_lost(overlay: &mut Overlay, has_menu: bool) {
     let (screen, scale) = (overlay.screen_rect(), overlay.ui_scale());
     overlay.panel(screen, [0.0, 0.0, 0.0, 0.6]);
     let mut area = ScreenRect::new(24.0 * scale, screen.h * 0.35, (screen.w - 48.0 * scale).max(0.0), 0.0);
-    let lines = [(40.0, "CONNECTION LOST"), (20.0, "The host closed the game, or the network failed."), (20.0, "Press Escape to close this window.")];
+    // A window that `--connect` opened has no menu to go back to.
+    let escape = if has_menu { "Press Escape to go back to the menu." } else { "Press Escape to close this window." };
+    let lines = [(40.0, "CONNECTION LOST"), (20.0, "The host closed the game, or the network failed."), (20.0, escape)];
     for (size, text) in lines {
         let [_, used] = overlay.text_box(area, size * scale, [1.0; 4], text, Align::Center);
         area.y += used + 12.0 * scale;
@@ -368,7 +377,9 @@ pub fn screens() -> Screens {
         KeyRow::new(KeyCode::ArrowRight, "PLAYER 2 RIGHT"),
         KeyRow::pause(KeyCode::KeyP, "PAUSE"),
     ];
-    Screens::playing(Labels::default())
+    // Escape leaves the game: back to the start menu, or out of a window that `--host` or `--connect` opened.
+    let labels = Labels { paused_hint: format!("ESC: LEAVE   {}", Labels::default().paused_hint), ..Labels::default() };
+    Screens::playing(labels)
         .with_graphics(GraphicsWords::default())
         .with_sound(&volumes, SoundWords::default())
         .with_keys(&keys, KeyWords::default())
@@ -393,7 +404,7 @@ fn main() -> Result<(), orr_app::Error> {
     let for_hud = alone.clone();
     App::<Together>::new()
         .scene(level, scene_types)
-        .start_menu(StartWords::default()) // before the game: on this computer, host, or join; the words can be changed
+        .start_menu(StartWords::default()) // on this computer, host, or join; Escape in the game comes back here; the words can be changed
         .remember_join("{{name}}") // the last host and the seat there, to come back after a lost connection
         .local_players(PLAYERS) // on one screen; over the network each window has one of them
         .pause_when(move || for_pause.is_paused()) // over the network the game goes on: the other player still plays
