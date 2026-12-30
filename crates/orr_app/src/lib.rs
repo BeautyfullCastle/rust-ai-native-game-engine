@@ -27,6 +27,7 @@ mod dial;
 mod erp;
 #[cfg(all(test, feature = "erp"))]
 mod erp_tests;
+mod finder;
 mod font;
 mod frame_limit;
 mod gamepad;

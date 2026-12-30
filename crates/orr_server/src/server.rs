@@ -110,6 +110,11 @@ impl<E: Endpoint, V: InputValidator> RelayServer<E, V> {
         self.rooms.get(&id).is_some_and(Room::is_running)
     }
 
+    /// How many players are in a room, and how many seats a new player could get.
+    pub fn seats(&self, id: u64) -> (usize, usize) {
+        self.rooms.get(&id).map_or((0, 0), |room| (room.connected_count(), room.free_count()))
+    }
+
     /// Every confirmed bundle of a room, from tick 1, when its config has
     /// `record_all`.
     pub fn recorded(&self, id: u64) -> &[Bundle] {

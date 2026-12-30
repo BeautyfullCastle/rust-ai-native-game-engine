@@ -34,6 +34,7 @@ use crate::frame_limit::{FrameClock, FrameLimit};
 use crate::overlay::{Overlay, TextPass};
 use crate::input::{Device, InputContext};
 use crate::lobby::{JoinWords, Lobby, NoGame, Progress};
+use crate::finder::Finder;
 use crate::net::{self, Hosted, Join, Joined, NetScene};
 use crate::pace::{presses_seen, Advance, Outcome, Pacer};
 use crate::models::ModelScene;
@@ -861,8 +862,8 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Opens the window with a menu before the game: play on this computer, host a network game, or join one by typing
-    /// the address of its host. So a player needs no command line for what `--host` and `--connect` do. A hosted game
+    /// Opens the window with a menu before the game: play on this computer, host a network game, or join one: the
+    /// menu lists the games of the local network, and the player can type the address of a host. So a player needs no command line for what `--host` and `--connect` do. A hosted game
     /// listens on port 7777 of every network of the computer. Escape goes back to the menu, from the wait for the other
     /// players and from the game ([`ViewContext::open_start_menu`](crate::ViewContext::open_start_menu) does the same in
     /// a view); in the menu it closes the window. Every game begins from the first frame, but the views and the game
@@ -1018,6 +1019,12 @@ impl<G: Game> App<G> {
             None => self.config.take(),
         };
         config.ok_or_else(|| Error("the app was already run".to_string()))
+    }
+
+    /// The build hash of the games that this window can join.
+    fn build_hash(&self) -> Result<u64, Error> {
+        let scene = self.scene.as_ref().map(NetScene::load::<G>).transpose()?;
+        Ok(net::build_hash::<G>(scene.as_ref()))
     }
 
     /// The start data must fit a `Hello`, also offline, so that a game runs the same way in both modes.
@@ -1701,6 +1708,10 @@ impl<G: Game> Runner<G> {
     /// Shows the menu and does what the player chose there.
     fn choosing(&mut self, event_loop: &ActiveEventLoop) {
         let Some(menu) = &mut self.menu else { return };
+        if menu.wants_finder() {
+            let finder = self.app.build_hash().and_then(|game| Finder::start(game).map_err(|e| Error(e.to_string())));
+            menu.look_with(finder.inspect_err(|e| eprintln!("cannot look for games in the network: {e}")).ok());
+        }
         let (mode, token) = match menu.frame(&self.keys) {
             Some(Choice::Here) => (RunMode::Offline, 0),
             Some(Choice::Host) => (RunMode::Host { bind: (std::net::Ipv4Addr::UNSPECIFIED, start_menu::PORT).into() }, 0),
