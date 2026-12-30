@@ -12,6 +12,7 @@ use crate::{args, out, CliErr};
 struct Template {
     name: &'static str,
     main_rs: &'static str,
+    tests_rs: &'static str,
     readme: &'static str,
     level: &'static str,
     icon: &'static [u8],
@@ -23,25 +24,28 @@ struct Template {
 const TEMPLATES: &[Template] = &[
     Template {
         name: "2d",
-        main_rs: include_str!("../templates/new_game/main.rs"),
+        main_rs: include_str!("../templates/new_game/src/main.rs"),
+        tests_rs: include_str!("../templates/new_game/src/tests.rs"),
         readme: include_str!("../templates/new_game/README.md"),
-        level: include_str!("../templates/new_game/level.scene.yaml"),
+        level: include_str!("../templates/new_game/scenes/level.scene.yaml"),
         icon: include_bytes!("../templates/new_game/icon.png"),
         crates: &["orr_app", "orr_reflect", "orr_sim"],
     },
     Template {
         name: "3d",
-        main_rs: include_str!("../templates/new_game_3d/main.rs"),
+        main_rs: include_str!("../templates/new_game_3d/src/main.rs"),
+        tests_rs: include_str!("../templates/new_game_3d/src/tests.rs"),
         readme: include_str!("../templates/new_game_3d/README.md"),
-        level: include_str!("../templates/new_game_3d/level.scene.yaml"),
+        level: include_str!("../templates/new_game_3d/scenes/level.scene.yaml"),
         icon: include_bytes!("../templates/new_game_3d/icon.png"),
         crates: &["orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"],
     },
     Template {
         name: "coop",
-        main_rs: include_str!("../templates/new_game_coop/main.rs"),
+        main_rs: include_str!("../templates/new_game_coop/src/main.rs"),
+        tests_rs: include_str!("../templates/new_game_coop/src/tests.rs"),
         readme: include_str!("../templates/new_game_coop/README.md"),
-        level: include_str!("../templates/new_game_coop/level.scene.yaml"),
+        level: include_str!("../templates/new_game_coop/scenes/level.scene.yaml"),
         icon: include_bytes!("../templates/new_game/icon.png"),
         crates: &["orr_app", "orr_reflect", "orr_sim"],
     },
@@ -92,7 +96,7 @@ pub fn run(rest: &[String], as_json: bool) -> Result<(), CliErr> {
         out(&json!({"folder": folder.to_string_lossy(), "name": name, "engine": engine.to_string_lossy(), "files": files}).to_string());
     } else {
         out(&format!(
-            "created '{name}' in {}\nengine: {}\nrun it:\n  cd \"{}\"\n  cargo run --profile iterate",
+            "created '{name}' in {}\nengine: {}\nrun it:\n  cd \"{}\"\n  cargo run --profile iterate\ntest its rules:\n  cargo test --profile iterate",
             folder.display(),
             engine.display(),
             folder.display()
@@ -216,6 +220,7 @@ fn project_files(name: &str, engine: &Path, template: &Template) -> Result<Vec<(
     let mut files = vec![
         ("Cargo.toml", cargo_toml(name, &toml_path(engine)?, template.crates).into_bytes()),
         ("src/main.rs", template.main_rs.replace("{{name}}", name).into_bytes()),
+        ("src/tests.rs", template.tests_rs.as_bytes().to_vec()),
         ("scenes/level.scene.yaml", template.level.as_bytes().to_vec()),
         ("assets/icon.png", template.icon.to_vec()),
         ("assets/pickup.wav", PICKUP_WAV.to_vec()),

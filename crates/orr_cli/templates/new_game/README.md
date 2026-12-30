@@ -17,6 +17,16 @@ To save a picture of the game after 240 ticks without playing:
 cargo run --profile iterate -- --ticks 240 --screenshot shot.png
 ```
 
+## Test the rules
+
+```sh
+cargo test --profile iterate
+```
+
+`src/tests.rs` plays the level without a window, in a moment: it holds keys, runs ticks and looks at the entities and events.
+Add a test for each rule you write. `edit` sets up the state that a test is about. `check_replay` plays the same input again and fails
+when the rules use something outside of the game state, such as the clock or a `HashMap`, which breaks saves and network games.
+
 ## Look at the running game
 
 ```sh
@@ -71,7 +81,7 @@ Restart (`R` on the pause screen) only works in a game you play alone. For a net
 ## Change
 
 - `scenes/level.scene.yaml` is the start of the level: where the player and the first coins are.
-- `src/main.rs` holds the whole game: the rules first, then the drawing.
+- `src/main.rs` holds the whole game: the rules first, then the drawing. `src/tests.rs` tests the rules.
 - `screens` in `src/main.rs` is the pause screen. `Screens::new` in place of `Screens::playing` adds a title screen.
 - When `read_input` reads a new key, add a `KeyRow` for it in `screens`, so that players can change it too.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024 (256x256 is a good size). Windows and Linux with X11 show it.

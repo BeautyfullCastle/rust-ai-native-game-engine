@@ -276,3 +276,6 @@ fn main() -> Result<(), orr_app::Error> {
         .crash_report("{{name}}", env!("CARGO_PKG_VERSION"))
         .run()
 }
+
+#[cfg(test)]
+mod tests; // src/tests.rs

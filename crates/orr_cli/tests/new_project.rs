@@ -102,6 +102,7 @@ fn the_3d_template_writes_a_complete_project() {
     let manifest = read("Cargo.toml");
     let crates: Vec<String> = table(&manifest, "[dependencies]").iter().map(|l| l.split(' ').next().unwrap().to_string()).collect();
     assert_eq!(crates, ["bytemuck", "orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"]);
+    assert!(read("src/main.rs").contains("mod tests;") && read("src/tests.rs").contains("RulesTest<Roll>"));
     assert!(read("src/main.rs").contains(".title(\"ball_game\")"));
     assert!(read("src/main.rs").contains(".remember_keys(\"ball_game\", &screens)"));
     assert!(read("src/main.rs").contains(".saves(\"ball_game\", SAVE_VERSION)"));
@@ -130,7 +131,7 @@ fn the_coop_template_writes_a_complete_project() {
     assert!(main.contains(".title(\"our_game\")") && !main.contains("{{name}}"));
     assert!(read("README.md").starts_with("# our_game") && !read("README.md").contains("{{name}}"));
     assert!(read("scenes/level.scene.yaml").contains("Player: { slot: 1"));
-    for file in ["assets/icon.png", "assets/pickup.wav", "assets/theme.ogg", "Cargo.lock", ".gitignore"] {
+    for file in ["src/tests.rs", "assets/icon.png", "assets/pickup.wav", "assets/theme.ogg", "Cargo.lock", ".gitignore"] {
         assert!(project.join(file).is_file(), "{file}");
     }
 }
@@ -140,7 +141,7 @@ fn the_default_template_is_2d() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(code(&orr(tmp.path(), &["new", "plain", "--name", "game"])), 0);
     assert_eq!(code(&orr(tmp.path(), &["new", "named", "--name", "game", "--template=2d"])), 0);
-    for file in ["Cargo.toml", "src/main.rs", "scenes/level.scene.yaml", "assets/icon.png", "assets/pickup.wav", "assets/theme.ogg", "README.md"] {
+    for file in ["Cargo.toml", "src/main.rs", "src/tests.rs", "scenes/level.scene.yaml", "assets/icon.png", "assets/pickup.wav", "assets/theme.ogg", "README.md"] {
         assert_eq!(fs::read(tmp.path().join("plain").join(file)).unwrap(), fs::read(tmp.path().join("named").join(file)).unwrap(), "{file}");
     }
 }
@@ -250,7 +251,7 @@ fn a_missing_engine_says_to_pass_it() {
 
 #[test]
 #[ignore = "compiles the engine for the generated projects, which takes minutes on a cold target folder"]
-fn the_generated_project_compiles() {
+fn the_generated_project_compiles_and_its_tests_pass() {
     let tmp = tempfile::tempdir().unwrap();
     // <target>/<profile>/orr
     let target = Path::new(ORR).parent().and_then(Path::parent).unwrap();
@@ -260,7 +261,7 @@ fn the_generated_project_compiles() {
         let status = Command::new(env!("CARGO"))
             .current_dir(tmp.path().join(&name))
             .env("CARGO_TARGET_DIR", target)
-            .args(["check", "-j", "6", "--profile", "iterate"])
+            .args(["test", "-j", "6", "--profile", "iterate"])
             .status()
             .unwrap();
         assert!(status.success(), "{template}");

@@ -6,7 +6,7 @@
 #![allow(clippy::float_arithmetic)]
 
 /// The `src/main.rs` of a new project of this template.
-#[path = "../templates/new_game_coop/main.rs"]
+#[path = "../templates/new_game_coop/src/main.rs"]
 #[allow(dead_code)]
 mod game;
 
@@ -30,7 +30,7 @@ const TWO: PlayerSlot = PlayerSlot(1);
 fn bake_level(frame: &mut Frame) {
     let mut types = TypeRegistry::new();
     game::scene_types(&mut types);
-    let scene = Scene::parse(include_str!("../templates/new_game_coop/level.scene.yaml"), &types).expect("the level parses");
+    let scene = Scene::parse(include_str!("../templates/new_game_coop/scenes/level.scene.yaml"), &types).expect("the level parses");
     scene.bake(&types, frame).expect("the level bakes");
 }
 

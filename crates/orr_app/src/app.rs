@@ -73,8 +73,8 @@ impl From<String> for Error {
 
 /// The first local player of an offline run (the others follow: slots `0..local_players`).
 const LOCAL_SLOT: PlayerSlot = PlayerSlot(0);
-const DEFAULT_TICK_RATE: u32 = 60;
-const DEFAULT_SEED: u64 = 42;
+pub(crate) const DEFAULT_TICK_RATE: u32 = 60;
+pub(crate) const DEFAULT_SEED: u64 = 42;
 
 type InputFn<G> = Box<dyn FnMut(&InputContext, PlayerSlot) -> <G as Game>::Input>;
 type CopyFn<G> = fn(&<G as Game>::Config) -> <G as Game>::Config;
@@ -1239,13 +1239,18 @@ impl<G: Game> App<G> {
 /// The scene file and the types that read it, checked against the types of `G`.
 pub(crate) fn read_scene<G: Game>(source: &SceneSource) -> Result<(Scene, TypeRegistry), Error> {
     let text = std::fs::read_to_string(&source.path).map_err(|e| Error(format!("read {}: {e}", source.path.display())))?;
+    parse_scene::<G>(&text, &source.path.display().to_string(), source.register)
+}
+
+/// Like [`read_scene`], for the text of a scene. An error in the text starts with `name`.
+pub(crate) fn parse_scene<G: Game>(text: &str, name: &str, register: fn(&mut TypeRegistry)) -> Result<(Scene, TypeRegistry), Error> {
     let mut types = TypeRegistry::new();
-    (source.register)(&mut types);
+    register(&mut types);
     let mismatch = types.check_against(&Simulation::<G>::build_registry());
     if !mismatch.is_empty() {
         return Err(Error(format!("the registered types do not match the game: {mismatch:?}")));
     }
-    let scene = Scene::parse(&text, &types).map_err(|e| Error(format!("{}: {e}", source.path.display())))?;
+    let scene = Scene::parse(text, &types).map_err(|e| Error(format!("{name}: {e}")))?;
     Ok((scene, types))
 }
 
