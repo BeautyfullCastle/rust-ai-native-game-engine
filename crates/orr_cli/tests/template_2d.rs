@@ -5,7 +5,7 @@
 #![allow(clippy::float_arithmetic)]
 
 /// The `src/main.rs` of a new 2D project.
-#[path = "../templates/new_game/main.rs"]
+#[path = "../templates/new_game/src/main.rs"]
 #[allow(dead_code)]
 mod game;
 
@@ -27,7 +27,7 @@ fn start() -> Simulation<Collect> {
     types.register_component::<Pos>("Pos");
     types.register_component::<Score>("Score");
     types.register_component::<Coin>("Coin");
-    let scene = Scene::parse(include_str!("../templates/new_game/level.scene.yaml"), &types).expect("the level parses");
+    let scene = Scene::parse(include_str!("../templates/new_game/scenes/level.scene.yaml"), &types).expect("the level parses");
     Simulation::with_setup(60, 42, 0, |frame| {
         scene.bake(&types, frame).expect("the level bakes");
     })

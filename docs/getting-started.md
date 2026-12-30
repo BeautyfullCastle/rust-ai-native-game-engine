@@ -203,7 +203,7 @@ target\release\orr_editor.exe --game yard3d
 
 ## 5. 내 프로젝트 만들고 실행하기
 
-Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `assets/icon.png`, `assets/pickup.wav`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`, 둘이 하는 2D 게임은 `--template coop`을 붙입니다(기본은 `2d`).
+Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `src/tests.rs`, `scenes/level.scene.yaml`, `assets/icon.png`, `assets/pickup.wav`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`, 둘이 하는 2D 게임은 `--template coop`을 붙입니다(기본은 `2d`).
 
 ```powershell
 target\release\orr.exe new C:\Games\my_game
@@ -235,6 +235,28 @@ cargo run --profile iterate -- --connect 127.0.0.1:7777     # 두 번째 터미�
 ```
 
 메뉴로 연 게임은 같은 네트워크의 다른 컴퓨터도 7777 포트로 들어올 수 있습니다(호스트의 방화벽이 허용해야 합니다. 접속은 TCP, 게임 찾기는 UDP입니다). 명령줄에서는 `--host 0.0.0.0:7777`로 열고 호스트의 주소로 접속합니다. 창은 바로 열리고, 상대가 들어올 때까지 기다린다는 안내와 상대가 접속할 주소를 보여 줍니다(네트워크가 여러 개인 컴퓨터에서는 다른 주소가 나올 수 있습니다). Escape로 그만두거나 메뉴로 돌아갑니다. 연결은 암호화하지 않으므로 같은 컴퓨터나 믿는 네트워크에서만 씁니다. 이 템플릿에는 저장이 없습니다. 원리는 튜토리얼 [4단계](tutorial/step4-local-server.md)와 [5단계](tutorial/step5-reconnect.md)에 있습니다.
+
+### 규칙 시험하기
+
+```powershell
+cargo test --profile iterate
+```
+
+세 템플릿의 `src/tests.rs`는 창 없이 레벨을 플레이해 규칙을 확인합니다. 규칙을 더하면 시험도 하나 더합니다. 시험은 `orr_app::RulesTest`를 씁니다.
+
+```rust
+let mut game = RulesTest::<Collect>::new(include_str!("../scenes/level.scene.yaml"), scene_types, 1); // 플레이어 1명
+let player = game.entity("player");               // 씬 파일의 이름
+game.hold(PlayerSlot(0), Move { dx: 1, dy: 0 });  // 다음 hold까지 누르고 있기
+let events = game.run(10);                        // 10틱을 돌리고 이벤트를 받는다
+assert_eq!(game.frame().get::<Pos>(player).unwrap().x, STEP.mul_int(10));
+game.check_replay();                              // 같은 입력으로 다시 돌려 같은지 본다
+```
+
+- `edit`는 시험할 상황을 만들고(개체를 옮기거나 값을 바꿈), `send`는 명령을, `signal`은 연결 끊김과 재접속을 보냅니다.
+- `check_replay`는 규칙이 게임 상태 밖의 것(`static`, 시계, `HashMap`의 순서 등)을 쓰면 처음 달라진 틱을 알려 줍니다. 그런 규칙은 저장과 네트워크 게임을 망가뜨립니다. 시험이 실제로 지나간 틱만 확인하므로, 새 규칙이 일어나는 입력을 넣어야 합니다.
+- 씬 파일로 시작하는 게임만 됩니다(`Game::setup`은 부르지 않습니다). 60틱이 1초이고 난수 시드는 `App`의 기본값입니다.
+- 전에 만든 프로젝트는 `src/tests.rs`를 만들고 `src/main.rs` 끝에 `#[cfg(test)] mod tests;`를 더하면 됩니다.
 
 ### 실행 중인 내 게임 보고 고치기
 

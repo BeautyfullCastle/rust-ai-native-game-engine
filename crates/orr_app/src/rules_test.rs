@@ -1,0 +1,314 @@
+//! The rules of a game in a `#[test]`: no window, no clock, one tick after the other (see [`RulesTest`]).
+
+use std::collections::BTreeMap;
+
+use orr_bridge::{FrameView, PlayerSlot, RawPlayerSignal};
+use orr_ecs::{Entity, Frame};
+use orr_reflect::TypeRegistry;
+use orr_sim::{Game, Simulation, TickInputs};
+
+use crate::app::{parse_scene, DEFAULT_SEED, DEFAULT_TICK_RATE};
+
+/// Runs the rules of a game from its level in a test, as [`crate::App`] runs them without a server: 60 ticks per
+/// second, and every player joins in the first tick.
+///
+/// ```ignore
+/// let mut game = RulesTest::<Collect>::new(include_str!("../scenes/level.scene.yaml"), scene_types, 1);
+/// let player = game.entity("player");              // a name in the scene file
+/// game.hold(PlayerSlot(0), Move { dx: 1, dy: 0 }); // until the next `hold`
+/// let events = game.run(30);
+/// assert_eq!(game.frame().get::<Pos>(player).unwrap().x, fp!(3));
+/// game.check_replay();
+/// ```
+///
+/// It is for tests, so what goes wrong is a panic that says why.
+pub struct RulesTest<G: Game> {
+    sim: Simulation<G>,
+    names: BTreeMap<String, Option<Entity>>,
+    /// The inputs, commands and signals of the next tick.
+    next: TickInputs<G::Input, G::Command>,
+    parts: Vec<Part<G>>,
+}
+
+/// What one tick got, and the checksum after it.
+type Ticked<G> = (TickInputs<<G as Game>::Input, <G as Game>::Command>, u64);
+
+/// The ticks from the start, or from one [`RulesTest::edit`], up to the next one.
+struct Part<G: Game> {
+    first: Frame,
+    ticks: Vec<Ticked<G>>,
+}
+
+impl<G: Game> RulesTest<G> {
+    /// The first frame of `level`, the text of a scene file. `register` is the function that [`crate::App::scene`]
+    /// takes, and `players` the number of seats.
+    pub fn new(level: &str, register: fn(&mut TypeRegistry), players: u8) -> Self {
+        assert!(players > 0, "a game has at least one player");
+        let (scene, types) = parse_scene::<G>(level, "the level", register).unwrap_or_else(|why| panic!("{why}"));
+        let mut names = BTreeMap::new();
+        let sim = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, DEFAULT_SEED, 0, |frame| {
+            let index = scene.bake(&types, frame).unwrap_or_else(|why| panic!("the level: {why}"));
+            for (guid, entity) in &scene.entities {
+                if let (Some(name), Some(entity)) = (&entity.name, index.entity(guid)) {
+                    // A name that two entities have names none of them.
+                    names.entry(name.clone()).and_modify(|known| *known = None).or_insert(Some(entity));
+                }
+            }
+        });
+        let mut next = TickInputs::new(1, players);
+        (0..players).for_each(|slot| next.push_signal(RawPlayerSignal::added(PlayerSlot(slot))));
+        let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
+        Self { sim, names, next, parts }
+    }
+
+    /// The entity with this name in the level. It may be gone by now: `frame().exists(entity)` says so.
+    pub fn entity(&self, name: &str) -> Entity {
+        match self.names.get(name) {
+            Some(Some(entity)) => *entity,
+            Some(None) => panic!("the level has more than one entity with the name {name:?}"),
+            None => panic!("the level has no entity {name:?}, only {:?}", self.names.keys().collect::<Vec<_>>()),
+        }
+    }
+
+    /// The state of the game now.
+    pub fn frame(&self) -> FrameView<'_> {
+        FrameView::of(self.sim.frame())
+    }
+
+    /// The player at `slot` gives this input in every tick from the next one on.
+    pub fn hold(&mut self, slot: PlayerSlot, input: G::Input) {
+        self.check(slot);
+        self.next.set_input(slot, input);
+    }
+
+    /// The player at `slot` sends a command, which the next tick gets.
+    pub fn send(&mut self, slot: PlayerSlot, command: G::Command) {
+        self.check(slot);
+        self.next.push_command(slot, command);
+    }
+
+    /// A player joins, loses the connection, comes back or is removed in the next tick. All of them join in the first.
+    pub fn signal(&mut self, signal: RawPlayerSignal) {
+        self.check(signal.slot);
+        self.next.push_signal(signal);
+    }
+
+    fn check(&self, slot: PlayerSlot) {
+        let players = self.next.player_count();
+        assert!(slot.0 < players, "there is no {slot:?}: the test has {players} player(s), from PlayerSlot(0)");
+    }
+
+    /// Changes the state between two ticks, to set up what the test is about.
+    pub fn edit(&mut self, change: impl FnOnce(&mut Frame)) {
+        change(self.sim.frame_mut());
+        let first = self.sim.frame().clone();
+        match self.parts.last_mut() {
+            Some(part) if part.ticks.is_empty() => part.first = first,
+            _ => self.parts.push(Part { first, ticks: Vec::new() }),
+        }
+    }
+
+    /// Runs `ticks` ticks and returns their events, the oldest first.
+    pub fn run(&mut self, ticks: u32) -> Vec<G::Event> {
+        let mut events = Vec::new();
+        for _ in 0..ticks {
+            // Inputs stay for the ticks after this one, commands and signals do not.
+            let mut after = TickInputs::new(self.sim.tick() + 2, self.next.player_count());
+            for slot in (0..after.player_count()).map(PlayerSlot) {
+                after.set_input(slot, *self.next.input(slot));
+            }
+            let inputs = std::mem::replace(&mut self.next, after);
+            events.extend(self.sim.step(&inputs).into_iter().map(|event| event.payload));
+            let part = self.parts.last_mut().expect("there is always a part");
+            part.ticks.push((inputs, self.sim.checksum()));
+        }
+        events
+    }
+
+    /// Runs every tick so far a second time, from the first frame and with the same inputs, and panics at the first
+    /// tick that comes out different.
+    ///
+    /// The engine does the same when it corrects a guess in a networked game. Rules pass when they use only the
+    /// frame, the inputs, the commands and `ctx.rng()`. A `static`, a field of a [`orr_sim::System`], the clock or the
+    /// order of a `HashMap` makes them fail.
+    pub fn check_replay(&mut self) {
+        for part in &self.parts {
+            self.sim.restore(&part.first);
+            for (inputs, checksum) in &part.ticks {
+                self.sim.step(inputs);
+                assert!(
+                    self.sim.checksum() == *checksum,
+                    "tick {} came out different the second time. The rules use something that is not in the frame, such \
+                     as a static, a field of a system, the clock or the order of a HashMap",
+                    inputs.tick()
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use bytemuck::{Pod, Zeroable};
+    use orr_reflect::Reflect;
+    use orr_sim::{decode_pod, encode_pod, fn_systems, player_signals, ComponentRegistryBuilder, PlayerSignal, Players, SimCommand, SimContext, System};
+
+    use super::*;
+
+    const ONE: PlayerSlot = PlayerSlot(0);
+    const TWO: PlayerSlot = PlayerSlot(1);
+
+    /// Counts what reaches the rules.
+    #[repr(C)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Pod, Zeroable, Reflect)]
+    struct Count {
+        inputs: u32,
+        commands: u32,
+        joined: u32,
+        left: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Pod, Zeroable)]
+    struct Ping(u32);
+
+    impl SimCommand for Ping {
+        fn encode(&self, out: &mut Vec<u8>) {
+            encode_pod(self, out);
+        }
+        fn decode(bytes: &[u8]) -> Option<Self> {
+            decode_pod(bytes)
+        }
+    }
+
+    thread_local! {
+        /// What the rules must not have: a state outside of the frame.
+        static HIDDEN: Cell<u32> = const { Cell::new(0) };
+    }
+
+    struct Counting;
+
+    impl Game for Counting {
+        type Input = u32;
+        type Command = Ping;
+        type Event = u32;
+        type Config = ();
+        fn register(builder: &mut ComponentRegistryBuilder) {
+            builder.register_component::<Count>("Count");
+        }
+        fn setup(_frame: &mut Frame, _config: &()) {}
+        fn systems() -> Vec<Box<dyn System<Self>>> {
+            let mut systems = vec![player_signals::<Self>()];
+            systems.extend(fn_systems([count]));
+            systems
+        }
+    }
+
+    impl Players for Counting {
+        type Player = ();
+        fn on_player(frame: &mut Frame, signal: PlayerSignal<()>) {
+            for (_, (count,)) in frame.query::<(&mut Count,)>() {
+                match signal {
+                    PlayerSignal::Added { .. } => count.joined += 1,
+                    _ => count.left += 1,
+                }
+            }
+        }
+    }
+
+    /// An input of 100 uses the hidden state.
+    fn count(ctx: &mut SimContext<Counting>) {
+        let (one, two) = (*ctx.inputs.input(ONE), *ctx.inputs.input(TWO));
+        let sent: u32 = ctx.inputs.commands().iter().map(|(slot, ping)| ping.0 * u32::from(slot.0)).sum();
+        for (_, (count,)) in ctx.frame.query::<(&mut Count,)>() {
+            count.inputs += one + 10 * two;
+            count.commands += sent;
+            if one == 100 {
+                count.inputs += HIDDEN.replace(HIDDEN.get() + 1);
+            }
+        }
+        if sent > 0 {
+            ctx.emit(sent);
+        }
+    }
+
+    const LEVEL: &str = "schema: orr.scene/1\nentities:\n  e_00000001:\n    name: counter\n    Count: { inputs: 0, commands: 0, joined: 0, left: 0 }\n  e_00000002:\n    name: twin\n  e_00000003:\n    name: twin\n";
+
+    fn types(types: &mut TypeRegistry) {
+        types.register_component::<Count>("Count");
+    }
+
+    fn start() -> (RulesTest<Counting>, impl Fn(&RulesTest<Counting>) -> Count) {
+        let game = RulesTest::new(LEVEL, types, 2);
+        let counter = game.entity("counter");
+        (game, move |game| *game.frame().get::<Count>(counter).unwrap())
+    }
+
+    #[test]
+    fn an_input_stays_and_a_command_and_a_signal_reach_one_tick() {
+        let (mut game, count) = start();
+        game.hold(ONE, 1);
+        assert!(game.run(3).is_empty());
+        assert_eq!(count(&game), Count { inputs: 3, joined: 2, ..Count::default() });
+        game.hold(TWO, 1);
+        game.send(TWO, Ping(7));
+        game.signal(RawPlayerSignal::disconnected(TWO));
+        assert_eq!(game.run(2), [7]);
+        assert_eq!(count(&game), Count { inputs: 25, commands: 7, joined: 2, left: 1 });
+        assert_eq!(game.frame().tick(), 5);
+    }
+
+    #[test]
+    fn rules_that_use_only_the_frame_pass_the_replay_also_after_an_edit() {
+        let (mut game, count) = start();
+        let counter = game.entity("counter");
+        game.hold(ONE, 2);
+        game.edit(|frame| frame.get_mut::<Count>(counter).unwrap().inputs = 1000);
+        game.run(4);
+        game.edit(|frame| frame.get_mut::<Count>(counter).unwrap().inputs = 0);
+        game.send(TWO, Ping(3));
+        game.run(4);
+        let before = (count(&game), game.frame().tick());
+        game.check_replay();
+        assert_eq!((count(&game), game.frame().tick()), before, "and the test goes on from where it was");
+        game.run(1);
+        assert_eq!(count(&game).inputs, 10);
+        game.check_replay();
+    }
+
+    #[test]
+    #[should_panic(expected = "tick 3 came out different the second time")]
+    fn rules_with_a_state_outside_of_the_frame_fail_the_replay() {
+        let (mut game, _) = start();
+        game.run(2);
+        game.hold(ONE, 100);
+        game.run(5);
+        game.check_replay();
+    }
+
+    #[test]
+    #[should_panic(expected = "the level has no entity \"count\", only [\"counter\", \"twin\"]")]
+    fn a_wrong_name_lists_the_names() {
+        start().0.entity("count");
+    }
+
+    #[test]
+    #[should_panic(expected = "more than one entity with the name \"twin\"")]
+    fn a_name_of_two_entities_is_refused() {
+        start().0.entity("twin");
+    }
+
+    #[test]
+    #[should_panic(expected = "the test has 2 player(s)")]
+    fn a_seat_that_is_not_there_is_refused() {
+        start().0.hold(PlayerSlot(2), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "the level: ")]
+    fn a_broken_level_says_so() {
+        RulesTest::<Counting>::new("schema: orr.scene/1\nentities:\n  e_00000001:\n    Nothing: {}\n", types, 1);
+    }
+}

@@ -54,10 +54,10 @@ The folder must be new or empty; nothing is overwritten.
   --name NAME    crate name (default: the folder name; needed when that is not a valid crate name)
   --engine PATH  the engine repository (default: found from where orr is, then from the current folder)
 
-Files: Cargo.toml, Cargo.lock (copied from the engine), src/main.rs, scenes/level.scene.yaml,
+Files: Cargo.toml, Cargo.lock (copied from the engine), src/main.rs, src/tests.rs, scenes/level.scene.yaml,
 assets/icon.png (the icon of the window), assets/pickup.wav, assets/theme.ogg (the music),
 .gitignore, README.md.
-Then: cargo run --profile iterate   (inside the folder); orr pack to share it
+Then, inside the folder: cargo run --profile iterate; cargo test --profile iterate for the rules; orr pack to share it
 
 Examples:
   orr new C:\\Games\\my_game

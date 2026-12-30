@@ -48,6 +48,16 @@ The menu always hosts for the whole network, on port 7777; `--host` alone is for
 - The connection is not encrypted: it is for the same computer or a network you trust. `docs/tutorial/step4-local-server.md` and
   `step5-reconnect.md` in the engine folder explain how it works.
 
+## Test the rules
+
+```sh
+cargo test --profile iterate
+```
+
+`src/tests.rs` plays the level without a window, in a moment: it holds keys, runs ticks and looks at the entities and events.
+Add a test for each rule you write. `edit` sets up the state that a test is about and `signal` cuts a connection. `check_replay` plays the same input again and fails
+when the rules use something outside of the game state, such as the clock or a `HashMap`: the windows of a network game would then differ.
+
 ## Look at the running game
 
 ```sh
@@ -92,7 +102,7 @@ Give the whole folder to the player, who double-clicks the program. `orr pack --
 ## Change
 
 - `scenes/level.scene.yaml` is the start of the level: where the players and the first coins are.
-- `src/main.rs` holds the whole game: the rules first, then the drawing.
+- `src/main.rs` holds the whole game: the rules first, then the drawing. `src/tests.rs` tests the rules.
 - The rules may only use the frame, the inputs, the commands and `ctx.rng()`. A rule that reads the clock, a file or a value of the view
   gives another result on the other computer.
 - A window changes the game in two ways: the input (`read_input`) for what a player holds, and a command (`Restart`) for what happens once.

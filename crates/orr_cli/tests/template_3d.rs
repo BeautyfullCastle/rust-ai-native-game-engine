@@ -5,7 +5,7 @@
 #![allow(clippy::float_arithmetic)]
 
 /// The `src/main.rs` of a new 3D project.
-#[path = "../templates/new_game_3d/main.rs"]
+#[path = "../templates/new_game_3d/src/main.rs"]
 #[allow(dead_code)]
 mod game;
 
@@ -26,7 +26,7 @@ fn level() -> (Scene, TypeRegistry) {
     orr_physics3d::register_reflect(&mut types);
     orr_gfx::register_reflect(&mut types);
     assert!(types.check_against(&Simulation::<Roll>::build_registry()).is_empty());
-    let scene = Scene::parse(include_str!("../templates/new_game_3d/level.scene.yaml"), &types).expect("the level parses");
+    let scene = Scene::parse(include_str!("../templates/new_game_3d/scenes/level.scene.yaml"), &types).expect("the level parses");
     (scene, types)
 }
 
