@@ -523,6 +523,12 @@ impl SaveDesk {
         self.tick_rate = tick_rate;
     }
 
+    /// The next session has no save slots, unless [`SaveDesk::enable`] is called again.
+    pub(crate) fn disable(&mut self) {
+        self.finish_writer();
+        (self.store, self.pending, self.taken, self.notice) = (None, None, None, None);
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.store.is_some()
     }

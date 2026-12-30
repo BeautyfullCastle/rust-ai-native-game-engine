@@ -199,6 +199,13 @@ fn a_window_that_lost_the_host_says_so_in_place_of_its_screens() {
     assert!(drawn(&views, "CONNECTION LOST") && drawn(&views, "Escape") && !drawn(&views, "PAUSED"));
     show(&mut run, &mut views, 5);
     assert!(drawn(&views, "CONNECTION LOST"), "and it stays");
+    assert!(drawn(&views, "close this window"), "this run has no start menu");
+
+    // Another game from the start menu begins without the screens of the last one.
+    screens.pause();
+    views.session_replaced();
+    show(&mut run, &mut views, 1);
+    assert_eq!(screens.screen(), Screen::Playing);
 }
 
 #[test]

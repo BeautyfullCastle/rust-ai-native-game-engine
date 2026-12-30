@@ -318,7 +318,7 @@ pub struct App<G: Game> {
     /// See [`App::icon`].
     icon: Option<PathBuf>,
     input: Option<InputFn<G>>,
-    bot: Option<BotFn<G>>,
+    bot: Option<SharedBot<G>>,
     view: Option<Rc<dyn View2D>>,
     view3: Option<Rc<dyn View3D>>,
     views: Views<G>,
@@ -345,6 +345,8 @@ pub struct App<G: Game> {
     /// See [`App::crash_report`]: the place and the version of the game.
     crash_place: Option<(Place, String)>,
     saves: Option<SaveSetup>,
+    /// What `saves` became with the first offline game, for the later ones.
+    save_store: Option<SaveStore>,
     migrations: Vec<SaveMigration>,
     hotkeys: Vec<(KeyCode, Hot)>,
     /// See [`App::autosave`].
@@ -353,7 +355,7 @@ pub struct App<G: Game> {
     join_words: JoinWords,
     /// See [`App::start_menu`].
     start_words: Option<StartWords>,
-    /// Copies the config, so that a join that failed can be tried again from the menu.
+    /// Copies the config, so that the menu can start more than one game.
     copy_config: Option<CopyFn<G>>,
     /// See [`App::remember_join`].
     join_place: Option<Place>,
@@ -419,6 +421,7 @@ impl<G: Game> App<G> {
             window_place: None,
             crash_place: None,
             saves: None,
+            save_store: None,
             migrations: Vec::new(),
             hotkeys: Vec::new(),
             autosave: None,
@@ -545,7 +548,7 @@ impl<G: Game> App<G> {
 
     /// Input of every slot that is not local: `bot(slot, tick)` runs before each tick.
     pub fn bot(mut self, bot: impl FnMut(PlayerSlot, u64) -> G::Input + 'static) -> Self {
-        self.bot = Some(Box::new(bot));
+        self.bot = Some(Rc::new(RefCell::new(Box::new(bot))));
         self
     }
 
@@ -860,8 +863,10 @@ impl<G: Game> App<G> {
 
     /// Opens the window with a menu before the game: play on this computer, host a network game, or join one by typing
     /// the address of its host. So a player needs no command line for what `--host` and `--connect` do. A hosted game
-    /// listens on port 7777 of every network of the computer. Escape goes back to the menu while the window waits for
-    /// the other players; the game itself does not come back to it. A run with `--host`, `--connect`, `--erp`,
+    /// listens on port 7777 of every network of the computer. Escape goes back to the menu, from the wait for the other
+    /// players and from the game ([`ViewContext::open_start_menu`](crate::ViewContext::open_start_menu) does the same in
+    /// a view); in the menu it closes the window. Every game begins from the first frame, but the views and the game
+    /// screens stay: put them in line in [`SceneView::on_load`]. A run with `--host`, `--connect`, `--erp`,
     /// `--ticks` or `--screenshot` has no menu.
     pub fn start_menu(mut self, words: StartWords) -> Self
     where
@@ -968,14 +973,18 @@ impl<G: Game> App<G> {
 
     /// The save slots of an offline run (see [`App::saves`]). Errors name what is wrong.
     fn resolve_saves(&mut self, views: &mut Views<G>, parts: &Parts<G>) -> Result<(), Error> {
-        let Some(setup) = self.saves.take() else { return Ok(()) };
-        let store = match setup.folder {
-            Some(folder) => SaveStore::at(folder, &setup.game, setup.version),
-            None => SaveStore::new(&setup.game, setup.version),
+        if let Some(setup) = self.saves.take() {
+            let store = match setup.folder {
+                Some(folder) => SaveStore::at(folder, &setup.game, setup.version),
+                None => SaveStore::new(&setup.game, setup.version),
+            }
+            .and_then(|store| store.with_migrations(std::mem::take(&mut self.migrations)))
+            .map_err(|e| Error(format!("save slots: {e}")))?;
+            self.save_store = Some(store);
         }
-        .and_then(|store| store.with_migrations(std::mem::take(&mut self.migrations)))
-        .map_err(|e| Error(format!("save slots: {e}")))?;
-        views.enable_saves(store, parts.players, parts.tick_rate);
+        if let Some(store) = &self.save_store {
+            views.enable_saves(store.clone(), parts.players, parts.tick_rate);
+        }
         Ok(())
     }
 
@@ -983,23 +992,32 @@ impl<G: Game> App<G> {
         self.check_player_data()?;
         let players = self.players.max(self.local_players);
         let cfg = PlayConfig::new(players, self.seed, self.tick_rate);
-        let session = match self.scene.take() {
-            Some(source) => session_from_scene::<G>(cfg, &source)?,
-            None => PlaySession::<G>::new(cfg, self.config.take().ok_or_else(|| Error("the app was already run".to_string()))?),
+        let session = match &self.scene {
+            Some(source) => session_from_scene::<G>(cfg, source)?,
+            None => PlaySession::<G>::new(cfg, self.next_config()?),
         };
         // Offline, the app is the "server": it announces every player in tick 1.
         let parts = Parts {
             first: session.simulation().frame().clone(),
-            player_data: std::mem::take(&mut self.player_data),
+            player_data: self.player_data.clone(),
             players,
             local_players: self.local_players,
             seed: self.seed,
             tick_rate: self.tick_rate,
-            bot: self.bot.take().map(|bot| Rc::new(RefCell::new(bot))),
+            bot: self.bot.clone(),
         };
         let bridge = parts.bridge(session, Some(parts.player_data.clone()));
         self.parts = Some(parts);
         Ok(bridge)
+    }
+
+    /// The config of the next game. Only a run with a start menu can have more than one.
+    fn next_config(&mut self) -> Result<G::Config, Error> {
+        let config = match self.copy_config {
+            Some(copy) => self.config.as_ref().map(copy),
+            None => self.config.take(),
+        };
+        config.ok_or_else(|| Error("the app was already run".to_string()))
     }
 
     /// The start data must fit a `Hello`, also offline, so that a game runs the same way in both modes.
@@ -1017,11 +1035,7 @@ impl<G: Game> App<G> {
     fn net_parts(&mut self) -> Result<(u8, G::Config, Option<NetScene>), Error> {
         self.check_player_data()?;
         let scene = self.scene.as_ref().map(NetScene::load::<G>).transpose()?;
-        let config = match self.copy_config {
-            Some(copy) => self.config.as_ref().map(copy),
-            None => self.config.take(),
-        };
-        let config = config.ok_or_else(|| Error("the app was already run".to_string()))?;
+        let config = self.next_config()?;
         Ok((self.players.max(self.local_players), config, scene))
     }
 
@@ -1127,7 +1141,22 @@ impl<G: Game> App<G> {
         Ok(Some(menu))
     }
 
-    fn run_window(mut self, args: Args) -> Result<(), Error> {
+    fn run_window(self, args: Args) -> Result<(), Error> {
+        let mut runner = self.into_runner(args)?;
+        let event_loop = EventLoop::new().map_err(|e| Error(format!("event loop: {e}")))?;
+        event_loop.set_control_flow(ControlFlow::Poll);
+        let ran = event_loop.run_app(&mut runner).map_err(|e| Error(format!("run: {e}")));
+        runner.bridge.warn_unsaved();
+        runner.views.store_audio();
+        if let Err(error) = runner.views.finish_autosave() {
+            eprintln!("the last autosave was not written: {error}");
+        }
+        ran?;
+        runner.error.map_or(Ok(()), |e| Err(Error(e)))
+    }
+
+    /// Everything of the run but its window.
+    fn into_runner(mut self, args: Args) -> Result<Runner<G>, Error> {
         let display = match (self.view.take(), self.view3.take()) {
             (Some(view), None) => Display::D2(Box::new(Display2::new(view))),
             (None, Some(view)) => Display::D3(Box::new(Display3::new(view))),
@@ -1188,20 +1217,13 @@ impl<G: Game> App<G> {
             menu,
             server: None,
         };
-        if runner.menu.is_none() {
+        if runner.menu.is_some() {
+            runner.views.allow_menu();
+        } else {
             let (slot, token) = (runner.args.slot, runner.args.token);
             runner.enter(mode, slot, token)?;
         }
-        let event_loop = EventLoop::new().map_err(|e| Error(format!("event loop: {e}")))?;
-        event_loop.set_control_flow(ControlFlow::Poll);
-        let ran = event_loop.run_app(&mut runner).map_err(|e| Error(format!("run: {e}")));
-        runner.bridge.warn_unsaved();
-        runner.views.store_audio();
-        if let Err(error) = runner.views.finish_autosave() {
-            eprintln!("the last autosave was not written: {error}");
-        }
-        ran?;
-        runner.error.map_or(Ok(()), |e| Err(Error(e)))
+        Ok(runner)
     }
 }
 
@@ -1623,7 +1645,7 @@ struct Runner<G: Game> {
     error: Option<String>,
     /// What the builder set and no run took yet: a choice in the menu starts from it.
     app: App<G>,
-    /// The menu before the game (see [`App::start_menu`]); gone when the game runs.
+    /// See [`App::start_menu`]. It is shown while the bridge is [`Driver::Choosing`].
     menu: Option<StartMenu>,
     /// The server that this window joins or joined, unless it is its own.
     joining_at: Option<String>,
@@ -1694,12 +1716,11 @@ impl<G: Game> Runner<G> {
         let offline = mode == RunMode::Offline;
         match self.enter(mode, None, token) {
             Ok(()) if offline => {
-                self.menu = None;
                 // The key that chose the row is not for the game.
                 self.keys.release_all();
             }
             Ok(()) => {}
-            // The builder gave its parts away: there is no second try.
+            // A game that cannot start on this computer (its level is broken) is not the choice of the player.
             Err(e) if offline => {
                 self.error = Some(e.0);
                 event_loop.exit();
@@ -1713,16 +1734,43 @@ impl<G: Game> Runner<G> {
         }
     }
 
-    /// Escape in the menu or in a join that began there. `false`: there is nothing to go back to.
+    /// Escape in the menu, or in a join or a game that began there. `false`: there is nothing to go back to.
     fn go_back(&mut self) -> bool {
         let Some(menu) = &mut self.menu else { return false };
-        if matches!(self.bridge, Driver::Choosing) {
-            return menu.back();
+        match self.bridge {
+            Driver::Choosing => return menu.back(),
+            Driver::Joining(_) => self.leave_room(),
+            // The views see one more frame, and `leave_game` follows it.
+            _ => return self.views.ask_menu(),
         }
+        true
+    }
+
+    fn leave_room(&mut self) {
         self.bridge = Driver::Choosing;
         // After the bridge left the room.
         self.server = None;
-        true
+    }
+
+    /// From the game to the menu. What only an offline game has goes back to the builder for the next one.
+    fn leave_game(&mut self) {
+        self.views.game_left();
+        self.leave_room();
+        self.parts = None;
+        self.hot.clear();
+        if self.app.hotkeys.is_empty() {
+            self.app.hotkeys = std::mem::take(&mut self.hotkeys);
+        }
+        self.app.leave = self.leave.take().or(self.app.leave.take());
+        self.told_paused = false;
+        self.epoch = None;
+        self.display.reset();
+        if let Some(window) = &self.window {
+            self.capture.release(&**window, &mut self.keys);
+        }
+        if let Some(menu) = &mut self.menu {
+            menu.reopen(&self.keys);
+        }
     }
 
     /// The overlay of a screen without a game.
@@ -1812,6 +1860,10 @@ impl<G: Game> Runner<G> {
         if !self.views.is_empty() {
             self.display.dispatch(&mut self.views, &mut self.bridge, &update);
         }
+        if self.views.take_menu() {
+            self.change_picture();
+            return self.leave_game();
+        }
         self.run_hotkeys();
         self.change_session();
         self.change_picture();
@@ -1870,7 +1922,6 @@ impl<G: Game> Runner<G> {
         if let (Some(addr), Some(menu)) = (&self.joining_at, &mut self.menu) {
             menu.seated(addr, joined.token);
         }
-        self.menu = None;
         if let Some(addr) = &self.joining_at {
             eprintln!(
                 "playing as slot {} of {}. To take the seat again after closing this window: --connect {} --slot {} --token {}",
@@ -2798,5 +2849,141 @@ mod tests {
         avatars.sort_unstable();
         assert_eq!(avatars, [(0, 5), (1, 5), (2, 0)], "three avatars, not six");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Sees a run through the eyes of its views.
+    #[derive(Default)]
+    struct Diary {
+        /// Loads, restarts allowed, saves enabled, a start menu, entity views alive.
+        now: Cell<(u32, bool, bool, bool, i32)>,
+        starts: Cell<u32>,
+    }
+    struct Writes(Rc<Diary>);
+    impl crate::SceneView<Roster> for Writes {
+        fn on_start(&mut self, _ctx: &mut ViewContext<'_, Roster>) {
+            self.0.starts.set(self.0.starts.get() + 1);
+        }
+        fn on_load(&mut self, _ctx: &mut ViewContext<'_, Roster>) {
+            let now = self.0.now.get();
+            self.0.now.set((now.0 + 1, now.1, now.2, now.3, now.4));
+        }
+        fn on_update(&mut self, ctx: &mut ViewContext<'_, Roster>) {
+            let now = self.0.now.get();
+            self.0.now.set((now.0, ctx.can_restart(), ctx.saves_enabled(), ctx.has_start_menu(), now.4));
+        }
+    }
+    struct Alive(Rc<Diary>);
+    impl crate::EntityView<Roster> for Alive {
+        fn on_create(&mut self, _ctx: &mut ViewContext<'_, Roster>, _entity: orr_ecs::Entity) {
+            let now = self.0.now.get();
+            self.0.now.set((now.0, now.1, now.2, now.3, now.4 + 1));
+        }
+        fn on_destroy(&mut self, _ctx: &mut ViewContext<'_, Roster>, _entity: orr_ecs::Entity) {
+            let now = self.0.now.get();
+            self.0.now.set((now.0, now.1, now.2, now.3, now.4 - 1));
+        }
+    }
+    struct Nothing;
+    impl orr_view::Extractor for Nothing {
+        fn extract(&self, _frame: FrameView<'_>, _out: &mut Vec<orr_view::Extracted>) {}
+    }
+    impl View2D for Nothing {
+        fn camera(&self, _frame: FrameView<'_>) -> Camera {
+            Camera::new([0.0, 0.0], 1.0)
+        }
+    }
+
+    /// One frame of views; `true` when the game goes on.
+    fn show(runner: &mut Runner<Roster>) -> bool {
+        let update = runner.bridge.poll_view();
+        runner.views.dispatch(&mut runner.bridge, &update, &[]);
+        if runner.views.take_menu() {
+            runner.leave_game();
+        }
+        !matches!(runner.bridge, Driver::Choosing)
+    }
+
+    #[test]
+    fn the_start_menu_starts_one_game_after_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let diary = Rc::new(Diary::default());
+        let for_views = diary.clone();
+        let mut runner = App::<Roster>::new()
+            .local_players(1)
+            .player_data(Profile { color: 5, _pad: 0 })
+            .players(1)
+            .bot(|_, _| Default::default())
+            .start_menu(StartWords::default())
+            .saves("roster", 1)
+            .save_folder(folder.path())
+            .save_key(KeyCode::F5, "quick")
+            .autosave("auto", Duration::from_secs(600), || Some(String::new()))
+            .on_leave(|| {})
+            .bitmap_font()
+            .input(|_, _| Default::default())
+            .view(Nothing)
+            .scene_view(Writes(diary.clone()))
+            .entity_view::<Avatar>(move || Alive(for_views.clone()))
+            .into_runner(Args::default())
+            .unwrap();
+        assert!(matches!(runner.bridge, Driver::Choosing));
+        assert!(!runner.go_back(), "Escape in the menu closes the window");
+
+        let offline = |runner: &mut Runner<Roster>| {
+            runner.enter(RunMode::Offline, None, 0).unwrap();
+            for _ in 0..5 {
+                runner.bridge.step(1);
+                assert!(show(runner));
+            }
+            assert_eq!((runner.hotkeys.len(), runner.leave.is_some()), (1, true));
+            runner.bridge.snapshot().unwrap().predicted().checksum()
+        };
+        let first = offline(&mut runner);
+        assert_eq!(diary.now.get(), (0, true, true, true, 1));
+        assert!(runner.go_back(), "Escape in the game");
+        assert!(!show(&mut runner));
+        assert_eq!(diary.now.get().4, 0, "the entity views end with the game");
+        let auto = || SaveStore::at(folder.path(), "roster", 1).unwrap().list().unwrap().len();
+        assert_eq!(auto(), 1, "the time since the last autosave is not lost");
+
+        // A hosted game has none of what only an offline one has. Twice: the port and the room are free again.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        for loads in 1..=2 {
+            runner.enter(RunMode::Host { bind: port }, None, 0).unwrap();
+            assert_eq!((runner.hotkeys.len(), runner.leave.is_some(), runner.parts.is_none()), (0, false, true));
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                assert!(Instant::now() < end);
+                std::thread::sleep(Duration::from_millis(5));
+                let Driver::Joining(lobby) = &mut runner.bridge else {
+                    show(&mut runner);
+                    if diary.now.get().4 == 1 {
+                        break;
+                    }
+                    continue;
+                };
+                match lobby.poll() {
+                    Progress::Joined(joined) => runner.take_seat(*joined),
+                    Progress::Failed(reason) => panic!("{reason}"),
+                    Progress::Waiting => {}
+                }
+            }
+            assert_eq!(diary.now.get(), (loads, false, false, true, 1));
+            assert!(runner.go_back());
+            assert!(!show(&mut runner) && runner.server.is_none());
+        }
+        assert_eq!(auto(), 1);
+
+        assert_eq!(offline(&mut runner), first, "the same game from its first frame, with the data of the player");
+        assert_eq!((diary.now.get(), diary.starts.get()), ((3, true, true, true, 1), 1));
+    }
+
+    #[test]
+    fn a_run_from_the_command_line_has_no_menu_to_go_back_to() {
+        let args = Args { ticks: Some(5), ..Args::default() };
+        let app = App::<Roster>::new().start_menu(StartWords::default()).bitmap_font().input(|_, _| Default::default()).view(Nothing);
+        let mut runner = app.into_runner(args).unwrap();
+        assert!(matches!(runner.bridge, Driver::Offline(_)) && !runner.go_back());
+        assert!(show(&mut runner));
     }
 }

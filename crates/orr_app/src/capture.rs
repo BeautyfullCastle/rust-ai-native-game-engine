@@ -110,9 +110,16 @@ impl Capture {
                     }
                 }
             }
-        } else if !wanted && self.held.take().is_some() {
-            pointer.let_go();
+        } else if !wanted {
             // A screen of the game opened: its words can be clicked from a place the player can find.
+            self.release(pointer, keys);
+        }
+    }
+
+    /// The game is over and a screen without it opens: the player needs the pointer there.
+    pub fn release(&mut self, pointer: &impl Pointer, keys: &mut InputContext) {
+        if self.held.take().is_some() {
+            pointer.let_go();
             keys.move_pointer(pointer.center());
         }
     }
