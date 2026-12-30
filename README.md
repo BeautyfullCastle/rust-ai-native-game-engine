@@ -37,7 +37,7 @@ target\release\orr_editor.exe --game yard3d
 
 ### 3. 내 게임 프로젝트 만들기
 
-코드로 만드는 게임 프로젝트는 `orr new`로 시작합니다(기본은 2D, `--template 3d`는 3D). 에디터는 필요 없습니다. 저장소 밖의 새 폴더나 빈 폴더를 줍니다.
+코드로 만드는 게임 프로젝트는 `orr new`로 시작합니다(기본은 2D, `--template 3d`는 3D, `--template coop`은 한 화면이나 네트워크로 둘이 하는 2D). 에디터는 필요 없습니다. 저장소 밖의 새 폴더나 빈 폴더를 줍니다.
 
 ```powershell
 target\release\orr.exe new C:\Games\my_game

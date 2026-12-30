@@ -37,10 +37,18 @@ const TEMPLATES: &[Template] = &[
         icon: include_bytes!("../templates/new_game_3d/icon.png"),
         crates: &["orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"],
     },
+    Template {
+        name: "coop",
+        main_rs: include_str!("../templates/new_game_coop/main.rs"),
+        readme: include_str!("../templates/new_game_coop/README.md"),
+        level: include_str!("../templates/new_game_coop/level.scene.yaml"),
+        icon: include_bytes!("../templates/new_game/icon.png"),
+        crates: &["orr_app", "orr_reflect", "orr_sim"],
+    },
 ];
-/// The pickup sound of both templates: the CC0 one of the tutorial.
+/// The pickup sound of all templates: the CC0 one of the tutorial.
 const PICKUP_WAV: &[u8] = include_bytes!("../../../tutorial/star_pick/assets/pickup.wav");
-/// The music of both templates, CC0: `templates/make_theme_ogg.py` makes it.
+/// The music of all templates, CC0: `templates/make_theme_ogg.py` makes it.
 const THEME_OGG: &[u8] = include_bytes!("../templates/theme.ogg");
 const GITIGNORE: &str = "/target\n/dist\n";
 

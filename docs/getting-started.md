@@ -203,7 +203,7 @@ target\release\orr_editor.exe --game yard3d
 
 ## 5. 내 프로젝트 만들고 실행하기
 
-Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `assets/icon.png`, `assets/pickup.wav`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`를 붙입니다(기본은 `2d`).
+Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `scenes/level.scene.yaml`, `assets/icon.png`, `assets/pickup.wav`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`, 둘이 하는 2D 게임은 `--template coop`을 붙입니다(기본은 `2d`).
 
 ```powershell
 target\release\orr.exe new C:\Games\my_game
@@ -217,13 +217,24 @@ cargo run --profile iterate
 target\release\orr.exe pack C:\Games\my_game
 ```
 
-두 템플릿 모두 P로 멈춥니다. 그 화면에서 R은 처음부터 다시 시작하고([설명](app-saves-audio.md#처음부터-다시-시작)), G는 전체 화면과 그림 품질(3D)을, V는 소리 크기를, C는 [키](app-saves-audio.md#키-바꾸기-화면)를 고르는 화면을 엽니다. 고른 값은 다음 실행에도 남습니다. 키보드 대신 게임패드(왼쪽 스틱이나 십자키, Start로 멈춤)로도 할 수 있습니다. 동전과 보석을 모으면 `assets/pickup.wav`가 납니다. 규칙이 이벤트를 보내고 창이 소리를 내는 방법은 [이벤트 소리](app-saves-audio.md#이벤트-소리)에 있습니다.
+세 템플릿 모두 P로 멈춥니다. 그 화면에서 R은 처음부터 다시 시작하고([설명](app-saves-audio.md#처음부터-다시-시작)), G는 전체 화면과 그림 품질(3D)을, V는 소리 크기를, C는 [키](app-saves-audio.md#키-바꾸기-화면)를 고르는 화면을 엽니다. 고른 값은 다음 실행에도 남습니다. 키보드 대신 게임패드(왼쪽 스틱이나 십자키, Start로 멈춤)로도 할 수 있습니다. 동전과 보석을 모으면 `assets/pickup.wav`가 납니다. 규칙이 이벤트를 보내고 창이 소리를 내는 방법은 [이벤트 소리](app-saves-audio.md#이벤트-소리)에 있습니다.
 
 3D 템플릿은 방향키나 W A S D로 공을 굴려 상자를 밀고 보석 다섯 개를 모으는 3D 물리 게임입니다. 카메라는 공을 따라갑니다. F10은 약한 그래픽을 위해 그림을 단순하게 바꿉니다([그림 품질](app-saves-audio.md#그림-품질)).
 
 ```powershell
 target\release\orr.exe new C:\Games\my_3d_game --template 3d
 ```
+
+협동 템플릿(`coop`)은 둘이 동전을 모아 함께 30점을 채우는 게임입니다. 초록색 큰 동전은 둘이 같이 닿아야 얻습니다. 그냥 실행하면 한 화면에서 W A S D와 방향키(또는 게임패드)로 둘이 하고, 같은 프로그램을 `--host`와 `--connect`로 실행하면 창마다 한 명씩 합니다. 네트워크에서 달라지는 규칙은 없습니다. 연결이 끊긴 플레이어는 회색으로 멈추고, 누구나 새 판을 시작할 수 있습니다.
+
+```powershell
+target\release\orr.exe new C:\Games\our_game --template coop
+cd C:\Games\our_game
+cargo run --profile iterate -- --host                       # 첫 번째 터미널
+cargo run --profile iterate -- --connect 127.0.0.1:7777     # 두 번째 터미널
+```
+
+다른 컴퓨터와 하려면 `--host 0.0.0.0:7777`로 열고 호스트의 주소로 접속합니다. 창은 두 명이 모두 들어온 뒤에 열립니다. 연결은 암호화하지 않으므로 같은 컴퓨터나 믿는 네트워크에서만 씁니다. 이 템플릿에는 저장이 없습니다. 원리는 튜토리얼 [4단계](tutorial/step4-local-server.md)와 [5단계](tutorial/step5-reconnect.md)에 있습니다.
 
 ### 실행 중인 내 게임 보고 고치기
 

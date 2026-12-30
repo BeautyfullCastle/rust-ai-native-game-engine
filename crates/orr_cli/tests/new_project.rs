@@ -118,6 +118,24 @@ fn the_3d_template_writes_a_complete_project() {
 }
 
 #[test]
+fn the_coop_template_writes_a_complete_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = orr(tmp.path(), &["new", "our_game", "--template", "coop"]);
+    assert_eq!(code(&out), 0, "{}", err(&out));
+    let project = tmp.path().join("our_game");
+    let read = |f: &str| fs::read_to_string(project.join(f)).unwrap();
+    let crates: Vec<String> = table(&read("Cargo.toml"), "[dependencies]").iter().map(|l| l.split(' ').next().unwrap().to_string()).collect();
+    assert_eq!(crates, ["bytemuck", "orr_app", "orr_reflect", "orr_sim"]);
+    let main = read("src/main.rs");
+    assert!(main.contains(".title(\"our_game\")") && !main.contains("{{name}}"));
+    assert!(read("README.md").starts_with("# our_game") && !read("README.md").contains("{{name}}"));
+    assert!(read("scenes/level.scene.yaml").contains("Player: { slot: 1"));
+    for file in ["assets/icon.png", "assets/pickup.wav", "assets/theme.ogg", "Cargo.lock", ".gitignore"] {
+        assert!(project.join(file).is_file(), "{file}");
+    }
+}
+
+#[test]
 fn the_default_template_is_2d() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(code(&orr(tmp.path(), &["new", "plain", "--name", "game"])), 0);
@@ -132,7 +150,7 @@ fn an_unknown_template_lists_the_choices_and_creates_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let out = orr(tmp.path(), &["new", "game", "--template", "4d"]);
     assert_eq!(code(&out), 2, "{}", err(&out));
-    assert!(err(&out).contains("unknown template '4d'; choose one of: 2d, 3d"), "{}", err(&out));
+    assert!(err(&out).contains("unknown template '4d'; choose one of: 2d, 3d, coop"), "{}", err(&out));
     assert!(!tmp.path().join("game").exists());
 }
 
@@ -236,7 +254,7 @@ fn the_generated_project_compiles() {
     let tmp = tempfile::tempdir().unwrap();
     // <target>/<profile>/orr
     let target = Path::new(ORR).parent().and_then(Path::parent).unwrap();
-    for template in ["2d", "3d"] {
+    for template in ["2d", "3d", "coop"] {
         let name = format!("game_{template}");
         assert_eq!(code(&orr(tmp.path(), &["new", &name, "--template", template, "--engine", repo().to_str().unwrap()])), 0);
         let status = Command::new(env!("CARGO"))
