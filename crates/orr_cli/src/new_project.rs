@@ -16,6 +16,8 @@ struct Template {
     readme: &'static str,
     level: &'static str,
     icon: &'static [u8],
+    /// The pictures of the game, CC0: `templates/make_pictures.py` makes them.
+    pictures: &'static [(&'static str, &'static [u8])],
     /// The engine crates the game code names.
     crates: &'static [&'static str],
 }
@@ -29,6 +31,10 @@ const TEMPLATES: &[Template] = &[
         readme: include_str!("../templates/new_game/README.md"),
         level: include_str!("../templates/new_game/scenes/level.scene.yaml"),
         icon: include_bytes!("../templates/new_game/icon.png"),
+        pictures: &[
+            ("assets/player.png", include_bytes!("../templates/new_game/player.png")),
+            ("assets/coin.png", include_bytes!("../templates/new_game/coin.png")),
+        ],
         crates: &["orr_app", "orr_reflect", "orr_sim"],
     },
     Template {
@@ -38,6 +44,7 @@ const TEMPLATES: &[Template] = &[
         readme: include_str!("../templates/new_game_3d/README.md"),
         level: include_str!("../templates/new_game_3d/scenes/level.scene.yaml"),
         icon: include_bytes!("../templates/new_game_3d/icon.png"),
+        pictures: &[],
         crates: &["orr_app", "orr_gfx", "orr_physics3d", "orr_reflect", "orr_sim"],
     },
     Template {
@@ -47,6 +54,7 @@ const TEMPLATES: &[Template] = &[
         readme: include_str!("../templates/new_game_coop/README.md"),
         level: include_str!("../templates/new_game_coop/scenes/level.scene.yaml"),
         icon: include_bytes!("../templates/new_game/icon.png"),
+        pictures: &[],
         crates: &["orr_app", "orr_reflect", "orr_sim"],
     },
 ];
@@ -228,6 +236,7 @@ fn project_files(name: &str, engine: &Path, template: &Template) -> Result<Vec<(
         (".gitignore", GITIGNORE.as_bytes().to_vec()),
         ("README.md", template.readme.replace("{{name}}", name).into_bytes()),
     ];
+    files.extend(template.pictures.iter().map(|&(file, png)| (file, png.to_vec())));
     // The engine's lock file makes the project build the dependency versions the engine was built with.
     match fs::read(engine.join("Cargo.lock")) {
         Ok(lock) => files.push(("Cargo.lock", lock)),

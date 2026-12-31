@@ -203,7 +203,7 @@ target\release\orr_editor.exe --game yard3d
 
 ## 5. 내 프로젝트 만들고 실행하기
 
-Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `src/tests.rs`, `scenes/level.scene.yaml`, `assets/icon.png`, `assets/pickup.wav`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`, 둘이 하는 2D 게임은 `--template coop`을 붙입니다(기본은 `2d`).
+Rust 코드로 만드는 게임은 `orr new <폴더>`로 시작합니다. 저장소 밖에 작은 2D 게임 프로젝트(`Cargo.toml`, `src/main.rs`, `src/tests.rs`, `scenes/level.scene.yaml`, `assets/player.png`, `assets/coin.png`, `assets/icon.png`, `assets/pickup.wav`, `.gitignore`, `README.md`, 엔진에서 복사한 `Cargo.lock`)를 만들며, 실행 중인 에디터는 필요 없습니다. 3D 게임은 `--template 3d`, 둘이 하는 2D 게임은 `--template coop`을 붙입니다(기본은 `2d`).
 
 ```powershell
 target\release\orr.exe new C:\Games\my_game
@@ -218,6 +218,27 @@ target\release\orr.exe pack C:\Games\my_game
 ```
 
 세 템플릿 모두 P로 멈춥니다. 그 화면에서 R은 처음부터 다시 시작하고([설명](app-saves-audio.md#처음부터-다시-시작)), G는 전체 화면과 그림 품질(3D)을, V는 소리 크기를, C는 [키](app-saves-audio.md#키-바꾸기-화면)를 고르는 화면을 엽니다. 고른 값은 다음 실행에도 남습니다. 키보드 대신 게임패드(왼쪽 스틱이나 십자키, Start로 멈춤)로도 할 수 있습니다. 동전과 보석을 모으면 `assets/pickup.wav`가 납니다. 규칙이 이벤트를 보내고 창이 소리를 내는 방법은 [이벤트 소리](app-saves-audio.md#이벤트-소리)에 있습니다.
+
+### 2D 게임에 내 그림 쓰기
+
+2D 게임은 PNG 그림을 씁니다. `src/main.rs`의 `App`에 이름을 붙여 등록하고, 뷰의 `Look`에서 그 이름으로 그립니다.
+
+```rust
+App::<Collect>::new()
+    .image_file("player", data_file("assets/player.png"))
+
+// Look::extract에서
+style: Style { shape: Shape::Picture(Picture::new("player")), size: 0.4, half_y: 0.0, color: [1.0; 4] }
+```
+
+- `size`는 폭의 절반, `half_y`는 높이의 절반입니다. `half_y`가 0이면 그림의 비율을 지킵니다. `color`는 그림에 곱하는 색이고, 흰색이면 그림 그대로입니다. 네 번째 값은 불투명도입니다.
+- 한 장에 여러 동작을 나란히 그린 시트는 `.cell(열, 행, 번호)`로 한 칸을 고릅니다. 번호는 왼쪽에서 오른쪽, 위에서 아래로 세고 마지막 다음에는 처음으로 돌아갑니다. `.cell(8, 1, frame.tick() / 6)`은 6틱마다 다음 칸을 보여 줍니다. 게임을 멈추면 그림도 멈추고, 재생에서도 똑같이 움직입니다.
+- `.flip_x(true)`는 좌우를 뒤집습니다. 엔티티가 돌면 그림도 돕니다.
+- 도형과 그림은 뷰가 내보낸 순서와 상관없이 엔티티 번호 순서로 겹칩니다. 바닥처럼 늘 뒤에 있는 그림은 `View2D::backdrop`에 넣습니다.
+- 그림은 줄이거나 늘릴 때 부드럽게 처리합니다. 작은 픽셀 그림을 또렷하게 보이려면 `App`에 `.pixel_art()`를 더합니다(모든 그림에 적용).
+- 한 변은 2048픽셀까지입니다. 파일이 없거나 읽을 수 없으면 게임이 시작할 때 그림 이름과 파일을 알려 주고 멈춥니다. 등록하지 않은 이름을 그리면 자홍색 사각형이 나오고 터미널에 이름이 나옵니다.
+- 파일 없이 실행 파일에 넣으려면 `.image_bytes("player", include_bytes!("player.png"))`를 씁니다.
+- 3D 뷰(`view3d`)와 글자 오버레이에서는 아직 쓸 수 없습니다. 전에 만든 프로젝트에서도 위 줄을 더하면 됩니다.
 
 3D 템플릿은 방향키나 W A S D로 공을 굴려 상자를 밀고 보석 다섯 개를 모으는 3D 물리 게임입니다. 카메라는 공을 따라갑니다. F10은 약한 그래픽을 위해 그림을 단순하게 바꿉니다([그림 품질](app-saves-audio.md#그림-품질)).
 

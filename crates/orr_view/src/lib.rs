@@ -43,7 +43,7 @@ mod math3;
 mod world;
 mod world3;
 
-pub use extract::{fp_to_f32, fp_to_vec2, Extracted, Extractor, InterpMode, Shape, Style};
+pub use extract::{fp_to_f32, fp_to_vec2, Extracted, Extractor, InterpMode, Picture, Shape, Style};
 pub use math::{lerp_angle, Transform2, Vec2};
 pub use extract3::{fp_to_quat, fp_to_transform3, fp_to_vec3, Extracted3, Extractor3, Shape3, Style3};
 pub use math3::{Quat, Transform3, Vec3};

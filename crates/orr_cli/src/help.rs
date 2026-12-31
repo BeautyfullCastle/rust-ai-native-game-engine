@@ -56,7 +56,7 @@ The folder must be new or empty; nothing is overwritten.
 
 Files: Cargo.toml, Cargo.lock (copied from the engine), src/main.rs, src/tests.rs, scenes/level.scene.yaml,
 assets/icon.png (the icon of the window), assets/pickup.wav, assets/theme.ogg (the music),
-.gitignore, README.md.
+assets/player.png and assets/coin.png (the pictures of the 2d game), .gitignore, README.md.
 Then, inside the folder: cargo run --profile iterate; cargo test --profile iterate for the rules; orr pack to share it
 
 Examples:

@@ -47,6 +47,7 @@ use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::screens::Screens;
 use crate::times::{self, Part, StepTimes, Times};
 use crate::start_menu::{self, Choice, StartMenu, StartWords};
+use crate::images::{ImageSource, Images};
 use crate::ogg_vorbis::{clip_from_ogg, is_ogg};
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
@@ -334,6 +335,10 @@ pub struct App<G: Game> {
     font: FontChoice,
     /// Sound files that are read when the run starts.
     sound_files: Vec<(String, SoundSource)>,
+    /// See [`App::image_file`].
+    images: Vec<(String, ImageSource)>,
+    /// See [`App::pixel_art`].
+    pixel_art: bool,
     /// Where the volumes are kept (see [`App::remember_audio`]).
     audio_place: Option<Place>,
     /// Where the keys of the player are kept, and the screens that change them (see [`App::remember_keys`]).
@@ -416,6 +421,8 @@ impl<G: Game> App<G> {
             devices: Vec::new(),
             font: FontChoice::System,
             sound_files: Vec::new(),
+            images: Vec::new(),
+            pixel_art: false,
             audio_place: None,
             keys_place: None,
             mouse_place: None,
@@ -581,6 +588,29 @@ impl<G: Game> App<G> {
     /// A [`crate::SceneView`]: one object for the whole scene. Several are allowed and are called in the order added.
     pub fn scene_view(mut self, view: impl SceneView<G> + 'static) -> Self {
         self.views.scene_view(view);
+        self
+    }
+
+    /// Registers the PNG file `path` under `name` for the 2D view: an entity whose style has the shape
+    /// `Shape::Picture(Picture::new(name))` is drawn with it, and so is a backdrop item. [`crate::Picture::cell`] shows one
+    /// drawing of a sheet. A side has at most 2048 pixels, and the image is filtered when it is drawn larger or
+    /// smaller (see [`App::pixel_art`]).
+    /// The file is read when the run starts (a relative path is relative to the working directory).
+    /// A file that is missing or refused stops the run with an error that names the image and the file.
+    pub fn image_file(mut self, name: &str, path: impl Into<PathBuf>) -> Self {
+        self.images.push((name.to_string(), ImageSource::File(path.into())));
+        self
+    }
+
+    /// Like [`App::image_file`] with the bytes of a PNG file, which the game embeds with `include_bytes!`.
+    pub fn image_bytes(mut self, name: &str, bytes: impl Into<Vec<u8>>) -> Self {
+        self.images.push((name.to_string(), ImageSource::Bytes(bytes.into())));
+        self
+    }
+
+    /// Draws the pixels of all images as sharp squares, without filtering.
+    pub fn pixel_art(mut self) -> Self {
+        self.pixel_art = true;
         self
     }
 
@@ -1191,8 +1221,12 @@ impl<G: Game> App<G> {
 
     /// Everything of the run but its window.
     fn into_runner(mut self, args: Args) -> Result<Runner<G>, Error> {
+        let images = Images::read(std::mem::take(&mut self.images), !self.pixel_art).map_err(Error)?;
         let display = match (self.view.take(), self.view3.take()) {
-            (Some(view), None) => Display::D2(Box::new(Display2::new(view))),
+            (Some(view), None) => Display::D2(Box::new(Display2::new(view, images))),
+            (None, Some(_)) if !images.is_empty() => {
+                return Err(Error("images are drawn by a 2D view: .image_file(..) and .image_bytes(..) do nothing for .view3d(..)".to_string()))
+            }
             (None, Some(view)) => Display::D3(Box::new(Display3::new(view))),
             (None, None) => return Err(Error("no view: call .view(..) for 2D or .view3d(..) for 3D before .run()".to_string())),
             (Some(_), Some(_)) => return Err(Error("both .view(..) and .view3d(..) are set: a run draws in 2D or in 3D, not both".to_string())),
@@ -1386,6 +1420,7 @@ struct Display2 {
     poses: Vec<RenderItem>,
     items: Vec<RenderItem>,
     list: RenderList,
+    images: Images,
     camera: Camera,
     renderer: Option<WindowRenderer<Wgpu>>,
     /// Draws the text of the overlay over the picture; made with the renderer.
@@ -1393,7 +1428,7 @@ struct Display2 {
 }
 
 impl Display2 {
-    fn new(view: Rc<dyn View2D>) -> Self {
+    fn new(view: Rc<dyn View2D>, images: Images) -> Self {
         let view = SharedView(view);
         Self {
             world: ViewWorld::new(view.clone(), ViewConfig::default()),
@@ -1401,6 +1436,7 @@ impl Display2 {
             poses: Vec::new(),
             items: Vec::new(),
             list: RenderList::new(),
+            images,
             camera: Camera::new([0.0, 0.0], 1.0),
             renderer: None,
             text: None,
@@ -1467,7 +1503,8 @@ impl Display {
     fn open(&mut self, window: Arc<Window>, size: (u32, u32), vsync: bool, quality: Quality) -> Result<(), String> {
         match self {
             Display::D2(d) => {
-                let renderer = WindowRenderer::new(window, size, vsync)?;
+                let mut renderer = WindowRenderer::new(window, size, vsync)?;
+                d.images.upload(&mut renderer.renderer);
                 d.text = Some(TextPass::new(renderer.renderer.rhi().clone(), renderer.renderer.format()));
                 d.renderer = Some(renderer);
             }
@@ -1559,6 +1596,9 @@ impl Display {
         match self {
             Display::D2(d) => {
                 d.camera = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list);
+                for name in d.images.new_missing(&d.list) {
+                    eprintln!("no image {name:?}: register it with App::image_file or App::image_bytes. A magenta rectangle is drawn");
+                }
                 overlay.add_to_list(&mut d.list);
                 let d = &mut **d;
                 let (Some(renderer), Some(text)) = (d.renderer.as_mut(), d.text.as_mut()) else { return false };
@@ -2751,6 +2791,15 @@ mod tests {
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&data);
         out
+    }
+
+    #[test]
+    fn a_bad_image_and_images_of_a_3d_view_stop_the_run_with_the_reason() {
+        let refused = |app: App<PhysGame>| app.input(|_, _| Default::default()).bitmap_font().into_runner(Args::default()).err().unwrap().to_string();
+        let missing = refused(physics().view(Nothing).image_file("hero", "no/such/hero.png"));
+        assert!(missing.contains("hero") && missing.contains("no/such/hero.png"), "{missing}");
+        let solid = refused(physics().view3d(crate::Look3D::new()).image_bytes("icon", include_bytes!("../../orr_cli/templates/new_game/icon.png").as_slice()));
+        assert!(solid.contains("2D view"), "{solid}");
     }
 
     #[test]

@@ -6,8 +6,8 @@ use std::time::Duration;
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
     fp_to_f32, solid_quad, Anchor, App, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow,
-    KeyWords, Labels, RenderItem, SaveNotice, SaveWords, SceneView, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2, View2D,
-    ViewContext, Volume,
+    KeyWords, Labels, Picture, RenderItem, SaveNotice, SaveWords, SceneView, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2,
+    View2D, ViewContext, Volume,
 };
 use orr_reflect::{Reflect, TypeRegistry};
 use orr_sim::{fn_systems, fp, ComponentRegistryBuilder, Entity, Frame, Game, PlayerSlot, SimContext, System, FP};
@@ -126,23 +126,26 @@ fn scene_types(types: &mut TypeRegistry) {
 // ---- View: draws the game state and never changes it. f32 is fine here. ----
 
 const FIELD: [f32; 4] = [0.09, 0.10, 0.15, 1.0];
-const PLAYER: [f32; 4] = [0.35, 0.70, 0.95, 1.0];
-const COIN: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
+const COIN: [f32; 4] = [1.0, 0.85, 0.25, 1.0]; // the color of the score
+const AS_PAINTED: [f32; 4] = [1.0; 4]; // another color tints a picture
+const COIN_CELLS: u16 = 8; // drawings side by side in assets/coin.png
 
 struct Look;
 
 impl Extractor for Look {
     fn extract(&self, frame: FrameView<'_>, out: &mut Vec<Extracted>) {
         for (entity, pos) in frame.iter::<Pos>() {
-            let (shape, size, color) = match frame.get::<Coin>(entity) {
-                Some(_) => (Shape::Circle, 0.25, COIN),
-                None => (Shape::Quad, 0.4, PLAYER),
+            // The names are those of `image_file` in `main`. `Shape::Quad` and `Shape::Circle` need no image.
+            let (picture, size) = match frame.get::<Coin>(entity) {
+                // The next drawing every 6 ticks. The coin stops with the game, because the tick does.
+                Some(_) => (Picture::new("coin").cell(COIN_CELLS, 1, frame.tick() / 6), 0.27),
+                None => (Picture::new("player"), 0.42),
             };
             out.push(Extracted {
                 entity,
                 transform: Transform2::new(Vec2::new(fp_to_f32(pos.x), fp_to_f32(pos.y)), 0.0),
                 mode: InterpMode::Prediction, // smooth movement between two ticks
-                style: Style { shape, size, half_y: 0.0, color },
+                style: Style { shape: Shape::Picture(picture), size, half_y: 0.0, color: AS_PAINTED }, // `size` is half the width
             });
         }
     }
@@ -256,6 +259,8 @@ fn main() -> Result<(), orr_app::Error> {
         })
         .input(move |keys, _slot| for_input.input(keys, read_input))
         .view(Look)
+        .image_file("player", data_file("assets/player.png"))
+        .image_file("coin", data_file("assets/coin.png"))
         .remember_keys("{{name}}", &screens) // the keys the player chose, for the next run
         .scene_view(Hud(screens))
         .saves("{{name}}", SAVE_VERSION)
