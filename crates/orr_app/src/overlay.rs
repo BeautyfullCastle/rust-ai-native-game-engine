@@ -18,6 +18,7 @@ use orr_render::{Material, RenderList, RenderList3D, Renderer};
 use crate::effects::Dot;
 use crate::font::FontHandle;
 use crate::glyphs::GlyphPass;
+use crate::mouse::Eye;
 use crate::typeset::{wrap, Align, Anchor, Face, ScreenRect};
 
 /// Pixel width of the lines of the overlay.
@@ -30,6 +31,17 @@ const DOT_GLOW: f32 = 0.6;
 pub struct TextItem {
     /// Top left corner in pixels from the top left corner of the window.
     pub pos: [f32; 2],
+    /// Height of a capital letter in pixels.
+    pub size: f32,
+    pub color: [f32; 4],
+    pub text: String,
+}
+
+/// A piece of text over a place in the world (see [`Overlay::label3`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelItem {
+    /// The place in the world that the text stands on. A 2D run uses `x` and `y`.
+    pub at: [f32; 3],
     /// Height of a capital letter in pixels.
     pub size: f32,
     pub color: [f32; 4],
@@ -58,6 +70,7 @@ pub struct RectItem {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overlay {
     texts: Vec<TextItem>,
+    labels: Vec<LabelItem>,
     lines: Vec<LineItem>,
     rects: Vec<RectItem>,
     panels: Vec<(ScreenRect, [f32; 4])>,
@@ -96,11 +109,45 @@ impl Overlay {
     /// left edge at `pos[0]`. `size` is the height of a capital letter in pixels (7 pixels is the
     /// bitmap font's own size). One line: use [`Overlay::text_box`] for wrapping.
     pub fn text(&mut self, pos: [f32; 2], size: f32, color: [f32; 4], text: &str) {
-        if size > 0.0 && size.is_finite() && !text.is_empty() {
+        if self.can_write(size, text) {
+            self.texts.push(TextItem { pos, size, color, text: text.to_string() });
+        }
+    }
+
+    /// Whether there is anything to write. Reports the characters that the font lacks.
+    fn can_write(&mut self, size: f32, text: &str) -> bool {
+        let writes = size > 0.0 && size.is_finite() && !text.is_empty();
+        if writes {
             for c in new_missing(text, self.font.as_ref(), &mut self.missing) {
                 eprintln!("overlay text: the font has no glyph for {c:?} (U+{:04X}); it is drawn as a box", u32::from(c));
             }
-            self.texts.push(TextItem { pos, size, color, text: text.to_string() });
+        }
+        writes
+    }
+
+    /// One line of text over a place in the world: a name over a player, the health of an enemy. It stands on the
+    /// point `at`, centered, and follows the camera. `size` is the height of a capital letter in pixels, so the text
+    /// is equally large near and far; multiply it with [`Overlay::ui_scale`]. In an entity view take the place from
+    /// the `pose`, which moves smoothly between two ticks:
+    ///
+    /// ```
+    /// # use orr_app::{Overlay, Transform2};
+    /// # fn on_update(draw: &mut Overlay, pose: Transform2) {
+    /// draw.label([pose.pos.x, pose.pos.y + 0.6], 16.0, [1.0; 4], "P1");
+    /// # }
+    /// ```
+    ///
+    /// Labels lie over the shapes of the world and under all panels and texts, so a menu with a
+    /// panel behind it covers them.
+    pub fn label(&mut self, at: [f32; 2], size: f32, color: [f32; 4], text: &str) {
+        self.label3([at[0], at[1], 0.0], size, color, text);
+    }
+
+    /// The same for a point in space. Nothing hides the text, not even a wall in front of the point. A point behind
+    /// the camera has no label.
+    pub fn label3(&mut self, at: [f32; 3], size: f32, color: [f32; 4], text: &str) {
+        if at.iter().all(|n| n.is_finite()) && self.can_write(size, text) {
+            self.labels.push(LabelItem { at, size, color, text: text.to_string() });
         }
     }
 
@@ -223,6 +270,20 @@ impl Overlay {
         &self.texts
     }
 
+    pub fn labels(&self) -> &[LabelItem] {
+        &self.labels
+    }
+
+    /// The labels as texts of a picture of `size` pixels that `eye` sees.
+    fn placed_labels(&self, eye: &Eye, size: (u32, u32)) -> Vec<TextItem> {
+        let place = |label: &LabelItem| {
+            let [x, y] = eye.screen_of(label.at, size)?;
+            let [width, height] = self.measure(&label.text, label.size);
+            Some(TextItem { pos: [x - width * 0.5, y - height], size: label.size, color: label.color, text: label.text.clone() })
+        };
+        self.labels.iter().filter_map(place).collect()
+    }
+
     pub fn lines(&self) -> &[LineItem] {
         &self.lines
     }
@@ -245,11 +306,12 @@ impl Overlay {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.dots.is_empty() && self.texts.is_empty() && self.panels.is_empty() && self.lines.is_empty() && self.rects.is_empty()
+        self.dots.is_empty() && self.texts.is_empty() && self.labels.is_empty() && self.panels.is_empty() && self.lines.is_empty() && self.rects.is_empty()
     }
 
     pub(crate) fn clear(&mut self) {
         self.texts.clear();
+        self.labels.clear();
         self.lines.clear();
         self.rects.clear();
         self.panels.clear();
@@ -296,16 +358,17 @@ impl Overlay {
         }
     }
 
-    /// Adds the text as quads of a draw list for a picture of `size` pixels, to be drawn with
-    /// `orr_render::text::pixel_camera(size)`.
-    pub(crate) fn fill_text_list(&self, list: &mut RenderList, size: (u32, u32)) {
-        for item in &self.texts {
-            draw_text_marked(list, size.1 as f32, item.pos[0], item.pos[1], item.size / GLYPH_H as f32, &item.text, item.color);
-        }
+}
+
+/// Adds `texts` as quads of the bitmap font to a draw list for a picture of `size` pixels, to be drawn with
+/// `orr_render::text::pixel_camera(size)`.
+fn fill_text_list(texts: &[TextItem], list: &mut RenderList, size: (u32, u32)) {
+    for item in texts {
+        draw_text_marked(list, size.1 as f32, item.pos[0], item.pos[1], item.size / GLYPH_H as f32, &item.text, item.color);
     }
 }
 
-/// Draws the panels and the text of an [`Overlay`] over a picture that is already drawn.
+/// Draws the labels, the panels and the text of an [`Overlay`] over a picture that is already drawn.
 pub(crate) struct TextPass {
     renderer: Renderer<Wgpu>,
     list: RenderList,
@@ -317,21 +380,31 @@ impl TextPass {
         Self { glyphs: GlyphPass::new(rhi.clone(), format), renderer: Renderer::new(rhi, format), list: RenderList::new() }
     }
 
-    /// Draws the panels, then the text of `overlay` into `view` (`size` pixels) and keeps what is there: textured
-    /// glyphs when the overlay has a font, else the quads of the 5x7 bitmap font.
-    pub(crate) fn draw(&mut self, view: &<Wgpu as Rhi>::TextureView, size: (u32, u32), overlay: &Overlay) {
+    /// Draws the labels of the world that `eye` sees, then the panels, then the text of `overlay` into `view` (`size`
+    /// pixels) and keeps what is there.
+    pub(crate) fn draw(&mut self, view: &<Wgpu as Rhi>::TextureView, size: (u32, u32), overlay: &Overlay, eye: &Eye) {
         self.list.clear();
+        let labels = overlay.placed_labels(eye, size);
+        if !labels.is_empty() {
+            self.write(view, size, &labels, overlay.font());
+        }
         overlay.fill_panel_list(&mut self.list, size);
-        if overlay.font().is_none() {
-            overlay.fill_text_list(&mut self.list, size);
+        self.write(view, size, &overlay.texts, overlay.font());
+    }
+
+    /// Draws what is in the list and `texts` over it: textured glyphs with a font, else the quads of the 5x7 bitmap font.
+    fn write(&mut self, view: &<Wgpu as Rhi>::TextureView, size: (u32, u32), texts: &[TextItem], font: Option<&FontHandle>) {
+        if font.is_none() {
+            fill_text_list(texts, &mut self.list, size);
         }
         if !self.list.is_empty() {
             let clear = self.renderer.clear.take();
             self.renderer.draw(view, size, &self.list, &pixel_camera(size));
             self.renderer.clear = clear;
+            self.list.clear();
         }
-        if let Some(font) = overlay.font() {
-            self.glyphs.draw(view, size, overlay, font);
+        if let Some(font) = font {
+            self.glyphs.draw(view, size, texts, font);
         }
     }
 }
@@ -364,6 +437,61 @@ mod tests {
     }
 
     #[test]
+    fn a_label_stands_on_its_point_in_2d_and_in_3d_and_one_behind_the_camera_is_left_out() {
+        // The bitmap font at 7 pixels: every character takes 6 pixels, so "ABC" takes 18.
+        let mut overlay = Overlay::default();
+        overlay.label([1.0, 0.5], 7.0, WHITE, "ABC");
+        overlay.label([f32::NAN, 0.0], 7.0, WHITE, "ABC");
+        overlay.label([0.0; 2], 0.0, WHITE, "ABC");
+        overlay.label([0.0; 2], 7.0, WHITE, "");
+        assert!(!overlay.is_empty());
+        assert_eq!(overlay.labels().len(), 1, "no label without a place, a size or a text");
+        // 100 pixels for 2 units: the point (1, 0.5) is at (150, 25) of a picture 200 pixels wide and 100 high.
+        let flat = Eye::D2(orr_render::Camera::new([0.0; 2], 1.0));
+        assert_eq!(overlay.placed_labels(&flat, (200, 100))[0].pos, [141.0, 18.0]);
+        assert_eq!(overlay.placed_labels(&flat, (400, 200))[0].pos, [291.0, 43.0], "another picture, another place");
+
+        overlay.clear();
+        assert!(overlay.is_empty());
+        overlay.label3([0.0, 0.0, -5.0], 7.0, WHITE, "ABC");
+        overlay.label3([0.0, 0.0, 5.0], 7.0, WHITE, "BACK");
+        let space = Eye::D3(orr_render::Camera3D::perspective([0.0; 3], [0.0, 0.0, -1.0], 60.0));
+        let placed = overlay.placed_labels(&space, (200, 100));
+        assert_eq!(placed.iter().map(|item| item.text.as_str()).collect::<Vec<_>>(), ["ABC"]);
+        assert!((placed[0].pos[0] - 91.0).abs() < 0.01 && (placed[0].pos[1] - 43.0).abs() < 0.01, "{:?}", placed[0].pos);
+    }
+
+    #[test]
+    fn a_label_is_over_the_shapes_and_under_the_panels() {
+        let Ok(rhi) = Wgpu::headless(orr_render::orr_rhi::WgpuOptions::default()) else {
+            eprintln!("no GPU adapter: the label check is skipped");
+            return;
+        };
+        let format = TextureFormat::Rgba8UnormSrgb;
+        for font in [None, crate::font::system_font()] {
+            let mut overlay = Overlay::default();
+            overlay.set_font(font);
+            overlay.label([-0.5, 0.0], 14.0, [0.0, 1.0, 0.0, 1.0], "HH");
+            overlay.label([0.5, 0.0], 14.0, [0.0, 1.0, 0.0, 1.0], "HH");
+            overlay.panel(ScreenRect::new(50.0, 0.0, 50.0, 100.0), [1.0, 0.0, 0.0, 1.0]);
+            overlay.text([60.0, 80.0], 14.0, [0.0, 0.0, 1.0, 1.0], "HH");
+            let mut scene = RenderList::new();
+            scene.quad([0.0; 2], [1.0; 2], 0.0, WHITE);
+            let (mut renderer, mut text) = (Renderer::new(rhi.clone(), format), TextPass::new(rhi.clone(), format));
+            let camera = orr_render::Camera::new([0.0; 2], 1.0);
+            let pixels = crate::shot::render_rgba(&mut renderer, &mut text, &overlay, &scene, &camera, (100, 100));
+            let found = |wanted: [bool; 3]| {
+                let hit = |i: &usize| (0..3).all(|c| if wanted[c] { pixels[i * 4 + c] > 200 } else { pixels[i * 4 + c] < 60 });
+                (0..100 * 100).filter(hit).map(|i| (i % 100, i / 100)).collect::<Vec<_>>()
+            };
+            let green = found([false, true, false]);
+            assert!(!green.is_empty(), "the label is over the white square");
+            assert!(green.iter().all(|&(x, y)| (10..40).contains(&x) && (35..=50).contains(&y)), "it stands on (25, 50), and the panel hides the other one: {green:?}");
+            assert!(!found([false, false, true]).is_empty(), "the text is over the panel");
+        }
+    }
+
+    #[test]
     fn a_character_without_a_glyph_is_recorded_once_and_the_text_is_kept() {
         let mut known = BTreeSet::new();
         assert_eq!(new_missing("SCORE 가가 ~", None, &mut known), vec!['가', '~']);
@@ -382,7 +510,7 @@ mod tests {
         let mut overlay = Overlay::default();
         overlay.text([0.0, 0.0], 7.0, WHITE, "가");
         let mut list = RenderList::new();
-        overlay.fill_text_list(&mut list, (100, 100));
+        fill_text_list(overlay.texts(), &mut list, (100, 100));
         assert!(!list.is_empty(), "the box is visible");
     }
 
@@ -400,7 +528,7 @@ mod tests {
         overlay.text([10.0, 20.0], 14.0, WHITE, "SCORE 12");
         overlay.text([0.0, 0.0], 14.0, WHITE, "   ");
         let mut list = RenderList::new();
-        overlay.fill_text_list(&mut list, (200, 100));
+        fill_text_list(overlay.texts(), &mut list, (200, 100));
         assert!(!list.shapes.is_empty());
         let [w, h] = text_size("SCORE 12", 14.0);
         for quad in &list.shapes {

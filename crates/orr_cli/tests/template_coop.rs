@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use game::{Coin, Hud, Move, Picked, Player, Pos, Restart, Together, GOAL};
-use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, Screen, Screens, Views};
+use game::{Coin, Hud, Move, NameTag, Picked, Player, Pos, Restart, Together, GOAL};
+use orr_app::{Action, InputContext, Overlay, PadAxis, PadEvent, RenderItem, Screen, Screens, Shape, Style, Transform2, Vec2, Views};
 use orr_bridge::{Bridge, BridgeConfig, BridgeEvent, InProc, Lifecycle, PlayConfig, PlayHost, PlaySession};
 use orr_proto::netsim::{LinkParams, PathParams};
 use orr_reflect::{Scene, TypeRegistry};
@@ -166,6 +166,23 @@ fn the_win_screen_comes_with_the_points_and_goes_with_a_new_round() {
     show(&mut run, &mut views, 3);
     assert_eq!(screens.screen(), Screen::Playing);
     assert_eq!(run.snapshot().unwrap().verified().unwrap().iter::<Player>().map(|(_, player)| player.points).sum::<u32>(), 0);
+}
+
+#[test]
+fn a_name_stands_over_each_player_where_the_player_is_drawn() {
+    let (mut run, _, _) = window(&game::screens(), |_| {});
+    let mut views = Views::<Together>::new();
+    views.entity_view::<Player>(NameTag::default);
+    run.step(1);
+    let update = run.poll_view();
+    // Drawn between two ticks: not where the frame says.
+    let style = Style { shape: Shape::Quad, size: 0.4, half_y: 0.0, color: [1.0; 4] };
+    let drawn_at = |(i, (entity, ..)): (usize, &(Entity, Player, Pos))| RenderItem { entity: *entity, transform: Transform2::new(Vec2::new(i as f32 + 0.25, 1.0), 0.0), style };
+    let poses: Vec<RenderItem> = players(start().frame()).iter().enumerate().map(drawn_at).collect();
+    views.dispatch(&mut run, &update, &poses);
+    let mut names: Vec<_> = views.overlay().labels().iter().map(|label| (label.text.as_str(), label.at)).collect();
+    names.sort_by_key(|(name, _)| *name);
+    assert_eq!(names, [("P2", [1.25, 1.5, 0.0]), ("YOU", [0.25, 1.5, 0.0])], "this window has player 1 only");
 }
 
 #[test]

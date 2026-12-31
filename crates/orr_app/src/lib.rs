@@ -75,7 +75,7 @@ pub use wav::{clip_from_wav, WavError, MAX_WAV_BYTES};
 pub use orr_audio::{AudioConfig, Bus, Clip, Listener, OfflineAudio};
 pub use font::{system_font, system_font_candidates, Font, FontError, FontHandle};
 pub use typeset::{Align, Anchor, ScreenRect};
-pub use overlay::{text_size, LineItem, Overlay, RectItem, TextItem};
+pub use overlay::{text_size, LabelItem, LineItem, Overlay, RectItem, TextItem};
 pub use gamepad::{PadAxis, PadButton, PadEvent, DEADZONE, MAX_PADS, PRESS};
 pub use input::{Device, InputContext, KeyLayout, Stick};
 pub use key_menu::{button_label, key_label, mouse_label, KeyRow, KeyWords};

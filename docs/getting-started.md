@@ -272,6 +272,32 @@ cargo run --profile iterate -- --connect 127.0.0.1:7777     # 두 번째 터미�
 
 메뉴로 연 게임은 같은 네트워크의 다른 컴퓨터도 7777 포트로 들어올 수 있습니다(호스트의 방화벽이 허용해야 합니다. 접속은 TCP, 게임 찾기는 UDP입니다). 명령줄에서는 `--host 0.0.0.0:7777`로 열고 호스트의 주소로 접속합니다. 창은 바로 열리고, 상대가 들어올 때까지 기다린다는 안내와 상대가 접속할 주소를 보여 줍니다(네트워크가 여러 개인 컴퓨터에서는 다른 주소가 나올 수 있습니다). Escape로 그만두거나 메뉴로 돌아갑니다. 연결은 암호화하지 않으므로 같은 컴퓨터나 믿는 네트워크에서만 씁니다. 이 템플릿에는 저장이 없습니다. 원리는 튜토리얼 [4단계](tutorial/step4-local-server.md)와 [5단계](tutorial/step5-reconnect.md)에 있습니다.
 
+### 캐릭터 위에 이름과 체력 쓰기
+
+`ctx.draw().label([x, y], 크기, 색, "글")`은 게임 세계의 한 점 위에 글자를 가운데로 맞춰 씁니다. 카메라가 움직이면 같이 움직입니다. 3D는 `label3([x, y, z], ..)`입니다. 뷰에서 매 프레임 부릅니다.
+
+```rust
+#[derive(Default)]
+struct NameTag;
+
+impl EntityView<Together> for NameTag {
+    fn on_update(&mut self, ctx: &mut ViewContext<'_, Together>, entity: Entity, pose: Option<Transform2>) {
+        let (Some(pose), Some(player)) = (pose, ctx.predicted().get::<Player>(entity).copied()) else { return };
+        let size = 14.0 * ctx.ui_scale();
+        ctx.draw().label([pose.pos.x, pose.pos.y + 0.5], size, [1.0; 4], &format!("P{}", player.slot + 1));
+    }
+}
+
+// main에서: .entity_view::<Player>(NameTag::default)
+```
+
+- 자리는 `pose`에서 얻습니다. 프레임의 위치를 쓰면 틱 사이에서 그림과 글자가 어긋납니다. 3D 게임은 `on_update3`을 씁니다.
+- 크기는 대문자 높이(픽셀)입니다. 멀리 있어도 작아지지 않습니다.
+- 물체보다 위에, `panel`과 화면 글자보다 아래에 그립니다. 배경을 어둡게 덮는 설정 화면은 글자를 가리지만, 배경이 없는 일시정지 화면에서는 물체처럼 비쳐 보입니다. 3D에서는 벽 뒤에 있는 점의 글자도 보이고, 카메라 뒤에 있는 점의 글자는 나오지 않습니다.
+- 한 줄만 되고, 글자끼리 겹쳐도 비켜 주지 않습니다.
+
+`orr new --template coop` 게임이 이것으로 플레이어 위에 `P1`, `P2`를 쓰고, 네트워크에서는 자기 캐릭터에 `YOU`를 씁니다.
+
 ### 규칙 시험하기
 
 ```powershell

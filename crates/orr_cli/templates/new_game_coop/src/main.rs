@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, solid_quad, Align, App, Burst, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
+    fp_to_f32, solid_quad, Align, App, Burst, Bus, Camera, EntityView, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
     Labels, Overlay, RenderItem, SceneView, Screen, ScreenRect, Screens, Shape, SoundRow, SoundWords, StartWords, Style, Transform2,
     Vec2, View2D, ViewContext, Volume,
 };
@@ -259,6 +259,21 @@ impl View2D for Look {
     }
 }
 
+/// The name over a player. There is one view for each entity with a `Player`.
+#[derive(Default)]
+pub struct NameTag;
+
+impl EntityView<Together> for NameTag {
+    /// `pose` is where the player is drawn, between two ticks.
+    fn on_update(&mut self, ctx: &mut ViewContext<'_, Together>, entity: Entity, pose: Option<Transform2>) {
+        let (Some(pose), Some(player)) = (pose, ctx.predicted().get::<Player>(entity).copied()) else { return };
+        let alone = ctx.local_players().len() == 1;
+        let name = if alone && ctx.is_local(PlayerSlot(player.slot as u8)) { "YOU".to_string() } else { format!("P{}", player.slot + 1) };
+        let size = 14.0 * ctx.ui_scale();
+        ctx.draw().label([pose.pos.x, pose.pos.y + 0.5], size, color_of(&player), &name);
+    }
+}
+
 /// The points in the top left corner, and the pause and win screens.
 pub struct Hud {
     screens: Screens,
@@ -420,6 +435,7 @@ fn main() -> Result<(), orr_app::Error> {
         })
         .input(move |keys, slot| for_input.input(keys, |keys| read_input(keys, slot, alone.get())))
         .view(Look)
+        .entity_view::<Player>(NameTag::default) // the names over the players
         .remember_keys("{{name}}", &screens) // the keys the players chose, for the next run
         .scene_view(Hud::new(screens, for_hud))
         .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
