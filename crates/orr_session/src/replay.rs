@@ -642,13 +642,7 @@ impl<G: Game> ReplayReader<G> {
         let mut sim = Simulation::<G>::new(config, self.header.tick_rate, self.header.seed);
         let mut from = 0;
         if let Some(key) = self.nearest_keyframe(tick) {
-            let frame = Frame::from_bytes(sim.registry().clone(), &self.keyframes[&key])
-                .map_err(|source| ReplayError::BadKeyframe { tick: key, source })?;
-            if frame.tick() != key {
-                let source = FrameDecodeError::Corrupt("keyframe frame tick differs from its recorded tick");
-                return Err(ReplayError::BadKeyframe { tick: key, source });
-            }
-            sim.restore(&frame);
+            restore_keyframe(&mut sim, key, &self.keyframes[&key])?;
             from = key;
         }
         // Walk recorded ticks only: `last_tick` comes from the file, so a
@@ -659,6 +653,17 @@ impl<G: Game> ReplayReader<G> {
             }
         }
         Ok(sim)
+    }
+
+    /// Builds a [`Simulation`] at the first frame of the recording, before
+    /// its first input. `None` when the file has no first frame, because then
+    /// only `Game::setup` with the config of that game can make it. A
+    /// [`crate::PlaySession`] always records one.
+    pub fn start(&self) -> Result<Option<Simulation<G>>, ReplayError> {
+        let Some((&tick, bytes)) = self.keyframes.range(..self.first_tick).next() else { return Ok(None) };
+        let mut sim = Simulation::<G>::with_setup(self.header.tick_rate, self.header.seed, 0, |_| {});
+        restore_keyframe(&mut sim, tick, bytes)?;
+        Ok(Some(sim))
     }
 
     /// Copies the whole recording into a [`ReplayWriter`], so a session can
@@ -868,6 +873,17 @@ pub(crate) fn check_build_hash(header: &ReplayHeader, build_id: u64) -> Result<(
     if expected_hash != 0 && header.build_hash != 0 && expected_hash != header.build_hash {
         return Err(ReplayError::BuildHashMismatch { header: header.build_hash, expected: expected_hash });
     }
+    Ok(())
+}
+
+/// Puts `sim` at the snapshot that a recording holds for `tick`.
+pub(crate) fn restore_keyframe<G: Game>(sim: &mut Simulation<G>, tick: u64, bytes: &[u8]) -> Result<(), ReplayError> {
+    let bad = |source| ReplayError::BadKeyframe { tick, source };
+    let frame = Frame::from_bytes(sim.registry().clone(), bytes).map_err(bad)?;
+    if frame.tick() != tick {
+        return Err(bad(FrameDecodeError::Corrupt("keyframe frame tick differs from its recorded tick")));
+    }
+    sim.restore(&frame);
     Ok(())
 }
 

@@ -270,6 +270,21 @@ cargo run --profile iterate -- --replay bug.orrp      # 같은 플레이를 창�
 cargo run --profile iterate -- --replay bug.orrp --ticks 600   # 600틱까지 바로 가서 멈춥니다
 ```
 
+기록한 플레이는 그대로 규칙 시험이 됩니다. 파일을 `src/`에 두고 `src/tests.rs`에서 돌리면, 규칙을 고칠 때까지 실패하고 고친 뒤에는 같은 버그가 돌아오는지 지킵니다.
+
+```rust
+#[test]
+fn the_coin_at_the_edge_can_be_taken() {
+    let mut game = RulesTest::<Collect>::from_recording(include_bytes!("bug.orrp"));
+    game.run(game.recorded_ticks());                 // 기록 끝까지. 숫자를 넣으면 그만큼만
+    let (_, score) = game.frame().iter::<Score>().next().unwrap(); // 기록에는 이름이 없어 컴포넌트로 찾는다
+    assert_eq!(score.points, 3);
+}
+```
+
+- 기록이 남은 동안 `hold`, `send`, `signal`은 거절합니다. 끝난 뒤에는 플레이어가 마지막에 누르던 것을 계속 누르고 있고, 다른 시험처럼 이어 갑니다. 규칙이 패닉으로 죽은 기록이면 시험도 그 틱에서 같은 패닉으로 실패합니다.
+- 컴포넌트, 입력, 명령의 모양을 바꾸면 시험이 이유를 말하며 멈춥니다. 다시 플레이해 기록하거나, 같은 상황을 `edit`로 만드는 시험으로 바꿉니다. 오래 둘 시험은 `edit`로 쓰는 편이 낫습니다.
+
 - 파일에는 첫 상태와 틱마다의 입력이 들어갑니다. 재생은 지금 코드의 규칙을 그 입력으로 다시 돌리는 것이라, 디버거를 붙이거나 출력을 넣고 같은 순간을 몇 번이든 볼 수 있습니다.
 - 규칙이 패닉으로 죽어도 그 틱까지 기록되고, 재생하면 같은 틱에서 죽습니다. 강제 종료나 스택 넘침으로 죽은 플레이는 남지 않습니다.
 - 규칙을 고친 뒤 재생하면 창 제목과 터미널이 처음 달라진 틱을 알려 줍니다. 고친 적이 없는데 달라지면 규칙이 게임 상태 밖의 것을 쓰는 것입니다([규칙 시험하기](#규칙-시험하기)의 `check_replay`).

@@ -320,13 +320,7 @@ impl<G: Game> PlaySession<G> {
             Some(k) => {
                 let mut sim = Simulation::<G>::with_setup(h.tick_rate, h.seed, build_id, |_| {});
                 let bytes = writer.keyframe(k).ok_or(ReplayError::Truncated)?;
-                let frame = Frame::from_bytes(sim.registry().clone(), bytes)
-                    .map_err(|source| ReplayError::BadKeyframe { tick: k, source })?;
-                if frame.tick() != k {
-                    let source = FrameDecodeError::Corrupt("keyframe frame tick differs from its recorded tick");
-                    return Err(ReplayError::BadKeyframe { tick: k, source });
-                }
-                sim.restore(&frame);
+                crate::replay::restore_keyframe(&mut sim, k, bytes)?;
                 (sim, k)
             }
             None if first <= 1 => (Simulation::<G>::with_build_id(config, h.tick_rate, h.seed, build_id), 0),
