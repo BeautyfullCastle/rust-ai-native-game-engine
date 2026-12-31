@@ -5,6 +5,7 @@
 use std::marker::PhantomData;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use orr_bridge::{Bridge, BridgeError, BridgeEvent, PlayerSlot, Snapshot};
@@ -13,6 +14,7 @@ use orr_sim::Game;
 
 use crate::net::{join, Join, Joined, NetScene, Stage, Watch};
 use crate::overlay::Overlay;
+use crate::times::StepTimes;
 use crate::typeset::{Align, ScreenRect};
 
 /// How long a window that closes waits for its unfinished join, so that the server hears that it left.
@@ -81,7 +83,7 @@ pub(crate) struct Lobby<G: Game> {
 
 impl<G: Game> Lobby<G> {
     /// `hosted`: where the server of this process listens; `None` for `--connect`.
-    pub(crate) fn start(to: Join, hosted: Option<SocketAddr>, config: G::Config, scene: Option<NetScene>, tape: Option<Tape<G>>, words: JoinWords) -> Result<Self, String> {
+    pub(crate) fn start(to: Join, hosted: Option<SocketAddr>, config: G::Config, scene: Option<NetScene>, tape: Option<Tape<G>>, steps: Option<Arc<StepTimes>>, words: JoinWords) -> Result<Self, String> {
         let invite = hosted.map(|addr| reachable(addr).to_string());
         let address = match (&invite, hosted) {
             (Some(invite), Some(addr)) if addr.ip().is_loopback() => words.host_here.replace("{address}", invite),
@@ -95,7 +97,7 @@ impl<G: Game> Lobby<G> {
             .name("orr-join".to_string())
             .spawn(move || {
                 // Nobody listens any more when the window closed: the bridge is dropped and leaves the room.
-                let _ = tell.send(join::<G>(to, config, scene, tape, &watched));
+                let _ = tell.send(join::<G>(to, config, scene, tape, steps, &watched));
             })
             .map_err(|e| format!("start the join thread: {e}"))?;
         Ok(Self { result, watch, failure: None, words, address, invite: invite.map(|invite| (invite, false)) })
@@ -232,7 +234,7 @@ mod tests {
     }
 
     fn enter(addr: String, slot: Option<u8>, hosted: Option<SocketAddr>) -> Lobby<Roster> {
-        Lobby::start(Join { addr, slot, token: 0, player_data: Vec::new() }, hosted, (), None, None, JoinWords::default()).unwrap()
+        Lobby::start(Join { addr, slot, token: 0, player_data: Vec::new() }, hosted, (), None, None, None, JoinWords::default()).unwrap()
     }
 
     fn shown(lobby: &Lobby<Roster>) -> String {

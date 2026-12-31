@@ -14,8 +14,9 @@ editor's Profiler tab and the ERP method `sim.profile` read the same numbers.
 - The host keeps the last 120 ticks. Each row has the last, average, 95th percentile (nearest rank)
   and maximum time in microseconds. Share is the system's average divided by the average tick.
   Shares add up to less than 100 percent because the tick has some work outside the systems.
-- System names come from `System::name()`. Systems built with `fn_systems` all report the function
-  type as their name. Rows keep their schedule position, so they stay separate.
+- System names come from `System::name()`. The macro `fn_systems![move_player, collect_coins]` gives each
+  system the name of its function. With the function `fn_systems([..])` all of them report the function
+  type. Rows keep their schedule position, so they stay separate.
 
 Profiling is off until a client switches it on, and it stays on until a client switches it off or
 the host exits. Switching it on clears the old samples. Switching it off keeps them readable.
@@ -62,6 +63,8 @@ The result is `{ enabled, ticks, tick, systems, recent_tick_us }`, with `systems
 ## Not measured
 
 - GPU time and rendering.
-- The game window of `orr_app`, which does not run an ERP host.
+- The game window of `orr_app` in this report. `--times` of the game shows its pictures, views, drawing
+  and rules, also without an ERP host and in a network game
+  ([getting-started.md](getting-started.md#느린-곳-찾기), Korean).
 - Simulations of the multiplayer session layer outside a play session.
 - Time inside a system (there are no nested scopes).

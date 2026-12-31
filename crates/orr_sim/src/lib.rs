@@ -41,7 +41,7 @@ pub use input::{
 };
 pub use signal::{insert_signal, keyed_signals, player_signals, signal_key, SIGNAL_SYSTEM_INDEX, PlayerSignal, Players, RawPlayerSignal, SignalKind};
 pub use simulation::{build_hash_of, build_registry_with, frame_build_id, Simulation};
-pub use system::{fn_systems, System};
+pub use system::{fn_systems, named_system, System};
 
 // Re-exported so games don't need a direct `orr_ecs`/`orr_fp` dependency
 // just to write systems.

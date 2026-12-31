@@ -705,6 +705,15 @@ impl<G: Game> Views<G> {
         &self.overlay
     }
 
+    /// The overlay, to draw over what the views drew in this frame.
+    pub(crate) fn overlay_over_the_views(&mut self) -> &mut Overlay {
+        if self.is_empty() {
+            // Nothing dispatches, so nothing clears the last frame.
+            self.overlay.clear();
+        }
+        &mut self.overlay
+    }
+
     /// The font of the overlay text (`None`: the 5x7 bitmap font, ASCII only). [`crate::App`] sets it
     /// when the run starts; a window-free `Views` has none until this call.
     pub fn set_font(&mut self, font: Option<FontHandle>) {

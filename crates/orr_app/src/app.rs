@@ -45,6 +45,7 @@ use crate::player_file::{Place, PlayerFile};
 use crate::recording::{self, ReplayWatch, Wind};
 use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::screens::Screens;
+use crate::times::{self, Part, StepTimes, Times};
 use crate::start_menu::{self, Choice, StartMenu, StartWords};
 use crate::ogg_vorbis::{clip_from_ogg, is_ogg};
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
@@ -1065,22 +1066,22 @@ impl<G: Game> App<G> {
     }
 
     /// `--host`: a relay server in this process, and a client of it for this window (slot 0).
-    fn build_hosted(&mut self, bind: std::net::SocketAddr, tape: Option<Tape<G>>) -> Result<(Driver<G>, Hosted), Error> {
+    fn build_hosted(&mut self, bind: std::net::SocketAddr, tape: Option<Tape<G>>, steps: Option<Arc<StepTimes>>) -> Result<(Driver<G>, Hosted), Error> {
         let (players, config, scene) = self.net_parts()?;
         let room = net::room_config::<G>(players, self.tick_rate, self.seed, scene.as_ref());
         // The tokens of an earlier game on this address must not name a seat of this one.
         let server = Hosted::start(bind, room, RandomState::new().hash_one(bind))?;
         eprintln!("hosting {players} players on {} (other windows: --connect {})", server.addr(), server.client_address());
         let join = Join { addr: server.client_address(), slot: Some(0), token: 0, player_data: self.player_data.clone() };
-        let lobby = Lobby::start(join, Some(server.addr()), config, scene, tape, self.join_words.clone())?;
+        let lobby = Lobby::start(join, Some(server.addr()), config, scene, tape, steps, self.join_words.clone())?;
         Ok((Driver::Joining(Box::new(lobby)), server))
     }
 
     /// `--connect`: this window is a client of the server at `addr`.
-    fn build_joined(&mut self, addr: String, slot: Option<u8>, token: u64, tape: Option<Tape<G>>) -> Result<Driver<G>, Error> {
+    fn build_joined(&mut self, addr: String, slot: Option<u8>, token: u64, tape: Option<Tape<G>>, steps: Option<Arc<StepTimes>>) -> Result<Driver<G>, Error> {
         let (_, config, scene) = self.net_parts()?;
         let join = Join { addr, slot, token, player_data: self.player_data.clone() };
-        Ok(Driver::Joining(Box::new(Lobby::start(join, None, config, scene, tape, self.join_words.clone())?)))
+        Ok(Driver::Joining(Box::new(Lobby::start(join, None, config, scene, tape, steps, self.join_words.clone())?)))
     }
 
     /// `--erp`: the game runs in a host that tools can reach, and this window is its view.
@@ -1176,6 +1177,9 @@ impl<G: Game> App<G> {
         runner.keep_crashed_game(!matches!(ran, Ok(Ok(()))) || runner.error.is_some());
         let ran = ran.unwrap_or_else(|panic| resume_unwind(panic)).map_err(|e| Error(format!("run: {e}")));
         runner.bridge.warn_unsaved();
+        if let Some(summary) = runner.times.as_mut().and_then(Times::summary) {
+            eprint!("times of this run (average, and the slowest one):\n{}", times::columns(&summary));
+        }
         runner.views.store_audio();
         if let Err(error) = runner.views.finish_autosave() {
             eprintln!("the last autosave was not written: {error}");
@@ -1226,6 +1230,7 @@ impl<G: Game> App<G> {
             #[cfg(feature = "gamepad")]
             pads: crate::gamepad::Pads::open(),
             pacer: Pacer::new(&args),
+            times: args.times.then(Times::new),
             args,
             title: std::mem::take(&mut self.title),
             icon,
@@ -1694,6 +1699,8 @@ struct Runner<G: Game> {
     replay: ReplayWatch,
     /// The keys of a replay that were pressed since the last frame.
     winds: Vec<Wind>,
+    /// `--times`.
+    times: Option<Times>,
     /// `--record` of a networked game, and its [`App::crash_report`].
     tape: Option<Tape<G>>,
     /// The server that this window joins or joined, unless it is its own.
@@ -1710,6 +1717,7 @@ impl<G: Game> Runner<G> {
         let (tools, networked) = (self.args.erp.is_some(), mode != RunMode::Offline);
         let replayed = self.args.replay.is_some();
         let tape = (networked && (self.args.record.is_some() || crate::crash::wants_game())).then(Tape::default);
+        let steps = self.times.as_ref().map(Times::steps);
         self.joining_at = None;
         match mode {
             RunMode::Offline if tools => self.bridge = app.tool_driver(&self.args)?,
@@ -1726,11 +1734,11 @@ impl<G: Game> Runner<G> {
                 }
             }
             RunMode::Host { bind } => {
-                let (bridge, server) = app.build_hosted(bind, tape.clone())?;
+                let (bridge, server) = app.build_hosted(bind, tape.clone(), steps)?;
                 (self.bridge, self.server) = (bridge, Some(server));
             }
             RunMode::Connect { addr } => {
-                self.bridge = app.build_joined(addr.clone(), slot, token, tape.clone())?;
+                self.bridge = app.build_joined(addr.clone(), slot, token, tape.clone(), steps)?;
                 self.joining_at = Some(addr);
             }
         }
@@ -1937,6 +1945,10 @@ impl<G: Game> Runner<G> {
         let now = Instant::now();
         let real = now - self.last_frame;
         self.last_frame = now;
+        if let Some(times) = &mut self.times {
+            times.picture(now, real);
+        }
+        self.time_rules();
 
         #[cfg(feature = "gamepad")]
         {
@@ -1965,6 +1977,7 @@ impl<G: Game> Runner<G> {
         self.keys.set_frame_seconds(real.as_secs_f32());
         self.local.send(&self.keys, &mut self.bridge);
         self.keys.end_motion();
+        self.mark(Part::Views);
         let wound = self.wind_replay();
 
         let head = self.bridge.snapshot().map_or(0, |s| s.tick());
@@ -1991,6 +2004,7 @@ impl<G: Game> Runner<G> {
         let sessions = self.bridge.sessions();
         let update = self.bridge.poll_view();
         let snapshot = update.snapshot.clone();
+        self.mark(Part::Game);
         if self.bridge.held_by_tools() || presses_seen(advance, head, snapshot.as_ref().map(|s| s.tick())) {
             self.keys.ticked();
         }
@@ -2030,8 +2044,15 @@ impl<G: Game> Runner<G> {
         let Some(snapshot) = snapshot else { return };
 
         self.views.poll_audio();
+        self.mark(Part::Views);
+        if let Some(times) = &self.times {
+            times.draw(self.views.overlay_over_the_views());
+        }
         if !self.display.draw(snapshot.predicted(), self.views.overlay()) {
             return;
+        }
+        if let Some(times) = &mut self.times {
+            times.drawn();
         }
         self.keys.see(self.display.eye(), (screen[0] as u32, screen[1] as u32));
 
@@ -2042,6 +2063,20 @@ impl<G: Game> Runner<G> {
                 }
             }
             event_loop.exit();
+        }
+    }
+
+    /// `--times` of an offline game. In every frame, because a load, a restart and the menu make a new session.
+    fn time_rules(&mut self) {
+        if let (Some(times), Driver::Offline(bridge)) = (&self.times, &mut self.bridge) {
+            bridge.host_mut().session_mut().set_step_observer(Some(times.steps()));
+        }
+    }
+
+    /// `--times`: what the time since the last mark was for.
+    fn mark(&mut self, part: Part) {
+        if let Some(times) = &mut self.times {
+            times.mark(part);
         }
     }
 
@@ -3257,7 +3292,7 @@ mod tests {
                     assert_ne!(total.0, 13, "thirteen");
                 }
             }
-            orr_sim::fn_systems([count])
+            orr_sim::fn_systems![count]
         }
     }
 
@@ -3424,6 +3459,31 @@ mod tests {
             }
         };
         runner.take_seat(*joined);
+    }
+
+    /// The names of the lines that `--times` prints at the end.
+    fn timed(runner: &mut Runner<Counts>) -> Vec<String> {
+        let summary = runner.times.as_mut().unwrap().summary().unwrap_or_default();
+        summary.lines().map(|line| line.split('\t').next().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn the_rules_of_an_offline_and_of_a_networked_game_are_timed_by_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut runner = counts("--times", folder.path()).unwrap();
+        runner.enter(RunMode::Offline, None, 0).unwrap();
+        runner.time_rules();
+        assert!(timed(&mut runner).is_empty(), "no tick yet");
+        hold(&mut runner, 0, 5);
+        assert_eq!(timed(&mut runner), ["tick", "  count"]);
+
+        let mut runner = counts("--times", folder.path()).unwrap();
+        hosts(&mut runner);
+        while total(&runner).0 < 3 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(timed(&mut runner), ["tick", "  count"]);
+        assert!(counts("", folder.path()).unwrap().times.is_none());
     }
 
     #[test]

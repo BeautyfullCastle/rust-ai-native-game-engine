@@ -65,7 +65,7 @@ type Event = Picked;
 ```rust
 fn systems() -> Vec<Box<dyn System<Self>>> {
     // 순서가 중요합니다. 새로 생긴 별은 같은 틱에 주워지지 않습니다.
-    fn_systems([spawn_stars, move_player, pick_stars])
+    fn_systems![spawn_stars, move_player, pick_stars]
 }
 ```
 

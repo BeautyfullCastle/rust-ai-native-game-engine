@@ -73,7 +73,7 @@ impl Game for Collect {
     fn setup(_frame: &mut Frame, _config: &()) {}
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([spawn_coins, move_player, collect_coins]) // run in this order every tick
+        fn_systems![spawn_coins, move_player, collect_coins] // run in this order every tick
     }
 }
 

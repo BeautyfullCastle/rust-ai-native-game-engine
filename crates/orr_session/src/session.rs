@@ -4,7 +4,7 @@ use std::sync::{Arc, Weak};
 
 use orr_ecs::{Frame, FrameRing};
 use orr_sim::{
-    insert_signal, keyed_signals, EventKey, Game, PlayerFlags, PlayerSlot, RawPlayerSignal, SimCommand, SimEvent, Simulation,
+    insert_signal, keyed_signals, EventKey, Game, PlayerFlags, PlayerSlot, RawPlayerSignal, SimCommand, SimEvent, Simulation, StepObserver,
     TickInputs,
 };
 
@@ -479,6 +479,11 @@ impl<G: Game, S: InputSource<G>> Session<G, S> {
         let Some(first) = self.verified_frame() else { return };
         tape.start(header, self.cfg.local_slot, first);
         self.tape = Some(tape);
+    }
+
+    /// See [`Simulation::set_step_observer`]. Predicted ticks count, and so does each time a rollback runs one again.
+    pub fn set_step_observer(&mut self, observer: Option<Arc<dyn StepObserver>>) {
+        self.sim.set_step_observer(observer);
     }
 
     /// Joins a running session from a snapshot message made by the host's

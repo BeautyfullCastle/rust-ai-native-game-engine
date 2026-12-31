@@ -27,13 +27,14 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use orr_proto::{
     input_encoded_len, Bundle, Channel, ClientMsg, Hello, InputEntry, Link, LinkEvent, RejectReason, ServerMsg, TimeSync, Welcome,
     FLAG_ABSENT, FLAG_REPEATED, MAX_INPUT_ENTRIES, NO_SLOT,
 };
 use orr_ecs::Frame;
-use orr_sim::{Game, PlayerSlot, RawPlayerSignal, SignalKind, SimCommand};
+use orr_sim::{Game, PlayerSlot, RawPlayerSignal, SignalKind, SimCommand, StepObserver};
 
 use crate::dump::DesyncDump;
 use crate::events::EventBatch;
@@ -585,6 +586,8 @@ pub struct RelayClient<G: Game, L: Link> {
     first_frame: Option<FirstFrameFn>,
     /// See [`RelayClient::record_into`].
     tape: Option<Tape<G>>,
+    /// See [`RelayClient::observe_steps`].
+    observer: Option<Arc<dyn StepObserver>>,
     /// That frame as it was at tick 0, for a dump made before the first anchor.
     start: Option<Anchor>,
     dumps: Box<dyn DumpSink>,
@@ -645,6 +648,7 @@ impl<G: Game, L: Link> RelayClient<G, L> {
             make_config: Box::new(make_config),
             first_frame: None,
             tape: None,
+            observer: None,
             start: None,
             dumps: Box::new(dumps),
             source: Some(RelaySource::new(link, redundancy)),
@@ -690,6 +694,12 @@ impl<G: Game, L: Link> RelayClient<G, L> {
     /// Records the game into `tape`, from its first frame or, for a late joiner, from the snapshot it starts with.
     pub fn record_into(mut self, tape: Tape<G>) -> Self {
         self.tape = Some(tape);
+        self
+    }
+
+    /// Tells `observer` how every step of the game runs (see [`Session::set_step_observer`]).
+    pub fn observe_steps(mut self, observer: Arc<dyn StepObserver>) -> Self {
+        self.observer = Some(observer);
         self
     }
 
@@ -1165,6 +1175,9 @@ impl<G: Game, L: Link> RelayClient<G, L> {
         }
         if let (Some(session), Some(tape)) = (&mut self.session, self.tape.take()) {
             session.record_into(tape);
+        }
+        if let (Some(session), Some(observer)) = (&mut self.session, self.observer.take()) {
+            session.set_step_observer(Some(observer));
         }
         for (tick, signal) in std::mem::take(&mut self.pending_signals) {
             self.queue_signal(tick, signal);

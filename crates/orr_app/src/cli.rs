@@ -24,6 +24,7 @@ pub const USAGE: &str = "options:
   --replay <file>     watch a recorded game again; with --ticks, from the start to tick n at once.
                       K pauses and goes on, J and L jump a second back and on, comma and period go
                       one tick back and on
+  --times             show where the time of a picture and of a tick goes, and print it when the game ends
   --quality <level>   low, medium or high: how much work the 3D pictures of this run take
   --host [port|addr]  run a relay server in this process and play on it (default 127.0.0.1:7777;
                       use 0.0.0.0:7777 for other PCs); the game starts when every player joined
@@ -59,6 +60,8 @@ pub struct Args {
     pub(crate) fps_limit: Option<FrameLimit>,
     /// `--quality`; a remembered one is neither used nor changed then.
     pub quality: Option<Quality>,
+    /// `--times` (see [`crate::times`]).
+    pub times: bool,
     pub help: bool,
     /// `--host`: the address text after it (empty for the default).
     pub host: Option<String>,
@@ -98,6 +101,7 @@ impl Default for Args {
             vsync: true,
             fps_limit: None,
             quality: None,
+            times: false,
             help: false,
             host: None,
             connect: None,
@@ -145,6 +149,7 @@ impl Args {
                 "--replay" => out.replay = Some(PathBuf::from(value(&mut args, "--replay")?)),
                 "--erp-dev" => out.erp_dev = true,
                 "--erp-token" => out.erp_tokens.push(value(&mut args, "--erp-token")?),
+                "--times" => out.times = true,
                 "--help" | "-h" => out.help = true,
                 other => return Err(format!("unknown option '{other}'
 {USAGE}")),
@@ -261,10 +266,10 @@ mod tests {
 
     #[test]
     fn every_option_is_read() {
-        let a = parse("--screenshot out.png --frames 12 --ticks 90 --size 640x480 --no-vsync --fps-limit 75 --quality low").unwrap();
+        let a = parse("--screenshot out.png --frames 12 --ticks 90 --size 640x480 --no-vsync --fps-limit 75 --quality low --times").unwrap();
         assert_eq!(a.screenshot, Some(PathBuf::from("out.png")));
         assert_eq!((a.frames, a.ticks, a.size, a.size_given, a.vsync), (12, Some(90), (640, 480), true, false));
-        assert_eq!((a.quality, a.fps_limit), (Some(Quality::Low), Some(FrameLimit::new(Some(75)))));
+        assert_eq!((a.quality, a.fps_limit, a.times), (Some(Quality::Low), Some(FrameLimit::new(Some(75))), true));
     }
 
     #[test]

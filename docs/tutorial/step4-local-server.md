@@ -127,7 +127,7 @@ pub struct Choice { pub color: u32 } // 0~3: 색 번호. `SEAT_COLOR`(기본값)
 fn systems() -> Vec<Box<dyn System<Self>>> {
     // `player_signals`를 맨 앞에 둡니다: 이번 틱의 플레이어가 다른 시스템보다 먼저 생깁니다.
     let mut systems = vec![player_signals::<Self>()];
-    systems.extend(fn_systems([spawn_stars, move_players, pick_stars]));
+    systems.extend(fn_systems![spawn_stars, move_players, pick_stars]);
     systems
 }
 ```

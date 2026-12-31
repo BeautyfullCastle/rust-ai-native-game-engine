@@ -30,6 +30,15 @@ when the rules use something outside of the game state, such as the clock or a `
 A bug that you met while playing can be a test too. Play it with `cargo run --profile iterate -- --record src/bug.orrp`, then
 run it with `RulesTest::<Collect>::from_recording(include_bytes!("bug.orrp"))` and `game.run(game.recorded_ticks())`.
 
+## See what is slow
+
+```sh
+cargo run --profile iterate -- --times
+```
+
+A panel shows how long a picture, a tick and each rule take, and the terminal prints the whole run when you quit.
+With `--replay src/bug.orrp` it measures the same play before and after a change.
+
 ## Look at the running game
 
 ```sh

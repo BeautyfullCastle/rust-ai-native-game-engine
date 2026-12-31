@@ -90,7 +90,7 @@ impl Game for Hello {
 
     fn register(builder: &mut ComponentRegistryBuilder) { /* 컴포넌트와 싱글턴 등록 */ }
     fn setup(frame: &mut Frame, _config: &()) { /* 첫 틱 전의 상태 */ }
-    fn systems() -> Vec<Box<dyn System<Self>>> { fn_systems([fall, bounce]) }
+    fn systems() -> Vec<Box<dyn System<Self>>> { fn_systems![fall, bounce] }
 }
 ```
 
@@ -107,7 +107,7 @@ fn fall(ctx: &mut SimContext<Hello>) {
 }
 ```
 
-`fn_systems([fall, bounce])`는 평범한 함수들을 배열 순서대로 실행하는 시스템 목록으로 만듭니다. 상태를 가진 시스템이나 진단용 이름이 필요하면 구조체에 `System` 트레이트를 구현합니다.
+`fn_systems![fall, bounce]`는 평범한 함수들을 배열 순서대로 실행하는 시스템 목록으로 만듭니다. 함수 이름이 그대로 시스템 이름이 되어 [시간 재기](#느린-곳-찾기)에 나옵니다. 상태를 가진 시스템이 필요하면 구조체에 `System` 트레이트를 구현합니다.
 
 ### Simulation
 
@@ -305,6 +305,28 @@ fn the_coin_at_the_edge_can_be_taken() {
   - 모든 플레이어의 입력이 확정된 틱만 들어갑니다. 예측했다가 되돌린 순간은 재생에 나오지 않습니다. 게임 중에 들어왔거나 다시 접속한 창은 들어온 때부터 기록합니다.
   - 규칙이 패닉으로 죽으면, 아직 확정되지 않은 틱도 그 창이 예상한 입력으로 죽은 틱까지 남깁니다.
   - `--record`와 `--replay`는 `--erp`와 함께 쓸 수 없습니다. `--erp` 게임의 기록은 `orr sim stop --replay-out <파일>`이 씁니다.
+
+### 느린 곳 찾기
+
+```powershell
+cargo run --profile iterate -- --times                      # 창 오른쪽 위에 지난 1초의 시간이 나옵니다
+cargo run --profile iterate -- --replay bug.orrp --times    # 같은 플레이를 고치기 전과 후에 재어 비교합니다
+```
+
+`App`을 쓰는 게임이면 코드를 고칠 것 없이 됩니다. 창을 닫으면 실행 전체의 평균과 가장 느린 값을 터미널에 적습니다.
+
+| 줄 | 재는 것 |
+|---|---|
+| `picture` | 그림 한 장의 전체 시간. 60 Hz 화면이면 16.7 ms입니다 |
+| `game` | 창이 틱을 돌리고 상태를 뷰에 넘기는 시간. 네트워크 게임은 규칙이 다른 스레드에서 돌아 넘기는 시간만 듭니다 |
+| `views` | 입력 함수, 뷰, 틱 사이의 움직임 계산. 창의 크기나 상태를 묻는 시간도 들어갑니다 |
+| `drawing + display` | 그리기와 화면을 기다린 시간. `--no-vsync --fps-limit 0`을 더하면 기다림이 줄어 그리기에 가까워집니다 |
+| `tick`과 그 아래 | 틱 하나와 규칙마다의 시간. 느린 규칙이 위에 옵니다 |
+
+- 규칙의 이름은 `fn_systems![move_player, collect_coins]`처럼 대괄호와 느낌표로 쓴 목록에서 나옵니다. 전에 만든 프로젝트의 `fn_systems([..])`는 모두 같은 이름으로 나오므로 이 모양으로 바꿉니다. 게임의 결과는 같습니다.
+- 처음 그림 10장은 세지 않습니다(창과 셰이더를 기다립니다). 네트워크 게임의 틱에는 롤백으로 다시 돌린 틱도 들어갑니다.
+- GPU가 일한 시간은 따로 재지 않습니다. `--erp` 실행에서는 틱과 규칙이 나오지 않으니 `orr profile`을 씁니다([profiler.md](profiler.md)).
+- 최종 속도는 `cargo run --release`로 잽니다. `iterate`는 규칙이 조금 느립니다.
 
 ### 실행 중인 내 게임 보고 고치기
 
