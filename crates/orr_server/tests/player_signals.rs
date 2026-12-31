@@ -7,7 +7,7 @@ mod common;
 
 use std::rc::Rc;
 
-use common::{assert_clients_agree, path, SEED, TICK_RATE};
+use common::{assert_clients_agree, path, record, replay, SEED, TICK_RATE};
 use orr_server::harness::{ClientSpec, Harness};
 use orr_server::RoomConfig;
 use orr_session::{ClientEvent, EventStatus};
@@ -66,6 +66,7 @@ fn a_returning_player_gives_disconnected_then_reconnected_at_the_same_ticks() {
         h.add_client(&ClientSpec { want_slot: Some(PlayerSlot(slot)), ..ClientSpec::new(p) });
     }
     assert!(h.run_until_all_playing(10_000_000));
+    let stays = record(&mut h, 0);
     assert!(h.run_until_tick(200, 60_000_000));
 
     // Client 1 drops off the network. Its seat stays reserved (600 ticks).
@@ -78,10 +79,14 @@ fn a_returning_player_gives_disconnected_then_reconnected_at_the_same_ticks() {
     let back = h.add_client(&ClientSpec { want_slot: Some(PlayerSlot(1)), token, ..ClientSpec::new(p) });
     assert!(h.run_until_all_playing_except(&[1], 20_000_000));
     assert_eq!(h.clients[back].client.welcome().unwrap().slot, 1);
+    let returns = record(&mut h, back);
     let snap = snapshot_tick(&mut h, back);
     let t = h.server.finalized_tick(h.room).unwrap();
     assert!(h.run_until_tick(t + 300, 60_000_000));
     h.run_for_us(500_000);
+    for (i, tape) in [(0, &stays), (back, &returns)] {
+        assert_eq!(replay(&h, i, tape).first_mismatch(), None, "the signals are in the recording of client {i}");
+    }
 
     let stayed = verified(&mut h, 0);
     let (disconnected_at, reconnected_at) = (stayed[2].0, stayed[3].0);

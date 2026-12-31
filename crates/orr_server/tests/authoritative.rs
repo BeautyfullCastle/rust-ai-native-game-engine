@@ -191,6 +191,7 @@ fn a_corrupted_client_is_corrected_by_the_server() {
     // Client 1 flips a bit in its own state at tick 100.
     CORRUPT.with(|c| c.set(Some((1, 100, false))));
     assert!(h.run_until_all_playing(10_000_000));
+    let tape = record(&mut h, 1);
     assert!(h.run_until_tick(500, 120_000_000));
     h.run_for_us(500_000);
     CORRUPT.with(|c| c.set(None));
@@ -237,6 +238,10 @@ fn a_corrupted_client_is_corrected_by_the_server() {
     assert!(after >= 8, "only {after} checkpoints after the correction");
     // The corrupt checkpoints were dropped from its record.
     assert!(c1.session().unwrap().checksums().iter().all(|(t, _)| *t < 120 || *t > corr_tick));
+
+    // The recording of the client goes on through the correction, and tells where its state was wrong.
+    let replayed = replay(&h, 1, &tape);
+    assert_eq!((replayed.first_tick() < 100, replayed.first_mismatch()), (true, Some(100)));
 
     // Both sides wrote a dump. The server's replays to its own checksum.
     let server_dumps = h.server_dumps.take();

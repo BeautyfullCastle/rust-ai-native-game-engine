@@ -19,8 +19,8 @@ pub const USAGE: &str = "options:
   --size <WxH>        window size, and the size of the picture (default 900x900)
   --no-vsync          do not wait for the display in this run
   --fps-limit <n>     draw at most n pictures a second in this run (30 to 1000; 0: no limit)
-  --record <file>     write the offline game to a file when it ends, also when it crashes; a file that
-                      exists stays, the new one gets a number (bug.orrp, bug-2.orrp)
+  --record <file>     write the game to a file when it ends, also when it crashes; a file that exists
+                      stays, the new one gets a number (bug.orrp, bug-2.orrp)
   --replay <file>     watch a recorded game again; with --ticks, from the start to tick n at once.
                       K pauses and goes on, J and L jump a second back and on, comma and period go
                       one tick back and on
@@ -159,8 +159,11 @@ impl Args {
         if out.record.is_some() && out.replay.is_some() {
             return Err("--record and --replay cannot be used together".to_string());
         }
-        if (out.record.is_some() || out.replay.is_some()) && (out.host.is_some() || out.connect.is_some() || out.erp.is_some()) {
-            return Err("--record and --replay are for offline games: not with --host, --connect or --erp".to_string());
+        if out.replay.is_some() && (out.host.is_some() || out.connect.is_some() || out.erp.is_some()) {
+            return Err("--replay plays a recording on this computer: not with --host, --connect or --erp".to_string());
+        }
+        if out.record.is_some() && out.erp.is_some() {
+            return Err("--record does not work with --erp (`orr sim stop --replay-out <file>` writes that recording)".to_string());
         }
         out.erp_options()?;
         Ok(out)
@@ -240,15 +243,14 @@ mod tests {
     }
 
     #[test]
-    fn recordings_are_for_offline_games() {
+    fn a_run_records_or_replays() {
         assert_eq!(parse("--record a.orrp --ticks 5").unwrap().record, Some("a.orrp".into()));
         assert_eq!(parse("--replay a.orrp").unwrap().replay, Some("a.orrp".into()));
         assert!(parse("--record").unwrap_err().contains("needs a value"));
         assert!(parse("--record a --replay b").unwrap_err().contains("together"));
         for other in ["--host", "--connect 127.0.0.1:1", "--erp --erp-dev"] {
-            for option in ["--record", "--replay"] {
-                assert!(parse(&format!("{option} a {other}")).unwrap_err().contains("offline"), "{option} {other}");
-            }
+            assert!(parse(&format!("--replay a {other}")).unwrap_err().contains("on this computer"), "{other}");
+            assert_eq!(parse(&format!("--record a {other}")).is_ok(), !other.starts_with("--erp"), "{other}");
         }
     }
 

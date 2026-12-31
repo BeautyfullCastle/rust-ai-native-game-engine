@@ -401,6 +401,10 @@ impl<G: Game> PlaySession<G> {
     pub fn player_count(&self) -> u8 {
         self.cfg.player_count
     }
+    /// The slot of the window that recorded a networked game.
+    pub fn recorded_seat(&self) -> Option<PlayerSlot> {
+        self.writer.seat()
+    }
     /// Number of gameplay commands waiting for a newly recorded tick.
     /// Commands are consumed when their tick is recorded; commands in the
     /// replay history are not pending.
@@ -721,6 +725,8 @@ impl<G: Game> PlaySession<G> {
             }
         }
         self.writer.record_tick(next, &self.held, &commands);
+        // A branch of the recording of a networked game has everybody at this screen.
+        self.writer.record_vacant(next, 0);
         inputs.set_commands(commands);
         for signal in std::mem::take(&mut self.pending_signals) {
             self.writer.record_signal(next, signal);
@@ -748,15 +754,8 @@ impl<G: Game> PlaySession<G> {
     fn after_step(&mut self, tick: u64) {
         self.writer.record_checksum(tick, self.sim.checksum());
         self.ring.store(self.sim.frame());
-        let step = self.cfg.keyframe_interval.saturating_mul(self.stride);
-        if step > 0 && tick % step == 0 {
-            self.writer.record_keyframe(self.sim.frame());
-            let (interval, base) = (self.cfg.keyframe_interval, self.base_tick);
-            while self.writer.keyframe_bytes() > self.cfg.keyframe_budget_bytes && self.stride < (1 << 30) {
-                self.stride *= 2;
-                let step = interval.saturating_mul(self.stride);
-                self.writer.retain_keyframes(|t| t == base || t % step == 0);
-            }
+        let (interval, budget) = (self.cfg.keyframe_interval, self.cfg.keyframe_budget_bytes);
+        if self.writer.keep_keyframe(self.sim.frame(), self.base_tick, interval, &mut self.stride, budget) {
             self.sync_keyframes();
         }
     }
@@ -777,6 +776,7 @@ impl<G: Game> PlaySession<G> {
         }
         inputs.set_commands(rec.commands.clone());
         inputs.set_signals(self.writer.signals_at(tick).to_vec());
+        self.writer.mark_vacant(&mut inputs);
         let debug = self.writer.debug_at(tick);
         let skip = skip_debug.min(debug.len());
         Some(self.sim.step_with_debug(&inputs, &debug[skip..]))

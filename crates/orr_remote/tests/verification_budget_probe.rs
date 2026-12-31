@@ -386,7 +386,7 @@ fn run_cell(cell: Cell) {
             let reader = reader.expect("valid generated replay parses");
             assert_eq!(reader.tick_count(), REPLAY_TICKS as usize);
             replay_parse_ns = Some(elapsed);
-            let inputs = VerifyInputs::Recorded(reader);
+            let inputs = VerifyInputs::Recorded(Box::new(reader));
             let options = VerifyOptions {
                 max_ticks: Some(EXECUTION_TICKS),
                 parallel,

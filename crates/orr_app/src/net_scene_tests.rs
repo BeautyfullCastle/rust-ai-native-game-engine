@@ -66,7 +66,7 @@ fn server(min_to_start: u8) -> Hosted {
 
 fn enter(server: &Hosted, slot: u8, token: u64, level: &str) -> Result<Joined<Dots>, String> {
     let join_as = Join { addr: server.client_address(), slot: Some(slot), token, player_data: Vec::new() };
-    join::<Dots>(join_as, (), Some(scene(level)), &Watch::default())
+    join::<Dots>(join_as, (), Some(scene(level)), None, &Watch::default())
 }
 
 /// Verified tick to frame checksum, as one window saw them.

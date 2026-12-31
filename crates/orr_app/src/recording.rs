@@ -1,8 +1,11 @@
-//! `--record` and `--replay`: an offline game in a file, to watch it again.
+//! `--record` and `--replay`: a game in a file, to watch it again.
 //!
 //! The file is an `.orrp` recording of `orr_session`: the first frame, and what the players did in every tick.
 //! A replay runs the rules of this build on it, so a bug that a player recorded happens again in the debugger, and
 //! a build with other rules shows from which tick it plays differently.
+//!
+//! Every window of a networked game can record it (`orr_session::Tape`): the ticks that all players agree on, from the
+//! one where the window came in.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -42,20 +45,20 @@ fn numbered(path: &Path, n: u32) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Writes the game of `session` to `path`, or to the next free number of it: a recording never replaces a file.
-/// `None` when no tick ran.
-pub(crate) fn keep<G: Game>(session: &PlaySession<G>, path: &Path) -> Result<Option<PathBuf>, String> {
-    if session.last_tick() == session.first_tick() {
-        return Ok(None);
-    }
-    let bytes = session.save_replay();
+/// The recording of an offline game; `None` when no tick ran.
+pub(crate) fn of<G: Game>(session: &PlaySession<G>) -> Option<Vec<u8>> {
+    (session.last_tick() > session.first_tick()).then(|| session.save_replay())
+}
+
+/// Writes a recording to `path`, or to the next free number of it: a recording never replaces a file.
+pub(crate) fn keep(bytes: &[u8], path: &Path) -> Result<PathBuf, String> {
     for n in 1..=MAX_FILES {
         let target = numbered(path, n);
         let failed = |e: std::io::Error| format!("the recording was not written to {}: {e}", target.display());
         match OpenOptions::new().write(true).create_new(true).open(&target) {
             Ok(mut file) => {
-                file.write_all(&bytes).and_then(|()| file.sync_all()).map_err(failed)?;
-                return Ok(Some(target));
+                file.write_all(bytes).and_then(|()| file.sync_all()).map_err(failed)?;
+                return Ok(target);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(failed(e)),

@@ -7,10 +7,11 @@ mod common;
 use std::cell::Cell;
 
 use bytemuck::{Pod, Zeroable};
-use common::{path, SEED, TICK_RATE};
+use common::{path, record, replay, SEED, TICK_RATE};
 use orr_proto::FLAG_ABSENT;
 use orr_server::harness::{ClientSpec, Harness, Script};
 use orr_server::RoomConfig;
+use orr_session::{ControlOp, ReplayReader};
 use orr_sim::{decode_pod, encode_pod, Game, PlayerSlot, SimCommand, SimContext, System};
 use std::rc::Rc;
 
@@ -106,6 +107,7 @@ fn predicted_and_disconnected_flags_reach_the_game() {
         h.add_client(&ClientSpec::new(p));
     }
     assert!(h.run_until_all_playing(10_000_000));
+    let tape = record(&mut h, 0);
     assert!(h.run_until_tick(300, 60_000_000));
 
     // Client 1 drops off the network (its slot is whatever the server gave it); the server keeps confirming its slot as vacant (repeated input).
@@ -136,6 +138,23 @@ fn predicted_and_disconnected_flags_reach_the_game() {
         checked += 1;
     }
     assert_eq!(checked, 2);
+    // A recording has the flag too, also after a jump and when it is opened by a reader.
+    let mut replayed = replay(&h, 0, &tape);
+    assert_eq!(replayed.first_mismatch(), None);
+    let (last, end) = (replayed.last_tick(), replayed.frame().checksum());
+    replayed.seek(replayed.first_tick()).unwrap();
+    replayed.seek(last).unwrap();
+    assert_eq!(replayed.frame().checksum(), end);
+    let reader = ReplayReader::<FlagGame>::parse(&replayed.save_replay()).unwrap();
+    let flags = |tick| reader.tick_inputs(tick).unwrap().flags(PlayerSlot(gone as u8)).disconnected;
+    assert_eq!((flags(cut_tick - 1), flags(last)), (false, true));
+    // Who plays on from there has everybody at one screen.
+    replayed.seek(last - 5).unwrap();
+    replayed.control(ControlOp::Branch);
+    replayed.control(ControlOp::Step(1));
+    let reader = ReplayReader::<FlagGame>::parse(&replayed.save_replay()).unwrap();
+    assert!(!reader.tick_inputs(last - 4).unwrap().flags(PlayerSlot(gone as u8)).disconnected);
+
     // Both survivors hold the same confirmed state.
     let sums: Vec<_> = [0usize, 2]
         .iter()

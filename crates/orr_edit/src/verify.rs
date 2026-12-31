@@ -27,7 +27,7 @@ pub enum VerifyInputs<'a, G: Game> {
     /// A recorded play (`.orrp`): its inputs, commands and debug commands,
     /// tick by tick. The recording must start at the tick after the frames'
     /// tick (a recording of edit-mode play starts at tick 1).
-    Recorded(ReplayReader<G>),
+    Recorded(Box<ReplayReader<G>>),
     /// A generator for `ticks` ticks of `players` slots, called as
     /// `(tick, slot)` with the tick being run (first is `frame tick + 1`).
     Scripted {
@@ -54,7 +54,7 @@ impl<'a, G: Game> VerifyInputs<'a, G> {
             ReplayParseError::Cancelled => EditError::VerifyCancelled,
             ReplayParseError::Replay(error) => EditError::Verify(format!("bad replay: {error}")),
         })?;
-        Ok(VerifyInputs::Recorded(reader))
+        Ok(VerifyInputs::Recorded(Box::new(reader)))
     }
 
     /// [`from_replay`](Self::from_replay) of what play left behind.
@@ -110,12 +110,7 @@ impl<'a, G: Game> VerifyInputs<'a, G> {
                 Ok(0)
             }
             VerifyInputs::Recorded(r) => {
-                let Some((inputs, commands)) = r.tick(tick) else { return Ok(0) };
-                let mut ti = TickInputs::<G::Input, G::Command>::new(tick, inputs.len() as u8);
-                for (i, inp) in inputs.iter().enumerate() {
-                    ti.set_input(PlayerSlot(i as u8), *inp);
-                }
-                ti.set_commands(commands.clone());
+                let Some(ti) = r.tick_inputs(tick) else { return Ok(0) };
                 let cmds: &[DebugCommand] = if debug { r.debug_commands(tick) } else { &[] };
                 check_cancelled(cancel)?;
                 sim.step_with_debug(&ti, cmds);

@@ -10,6 +10,8 @@ use orr_sim::{
 
 use crate::events::{EventBatch, EventStatus};
 use crate::input_source::{InputSource, LocallyVerifiedTick, RemoteInput};
+use crate::replay::ReplayHeader;
+use crate::tape::Tape;
 use crate::join::{self, JoinError, JoinTicket};
 
 /// `Session` configuration.
@@ -363,6 +365,8 @@ pub struct Session<G: Game, S: InputSource<G>> {
     announced_signals: BTreeMap<EventKey, RawPlayerSignal>,
     /// Notes of signals, until [`Session::take_signal_notes`] takes them.
     signal_notes: EventBatch<RawPlayerSignal>,
+    /// See [`Session::record_into`].
+    tape: Option<Tape<G>>,
 }
 
 /// Why [`Session::schedule_signal`] refused a signal.
@@ -457,7 +461,24 @@ impl<G: Game, S: InputSource<G>> Session<G, S> {
             signals: BTreeMap::new(),
             announced_signals: BTreeMap::new(),
             signal_notes: EventBatch::empty(),
+            tape: None,
         }
+    }
+
+    /// Records every tick that becomes verified from now on into `tape`, in place of what the tape has.
+    pub fn record_into(&mut self, tape: Tape<G>) {
+        let header = ReplayHeader {
+            game_id: String::new(),
+            build_hash: self.sim.build_hash(),
+            seed: self.cfg.seed,
+            player_count: self.cfg.player_count,
+            tick_rate: self.cfg.tick_rate,
+            input_size: core::mem::size_of::<G::Input>() as u32,
+        };
+        // Always in the ring; without it there is nothing to start a replay from.
+        let Some(first) = self.verified_frame() else { return };
+        tape.start(header, self.cfg.local_slot, first);
+        self.tape = Some(tape);
     }
 
     /// Joins a running session from a snapshot message made by the host's
@@ -602,6 +623,9 @@ impl<G: Game, S: InputSource<G>> Session<G, S> {
             self.signal_notes.push(key, EventStatus::Canceled);
         }
         self.signals = self.signals.split_off(&(tick + 1));
+        if let Some(tape) = &self.tape {
+            tape.corrected(self.sim.frame(), checksum);
+        }
         self.checksums.retain(|&(t, _)| t < bad_from);
         self.anchors.clear();
         if self.cfg.keep_anchors > 0 {
@@ -1094,7 +1118,9 @@ impl<G: Game, S: InputSource<G>> Session<G, S> {
     fn simulate_tick(&mut self, tick: u64) {
         debug_assert_eq!(self.sim.tick() + 1, tick);
         let (inputs, predicted) = self.best_effort_inputs(tick);
+        let running = self.tape.as_ref().map(|tape| tape.run(&inputs));
         let events = self.sim.step(&inputs);
+        drop(running);
         self.ring.store(self.sim.frame());
         for (slot, was_predicted) in predicted.iter().enumerate() {
             if !was_predicted {
@@ -1249,6 +1275,9 @@ impl<G: Game, S: InputSource<G>> Session<G, S> {
                 confirmed_commands: self.confirmed_commands.get(&t),
                 confirmed_absent: &self.confirmed_absent,
             });
+            if let Some(tape) = &self.tape {
+                tape.verified(&rec.inputs, self.ring.get(t));
+            }
             self.confirmed_input.remove(&t);
             self.confirmed_commands.remove(&t);
             if !self.confirmed_absent.is_empty() {

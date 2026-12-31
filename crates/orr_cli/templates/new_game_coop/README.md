@@ -60,6 +60,7 @@ when the rules use something outside of the game state, such as the clock or a `
 
 A bug that you met while playing can be a test too. Play it with `cargo run --profile iterate -- --record src/bug.orrp`, then
 run it with `RulesTest::<Together>::from_recording(include_bytes!("bug.orrp"))` and `game.run(game.recorded_ticks())`.
+`--record` works in a network game too, with `--host`, `--connect` or a choice in the menu: each window writes its own file.
 
 ## Look at the running game
 
