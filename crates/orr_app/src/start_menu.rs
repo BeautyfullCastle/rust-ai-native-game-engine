@@ -139,7 +139,7 @@ impl StartMenu {
     pub(crate) fn seated(&mut self, address: &str, token: u64) {
         let seat = Seat { address: address.to_string(), token };
         if let Some(file) = &self.file {
-            if let Err(e) = file.write(&format!("{FIRST_LINE}\naddress {}\ntoken {}\n", seat.address, seat.token)) {
+            if let Err(e) = file.write(format!("{FIRST_LINE}\naddress {}\ntoken {}\n", seat.address, seat.token)) {
                 eprintln!("the network game is not remembered: {e}");
             }
         }

@@ -135,7 +135,7 @@ impl AudioFile {
         self.settled = levels;
         self.seen = levels;
         self.rest = 0;
-        if let Err(error) = self.file.write(&encode(&levels)) {
+        if let Err(error) = self.file.write(encode(&levels)) {
             eprintln!("the volumes were not remembered in {}: {error}", self.file.path().display());
         }
     }
