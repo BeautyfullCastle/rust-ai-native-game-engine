@@ -100,7 +100,9 @@ Restart (`R` on the pause screen) only works in a game you play alone. For a net
   Raise `SAVE_VERSION` in `src/main.rs` when you add or change a component: the game then refuses the old saves with a clear message.
   The saves are in the folder `saves` next to `crash.txt` (see below). A networked game has none.
 - When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
-  `~/.local/share/orrery/games/{{name}}` on Linux. Ask your players for this file; nothing is sent by itself.
+  `~/.local/share/orrery/games/{{name}}` on Linux. `crash.orrp` beside it is the game that died:
+  `--replay crash.orrp` plays it again up to the same tick, in the same version of the game. Ask your players for
+  both files; nothing is sent by itself.
 - Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.
 - `Cargo.toml` points at the engine folder. Update the two `path` values if you move the engine.
 - The engine tutorial is in `docs/tutorial` of the engine folder.

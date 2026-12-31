@@ -728,8 +728,12 @@ impl<G: Game> App<G> {
     /// build, best `env!("CARGO_PKG_VERSION")`. The message that the player sees names the file. Nothing is sent
     /// anywhere. The message of an error can hold a path, and with it the name of the player's account.
     ///
-    /// Runs with `--ticks` or `--screenshot` write nothing. A death without a panic (a stack overflow, a crash in the
-    /// graphics driver, a killed process) leaves no report.
+    /// The game that was played goes beside it as `crash.orrp`, for `--replay` and
+    /// [`RulesTest::from_recording`](crate::RulesTest::from_recording): the first frame and what every player did, also
+    /// of a networked game. The one before it stays in `crash-old.orrp`. A run with `--erp` leaves none.
+    ///
+    /// Runs with `--ticks`, `--screenshot` or `--replay` write nothing. A death without a panic (a stack overflow, a
+    /// crash in the graphics driver, a killed process) leaves no report.
     pub fn crash_report(mut self, game: &str, version: &str) -> Self {
         self.crash_place = Some((Place::Game(game.to_string()), version.to_string()));
         self
@@ -914,7 +918,7 @@ impl<G: Game> App<G> {
             println!("{USAGE}");
             return Ok(());
         }
-        if let Some((place, version)) = self.crash_place.take().filter(|_| args.ticks.is_none() && args.screenshot.is_none()) {
+        if let Some((place, version)) = self.crash_place.take().filter(|_| args.ticks.is_none() && args.screenshot.is_none() && args.replay.is_none()) {
             crate::crash::install(place, &version).map_err(|e| Error(format!("crash reports: {e}")))?;
         }
         let ran = self.run_window(args);
@@ -1169,6 +1173,7 @@ impl<G: Game> App<G> {
         // A game that dies in a tick has that tick in its recording, so the replay dies there too.
         let ran = catch_unwind(AssertUnwindSafe(|| event_loop.run_app(&mut runner)));
         let recorded = runner.keep_recording();
+        runner.keep_crashed_game(!matches!(ran, Ok(Ok(()))) || runner.error.is_some());
         let ran = ran.unwrap_or_else(|panic| resume_unwind(panic)).map_err(|e| Error(format!("run: {e}")));
         runner.bridge.warn_unsaved();
         runner.views.store_audio();
@@ -1689,7 +1694,7 @@ struct Runner<G: Game> {
     replay: ReplayWatch,
     /// The keys of a replay that were pressed since the last frame.
     winds: Vec<Wind>,
-    /// `--record` of a networked game.
+    /// `--record` of a networked game, and its [`App::crash_report`].
     tape: Option<Tape<G>>,
     /// The server that this window joins or joined, unless it is its own.
     joining_at: Option<String>,
@@ -1704,7 +1709,7 @@ impl<G: Game> Runner<G> {
         let app = &mut self.app;
         let (tools, networked) = (self.args.erp.is_some(), mode != RunMode::Offline);
         let replayed = self.args.replay.is_some();
-        let tape = self.args.record.as_ref().filter(|_| networked).map(|_| Tape::default());
+        let tape = (networked && (self.args.record.is_some() || crate::crash::wants_game())).then(Tape::default);
         self.joining_at = None;
         match mode {
             RunMode::Offline if tools => self.bridge = app.tool_driver(&self.args)?,
@@ -1816,15 +1821,19 @@ impl<G: Game> Runner<G> {
         self.server = None;
     }
 
-    /// `--record`: writes the game that is over, or that another one replaces.
-    fn keep_recording(&mut self) -> Result<(), Error> {
-        let Some(path) = &self.args.record else { return Ok(()) };
-        let played = match &self.bridge {
+    /// The recording of the game in this window; `None` before its first tick, and with `--erp`.
+    fn played(&self) -> Option<Vec<u8>> {
+        match &self.bridge {
             Driver::Offline(bridge) => recording::of(bridge.host().session()),
             Driver::Net(_) => self.tape.as_ref().and_then(Tape::save_replay),
             _ => None,
-        };
-        if let Some(played) = played {
+        }
+    }
+
+    /// `--record`: writes the game that is over, or that another one replaces.
+    fn keep_recording(&mut self) -> Result<(), Error> {
+        let Some(path) = &self.args.record else { return Ok(()) };
+        if let Some(played) = self.played() {
             let file = recording::keep(&played, path)?;
             eprintln!("recording: {} (watch it with --replay)", file.display());
         }
@@ -1835,6 +1844,17 @@ impl<G: Game> Runner<G> {
     fn keep_recording_and_go_on(&mut self) {
         if let Err(error) = self.keep_recording() {
             eprintln!("recording: {error}");
+        }
+        self.keep_crashed_game(false);
+    }
+
+    /// [`App::crash_report`]: writes the game in which something failed. The rules of a networked game run on another
+    /// thread, so their death does not end the run. `died`: the run ends by a failure that has no report yet.
+    fn keep_crashed_game(&self, died: bool) {
+        if crate::crash::wants_game() && (died || crate::crash::has_failed()) {
+            if let Some(played) = self.played() {
+                crate::crash::keep_game(&played);
+            }
         }
     }
 
@@ -3440,6 +3460,54 @@ mod tests {
         assert!(catch_unwind(AssertUnwindSafe(|| replay.bridge.step(1000))).is_err());
         assert_eq!(total(&replay).1, 12, "the tick before the one that kills it");
         assert!(!folder.path().join("net-3.orrp").exists());
+    }
+
+    /// The run of the test below, in a process of its own: the crash report belongs to a process.
+    #[test]
+    fn crashing_child() {
+        let (Ok(how), Some(folder)) = (std::env::var("ORR_CRASH_GAME"), std::env::var_os("ORR_CRASH_FOLDER")) else { return };
+        let folder = Path::new(&folder);
+        crate::crash::install(Place::File(folder.join("crash.txt")), "1").unwrap();
+        let mut runner = counts("", folder).unwrap();
+        if how == "network" {
+            hosts(&mut runner);
+            runner.bridge.set_input(PlayerSlot(0), 1).unwrap();
+            while runner.bridge.is_alive() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            // The window goes on without its game, and the player leaves it for another one.
+            runner.leave_game();
+            runner.enter(RunMode::Offline, None, 0).unwrap();
+            hold(&mut runner, 0, 5);
+            runner.keep_crashed_game(false);
+            return;
+        }
+        runner.enter(RunMode::Offline, None, 0).unwrap();
+        hold(&mut runner, 1, 5);
+        // A game that ends well leaves nothing.
+        runner.keep_crashed_game(false);
+        assert!(!folder.join("crash.orrp").exists());
+        runner.views.ask_restart();
+        runner.change_session();
+        assert!(catch_unwind(AssertUnwindSafe(|| hold(&mut runner, 1, 100))).is_err());
+        runner.keep_crashed_game(true);
+    }
+
+    #[test]
+    fn a_game_that_dies_leaves_its_recording_beside_the_crash_report() {
+        for how in ["here", "network"] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", "app::tests::crashing_child", "--nocapture"]).env("ORR_CRASH_GAME", how).env("ORR_CRASH_FOLDER", folder.path());
+            let output = child.output().unwrap();
+            assert!(output.status.success(), "{how}: {}", String::from_utf8_lossy(&output.stderr));
+
+            let report = std::fs::read_to_string(folder.path().join("crash.txt")).unwrap();
+            assert!(report.contains("\nrecording crash.orrp\n") && report.contains("thirteen"), "{how}: {report}");
+            let mut replay = counts("--replay crash.orrp", folder.path()).unwrap();
+            assert!(catch_unwind(AssertUnwindSafe(|| replay.bridge.step(1000))).is_err(), "{how}");
+            assert_eq!(total(&replay).1, 12, "{how}: the tick before the one that kills it");
+        }
     }
 
     #[test]
