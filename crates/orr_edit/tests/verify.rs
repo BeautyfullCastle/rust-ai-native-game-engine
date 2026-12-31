@@ -828,3 +828,28 @@ fn verification_states_cannot_be_reused_on_another_document_with_matching_counte
     assert!(other.history().is_empty());
     assert!(other.proposal_info(other_id).is_ok());
 }
+
+#[test]
+fn a_recorded_run_has_the_player_signals_of_the_recording() {
+    use orr_session::{PlayConfig, PlaySession, RawPlayerSignal};
+    use orr_testgame::roster::Roster;
+
+    struct Nothing;
+    impl Metrics for Nothing {
+        fn sample(&self, _: &orr_ecs::Frame) -> Vec<(String, MetricValue)> {
+            Vec::new()
+        }
+    }
+    let mut played = PlaySession::<Roster>::new(PlayConfig::new(2, 7, 60), ());
+    let first = played.frame().clone();
+    for slot in [0, 1] {
+        played.push_signal(RawPlayerSignal::added(PlayerSlot(slot))).unwrap();
+    }
+    for _ in 0..10 {
+        played.tick();
+    }
+    let inputs = VerifyInputs::<Roster>::from_replay(&played.save_replay()).unwrap();
+    let report = orr_edit::verify_frames(&first, &first, &inputs, &Nothing, &opts()).unwrap();
+    let recording = report.recording.unwrap();
+    assert_eq!((recording.first_mismatch, recording.checked > 5), (None, true));
+}

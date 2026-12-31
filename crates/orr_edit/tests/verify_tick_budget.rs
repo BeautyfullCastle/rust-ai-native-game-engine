@@ -61,7 +61,7 @@ fn recorded_empty_and_contiguous_prefix_rules_survive_caps() {
     for cap in [None, Some(0), Some(1), Some(2), Some(3)] {
         let opts = VerifyOptions { max_ticks: cap, parallel: false, ..VerifyOptions::default() };
         assert!(
-            matches!(doc.verify_self(&VerifyInputs::Recorded(orr_session::ReplayReader::<PhysGame>::parse(&stopped.replay).unwrap()), &PhysMetrics, &opts), Err(EditError::Verify(m)) if m == "the recording has no ticks")
+            matches!(doc.verify_self(&VerifyInputs::Recorded(Box::new(orr_session::ReplayReader::<PhysGame>::parse(&stopped.replay).unwrap())), &PhysMetrics, &opts), Err(EditError::Verify(m)) if m == "the recording has no ticks")
         );
         if cap == Some(0) {
             assert!(matches!(doc.verify_self(&gap, &PhysMetrics, &opts), Err(EditError::Verify(m)) if m == "no ticks to run"));

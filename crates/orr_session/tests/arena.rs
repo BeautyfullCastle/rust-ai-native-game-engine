@@ -426,7 +426,7 @@ fn replay_with_another_format_version_is_refused() {
     let (bytes, _) = record_replay(60, 0);
     let current = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
     assert_eq!(current, 5);
-    for version in [0u32, 1, 2, 3, 4, 6] {
+    for version in [0u32, 1, 2, 3, 4, 7] {
         let mut other = bytes.clone();
         other[4..8].copy_from_slice(&version.to_le_bytes());
         assert!(matches!(
@@ -434,6 +434,10 @@ fn replay_with_another_format_version_is_refused() {
             Err(orr_session::ReplayError::UnsupportedVersion(v)) if v == version
         ));
     }
+    // Version 6 has more at the end, which a file of version 5 lacks.
+    let mut other = bytes.clone();
+    other[4..8].copy_from_slice(&6u32.to_le_bytes());
+    assert!(matches!(orr_session::ReplayReader::<Arena>::parse(&other), Err(orr_session::ReplayError::Truncated)));
 }
 
 #[test]

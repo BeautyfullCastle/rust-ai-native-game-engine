@@ -38,6 +38,7 @@ use orr_sim::{Game, PlayerSlot, RawPlayerSignal, SignalKind, SimCommand};
 use crate::dump::DesyncDump;
 use crate::events::EventBatch;
 use crate::input_source::{InputSource, RemoteInput};
+use crate::tape::Tape;
 use crate::session::{AdvanceResult, Anchor, RollbackInfo, Session, SessionConfig};
 
 /// Most bytes of one `Input` message (the whole message, header and checksum
@@ -582,6 +583,8 @@ pub struct RelayClient<G: Game, L: Link> {
     make_config: ConfigFn<G>,
     /// Fills the first frame in place of `Game::setup`.
     first_frame: Option<FirstFrameFn>,
+    /// See [`RelayClient::record_into`].
+    tape: Option<Tape<G>>,
     /// That frame as it was at tick 0, for a dump made before the first anchor.
     start: Option<Anchor>,
     dumps: Box<dyn DumpSink>,
@@ -641,6 +644,7 @@ impl<G: Game, L: Link> RelayClient<G, L> {
             cfg,
             make_config: Box::new(make_config),
             first_frame: None,
+            tape: None,
             start: None,
             dumps: Box::new(dumps),
             source: Some(RelaySource::new(link, redundancy)),
@@ -680,6 +684,12 @@ impl<G: Game, L: Link> RelayClient<G, L> {
     /// a room must make the same frame, so put its checksum into the build id.
     pub fn with_first_frame(mut self, fill: impl Fn(&mut Frame) + Send + 'static) -> Self {
         self.first_frame = Some(Box::new(fill));
+        self
+    }
+
+    /// Records the game into `tape`, from its first frame or, for a late joiner, from the snapshot it starts with.
+    pub fn record_into(mut self, tape: Tape<G>) -> Self {
+        self.tape = Some(tape);
         self
     }
 
@@ -1152,6 +1162,9 @@ impl<G: Game, L: Link> RelayClient<G, L> {
                     }
                 }
             }
+        }
+        if let (Some(session), Some(tape)) = (&mut self.session, self.tape.take()) {
+            session.record_into(tape);
         }
         for (tick, signal) in std::mem::take(&mut self.pending_signals) {
             self.queue_signal(tick, signal);

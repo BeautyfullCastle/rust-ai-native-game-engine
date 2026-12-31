@@ -25,6 +25,7 @@ mod play;
 mod relay;
 mod replay;
 mod session;
+mod tape;
 mod wire;
 mod verified_history;
 
@@ -50,6 +51,8 @@ pub use session::{
     compare_checksums, require_same_build_hash, AdvanceResult, Anchor, BuildHashMismatch, ChecksumRetireError, Desync,
     JoinHoldLease, JoinHoldRelease, JoinStatus, RollbackInfo, Session, SessionConfig, SignalError,
 };
+
+pub use tape::Tape;
 
 pub use orr_sim::{DebugCommand, DebugError, EventKey, Game, PlayerSlot, RawPlayerSignal, SignalKind, SimEvent};
 

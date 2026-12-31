@@ -18,7 +18,7 @@ use orr_ecs::{Component, Frame};
 use orr_reflect::{Scene, TypeRegistry};
 use orr_render::orr_rhi::Wgpu;
 use orr_render::{Camera, Camera3D, RenderList, RenderList3D, Renderer3D, WindowRenderer, WindowRenderer3D};
-use orr_session::{ControlOp, PlayConfig, PlaySession};
+use orr_session::{ControlOp, PlayConfig, PlaySession, Tape};
 use orr_sim::{Game, Players, Simulation};
 use orr_view::{RenderItem, RenderItem3, ViewConfig, ViewWorld, ViewWorld3};
 use winit::application::ApplicationHandler;
@@ -1016,10 +1016,13 @@ impl<G: Game> App<G> {
     }
 
     /// `--replay`: the recorded game. It has its own first frame, seed and players; only who sits at this screen
-    /// comes from the app.
+    /// comes from the app, and of a networked game even that.
     fn build_replay(&mut self, path: &Path) -> Result<Offline<G>, Error> {
         let session = recording::open::<G>(path, self.next_config()?)?;
-        let host = PlayHost::new(session, LOCAL_SLOT).with_extra_local_slots((1..self.local_players).map(PlayerSlot));
+        let host = match session.recorded_seat() {
+            Some(seat) => PlayHost::new(session, seat),
+            None => PlayHost::new(session, LOCAL_SLOT).with_extra_local_slots((1..self.local_players).map(PlayerSlot)),
+        };
         Ok(InProc::new(host, BridgeConfig::default()))
     }
 
@@ -1058,22 +1061,22 @@ impl<G: Game> App<G> {
     }
 
     /// `--host`: a relay server in this process, and a client of it for this window (slot 0).
-    fn build_hosted(&mut self, bind: std::net::SocketAddr) -> Result<(Driver<G>, Hosted), Error> {
+    fn build_hosted(&mut self, bind: std::net::SocketAddr, tape: Option<Tape<G>>) -> Result<(Driver<G>, Hosted), Error> {
         let (players, config, scene) = self.net_parts()?;
         let room = net::room_config::<G>(players, self.tick_rate, self.seed, scene.as_ref());
         // The tokens of an earlier game on this address must not name a seat of this one.
         let server = Hosted::start(bind, room, RandomState::new().hash_one(bind))?;
         eprintln!("hosting {players} players on {} (other windows: --connect {})", server.addr(), server.client_address());
         let join = Join { addr: server.client_address(), slot: Some(0), token: 0, player_data: self.player_data.clone() };
-        let lobby = Lobby::start(join, Some(server.addr()), config, scene, self.join_words.clone())?;
+        let lobby = Lobby::start(join, Some(server.addr()), config, scene, tape, self.join_words.clone())?;
         Ok((Driver::Joining(Box::new(lobby)), server))
     }
 
     /// `--connect`: this window is a client of the server at `addr`.
-    fn build_joined(&mut self, addr: String, slot: Option<u8>, token: u64) -> Result<Driver<G>, Error> {
+    fn build_joined(&mut self, addr: String, slot: Option<u8>, token: u64, tape: Option<Tape<G>>) -> Result<Driver<G>, Error> {
         let (_, config, scene) = self.net_parts()?;
         let join = Join { addr, slot, token, player_data: self.player_data.clone() };
-        Ok(Driver::Joining(Box::new(Lobby::start(join, None, config, scene, self.join_words.clone())?)))
+        Ok(Driver::Joining(Box::new(Lobby::start(join, None, config, scene, tape, self.join_words.clone())?)))
     }
 
     /// `--erp`: the game runs in a host that tools can reach, and this window is its view.
@@ -1243,6 +1246,7 @@ impl<G: Game> App<G> {
             menu,
             replay: ReplayWatch::default(),
             winds: Vec::new(),
+            tape: None,
             server: None,
         };
         if runner.menu.is_some() {
@@ -1685,6 +1689,8 @@ struct Runner<G: Game> {
     replay: ReplayWatch,
     /// The keys of a replay that were pressed since the last frame.
     winds: Vec<Wind>,
+    /// `--record` of a networked game.
+    tape: Option<Tape<G>>,
     /// The server that this window joins or joined, unless it is its own.
     joining_at: Option<String>,
     /// The relay server of `--host`. Declared last so it stops after the bridge left the room.
@@ -1698,9 +1704,7 @@ impl<G: Game> Runner<G> {
         let app = &mut self.app;
         let (tools, networked) = (self.args.erp.is_some(), mode != RunMode::Offline);
         let replayed = self.args.replay.is_some();
-        if networked && self.args.record.is_some() {
-            eprintln!("recording: a networked game is not recorded");
-        }
+        let tape = self.args.record.as_ref().filter(|_| networked).map(|_| Tape::default());
         self.joining_at = None;
         match mode {
             RunMode::Offline if tools => self.bridge = app.tool_driver(&self.args)?,
@@ -1717,14 +1721,15 @@ impl<G: Game> Runner<G> {
                 }
             }
             RunMode::Host { bind } => {
-                let (bridge, server) = app.build_hosted(bind)?;
+                let (bridge, server) = app.build_hosted(bind, tape.clone())?;
                 (self.bridge, self.server) = (bridge, Some(server));
             }
             RunMode::Connect { addr } => {
-                self.bridge = app.build_joined(addr.clone(), slot, token)?;
+                self.bridge = app.build_joined(addr.clone(), slot, token, tape.clone())?;
                 self.joining_at = Some(addr);
             }
         }
+        self.tape = tape;
         self.parts = app.parts.take();
         match &self.parts {
             Some(parts) => {
@@ -1806,14 +1811,21 @@ impl<G: Game> Runner<G> {
 
     fn leave_room(&mut self) {
         self.bridge = Driver::Choosing;
+        self.tape = None;
         // After the bridge left the room.
         self.server = None;
     }
 
     /// `--record`: writes the game that is over, or that another one replaces.
     fn keep_recording(&mut self) -> Result<(), Error> {
-        let (Some(path), Driver::Offline(bridge)) = (&self.args.record, &self.bridge) else { return Ok(()) };
-        if let Some(file) = recording::keep(bridge.host().session(), path)? {
+        let Some(path) = &self.args.record else { return Ok(()) };
+        let played = match &self.bridge {
+            Driver::Offline(bridge) => recording::of(bridge.host().session()),
+            Driver::Net(_) => self.tape.as_ref().and_then(Tape::save_replay),
+            _ => None,
+        };
+        if let Some(played) = played {
+            let file = recording::keep(&played, path)?;
             eprintln!("recording: {} (watch it with --replay)", file.display());
         }
         Ok(())
@@ -3380,6 +3392,56 @@ mod tests {
         assert!(dies(&mut replay, 1));
     }
 
+    /// Hosts a game of one player on this computer and waits until it runs.
+    fn hosts(runner: &mut Runner<Counts>) {
+        runner.enter(RunMode::Host { bind: "127.0.0.1:0".parse().unwrap() }, None, 0).unwrap();
+        let joined = loop {
+            let Driver::Joining(lobby) = &mut runner.bridge else { panic!("a window that joins") };
+            match lobby.poll() {
+                Progress::Joined(joined) => break joined,
+                Progress::Failed(why) => panic!("{why}"),
+                Progress::Waiting => std::thread::sleep(Duration::from_millis(2)),
+            }
+        };
+        runner.take_seat(*joined);
+    }
+
+    #[test]
+    fn every_networked_game_of_a_run_is_recorded_and_plays_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let wait = || std::thread::sleep(Duration::from_millis(2));
+        let mut runner = counts("--record net.orrp", folder.path()).unwrap();
+        hosts(&mut runner);
+        runner.bridge.set_input(PlayerSlot(0), 1).unwrap();
+        while total(&runner).1 < 3 {
+            wait();
+        }
+        runner.bridge.set_input(PlayerSlot(0), 0).unwrap();
+        let end = total(&runner).0 + 30;
+        while runner.bridge.snapshot().unwrap().verified_tick() < end {
+            wait();
+        }
+        let (_, sum) = total(&runner);
+        runner.leave_game();
+        assert!(runner.tape.is_none());
+        let mut replay = counts("--replay net.orrp", folder.path()).unwrap();
+        replay.bridge.step(1000);
+        let (tick, again) = total(&replay);
+        assert!(tick >= end && again == sum && session(&replay).first_mismatch().is_none(), "{tick} {again}");
+
+        // The next game of the window dies in a tick that only it has seen so far.
+        hosts(&mut runner);
+        runner.bridge.set_input(PlayerSlot(0), 1).unwrap();
+        while runner.bridge.is_alive() {
+            wait();
+        }
+        runner.keep_recording().unwrap();
+        let mut replay = counts("--replay net-2.orrp", folder.path()).unwrap();
+        assert!(catch_unwind(AssertUnwindSafe(|| replay.bridge.step(1000))).is_err());
+        assert_eq!(total(&replay).1, 12, "the tick before the one that kills it");
+        assert!(!folder.path().join("net-3.orrp").exists());
+    }
+
     #[test]
     fn a_recording_that_cannot_be_written_or_played_stops_the_run_at_once() {
         let folder = tempfile::tempdir().unwrap();
@@ -3393,7 +3455,7 @@ mod tests {
 
         let mut other = physics().build_bridge().unwrap();
         other.step(3);
-        recording::keep(other.host().session(), &folder.path().join("other.orrp")).unwrap();
+        recording::keep(&recording::of(other.host().session()).unwrap(), &folder.path().join("other.orrp")).unwrap();
         assert!(fails("--replay other.orrp").contains("another game"));
     }
 }

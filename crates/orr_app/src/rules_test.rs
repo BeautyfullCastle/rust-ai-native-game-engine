@@ -142,14 +142,7 @@ impl<G: Game> RulesTest<G> {
         let players = recording.header.player_count;
         assert!(players > 0, "the recording has no players");
         let recorded: VecDeque<_> = (sim.tick() + 1..=recording.last_tick())
-            .map(|tick| {
-                let (held, commands) = recording.tick(tick).unwrap_or_else(|| panic!("the recording has no tick {tick}: the file is damaged"));
-                let mut inputs = TickInputs::new(tick, players);
-                (0..players).map(PlayerSlot).zip(held).for_each(|(slot, input)| inputs.set_input(slot, *input));
-                inputs.set_commands(commands.clone());
-                inputs.set_signals(recording.signals(tick).to_vec());
-                inputs
-            })
+            .map(|tick| recording.tick_inputs(tick).unwrap_or_else(|| panic!("the recording has no tick {tick}: the file is damaged")))
             .collect();
         let next = TickInputs::new(sim.tick() + 1, players);
         let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];

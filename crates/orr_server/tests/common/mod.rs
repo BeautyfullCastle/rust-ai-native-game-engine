@@ -9,6 +9,7 @@ use orr_proto::netsim::{LinkParams, PathParams};
 use orr_proto::Welcome;
 use orr_server::harness::{headless_checksums, Harness, Script};
 use orr_server::RoomConfig;
+use orr_session::{PlaySession, Tape};
 use orr_sim::Game;
 use orr_testgame::{Arena, ArenaConfig, ArenaInput, SpawnBulletCmd, FIRE};
 
@@ -127,4 +128,29 @@ pub fn client_counters<G: Game>(h: &Harness<G>, i: usize) -> (u64, u64, u64) {
     let c = &h.clients[i].client;
     let rb = c.session().map_or(0, |s| s.rollback_count());
     (rb, c.stats().stall_episodes, c.stats().stalled_us / 1000)
+}
+
+/// Records client `i` from now on.
+pub fn record<G: Game>(h: &mut Harness<G>, i: usize) -> Tape<G> {
+    let tape = Tape::default();
+    h.clients[i].client.session_mut().expect("playing").record_into(tape.clone());
+    tape
+}
+
+/// Plays the recording of client `i` to its end, which must be the verified tick of the client, and compares the state
+/// there. The result has compared every tick on the way ([`PlaySession::first_mismatch`]).
+pub fn replay<G: Game<Config = ()>>(h: &Harness<G>, i: usize, tape: &Tape<G>) -> PlaySession<G> {
+    let client = &h.clients[i].client;
+    let live = client.session().unwrap().verified_frame().expect("a verified frame");
+    let mut replay = PlaySession::<G>::open_replay(&tape.save_replay().expect("ticks"), (), 0).unwrap();
+    replay.seek_by_rules(true);
+    replay.control(orr_session::ControlOp::Play);
+    let seat = client.welcome().unwrap().slot;
+    assert_eq!(replay.recorded_seat().map(|slot| slot.0), Some(seat));
+    for tick in replay.first_tick() + 1..=replay.last_tick() {
+        replay.tick();
+        assert_eq!(replay.head_tick(), tick, "every tick is there");
+    }
+    assert_eq!((replay.head_tick(), replay.frame().checksum()), (live.tick(), live.checksum()), "client {i}");
+    replay
 }

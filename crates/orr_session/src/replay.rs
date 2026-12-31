@@ -18,17 +18,25 @@
 //! `RawPlayerSignal`; a signal of tick `t` is part of tick `t`'s input, in file
 //! order). Each table is always present, also when empty.
 //!
-//! There is one format version, 5. The reader refuses any
-//! other version with [`ReplayError::UnsupportedVersion`].
+//! That is format version 5. Version 6 has two more things at the end, and the
+//! writer uses it only for a recording that needs them (a networked game):
+//! the vacant slots (`count u32` and, per change, `tick u64, mask u32`: from
+//! `tick` on, the slots of `mask` have `PlayerFlags::disconnected`), and the
+//! slot of the window that recorded (`u8`, 255 when unknown). The reader
+//! refuses any other version with [`ReplayError::UnsupportedVersion`].
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use orr_ecs::{Frame, FrameDecodeError};
-use orr_sim::{insert_signal, DebugCommand, Game, PlayerSlot, RawPlayerSignal, SignalKind, SimCommand, Simulation};
+use orr_sim::{insert_signal, DebugCommand, Game, PlayerFlags, PlayerSlot, RawPlayerSignal, SignalKind, SimCommand, Simulation, TickInputs};
 
 const MAGIC: &[u8; 4] = b"ORRP";
-/// The only `.orrp` format version. The writer writes it, the reader accepts it.
+/// The `.orrp` format version of a recording without vacant slots and without a seat.
 const FORMAT_VERSION: u32 = 5;
+/// The same with both at the end.
+const FORMAT_VERSION_SEATS: u32 = 6;
+/// The seat of a recording that has none.
+const NO_SEAT: u8 = u8::MAX;
 
 /// `.orrp` file header.
 #[derive(Clone, Debug)]
@@ -198,6 +206,23 @@ pub(crate) struct RecordedTick<G: Game> {
     pub(crate) commands: Vec<(PlayerSlot, G::Command)>,
 }
 
+/// Which slots were vacant, as `(from this tick on, mask of slots)`.
+#[derive(Clone, Default)]
+struct Vacancies(BTreeMap<u64, u32>);
+
+impl Vacancies {
+    fn at(&self, tick: u64) -> u32 {
+        self.0.range(..=tick).next_back().map_or(0, |(_, &mask)| mask)
+    }
+
+    fn mark<I: orr_sim::SimInput, C: Clone>(&self, inputs: &mut TickInputs<I, C>) {
+        let mask = self.at(inputs.tick());
+        for slot in (0..inputs.player_count().min(32)).filter(|slot| mask & (1 << slot) != 0) {
+            inputs.set_flags(PlayerSlot(slot), PlayerFlags { predicted: false, disconnected: true });
+        }
+    }
+}
+
 /// Records a `.orrp` replay incrementally: call [`ReplayWriter::record_tick`]
 /// once per confirmed tick (in tick order) and [`ReplayWriter::record_checksum`]
 /// whenever a checksum is taken, then [`ReplayWriter::finish`] to get the
@@ -215,6 +240,8 @@ pub struct ReplayWriter<G: Game> {
     debug: BTreeMap<u64, Vec<DebugCommand>>,
     /// Player signals by tick, in canonical order.
     signals: BTreeMap<u64, Vec<RawPlayerSignal>>,
+    vacant: Vacancies,
+    seat: Option<PlayerSlot>,
 }
 
 impl<G: Game> ReplayWriter<G> {
@@ -227,6 +254,8 @@ impl<G: Game> ReplayWriter<G> {
             keyframes: BTreeMap::new(),
             debug: BTreeMap::new(),
             signals: BTreeMap::new(),
+            vacant: Vacancies::default(),
+            seat: None,
         }
     }
 
@@ -253,6 +282,28 @@ impl<G: Game> ReplayWriter<G> {
     /// The signals recorded for `tick`, in the order the tick applies them.
     pub fn signals_at(&self, tick: u64) -> &[RawPlayerSignal] {
         self.signals.get(&tick).map_or(&[], |v| v.as_slice())
+    }
+
+    /// Records which slots had `PlayerFlags::disconnected` in `tick` and, until the next call, after it. Call it in
+    /// tick order; it takes room only when `mask` changes.
+    pub fn record_vacant(&mut self, tick: u64, mask: u32) {
+        if self.vacant.at(tick) != mask {
+            self.vacant.0.insert(tick, mask);
+        }
+    }
+
+    /// The window that records plays `slot`.
+    pub fn record_seat(&mut self, slot: PlayerSlot) {
+        self.seat = Some(slot);
+    }
+
+    pub fn seat(&self) -> Option<PlayerSlot> {
+        self.seat
+    }
+
+    /// Sets the flags of `inputs` as they were in its tick.
+    pub(crate) fn mark_vacant(&self, inputs: &mut TickInputs<G::Input, G::Command>) {
+        self.vacant.mark(inputs);
     }
 
     pub(crate) fn tick_data(&self, tick: u64) -> Option<&RecordedTick<G>> {
@@ -309,6 +360,7 @@ impl<G: Game> ReplayWriter<G> {
         let _ = self.keyframes.split_off(&(tick + 1));
         let _ = self.debug.split_off(&(tick + 1));
         let _ = self.signals.split_off(&(tick + 1));
+        let _ = self.vacant.0.split_off(&(tick + 1));
         self.checksums.retain(|&(t, _)| t <= tick);
     }
 
@@ -334,6 +386,22 @@ impl<G: Game> ReplayWriter<G> {
         }
     }
 
+    /// Stores `frame` when its tick is due, every `interval * stride` ticks. Above `budget` bytes it doubles `stride`
+    /// and drops the keyframes between, but never the one of `base`. `true` when the keyframes changed.
+    pub(crate) fn keep_keyframe(&mut self, frame: &Frame, base: u64, interval: u64, stride: &mut u64, budget: usize) -> bool {
+        let step = interval.saturating_mul(*stride);
+        if step == 0 || frame.tick() % step != 0 {
+            return false;
+        }
+        self.record_keyframe(frame);
+        while self.keyframe_bytes() > budget && *stride < (1 << 30) {
+            *stride *= 2;
+            let step = interval.saturating_mul(*stride);
+            self.retain_keyframes(|t| t == base || t % step == 0);
+        }
+        true
+    }
+
     pub fn record_tick(&mut self, tick: u64, inputs: &[G::Input], commands: &[(PlayerSlot, G::Command)]) {
         self.ticks.insert(tick, RecordedTick { inputs: inputs.to_vec(), commands: commands.to_vec() });
     }
@@ -353,7 +421,8 @@ impl<G: Game> ReplayWriter<G> {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(MAGIC);
-        write_u32(&mut out, FORMAT_VERSION);
+        let seats = self.seat.is_some() || !self.vacant.0.is_empty();
+        write_u32(&mut out, if seats { FORMAT_VERSION_SEATS } else { FORMAT_VERSION });
         write_str(&mut out, &self.header.game_id);
         write_u64(&mut out, self.header.build_hash);
         write_u64(&mut out, self.header.seed);
@@ -434,6 +503,15 @@ impl<G: Game> ReplayWriter<G> {
             }
         }
 
+        if seats {
+            write_u32(&mut body, self.vacant.0.len() as u32);
+            for (&tick, &mask) in &self.vacant.0 {
+                write_u64(&mut body, tick);
+                write_u32(&mut body, mask);
+            }
+            body.push(self.seat.map_or(NO_SEAT, |slot| slot.0));
+        }
+
         let compressed = lz4_flex::block::compress_prepend_size(&body);
         write_u32(&mut out, compressed.len() as u32);
         out.extend_from_slice(&compressed);
@@ -452,6 +530,8 @@ pub struct ReplayReader<G: Game> {
     keyframes: BTreeMap<u64, Vec<u8>>,
     debug: BTreeMap<u64, Vec<DebugCommand>>,
     signals: BTreeMap<u64, Vec<RawPlayerSignal>>,
+    vacant: Vacancies,
+    seat: Option<PlayerSlot>,
     cursor: u64,
     first_tick: u64,
     last_tick: u64,
@@ -482,7 +562,7 @@ impl<G: Game> ReplayReader<G> {
         }
         let mut r = Reader::new(&bytes[4..]);
         let format_version = r.u32()?;
-        if format_version != FORMAT_VERSION {
+        if ![FORMAT_VERSION, FORMAT_VERSION_SEATS].contains(&format_version) {
             return Err(ReplayError::UnsupportedVersion(format_version).into());
         }
         let game_id = r.str()?;
@@ -583,10 +663,23 @@ impl<G: Game> ReplayReader<G> {
             insert_signal(signals.entry(tick).or_default(), RawPlayerSignal { kind, slot, data });
         }
 
+        let (mut vacant, mut seat) = (Vacancies::default(), None);
+        if format_version == FORMAT_VERSION_SEATS {
+            for _ in 0..br.u32()? {
+                let tick = br.u64()?;
+                vacant.0.insert(tick, br.u32()?);
+            }
+            seat = match br.u8()? {
+                NO_SEAT => None,
+                slot if slot < player_count => Some(PlayerSlot(slot)),
+                _ => return Err(ReplayError::Truncated.into()),
+            };
+        }
+
         let first_tick = ticks.keys().next().copied().unwrap_or(1);
         let last_tick = ticks.keys().next_back().copied().unwrap_or(0);
         checkpoint(ParseCheckpoint::Complete)?;
-        Ok(Self { header, ticks, checksums, keyframes, debug, signals, cursor: first_tick, first_tick, last_tick })
+        Ok(Self { header, ticks, checksums, keyframes, debug, signals, vacant, seat, cursor: first_tick, first_tick, last_tick })
     }
 
     pub fn tick_count(&self) -> usize {
@@ -609,6 +702,19 @@ impl<G: Game> ReplayReader<G> {
     /// The player signals applied at `tick`, in order.
     pub fn signals(&self, tick: u64) -> &[RawPlayerSignal] {
         self.signals.get(&tick).map_or(&[], |v| v.as_slice())
+    }
+
+    /// Everything `tick` ran with but its debug commands.
+    pub fn tick_inputs(&self, tick: u64) -> Option<TickInputs<G::Input, G::Command>> {
+        let (inputs, commands) = self.tick(tick)?;
+        let mut out = TickInputs::new(tick, inputs.len() as u8);
+        for (slot, input) in inputs.iter().enumerate() {
+            out.set_input(PlayerSlot(slot as u8), *input);
+        }
+        out.set_commands(commands.clone());
+        out.set_signals(self.signals(tick).to_vec());
+        self.vacant.mark(&mut out);
+        Some(out)
     }
 
     /// Whether any debug command exists, including outside the input tick range.
@@ -678,6 +784,8 @@ impl<G: Game> ReplayReader<G> {
         w.keyframes = self.keyframes.clone();
         w.debug = self.debug.clone();
         w.signals = self.signals.clone();
+        w.vacant = self.vacant.clone();
+        w.seat = self.seat;
         w
     }
 
@@ -698,12 +806,13 @@ impl<G: Game> crate::InputSource<G> for ReplayReader<G> {
         if self.cursor > self.last_tick {
             return out;
         }
+        let vacant = self.vacant.at(self.cursor);
         if let Some((inputs, commands)) = self.ticks.get(&self.cursor) {
             for (slot, input) in inputs.iter().enumerate() {
                 let slot = PlayerSlot(slot as u8);
                 let my_commands: Vec<G::Command> =
                     commands.iter().filter(|(s, _)| *s == slot).map(|(_, c)| c.clone()).collect();
-                out.push(crate::RemoteInput { tick: self.cursor, slot, input: *input, commands: my_commands, disconnected: false });
+                out.push(crate::RemoteInput { tick: self.cursor, slot, input: *input, commands: my_commands, disconnected: vacant & (1 << slot.0) != 0 });
             }
         }
         self.cursor += 1;
@@ -890,15 +999,8 @@ pub(crate) fn restore_keyframe<G: Game>(sim: &mut Simulation<G>, tick: u64, byte
 /// Steps `sim` once with the inputs and commands recorded for `tick`.
 /// Returns `false` (and does nothing) when the file has no such tick.
 fn step_recorded<G: Game>(sim: &mut Simulation<G>, reader: &ReplayReader<G>, tick: u64) -> bool {
-    let Some((inputs, commands)) = reader.tick(tick) else { return false };
-    let mut tick_inputs = orr_sim::TickInputs::<G::Input, G::Command>::new(tick, inputs.len() as u8);
-    let debug = reader.debug_commands(tick);
-    for (i, inp) in inputs.iter().enumerate() {
-        tick_inputs.set_input(PlayerSlot(i as u8), *inp);
-    }
-    tick_inputs.set_commands(commands.clone());
-    tick_inputs.set_signals(reader.signals(tick).to_vec());
-    let _events = sim.step_with_debug(&tick_inputs, debug);
+    let Some(inputs) = reader.tick_inputs(tick) else { return false };
+    let _events = sim.step_with_debug(&inputs, reader.debug_commands(tick));
     true
 }
 
