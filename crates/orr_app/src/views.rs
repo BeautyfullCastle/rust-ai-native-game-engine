@@ -20,7 +20,7 @@ use orr_view::{RenderItem, RenderItem3, Transform2, Transform3};
 
 use crate::audio::{Audio, SoundHandle, SoundOut};
 use crate::audio_settings::AudioFile;
-use crate::effects::{Burst, Effects};
+use crate::effects::{Burst, Effect, Effects, Popup};
 use crate::font::FontHandle;
 use crate::frame_limit::FrameLimit;
 use crate::overlay::Overlay;
@@ -257,6 +257,12 @@ impl<'a, G: Game> ViewContext<'a, G> {
     /// [`SceneView::on_event`] call it for one state of the event only, because an event can come more than once.
     pub fn burst(&mut self, burst: Burst) {
         self.effects.start(None, burst, 0.0);
+    }
+
+    /// Shows a [`Popup`]: a text that rises and fades. Call it once for each text, as with [`ViewContext::burst`]. For
+    /// the events of the game use [`crate::App::on_event_popup`].
+    pub fn popup(&mut self, popup: Popup) {
+        self.effects.start(None, popup, 0.0);
     }
 
     /// Sends a one-off command to the simulation (same as [`Bridge::send_command`]).
@@ -562,8 +568,8 @@ pub struct Views<G: Game> {
     replaced: bool,
     sounds: EventSounds<G>,
     effects: Effects,
-    /// See [`Views::on_event_burst`].
-    bursts: Vec<EventBurst<G>>,
+    /// See [`Views::on_event_burst`] and [`Views::on_event_popup`].
+    event_effects: Vec<EventEffect<G>>,
     checkpoints: Vec<Checkpoint<G>>,
     /// The label of the autosave now (see [`Views::autosave`]).
     autosave: Option<AutosaveLabel>,
@@ -571,7 +577,7 @@ pub struct Views<G: Game> {
 
 type AutosaveLabel = Box<dyn Fn() -> Option<String>>;
 
-type EventBurst<G> = Box<dyn Fn(&<G as Game>::Event) -> Option<Burst>>;
+type EventEffect<G> = Box<dyn Fn(&<G as Game>::Event) -> Option<Effect>>;
 
 type EventName<G> = Box<dyn Fn(&<G as Game>::Event) -> Option<String>>;
 
@@ -703,7 +709,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: Wish::default(), menu: Wish::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), game_seconds: 1.0 / 60.0, replaced: false, sounds: EventSounds::new(), effects: Effects::default(), bursts: Vec::new(), checkpoints: Vec::new(), autosave: None }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: Wish::default(), menu: Wish::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), game_seconds: 1.0 / 60.0, replaced: false, sounds: EventSounds::new(), effects: Effects::default(), event_effects: Vec::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -748,7 +754,7 @@ impl<G: Game> Views<G> {
         self.frame_time = Duration::try_from_secs_f32(seconds).unwrap_or_default();
     }
 
-    /// How far the bursts (see [`Burst`]) go on in each of the next [`Views::dispatch`] calls. [`crate::App`] sets it
+    /// How far the effects ([`Burst`], [`Popup`]) go on in each of the next [`Views::dispatch`] calls. [`crate::App`] sets it
     /// every frame, to 0 while the game stands still; without this call it is a 60th of a second.
     pub fn set_game_seconds(&mut self, seconds: f32) {
         self.game_seconds = seconds.max(0.0);
@@ -826,7 +832,12 @@ impl<G: Game> Views<G> {
     /// there was no `Predicted` (offline). A resync takes away the ones that were still unconfirmed, and a new session
     /// all of them. Several bindings may exist: each can show a burst.
     pub fn on_event_burst(&mut self, burst_of: impl Fn(&G::Event) -> Option<Burst> + 'static) {
-        self.bursts.push(Box::new(burst_of));
+        self.event_effects.push(Box::new(move |event| burst_of(event).map(Effect::Burst)));
+    }
+
+    /// Shows the [`Popup`] that `popup_of` makes of an event. It follows rollbacks like [`Views::on_event_burst`].
+    pub fn on_event_popup(&mut self, popup_of: impl Fn(&G::Event) -> Option<Popup> + 'static) {
+        self.event_effects.push(Box::new(move |event| popup_of(event).map(Effect::Popup)));
     }
 
     /// Saves to `slot` with the label `label_of` says, whenever a verified event gets `Some`. Needs
@@ -963,7 +974,7 @@ impl<G: Game> Views<G> {
 
     /// `false` when no view is registered, so the caller can skip the work of building poses.
     pub fn is_empty(&self) -> bool {
-        self.layers.is_empty() && self.scenes.is_empty() && self.sounds.names.is_empty() && self.bursts.is_empty() && self.checkpoints.is_empty() && !self.saves.enabled()
+        self.layers.is_empty() && self.scenes.is_empty() && self.sounds.names.is_empty() && self.event_effects.is_empty() && self.checkpoints.is_empty() && !self.saves.enabled()
     }
 
     /// One frame of view callbacks, in this order:
@@ -1050,7 +1061,7 @@ impl<G: Game> Views<G> {
                     EventStatus::Predicted(payload) => {
                         self.sounds.status(ctx.audio, key, &EventStatus::Predicted(payload));
                         if self.announced.insert(key, payload).is_none() {
-                            self.show_bursts(&mut ctx, key, true, &payload);
+                            self.show_effects(&mut ctx, key, true, &payload);
                         }
                         self.event(&mut ctx, &payload, EventState::Predicted);
                     }
@@ -1059,7 +1070,7 @@ impl<G: Game> Views<G> {
                         if self.announced.remove(&key).is_some() {
                             ctx.effects.settle(key);
                         } else {
-                            self.show_bursts(&mut ctx, key, false, &payload);
+                            self.show_effects(&mut ctx, key, false, &payload);
                         }
                         self.event(&mut ctx, &payload, EventState::Verified);
                         self.checkpoint(&mut ctx, &payload);
@@ -1096,6 +1107,10 @@ impl<G: Game> Views<G> {
         }
         drop(ctx);
         overlay.show_dots(effects.dots());
+        let scale = overlay.ui_scale();
+        for label in effects.labels() {
+            overlay.label3(label.at, label.size * scale, label.color, &label.text);
+        }
         self.overlay = overlay;
         self.audio = audio;
         self.effects = effects;
@@ -1117,11 +1132,11 @@ impl<G: Game> Views<G> {
         }
     }
 
-    fn show_bursts(&self, ctx: &mut ViewContext<'_, G>, key: EventKey, guess: bool, payload: &G::Event) {
+    fn show_effects(&self, ctx: &mut ViewContext<'_, G>, key: EventKey, guess: bool, payload: &G::Event) {
         // Many ticks can run in one frame (`--ticks`), and the event may be of the first of them.
         let age = ctx.tick().saturating_sub(key.tick) as f32 / ctx.bridge.tick_rate().max(1) as f32;
-        for burst in self.bursts.iter().filter_map(|burst_of| burst_of(payload)) {
-            ctx.effects.start(guess.then_some(key), burst, age);
+        for effect in self.event_effects.iter().filter_map(|effect_of| effect_of(payload)) {
+            ctx.effects.start(guess.then_some(key), effect, age);
         }
     }
 

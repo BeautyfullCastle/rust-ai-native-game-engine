@@ -7,7 +7,7 @@ use std::rc::Rc;
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
     fp_to_f32, solid_quad, Align, App, Burst, Bus, Camera, EntityView, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
-    Labels, Overlay, RenderItem, SceneView, Screen, ScreenRect, Screens, Shape, SoundRow, SoundWords, StartWords, Style, Transform2,
+    Labels, Overlay, Popup, RenderItem, SceneView, Screen, ScreenRect, Screens, Shape, SoundRow, SoundWords, StartWords, Style, Transform2,
     Vec2, View2D, ViewContext, Volume,
 };
 use orr_reflect::{Reflect, TypeRegistry};
@@ -79,7 +79,7 @@ pub struct Coin {
     pub hands: u32, // how many players must touch it at the same time
 }
 
-/// Event: a coin was collected. The rules tell the window what happened, and the window plays the sound and shows the burst.
+/// Event: a coin was collected. The rules tell the window what happened, and the window plays the sound and shows the effects.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
 pub struct Picked {
@@ -442,6 +442,8 @@ fn main() -> Result<(), orr_app::Error> {
         .on_event_sound(|_: &Picked| Some("pickup"))
         // Dots that fly apart, more of them for a big coin. A burst that a window guessed wrong goes away by itself.
         .on_event_burst(|picked: &Picked| Some(Burst::flat([fp_to_f32(picked.at.x), fp_to_f32(picked.at.y)], SPARK).count(12 * picked.value as u32)))
+        // The points it gave, rising from the same place.
+        .on_event_popup(|picked: &Picked| Some(Popup::flat([fp_to_f32(picked.at.x), fp_to_f32(picked.at.y) + 0.3], SPARK, format!("+{}", picked.value))))
         .sound_file("theme", data_file("assets/theme.ogg"))
         .sound_bus("theme", Bus::Music) // the MUSIC row of the sound settings
         .bus_volume(Bus::Music, 0.5) // until the players choose another volume
