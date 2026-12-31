@@ -61,7 +61,7 @@ fn every_point_of_the_score_comes_with_one_event() {
     for _ in 0..600 {
         let keys = toward_a_coin(&sim);
         heard.extend(tick(&mut sim, keys));
-        assert_eq!(points(&sim), heard.iter().map(|picked| picked.value).sum::<u32>());
+        assert_eq!(u64::from(points(&sim)), heard.iter().map(|picked| picked.value).sum::<u64>());
     }
     assert!(heard.len() > 3, "{heard:?}");
 }

@@ -29,12 +29,12 @@ fn the_keys_roll_the_ball_and_the_wall_stops_it() {
 fn a_gem_counts_once() {
     let mut game = start();
     let (ball, gem) = (game.entity("player"), game.entity("gem_1"));
+    let at = game.frame().get::<Body>(gem).unwrap().pos;
     // Set up what the test is about: the ball is where the gem is.
     game.edit(|frame| {
-        let at = frame.get::<Body>(gem).unwrap().pos;
         frame.get_mut::<Body>(ball).unwrap().pos = at;
     });
-    assert_eq!(game.run(5), [Picked { gems: 1 }]); // the events of these ticks
+    assert_eq!(game.run(5), [Picked { at, gems: 1 }]); // the events of these ticks
     assert_eq!(game.frame().singleton::<Score>().gems, 1);
     assert!(!game.frame().exists(gem));
 }

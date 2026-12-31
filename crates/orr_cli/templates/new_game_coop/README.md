@@ -131,6 +131,8 @@ Give the whole folder to the player, who double-clicks the program. `orr pack --
   the properties of the packed program. The title of the window is `.title(..)` in `src/main.rs`.
 - `assets/pickup.wav` is the pickup sound (CC0, free to use): replace it with your own WAV or Ogg Vorbis file. For another sound add a
   `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.
+- `.on_event_burst(..)` in `main` makes the dots that fly apart where something was picked up. `Burst` has their `count`, `size`,
+  `speed`, `seconds`, `push` and `gravity`. The event says where it happened, so give your own events a place too.
 - `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
   `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
   the `theme` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.

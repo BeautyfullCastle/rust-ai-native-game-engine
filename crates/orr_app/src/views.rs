@@ -20,6 +20,7 @@ use orr_view::{RenderItem, RenderItem3, Transform2, Transform3};
 
 use crate::audio::{Audio, SoundHandle, SoundOut};
 use crate::audio_settings::AudioFile;
+use crate::effects::{Burst, Effects};
 use crate::font::FontHandle;
 use crate::frame_limit::FrameLimit;
 use crate::overlay::Overlay;
@@ -49,6 +50,7 @@ pub struct ViewContext<'a, G: Game> {
     bridge: &'a mut dyn Bridge<G>,
     overlay: &'a mut Overlay,
     audio: &'a mut Audio,
+    effects: &'a mut Effects,
     saves: &'a mut SaveDesk,
     quality: QualityState,
     picture: &'a mut PictureDesk,
@@ -248,6 +250,13 @@ impl<'a, G: Game> ViewContext<'a, G> {
     /// Plays and stops sounds (see [`crate::Audio`]). Without an audio device the calls do nothing.
     pub fn audio(&mut self) -> &mut Audio {
         self.audio
+    }
+
+    /// Shows a [`Burst`]: dots that fly apart and vanish. Call it once for each burst, not in every frame. For the
+    /// events of the game use [`crate::App::on_event_burst`], which also takes back what a rollback undoes. In
+    /// [`SceneView::on_event`] call it for one state of the event only, because an event can come more than once.
+    pub fn burst(&mut self, burst: Burst) {
+        self.effects.start(None, burst, 0.0);
     }
 
     /// Sends a one-off command to the simulation (same as [`Bridge::send_command`]).
@@ -543,19 +552,26 @@ pub struct Views<G: Game> {
     restart: Wish,
     /// See [`ViewContext::open_start_menu`].
     menu: Wish,
-    /// How long a call of [`Views::dispatch`] stands for (see [`Views::set_frame_seconds`]).
     /// See [`ViewContext::connection_lost`].
     connection_lost: bool,
+    /// How long a call of [`Views::dispatch`] stands for (see [`Views::set_frame_seconds`]).
     frame_time: Duration,
+    /// The same for the picture of the game, which stands still in a pause (see [`Views::set_game_seconds`]).
+    game_seconds: f32,
     /// `session_replaced` was called: the next frame of view calls starts with a resync.
     replaced: bool,
     sounds: EventSounds<G>,
+    effects: Effects,
+    /// See [`Views::on_event_burst`].
+    bursts: Vec<EventBurst<G>>,
     checkpoints: Vec<Checkpoint<G>>,
     /// The label of the autosave now (see [`Views::autosave`]).
     autosave: Option<AutosaveLabel>,
 }
 
 type AutosaveLabel = Box<dyn Fn() -> Option<String>>;
+
+type EventBurst<G> = Box<dyn Fn(&<G as Game>::Event) -> Option<Burst>>;
 
 type EventName<G> = Box<dyn Fn(&<G as Game>::Event) -> Option<String>>;
 
@@ -687,7 +703,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: Wish::default(), menu: Wish::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), replaced: false, sounds: EventSounds::new(), checkpoints: Vec::new(), autosave: None }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: Wish::default(), menu: Wish::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), game_seconds: 1.0 / 60.0, replaced: false, sounds: EventSounds::new(), effects: Effects::default(), bursts: Vec::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -730,6 +746,12 @@ impl<G: Game> Views<G> {
     /// second, so a window-free run does not depend on the clock.
     pub fn set_frame_seconds(&mut self, seconds: f32) {
         self.frame_time = Duration::try_from_secs_f32(seconds).unwrap_or_default();
+    }
+
+    /// How far the bursts (see [`Burst`]) go on in each of the next [`Views::dispatch`] calls. [`crate::App`] sets it
+    /// every frame, to 0 while the game stands still; without this call it is a 60th of a second.
+    pub fn set_game_seconds(&mut self, seconds: f32) {
+        self.game_seconds = seconds.max(0.0);
     }
 
     /// The window and the pictures of the next frame, once per frame and after [`Views::set_frame_seconds`]:
@@ -797,6 +819,14 @@ impl<G: Game> Views<G> {
     /// that were still unconfirmed. Several bindings may exist: each can start a sound.
     pub fn on_event_sound<S: Into<String>>(&mut self, name_of: impl Fn(&G::Event) -> Option<S> + 'static) {
         self.sounds.names.push(Box::new(move |event| name_of(event).map(Into::into)));
+    }
+
+    /// Shows the [`Burst`] that `burst_of` makes of an event. It follows rollbacks like [`Views::on_event_sound`]: a
+    /// `Predicted` event starts it at once, a `Canceled` event takes it away, and `Verified` starts one only when
+    /// there was no `Predicted` (offline). A resync takes away the ones that were still unconfirmed, and a new session
+    /// all of them. Several bindings may exist: each can show a burst.
+    pub fn on_event_burst(&mut self, burst_of: impl Fn(&G::Event) -> Option<Burst> + 'static) {
+        self.bursts.push(Box::new(burst_of));
     }
 
     /// Saves to `slot` with the label `label_of` says, whenever a verified event gets `Some`. Needs
@@ -907,6 +937,7 @@ impl<G: Game> Views<G> {
         self.replaced = true;
         self.saves.session_replaced();
         self.sounds.cleared(&mut self.audio);
+        self.effects.clear();
     }
 
     pub(crate) fn use_sound_device(&mut self) {
@@ -932,7 +963,7 @@ impl<G: Game> Views<G> {
 
     /// `false` when no view is registered, so the caller can skip the work of building poses.
     pub fn is_empty(&self) -> bool {
-        self.layers.is_empty() && self.scenes.is_empty() && self.sounds.names.is_empty() && self.checkpoints.is_empty() && !self.saves.enabled()
+        self.layers.is_empty() && self.scenes.is_empty() && self.sounds.names.is_empty() && self.bursts.is_empty() && self.checkpoints.is_empty() && !self.saves.enabled()
     }
 
     /// One frame of view callbacks, in this order:
@@ -967,11 +998,13 @@ impl<G: Game> Views<G> {
         // The context borrows the overlay and the audio while the view calls borrow `self`, so they are moved out for the frame.
         let mut overlay = std::mem::take(&mut self.overlay);
         let mut audio = std::mem::take(&mut self.audio);
+        let mut effects = std::mem::take(&mut self.effects);
+        effects.advance(self.game_seconds);
         let mut saves = std::mem::take(&mut self.saves);
         let mut picture = std::mem::take(&mut self.picture);
         let mut restart = self.restart;
         let mut menu = self.menu;
-        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, saves: &mut saves, quality: self.quality, picture: &mut picture, restart: &mut restart, menu: &mut menu, connection_lost: self.connection_lost };
+        let mut ctx = ViewContext { snapshot: &snapshot, local: bridge.local_slots(), bridge, overlay: &mut overlay, audio: &mut audio, effects: &mut effects, saves: &mut saves, quality: self.quality, picture: &mut picture, restart: &mut restart, menu: &mut menu, connection_lost: self.connection_lost };
 
         if std::mem::take(&mut self.replaced) {
             // A new session: what the views remember of the old one is void, as after a resync.
@@ -1016,17 +1049,24 @@ impl<G: Game> Views<G> {
                 BridgeEvent::Sim { key, status } => match status {
                     EventStatus::Predicted(payload) => {
                         self.sounds.status(ctx.audio, key, &EventStatus::Predicted(payload));
-                        self.announced.insert(key, payload);
+                        if self.announced.insert(key, payload).is_none() {
+                            self.show_bursts(&mut ctx, key, true, &payload);
+                        }
                         self.event(&mut ctx, &payload, EventState::Predicted);
                     }
                     EventStatus::Verified(payload) => {
                         self.sounds.status(ctx.audio, key, &EventStatus::Verified(payload));
-                        self.announced.remove(&key);
+                        if self.announced.remove(&key).is_some() {
+                            ctx.effects.settle(key);
+                        } else {
+                            self.show_bursts(&mut ctx, key, false, &payload);
+                        }
                         self.event(&mut ctx, &payload, EventState::Verified);
                         self.checkpoint(&mut ctx, &payload);
                     }
                     EventStatus::Canceled => {
                         self.sounds.status(ctx.audio, key, &EventStatus::Canceled);
+                        ctx.effects.cancel(key);
                         // Nothing to cancel when the view never saw the event (it was forgotten at a resync).
                         if let Some(payload) = self.announced.remove(&key) {
                             self.event(&mut ctx, &payload, EventState::Canceled);
@@ -1055,8 +1095,10 @@ impl<G: Game> Views<G> {
             }
         }
         drop(ctx);
+        overlay.show_dots(effects.dots());
         self.overlay = overlay;
         self.audio = audio;
+        self.effects = effects;
         self.saves = saves;
         self.picture = picture;
         self.restart = restart;
@@ -1072,6 +1114,14 @@ impl<G: Game> Views<G> {
             if let Some(label) = (checkpoint.label)(payload) {
                 let _ = ctx.save_game(&checkpoint.slot, &label);
             }
+        }
+    }
+
+    fn show_bursts(&self, ctx: &mut ViewContext<'_, G>, key: EventKey, guess: bool, payload: &G::Event) {
+        // Many ticks can run in one frame (`--ticks`), and the event may be of the first of them.
+        let age = ctx.tick().saturating_sub(key.tick) as f32 / ctx.bridge.tick_rate().max(1) as f32;
+        for burst in self.bursts.iter().filter_map(|burst_of| burst_of(payload)) {
+            ctx.effects.start(guess.then_some(key), burst, age);
         }
     }
 
@@ -1092,6 +1142,7 @@ impl<G: Game> Views<G> {
         self.announced.clear();
         self.announced_signals.clear();
         self.sounds.resynced(ctx.audio);
+        ctx.effects.drop_guesses();
         for scene in &mut self.scenes {
             scene.on_resync(ctx);
         }

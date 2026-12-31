@@ -109,7 +109,7 @@ fn touching_a_gem_collects_it_and_tells_the_window_once() {
     for _ in 0..30 {
         heard.extend(tick(&mut sim, Move::default()));
     }
-    assert_eq!(heard, [Picked { gems: 1 }]);
+    assert_eq!(heard.iter().map(|picked| (picked.gems, picked.at.x)).collect::<Vec<_>>(), [(1, fp!(-3.5))]);
     assert_eq!(sim.frame().singleton::<Score>().gems, 1);
     assert_eq!(at(&sim, GEM_LAYER).len(), 4);
 }

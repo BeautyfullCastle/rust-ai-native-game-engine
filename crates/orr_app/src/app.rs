@@ -31,6 +31,7 @@ use winit::window::{Fullscreen, Icon, Window, WindowId};
 use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
 use crate::clipboard::{self, Clipboard, Edit};
+use crate::effects::Burst;
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::frame_limit::{FrameClock, FrameLimit};
 use crate::overlay::{Overlay, TextPass};
@@ -816,6 +817,15 @@ impl<G: Game> App<G> {
     /// A view then needs no sound code of its own.
     pub fn on_event_sound<S: Into<String>>(mut self, name_of: impl Fn(&G::Event) -> Option<S> + 'static) -> Self {
         self.views.on_event_sound(name_of);
+        self
+    }
+
+    /// Shows a [`Burst`] (dots that fly apart and vanish) for each event of the game that `burst_of` makes one of:
+    /// `|event| Some(Burst::flat([x, y], color))`. The event has to say where it happened. It works like
+    /// [`App::on_event_sound`] in a networked game: a burst starts at once, and one that the prediction got wrong goes
+    /// away. The bursts stand still in a pause. A view can also start one itself with [`crate::ViewContext::burst`].
+    pub fn on_event_burst(mut self, burst_of: impl Fn(&G::Event) -> Option<Burst> + 'static) -> Self {
+        self.views.on_event_burst(burst_of);
         self
     }
 
@@ -2059,6 +2069,11 @@ impl<G: Game> Runner<G> {
         // The picture of a replay that stopped is the one of the tick in the title, not on the way to it.
         let dt = if wound { 1.0 / self.bridge.tick_rate().max(1) as f32 } else { self.pacer.view_dt(advance, real.as_secs_f32(), self.bridge.tick_rate()) };
         self.display.advance(dt, &update);
+        self.views.set_game_seconds(match advance {
+            Advance::Steps(n) => n as f32 / self.bridge.tick_rate().max(1) as f32,
+            Advance::Frozen => 0.0, // the pictures after the last tick of `--ticks` all show that tick
+            Advance::Paused | Advance::Realtime => dt,
+        });
 
         let screen = self.screen_size();
         self.views.set_screen_size(screen);

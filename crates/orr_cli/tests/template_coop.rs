@@ -74,7 +74,7 @@ fn a_big_coin_needs_both_players_and_pays_both() {
     assert!(tick(&mut sim, [Move::default(); 2], Vec::new()).is_empty(), "one player is not enough");
     assert_eq!((coins(sim.frame(), 2), points(sim.frame())), (1, 0));
     put(&mut sim, 1, fp!(0.5), fp!(3));
-    assert_eq!(tick(&mut sim, [Move::default(); 2], Vec::new()), [Picked { value: 3 }]);
+    assert_eq!(tick(&mut sim, [Move::default(); 2], Vec::new()), [Picked { at: Pos { x: fp!(0), y: fp!(3) }, value: 3 }]);
     let paid: Vec<u32> = players(sim.frame()).iter().map(|(_, player, _)| player.points).collect();
     assert_eq!((coins(sim.frame(), 2), paid), (0, vec![3, 3]));
 }
@@ -84,7 +84,7 @@ fn a_small_coin_that_both_touch_pays_one_player() {
     let mut sim = start();
     put(&mut sim, 0, fp!(2.5), fp!(-1.5));
     put(&mut sim, 1, fp!(2.5), fp!(-1.5));
-    assert_eq!(tick(&mut sim, [Move::default(); 2], Vec::new()), [Picked { value: 1 }]);
+    assert_eq!(tick(&mut sim, [Move::default(); 2], Vec::new()), [Picked { at: Pos { x: fp!(2.5), y: fp!(-1.5) }, value: 1 }]);
     assert_eq!(points(sim.frame()), 1);
 }
 

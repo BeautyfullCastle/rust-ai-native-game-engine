@@ -1,4 +1,4 @@
-//! Event sounds (`Views::on_event_sound`), the audio controls of `ctx.audio()` and WAV clips, against the
+//! Event sounds (`Views::on_event_sound`) and bursts (`Views::on_event_burst`), the audio controls of `ctx.audio()` and WAV clips, against the
 //! real mixer. The rollback test runs two prediction sessions on a delayed loopback link, as
 //! `tests/views.rs` does, so the bridge itself delivers `Predicted`, `Verified` and `Canceled`.
 #![allow(clippy::float_arithmetic)]
@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
-use orr_app::{clip_from_wav, AudioConfig, Bus, Clip, EventState, Listener, OfflineAudio, SceneView, SoundHandle, SoundOut, ViewContext, Views};
+use orr_app::{self as app, clip_from_wav, AudioConfig, Bus, Clip, EventState, Listener, OfflineAudio, SceneView, SoundHandle, SoundOut, ViewContext, Views};
 use orr_bridge::{
     Bridge, BridgeConfig, BridgeEvent, EventKey, EventStatus, InProc, LoopbackPair, PlayConfig, PlayHost, PlaySession, PlayerSlot, ViewResync,
 };
@@ -317,6 +317,94 @@ fn a_replaced_session_stops_every_sound_verified_or_not_and_forgets_the_keys() {
     assert_eq!(recorder.borrow().mixer.as_ref().unwrap().voice_count(), 0, "a new session stops the verified sound of the old one too, not only the unconfirmed one");
     send(&mut views, &mut bridge, vec![(key(0), EventStatus::Verified(flash(0)))]);
     assert_eq!(recorder.borrow().plays.len(), 3, "the key of the old session sounds again in the new one");
+}
+
+// ---- bursts of dots ----
+
+/// Every flash shows one dot that stands at x = owner for five seconds.
+fn views_with_bursts() -> Views<Burst> {
+    let mut views = Views::<Burst>::new();
+    views.on_event_burst(|flash: &Flash| Some(app::Burst::flat([flash.owner as f32, flash.tick as f32], [1.0; 3]).count(1).speed(0.0).seconds(5.0)));
+    views
+}
+
+fn owners(views: &Views<Burst>) -> Vec<f32> {
+    views.overlay().dots().iter().map(|dot| dot.pos[0]).collect()
+}
+
+#[test]
+fn across_real_rollbacks_only_the_bursts_of_what_happened_stay() {
+    let mut views = views_with_bursts();
+    let mut bridge = rolling_back_bridge();
+    let mut most = 0;
+    for _ in 0..120 {
+        bridge.update(ONE_TICK);
+        let update = bridge.poll_view();
+        views.dispatch(&mut bridge, &update, &[]);
+        most = most.max(views.overlay().dots().len());
+    }
+    assert!(bridge.snapshot().unwrap().stats().rollbacks >= 2);
+    let ticks: BTreeSet<u32> = views.overlay().dots().iter().map(|dot| dot.pos[1] as u32).collect();
+    assert_eq!((views.overlay().dots().len(), ticks.len()), (10, 10), "one for each of the ten real flashes");
+    assert!(most > 10, "the guesses showed at once and went away again");
+}
+
+#[test]
+fn a_burst_starts_once_and_a_cancel_a_resync_and_a_new_session_take_it_away() {
+    let mut views = views_with_bursts();
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![(key(0), EventStatus::Predicted(flash(0))), (key(0), EventStatus::Predicted(flash(0)))]);
+    send(&mut views, &mut bridge, vec![(key(0), EventStatus::Verified(flash(0))), (key(1), EventStatus::Verified(flash(1))), (key(2), EventStatus::Predicted(flash(2)))]);
+    assert_eq!(owners(&views), [0.0, 1.0, 2.0]);
+    send(&mut views, &mut bridge, vec![(key(2), EventStatus::Canceled), (key(0), EventStatus::Canceled), (key(3), EventStatus::Predicted(flash(3)))]);
+    assert_eq!(owners(&views), [0.0, 1.0, 3.0], "a confirmed one stays");
+
+    let mut update = bridge.poll_view();
+    update.resync = Some(ViewResync { generation: 1, discarded_events: 1, head_tick: 1, verified_tick: 1, disconnected: false, last_desync: None, lifecycle: Vec::new() });
+    views.dispatch(&mut bridge, &update, &[]);
+    assert_eq!(owners(&views), [0.0, 1.0], "nothing would cancel the guess any more");
+
+    views.session_replaced();
+    send(&mut views, &mut offline_bridge(), vec![]);
+    assert!(owners(&views).is_empty());
+}
+
+#[test]
+fn a_burst_is_as_old_as_its_event_when_many_ticks_run_in_one_frame() {
+    let mut views = views_with_bursts();
+    let mut bridge = offline_bridge();
+    bridge.step(125);
+    // Tick 5 is two seconds ago, so two of the five are gone.
+    send(&mut views, &mut bridge, vec![(key(0), EventStatus::Verified(flash(0)))]);
+    let head = bridge.snapshot().unwrap().tick();
+    let left = 1.0 - (head - 5) as f32 / 60.0 / 5.0;
+    assert!(head > 100 && (views.overlay().dots()[0].radius - 0.12 * left).abs() < 1e-5);
+}
+
+#[test]
+fn a_view_starts_a_burst_too_and_a_pause_holds_it() {
+    struct Start;
+    impl SceneView<Burst> for Start {
+        fn on_start(&mut self, ctx: &mut ViewContext<'_, Burst>) {
+            ctx.burst(app::Burst::new([1.0, 2.0, 3.0], [1.0; 3]).count(1).seconds(0.1));
+        }
+    }
+    let mut views = Views::<Burst>::new();
+    views.scene_view(Start);
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![]);
+    assert_eq!(views.overlay().dots()[0].pos, [1.0, 2.0, 3.0]);
+
+    send(&mut views, &mut bridge, vec![]);
+    let shown = views.overlay().dots().to_vec();
+    views.set_game_seconds(0.0);
+    for _ in 0..60 {
+        send(&mut views, &mut bridge, vec![]);
+    }
+    assert_eq!(views.overlay().dots(), shown);
+    views.set_game_seconds(0.1);
+    send(&mut views, &mut bridge, vec![]);
+    assert!(views.overlay().dots().is_empty());
 }
 
 type Run = (Rc<RefCell<Recorder>>, Views<Burst>, InProc<Burst, PlayHost<Burst>>);
