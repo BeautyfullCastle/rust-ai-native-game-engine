@@ -1,13 +1,15 @@
 //! The rules of a game in a `#[test]`: no window, no clock, one tick after the other (see [`RulesTest`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use orr_bridge::{FrameView, PlayerSlot, RawPlayerSignal};
 use orr_ecs::{Entity, Frame, FramePart};
 use orr_reflect::TypeRegistry;
+use orr_session::ReplayReader;
 use orr_sim::{Game, Simulation, TickInputs};
 
 use crate::app::{parse_scene, DEFAULT_SEED, DEFAULT_TICK_RATE};
+use crate::recording;
 
 /// Runs the rules of a game from its level in a test, as [`crate::App`] runs them without a server: every player joins
 /// in the first tick. A game that calls [`crate::App::seed`] gives the test the same seed, with [`RulesTest::seed`].
@@ -22,22 +24,25 @@ use crate::app::{parse_scene, DEFAULT_SEED, DEFAULT_TICK_RATE};
 /// game.check_replay();
 /// ```
 ///
-/// A game that starts from [`Game::setup`] and has no scene file starts with [`RulesTest::from_setup`].
+/// A game that starts from [`Game::setup`] and has no scene file starts with [`RulesTest::from_setup`]. A game that
+/// somebody played with `--record` runs again with [`RulesTest::from_recording`].
 ///
 /// It is for tests, so what goes wrong is a panic that says why.
 pub struct RulesTest<G: Game> {
-    /// Makes the first frame again, for another seed.
-    make: Make<G>,
+    /// Makes the first frame again, for another seed. A recording has only the one it was played with.
+    make: Option<Make<G>>,
     /// A tick or an edit came after the first frame.
     begun: bool,
     sim: Simulation<G>,
     names: Names,
     /// The inputs, commands and signals of the next tick.
     next: TickInputs<G::Input, G::Command>,
+    /// The ticks of a recording that did not run yet. They come before `next`.
+    recorded: VecDeque<TickInputs<G::Input, G::Command>>,
     parts: Vec<Part<G>>,
 }
 
-/// The entities by their names in the level, or `None` for a game without a level.
+/// The entities by their names in the level, or `None` for a game that did not start from one.
 type Names = Option<BTreeMap<String, Option<Entity>>>;
 
 /// The first frame, from the seed.
@@ -116,13 +121,53 @@ impl<G: Game> RulesTest<G> {
         Self::start(Box::new(make), players)
     }
 
+    /// The game that somebody played with `--record`, from its first frame. [`RulesTest::run`] gives the rules of this
+    /// build what the players did in each tick, so a bug that was played once is a test: it fails until the rule is
+    /// right, and stays as a check of it. `file` is what the recording holds.
+    ///
+    /// ```ignore
+    /// let mut game = RulesTest::<Collect>::from_recording(include_bytes!("bug.orrp"));
+    /// game.run(game.recorded_ticks()); // or only up to the tick that matters
+    /// let (_, score) = game.frame().iter::<Score>().next().unwrap(); // a recording gives no names
+    /// ```
+    ///
+    /// After the last recorded tick the players keep holding what they held in it, and the test goes on as any other.
+    /// Changes of the level file do not show: the first frame is in the recording. A change of the components, inputs
+    /// or commands makes the file unreadable; then play and record it again.
+    pub fn from_recording(file: &[u8]) -> Self {
+        let recording = ReplayReader::<G>::parse(file).unwrap_or_else(|e| panic!("the recording: {}", recording::in_words(&e)));
+        assert!(!recording.has_debug_commands(), "the recording has edits of a live game (`orr set`), which a test cannot run");
+        let sim = recording.start().unwrap_or_else(|e| panic!("the recording: {}", recording::in_words(&e)));
+        let sim = sim.expect("the recording has no first frame: record the game with `--record`");
+        let players = recording.header.player_count;
+        assert!(players > 0, "the recording has no players");
+        let recorded: VecDeque<_> = (sim.tick() + 1..=recording.last_tick())
+            .map(|tick| {
+                let (held, commands) = recording.tick(tick).unwrap_or_else(|| panic!("the recording has no tick {tick}: the file is damaged"));
+                let mut inputs = TickInputs::new(tick, players);
+                (0..players).map(PlayerSlot).zip(held).for_each(|(slot, input)| inputs.set_input(slot, *input));
+                inputs.set_commands(commands.clone());
+                inputs.set_signals(recording.signals(tick).to_vec());
+                inputs
+            })
+            .collect();
+        let next = TickInputs::new(sim.tick() + 1, players);
+        let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
+        Self { make: None, begun: false, sim, names: None, next, recorded, parts }
+    }
+
+    /// How many ticks of the recording did not run yet: 0 after its end, and in a test without a recording.
+    pub fn recorded_ticks(&self) -> u32 {
+        u32::try_from(self.recorded.len()).unwrap_or(u32::MAX)
+    }
+
     fn start(make: Make<G>, players: u8) -> Self {
         assert!(players > 0, "a game has at least one player");
         let mut next = TickInputs::new(1, players);
         (0..players).for_each(|slot| next.push_signal(RawPlayerSignal::added(PlayerSlot(slot))));
         let (sim, names) = make(DEFAULT_SEED);
         let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
-        Self { make, begun: false, sim, names, next, parts }
+        Self { make: Some(make), begun: false, sim, names, next, recorded: VecDeque::new(), parts }
     }
 
     /// The seed of the random numbers, as in [`crate::App::seed`] (default 42). Right after the start, before the
@@ -135,7 +180,8 @@ impl<G: Game> RulesTest<G> {
     /// ```
     pub fn seed(mut self, seed: u64) -> Self {
         assert!(!self.begun, "`seed` comes right after the start of the test, before the first `run` or `edit`");
-        (self.sim, self.names) = (self.make)(seed);
+        let make = self.make.as_ref().expect("a recording has the seed that it was played with");
+        (self.sim, self.names) = make(seed);
         self.parts = vec![Part { first: self.sim.frame().clone(), ticks: Vec::new() }];
         self
     }
@@ -143,7 +189,7 @@ impl<G: Game> RulesTest<G> {
     /// The entity with this name in the level. It may be gone by now: `frame().exists(entity)` says so.
     pub fn entity(&self, name: &str) -> Entity {
         let Some(names) = &self.names else {
-            panic!("no entity has the name {name:?}: `Game::setup` gives no names. Find it by its components, with `frame().iter()`")
+            panic!("no entity has the name {name:?}: `Game::setup` gives no names, and a recording has none. Find it by its components, with `frame().iter()`")
         };
         match names.get(name) {
             Some(Some(entity)) => *entity,
@@ -178,6 +224,8 @@ impl<G: Game> RulesTest<G> {
     fn check(&self, slot: PlayerSlot) {
         let players = self.next.player_count();
         assert!(slot.0 < players, "there is no {slot:?}: the test has {players} player(s), from PlayerSlot(0)");
+        let left = self.recorded.len();
+        assert!(left == 0, "the recording says what the players do for {left} more tick(s): `run` them first");
     }
 
     /// Changes the state between two ticks, to set up what the test is about.
@@ -196,12 +244,12 @@ impl<G: Game> RulesTest<G> {
         let mut events = Vec::new();
         for _ in 0..ticks {
             self.begun = true;
+            let inputs = self.recorded.pop_front().unwrap_or_else(|| self.next.clone());
             // Inputs stay for the ticks after this one, commands and signals do not.
-            let mut after = TickInputs::new(self.sim.tick() + 2, self.next.player_count());
-            for slot in (0..after.player_count()).map(PlayerSlot) {
-                after.set_input(slot, *self.next.input(slot));
+            self.next = TickInputs::new(inputs.tick() + 1, inputs.player_count());
+            for slot in (0..inputs.player_count()).map(PlayerSlot) {
+                self.next.set_input(slot, *inputs.input(slot));
             }
-            let inputs = std::mem::replace(&mut self.next, after);
             events.extend(self.sim.step(&inputs).into_iter().map(|event| event.payload));
             let part = self.parts.last_mut().expect("there is always a part");
             part.ticks.push((inputs, State::of(self.sim.frame())));
@@ -429,6 +477,78 @@ mod tests {
             assert_eq!(game.sim.checksum(), window.simulation().checksum(), "tick {tick}");
         }
         game.check_replay();
+    }
+
+    /// A game with random numbers, a command and a player that leaves, as `--record` writes it.
+    fn played() -> (orr_session::PlaySession<Counting>, Vec<u32>) {
+        let (mut window, mut events) = (window(7, 3), Vec::new());
+        for tick in 1..=30 {
+            window.set_input(ONE, if tick < 20 { 200 } else { 1 });
+            window.set_input(TWO, tick);
+            if tick == 9 {
+                window.push_command(TWO, Ping(7)).unwrap();
+                window.push_signal(RawPlayerSignal::disconnected(TWO)).unwrap();
+            }
+            events.extend(window.step_now().unwrap().into_iter().map(|event| event.payload));
+        }
+        (window, events)
+    }
+
+    #[test]
+    fn a_recording_runs_as_it_was_played_and_the_test_goes_on_after_it() {
+        let (mut window, events) = played();
+        let mut game = RulesTest::<Counting>::from_recording(&window.save_replay());
+        assert_eq!((game.frame().tick(), game.recorded_ticks()), (0, 30));
+        let mut again = Vec::new();
+        for tick in 1..=30 {
+            again.extend(game.run(1));
+            assert_eq!(Some(game.sim.checksum()), window.checksum_at(tick), "tick {tick}");
+        }
+        assert_eq!((again, game.recorded_ticks()), (events, 0));
+
+        // What the players held last stays, the command and the signals do not come again.
+        window.step_now().unwrap();
+        game.run(1);
+        assert_eq!(game.sim.checksum(), window.simulation().checksum());
+        window.set_input(TWO, 5);
+        window.step_now().unwrap();
+        game.hold(TWO, 5);
+        game.run(1);
+        assert_eq!(game.sim.checksum(), window.simulation().checksum());
+        game.check_replay();
+    }
+
+    #[test]
+    fn a_recording_that_starts_from_a_save_starts_at_its_tick() {
+        let (window, _) = played();
+        let config = orr_session::PlayConfig::new(2, 7, DEFAULT_TICK_RATE);
+        let mut loaded = orr_session::PlaySession::<Counting>::from_frame(config, window.frame()).unwrap();
+        loaded.set_input(ONE, 200);
+        (0..5).for_each(|_| drop(loaded.step_now().unwrap()));
+        let mut game = RulesTest::<Counting>::from_recording(&loaded.save_replay());
+        assert_eq!((game.frame().tick(), game.recorded_ticks()), (30, 5));
+        game.run(game.recorded_ticks());
+        assert_eq!((game.frame().tick(), game.sim.checksum()), (35, loaded.simulation().checksum()));
+    }
+
+    #[test]
+    #[should_panic(expected = "the recording says what the players do for 28 more tick(s)")]
+    fn an_input_in_the_middle_of_a_recording_is_refused() {
+        let mut game = RulesTest::<Counting>::from_recording(&played().0.save_replay());
+        game.run(2);
+        game.hold(ONE, 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "a recording has the seed that it was played with")]
+    fn a_seed_for_a_recording_is_refused() {
+        let _ = RulesTest::<Counting>::from_recording(&played().0.save_replay()).seed(1);
+    }
+
+    #[test]
+    #[should_panic(expected = "the recording: not an ORRP replay file")]
+    fn a_file_that_is_no_recording_says_so() {
+        RulesTest::<Counting>::from_recording(b"this is the text of some other file, long enough for a header");
     }
 
     #[test]

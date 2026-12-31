@@ -44,6 +44,9 @@ cargo test --profile iterate
 Add a test for each rule you write. `edit` sets up the state that a test is about. `check_replay` plays the same input again and fails
 when the rules use something outside of the game state, such as the clock or a `HashMap`, which breaks saves and network games.
 
+A bug that you met while playing can be a test too. Play it with `cargo run --profile iterate -- --record src/bug.orrp`, then
+run it with `RulesTest::<Roll>::from_recording(include_bytes!("bug.orrp"))` and `game.run(game.recorded_ticks())`.
+
 ## Look at the running game
 
 ```sh

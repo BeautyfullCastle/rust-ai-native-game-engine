@@ -65,15 +65,19 @@ pub(crate) fn keep<G: Game>(session: &PlaySession<G>, path: &Path) -> Result<Opt
 /// Opens a recording, ready to play. `config` is for a recording that has no first frame.
 pub(crate) fn open<G: Game>(path: &Path, config: G::Config) -> Result<PlaySession<G>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read the recording {}: {e}", path.display()))?;
-    let mut session = PlaySession::<G>::open_replay(&bytes, config, 0).map_err(|e| {
-        let hint = match e {
-            ReplayError::TooShort | ReplayError::BadMagic | ReplayError::UnsupportedVersion(_) => "",
-            _ => " (the file is damaged, or it is of another game or of a version with other components, inputs or commands)",
-        };
-        format!("cannot play the recording {}: {e}{hint}", path.display())
-    })?;
+    let mut session = PlaySession::<G>::open_replay(&bytes, config, 0)
+        .map_err(|e| format!("cannot play the recording {}: {}", path.display(), in_words(&e)))?;
     session.control(ControlOp::Play);
     Ok(session)
+}
+
+/// Why a recording does not open.
+pub(crate) fn in_words(e: &ReplayError) -> String {
+    let hint = match e {
+        ReplayError::TooShort | ReplayError::BadMagic | ReplayError::UnsupportedVersion(_) => "",
+        _ => " (the file is damaged, or it is of another game or of a version with other components, inputs or commands)",
+    };
+    format!("{e}{hint}")
 }
 
 /// What the window of a replay says about it.
