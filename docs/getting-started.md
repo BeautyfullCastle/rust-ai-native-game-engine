@@ -240,6 +240,31 @@ style: Style { shape: Shape::Picture(Picture::new("player")), size: 0.4, half_y:
 - 파일 없이 실행 파일에 넣으려면 `.image_bytes("player", include_bytes!("player.png"))`를 씁니다.
 - 3D 뷰(`view3d`)와 글자 오버레이에서는 아직 쓸 수 없습니다. 전에 만든 프로젝트에서도 위 줄을 더하면 됩니다.
 
+### 2D 카메라가 캐릭터를 따라가게 하기
+
+화면보다 넓은 2D 게임은 뷰의 `follow_camera`에서 카메라의 자리를 정합니다. `drawn`에는 이번 그림에 그릴 엔티티들이 틱 사이를 부드럽게 이은 자리로 들어 있습니다.
+
+```rust
+impl View2D for Look {
+    // 따라갈 플레이어가 없을 때 쓰는 카메라
+    fn camera(&self, _frame: FrameView<'_>) -> Camera {
+        Camera::new([0.0, 0.0], 5.5)
+    }
+
+    fn follow_camera(&self, frame: FrameView<'_>, drawn: &[RenderItem]) -> Camera {
+        let player = frame.iter::<Score>().next().map(|(entity, _)| entity);
+        match drawn.iter().find(|item| Some(item.entity) == player) {
+            Some(item) => Camera::new([item.transform.pos.x, item.transform.pos.y], 5.5),
+            None => self.camera(frame),
+        }
+    }
+}
+```
+
+- `camera`에서 프레임의 `Pos`를 읽어 따라가면 카메라는 틱마다 한 번만 움직이는데 캐릭터는 그 사이에도 움직여서, 화면 속 캐릭터가 떨립니다. 따라가는 카메라는 `follow_camera`에 씁니다.
+- 레벨 밖을 덜 보여 주려면 자리를 `x.clamp(-10.0, 10.0)`처럼 제한합니다. 이름표, 효과, 마우스 자리는 이 카메라를 그대로 씁니다.
+- 3D의 `View3D::follow_camera`도 같습니다. 3D 템플릿이 공을 이렇게 따라갑니다.
+
 ### 줍고 부딪칠 때 효과 내기
 
 `Burst`는 한곳에서 흩어지며 작아지다 사라지는 점들입니다. 2D와 3D에서 모두 됩니다. 규칙이 내보내는 이벤트에 자리를 넣고, `App`에서 이벤트를 효과로 바꿉니다.
