@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, solid_quad, Align, App, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
+    fp_to_f32, solid_quad, Align, App, Burst, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow, KeyWords,
     Labels, Overlay, RenderItem, SceneView, Screen, ScreenRect, Screens, Shape, SoundRow, SoundWords, StartWords, Style, Transform2,
     Vec2, View2D, ViewContext, Volume,
 };
@@ -58,7 +58,7 @@ impl SimCommand for Restart {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, Reflect)]
+#[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable, Reflect)]
 pub struct Pos {
     pub x: FP,
     pub y: FP,
@@ -79,11 +79,12 @@ pub struct Coin {
     pub hands: u32, // how many players must touch it at the same time
 }
 
-/// Event: a coin was collected. The rules tell the window what happened, and the window plays the sound.
+/// Event: a coin was collected. The rules tell the window what happened, and the window plays the sound and shows the burst.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
 pub struct Picked {
-    pub value: u32,
+    pub at: Pos,
+    pub value: u64,
 }
 
 pub struct Together;
@@ -201,7 +202,7 @@ fn collect_coins(ctx: &mut SimContext<Together>) {
             }
         }
         ctx.frame.despawn(entity);
-        ctx.emit(Picked { value: coin.value });
+        ctx.emit(Picked { at, value: coin.value.into() });
     }
 }
 
@@ -219,6 +220,7 @@ const COLORS: [[f32; 4]; PLAYERS as usize] = [[0.35, 0.70, 0.95, 1.0], [0.95, 0.
 const AWAY: [f32; 4] = [0.5, 0.5, 0.5, 0.5];
 const COIN: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
 const BIG_COIN: [f32; 4] = [0.45, 0.90, 0.50, 1.0];
+const SPARK: [f32; 3] = [1.0, 0.85, 0.25];
 
 fn color_of(player: &Player) -> [f32; 4] {
     if player.away != 0 {
@@ -422,6 +424,8 @@ fn main() -> Result<(), orr_app::Error> {
         .scene_view(Hud::new(screens, for_hud))
         .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
         .on_event_sound(|_: &Picked| Some("pickup"))
+        // Dots that fly apart, more of them for a big coin. A burst that a window guessed wrong goes away by itself.
+        .on_event_burst(|picked: &Picked| Some(Burst::flat([fp_to_f32(picked.at.x), fp_to_f32(picked.at.y)], SPARK).count(12 * picked.value as u32)))
         .sound_file("theme", data_file("assets/theme.ogg"))
         .sound_bus("theme", Bus::Music) // the MUSIC row of the sound settings
         .bus_volume(Bus::Music, 0.5) // until the players choose another volume

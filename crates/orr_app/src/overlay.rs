@@ -13,14 +13,17 @@ use std::collections::BTreeSet;
 
 use orr_render::orr_rhi::{Rhi, TextureFormat, Wgpu};
 use orr_render::text::{draw_text_marked, has_glyph, pixel_camera, text_width, GLYPH_H};
-use orr_render::{RenderList, RenderList3D, Renderer};
+use orr_render::{Material, RenderList, RenderList3D, Renderer};
 
+use crate::effects::Dot;
 use crate::font::FontHandle;
 use crate::glyphs::GlyphPass;
 use crate::typeset::{wrap, Align, Anchor, Face, ScreenRect};
 
 /// Pixel width of the lines of the overlay.
 const LINE_WIDTH: f32 = 2.0;
+/// How much the dots of a burst shine by themselves in 3D, so that they show in the shadow too.
+const DOT_GLOW: f32 = 0.6;
 
 /// A piece of text at a screen position.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +61,7 @@ pub struct Overlay {
     lines: Vec<LineItem>,
     rects: Vec<RectItem>,
     panels: Vec<(ScreenRect, [f32; 4])>,
+    dots: Vec<Dot>,
     /// The characters without a glyph that were drawn so far (kept when the frame is cleared).
     missing: BTreeSet<char>,
     /// The font of the run, or `None` for the 5x7 bitmap font. Kept when the frame is cleared.
@@ -231,8 +235,17 @@ impl Overlay {
         &self.panels
     }
 
+    /// The dots of the bursts (see [`crate::Burst`]) that this frame shows, the oldest burst first.
+    pub fn dots(&self) -> &[Dot] {
+        &self.dots
+    }
+
+    pub(crate) fn show_dots(&mut self, dots: impl Iterator<Item = Dot>) {
+        self.dots.extend(dots);
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.texts.is_empty() && self.panels.is_empty() && self.lines.is_empty() && self.rects.is_empty()
+        self.dots.is_empty() && self.texts.is_empty() && self.panels.is_empty() && self.lines.is_empty() && self.rects.is_empty()
     }
 
     pub(crate) fn clear(&mut self) {
@@ -240,10 +253,14 @@ impl Overlay {
         self.lines.clear();
         self.rects.clear();
         self.panels.clear();
+        self.dots.clear();
     }
 
     /// Adds the world items to the 2D draw list of the scene (after its own items).
     pub(crate) fn add_to_list(&self, list: &mut RenderList) {
+        for dot in &self.dots {
+            list.circle([dot.pos[0], dot.pos[1]], dot.radius, dot.color);
+        }
         for rect in &self.rects {
             let half = [(rect.max[0] - rect.min[0]) * 0.5, (rect.max[1] - rect.min[1]) * 0.5];
             list.quad([rect.min[0] + half[0], rect.min[1] + half[1]], [half[0].abs(), half[1].abs()], 0.0, rect.color);
@@ -255,6 +272,10 @@ impl Overlay {
 
     /// Adds the world items to the 3D draw list of the scene.
     pub(crate) fn add_to_list3(&self, list: &mut RenderList3D) {
+        for dot in &self.dots {
+            let material = Material { emissive: DOT_GLOW, ..Material::new([dot.color[0], dot.color[1], dot.color[2]]) };
+            list.sphere(dot.pos, [0.0, 0.0, 0.0, 1.0], dot.radius, &material);
+        }
         for rect in &self.rects {
             let corners = [[rect.min[0], rect.min[1]], [rect.max[0], rect.min[1]], [rect.max[0], rect.max[1]], [rect.min[0], rect.max[1]]];
             for i in 0..4 {
@@ -320,6 +341,27 @@ mod tests {
     use super::*;
 
     const WHITE: [f32; 4] = [1.0; 4];
+
+    #[test]
+    fn the_dots_lie_over_the_shapes_of_a_2d_list_and_are_spheres_that_shine_in_a_3d_list() {
+        let mut overlay = Overlay::default();
+        overlay.show_dots([Dot { pos: [1.0, 2.0, 3.0], radius: 0.5, color: [1.0, 0.5, 0.0, 0.25] }].into_iter());
+        assert!(!overlay.is_empty());
+
+        let mut flat = RenderList::new();
+        flat.quad([0.0; 2], [9.0; 2], 0.0, WHITE);
+        overlay.add_to_list(&mut flat);
+        assert_eq!((flat.shapes[1].center, flat.shapes[1].half_size, flat.shapes[1].color), ([1.0, 2.0], [0.5; 2], [1.0, 0.5, 0.0, 0.25]));
+
+        let mut space = RenderList3D::new();
+        overlay.add_to_list3(&mut space);
+        let mut expected = RenderList3D::new();
+        expected.sphere([1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0], 0.5, &Material { emissive: DOT_GLOW, ..Material::new([1.0, 0.5, 0.0]) });
+        assert_eq!(space.spheres, expected.spheres);
+
+        overlay.clear();
+        assert!(overlay.is_empty());
+    }
 
     #[test]
     fn a_character_without_a_glyph_is_recorded_once_and_the_text_is_kept() {

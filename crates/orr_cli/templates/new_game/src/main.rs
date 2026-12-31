@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, solid_quad, Anchor, App, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow,
+    fp_to_f32, solid_quad, Anchor, App, Burst, Bus, Camera, Extracted, Extractor, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode, KeyRow,
     KeyWords, Labels, Picture, RenderItem, SaveNotice, SaveWords, SceneView, Screens, Shape, SoundRow, SoundWords, Style, Transform2, Vec2,
     View2D, ViewContext, Volume,
 };
@@ -29,7 +29,7 @@ pub struct Move {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, Reflect)]
+#[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable, Reflect)]
 pub struct Pos {
     pub x: FP,
     pub y: FP,
@@ -48,11 +48,12 @@ pub struct Coin {
     pub value: u32,
 }
 
-/// Event: a coin was collected. The rules tell the window what happened, and the window plays the sound.
+/// Event: a coin was collected. The rules tell the window what happened, and the window plays the sound and shows the burst.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
 pub struct Picked {
-    pub value: u32,
+    pub at: Pos,
+    pub value: u64,
 }
 
 pub struct Collect;
@@ -101,18 +102,18 @@ fn move_player(ctx: &mut SimContext<Collect>) {
 
 fn collect_coins(ctx: &mut SimContext<Collect>) {
     let coins: Vec<(Entity, Pos, u32)> = ctx.frame.query::<(&Pos, &Coin)>().map(|(entity, (pos, coin))| (entity, *pos, coin.value)).collect();
-    let mut taken: Vec<(Entity, u32)> = Vec::new();
+    let mut taken: Vec<(Entity, Picked)> = Vec::new();
     for (_, (pos, score)) in ctx.frame.query::<(&Pos, &mut Score)>() {
         for &(coin, at, value) in &coins {
             if (pos.x - at.x).abs() < REACH && (pos.y - at.y).abs() < REACH {
                 score.points += value;
-                taken.push((coin, value));
+                taken.push((coin, Picked { at, value: value.into() }));
             }
         }
     }
-    for (coin, value) in taken {
+    for (coin, picked) in taken {
         ctx.frame.despawn(coin);
-        ctx.emit(Picked { value });
+        ctx.emit(picked);
     }
 }
 
@@ -127,6 +128,7 @@ fn scene_types(types: &mut TypeRegistry) {
 
 const FIELD: [f32; 4] = [0.09, 0.10, 0.15, 1.0];
 const COIN: [f32; 4] = [1.0, 0.85, 0.25, 1.0]; // the color of the score
+const SPARK: [f32; 3] = [1.0, 0.85, 0.25];
 const AS_PAINTED: [f32; 4] = [1.0; 4]; // another color tints a picture
 const COIN_CELLS: u16 = 8; // drawings side by side in assets/coin.png
 
@@ -271,6 +273,7 @@ fn main() -> Result<(), orr_app::Error> {
         .keep_autosaves(3) // the two before the newest are `auto-2` and `auto-3`
         .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
         .on_event_sound(|_: &Picked| Some("pickup"))
+        .on_event_burst(|picked: &Picked| Some(Burst::flat([fp_to_f32(picked.at.x), fp_to_f32(picked.at.y)], SPARK))) // dots that fly apart
         .sound_file("theme", data_file("assets/theme.ogg"))
         .sound_bus("theme", Bus::Music) // the MUSIC row of the sound settings
         .bus_volume(Bus::Music, 0.5) // until the player chooses another volume

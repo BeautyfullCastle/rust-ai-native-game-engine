@@ -27,13 +27,13 @@ fn the_keys_move_the_player_until_the_edge_of_the_field() {
 fn a_coin_gives_its_value_once() {
     let mut game = start();
     let (player, coin) = (game.entity("player"), game.entity("coin_left"));
+    let at = *game.frame().get::<Pos>(coin).unwrap();
     // Set up what the test is about: the player stands on a coin worth 3.
     game.edit(|frame| {
-        let at = *frame.get::<Pos>(coin).unwrap();
         *frame.get_mut::<Pos>(player).unwrap() = at;
         frame.get_mut::<Coin>(coin).unwrap().value = 3;
     });
-    assert_eq!(game.run(5), [Picked { value: 3 }]); // the events of these ticks
+    assert_eq!(game.run(5), [Picked { at, value: 3 }]); // the events of these ticks
     assert_eq!(game.frame().get::<Score>(player).unwrap().points, 3);
     assert!(!game.frame().exists(coin));
 }

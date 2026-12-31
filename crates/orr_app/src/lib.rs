@@ -24,6 +24,7 @@ mod clipboard;
 mod console;
 mod crash;
 mod dial;
+mod effects;
 #[cfg(feature = "erp")]
 mod erp;
 #[cfg(all(test, feature = "erp"))]
@@ -79,6 +80,7 @@ pub use gamepad::{PadAxis, PadButton, PadEvent, DEADZONE, MAX_PADS, PRESS};
 pub use input::{Device, InputContext, KeyLayout, Stick};
 pub use key_menu::{button_label, key_label, mouse_label, KeyRow, KeyWords};
 pub use dial::WheelDial;
+pub use effects::{Burst, Dot};
 pub use lobby::JoinWords;
 pub use start_menu::StartWords;
 pub use look::MouseLook;

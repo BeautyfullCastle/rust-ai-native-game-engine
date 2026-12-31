@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use orr_app::{
-    fp_to_f32, fp_to_transform3, Anchor, App, Bus, Camera3D, Extracted3, Extractor3, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode,
+    fp_to_f32, fp_to_transform3, Anchor, App, Burst, Bus, Camera3D, Extracted3, Extractor3, FrameView, GraphicsWords, InputContext, InterpMode, KeyCode,
     KeyRow, KeyWords, Labels, RenderItem3, SaveNotice, SaveWords, SceneView, Screens, Shape3, SoundRow, SoundWords, Style3, View3D,
     ViewContext, Volume,
 };
@@ -38,12 +38,14 @@ pub struct Score {
     pub gems: u32,
 }
 
-/// Event: a gem was collected. The rules tell the window what happened, and the window plays the sound.
+/// Event: a gem was collected. The rules tell the window what happened, and the window plays the sound and shows the burst.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
 pub struct Picked {
+    /// Where the gem was.
+    pub at: FPVec3,
     /// The score after this gem.
-    pub gems: u32,
+    pub gems: u64,
 }
 
 pub struct Roll;
@@ -98,8 +100,8 @@ fn collect_gems(ctx: &mut SimContext<Roll>) {
             ctx.frame.despawn(gem);
             let score = ctx.frame.singleton_mut::<Score>();
             score.gems += 1;
-            let gems = score.gems;
-            ctx.emit(Picked { gems });
+            let gems = score.gems.into();
+            ctx.emit(Picked { at, gems });
         }
     }
 }
@@ -281,6 +283,11 @@ fn main() -> Result<(), orr_app::Error> {
         .keep_autosaves(3) // the two before the newest are `auto-2` and `auto-3`
         .sound_file("pickup", data_file("assets/pickup.wav")) // WAV or Ogg Vorbis
         .on_event_sound(|_: &Picked| Some("pickup"))
+        .on_event_burst(|picked: &Picked| {
+            // Dots that fly apart, first up and then down again.
+            let at = [fp_to_f32(picked.at.x), fp_to_f32(picked.at.y), fp_to_f32(picked.at.z)];
+            Some(Burst::new(at, GEM).push([0.0, 3.0, 0.0]).gravity(9.8))
+        })
         .sound_file("theme", data_file("assets/theme.ogg"))
         .sound_bus("theme", Bus::Music) // the MUSIC row of the sound settings
         .bus_volume(Bus::Music, 0.5) // until the player chooses another volume

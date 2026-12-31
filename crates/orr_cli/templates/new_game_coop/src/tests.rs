@@ -32,7 +32,8 @@ fn a_big_coin_waits_for_both_players_and_pays_both() {
     put(&mut game, "player_1", "big_coin");
     assert!(game.run(5).is_empty()); // no events in these ticks
     put(&mut game, "player_2", "big_coin");
-    assert_eq!(game.run(5), [Picked { value: 3 }]);
+    let at = *game.frame().get::<Pos>(game.entity("big_coin")).unwrap();
+    assert_eq!(game.run(5), [Picked { at, value: 3 }]);
     assert_eq!(points(&game), [3, 3]);
 }
 
