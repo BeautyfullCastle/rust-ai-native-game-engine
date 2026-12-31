@@ -1,4 +1,5 @@
-//! Bursts of small dots that fly apart and vanish: the answer of the picture to a hit, a pick-up, a landing.
+//! Bursts of small dots that fly apart and texts that rise, both for a moment: the answer of the picture to a hit, a
+//! pick-up, a landing.
 //!
 //! Only the views have them. The simulation never sees them, so they change no checksum, save or recording. A dot
 //! is not stored: its place follows from the burst, its number and the age of the burst, so a burst costs the same
@@ -9,11 +10,15 @@
 
 use orr_bridge::EventKey;
 
+use crate::overlay::LabelItem;
+
 /// The most dots of one burst.
 const MAX_DOTS: u32 = 256;
 /// The most dots at a time. The oldest bursts go first.
 const MAX_LIVE_DOTS: u32 = 2048;
-/// The longest time a burst lasts, in seconds.
+/// The most rising texts at a time. The oldest ones go first.
+const MAX_LIVE_POPUPS: usize = 128;
+/// The longest time an effect lasts, in seconds.
 const MAX_SECONDS: f32 = 10.0;
 
 /// Dots that fly out of one place, get smaller and vanish. For [`crate::App::on_event_burst`] and
@@ -134,37 +139,162 @@ pub struct Dot {
     pub color: [f32; 4],
 }
 
+/// A short text that rises over a place in the world and fades: `+1` over a coin, the damage of a hit. For
+/// [`crate::App::on_event_popup`] and [`crate::ViewContext::popup`].
+///
+/// ```
+/// use orr_app::Popup;
+///
+/// let coin = Popup::flat([2.0, 1.0], [1.0, 0.8, 0.2], "+1"); // a 2D game
+/// let hit = Popup::new([0.0, 1.0, 3.0], [1.0, 0.3, 0.2], format!("-{}", 25)) // a 3D game
+///     .size(28.0)
+///     .rise(1.5)
+///     .seconds(1.2);
+/// # let _ = (coin, hit);
+/// ```
+///
+/// It is drawn like [`crate::Overlay::label3`]: one line, centered, over the shapes of the world and under all panels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Popup {
+    at: [f32; 3],
+    color: [f32; 3],
+    text: String,
+    size: f32,
+    rise: f32,
+    seconds: f32,
+}
+
+impl Popup {
+    /// `text` over a point in space. `color` is red, green and blue.
+    pub fn new(at: [f32; 3], color: [f32; 3], text: impl Into<String>) -> Self {
+        Self { at, color, text: text.into(), size: 20.0, rise: 1.0, seconds: 0.8 }
+    }
+
+    /// `text` over a point of a 2D game.
+    pub fn flat(at: [f32; 2], color: [f32; 3], text: impl Into<String>) -> Self {
+        Self::new([at[0], at[1], 0.0], color, text)
+    }
+
+    /// The height of a capital letter in pixels, larger in a large window (see [`crate::Overlay::ui_scale`]). 20 without
+    /// this call.
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// How far it rises (up is +y) while it lasts, in units of the world. 1 without this call.
+    pub fn rise(mut self, rise: f32) -> Self {
+        self.rise = rise;
+        self
+    }
+
+    /// How long it lasts, at most 10. 0.8 seconds without this call.
+    pub fn seconds(mut self, seconds: f32) -> Self {
+        self.seconds = seconds.min(MAX_SECONDS);
+        self
+    }
+
+    fn shows(&self) -> bool {
+        let finite = [self.size, self.rise, self.seconds].iter().chain(&self.at).chain(&self.color).all(|n| n.is_finite());
+        finite && !self.text.is_empty() && self.size > 0.0 && self.seconds > 0.0
+    }
+
+    /// It rises fast and then slower, and starts to fade at half of its time.
+    fn label(&self, age: f32) -> LabelItem {
+        let left = 1.0 - age / self.seconds;
+        let [x, y, z] = self.at;
+        LabelItem {
+            at: [x, y + self.rise * (1.0 - left * left), z],
+            size: self.size,
+            color: [self.color[0], self.color[1], self.color[2], (left * 2.0).min(1.0)],
+            text: self.text.clone(),
+        }
+    }
+}
+
+/// What an event of the game can show for a moment.
+pub(crate) enum Effect {
+    Burst(Burst),
+    Popup(Popup),
+}
+
+impl Effect {
+    fn shows(&self) -> bool {
+        match self {
+            Effect::Burst(burst) => burst.shows(),
+            Effect::Popup(popup) => popup.shows(),
+        }
+    }
+
+    fn seconds(&self) -> f32 {
+        match self {
+            Effect::Burst(burst) => burst.seconds,
+            Effect::Popup(popup) => popup.seconds,
+        }
+    }
+
+    fn dots(&self) -> u32 {
+        match self {
+            Effect::Burst(burst) => burst.count,
+            Effect::Popup(_) => 0,
+        }
+    }
+}
+
+impl From<Burst> for Effect {
+    fn from(burst: Burst) -> Self {
+        Effect::Burst(burst)
+    }
+}
+
+impl From<Popup> for Effect {
+    fn from(popup: Popup) -> Self {
+        Effect::Popup(popup)
+    }
+}
+
 struct Live {
     /// The predicted event that started it, while a rollback can still cancel it.
     guess: Option<EventKey>,
-    burst: Burst,
+    effect: Effect,
     seed: u32,
     age: f32,
 }
 
-/// The bursts that are on the screen.
+/// The effects that are on the screen, the oldest first.
 #[derive(Default)]
 pub(crate) struct Effects {
     live: Vec<Live>,
-    /// How many bursts there were: each one flies apart in its own way.
+    /// How many effects there were: each burst flies apart in its own way.
     started: u32,
 }
 
 impl Effects {
     /// `age`: how many seconds ago it began.
-    pub(crate) fn start(&mut self, guess: Option<EventKey>, burst: Burst, age: f32) {
-        if !burst.shows() || age >= burst.seconds {
+    pub(crate) fn start(&mut self, guess: Option<EventKey>, effect: impl Into<Effect>, age: f32) {
+        let effect = effect.into();
+        if !effect.shows() || age >= effect.seconds() {
             return;
         }
-        self.live.push(Live { guess, burst, seed: self.started, age });
+        self.live.push(Live { guess, effect, seed: self.started, age });
         self.started = self.started.wrapping_add(1);
-        let mut dots: u32 = self.live.iter().map(|live| live.burst.count).sum();
-        while dots > MAX_LIVE_DOTS {
-            dots -= self.live.remove(0).burst.count;
-        }
+        let mut dots: u32 = self.live.iter().map(|live| live.effect.dots()).sum();
+        let mut popups = self.live.iter().filter(|live| live.effect.dots() == 0).count();
+        // The oldest ones of the kind that is over its limit make room.
+        self.live.retain(|live| match live.effect.dots() {
+            0 if popups > MAX_LIVE_POPUPS => {
+                popups -= 1;
+                false
+            }
+            count if count > 0 && dots > MAX_LIVE_DOTS => {
+                dots -= count;
+                false
+            }
+            _ => true,
+        });
     }
 
-    /// The event of `key` came true: its bursts can no longer be canceled.
+    /// The event of `key` came true: its effects can no longer be canceled.
     pub(crate) fn settle(&mut self, key: EventKey) {
         for live in self.live.iter_mut().filter(|live| live.guess == Some(key)) {
             live.guess = None;
@@ -188,11 +318,23 @@ impl Effects {
         for live in &mut self.live {
             live.age += seconds;
         }
-        self.live.retain(|live| live.age < live.burst.seconds);
+        self.live.retain(|live| live.age < live.effect.seconds());
     }
 
     pub(crate) fn dots(&self) -> impl Iterator<Item = Dot> + '_ {
-        self.live.iter().flat_map(|live| (0..live.burst.count).map(|number| live.burst.dot(live.seed, number, live.age)))
+        let bursts = self.live.iter().filter_map(|live| match &live.effect {
+            Effect::Burst(burst) => Some((live, burst)),
+            Effect::Popup(_) => None,
+        });
+        bursts.flat_map(|(live, burst)| (0..burst.count).map(|number| burst.dot(live.seed, number, live.age)))
+    }
+
+    /// The rising texts. Their size is that of a small window.
+    pub(crate) fn labels(&self) -> impl Iterator<Item = LabelItem> + '_ {
+        self.live.iter().filter_map(|live| match &live.effect {
+            Effect::Popup(popup) => Some(popup.label(live.age)),
+            Effect::Burst(_) => None,
+        })
     }
 }
 
@@ -274,5 +416,44 @@ mod tests {
         }
         assert_eq!(effects.dots().count(), MAX_LIVE_DOTS as usize);
         assert!(effects.dots().all(|dot| dot.pos == [0.0; 3]), "the first one is gone");
+    }
+
+    #[test]
+    fn a_popup_rises_fades_and_goes_at_the_end_of_its_time() {
+        let mut effects = Effects::default();
+        effects.start(None, Popup::flat([1.0, 2.0], [1.0, 0.5, 0.0], "+1").size(30.0).rise(2.0).seconds(1.0), 0.0);
+        let now = |effects: &Effects| effects.labels().next().map(|label| (label.at, label.color[3]));
+        let first = LabelItem { at: [1.0, 2.0, 0.0], size: 30.0, color: [1.0, 0.5, 0.0, 1.0], text: "+1".to_string() };
+        assert_eq!(effects.labels().collect::<Vec<_>>(), [first]);
+        assert_eq!(effects.dots().count(), 0);
+        effects.advance(0.5);
+        assert_eq!(now(&effects), Some(([1.0, 3.5, 0.0], 1.0)), "most of the way is behind it, and it is still solid");
+        effects.advance(0.25);
+        assert_eq!(now(&effects), Some(([1.0, 3.875, 0.0], 0.5)));
+        effects.advance(0.25);
+        assert_eq!(now(&effects), None);
+    }
+
+    #[test]
+    fn a_popup_that_cannot_be_drawn_is_left_out_and_popups_and_dots_do_not_push_each_other_out() {
+        let mut effects = Effects::default();
+        let good = |text: &str| Popup::new([0.0; 3], [1.0; 3], text);
+        for bad in [good(""), good("a").size(0.0), good("a").seconds(0.0), good("a").rise(f32::NAN), Popup::flat([f32::INFINITY, 0.0], [1.0; 3], "a")] {
+            effects.start(None, bad, 0.0);
+        }
+        assert_eq!(effects.labels().count(), 0);
+
+        effects.start(None, Burst::new([0.0; 3], [1.0; 3]).count(7), 0.0);
+        for number in 0..=MAX_LIVE_POPUPS {
+            effects.start(None, good(&number.to_string()), 0.0);
+        }
+        assert_eq!(effects.labels().count(), MAX_LIVE_POPUPS);
+        assert_eq!(effects.labels().next().unwrap().text, "1", "the oldest text went");
+        assert_eq!(effects.dots().count(), 7, "the burst is older and stays");
+        for _ in 0..MAX_LIVE_DOTS / MAX_DOTS {
+            effects.start(None, Burst::new([0.0; 3], [1.0; 3]).count(MAX_DOTS), 0.0);
+        }
+        assert_eq!(effects.dots().count(), MAX_LIVE_DOTS as usize);
+        assert_eq!(effects.labels().count(), MAX_LIVE_POPUPS);
     }
 }

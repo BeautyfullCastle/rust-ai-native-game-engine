@@ -121,6 +121,7 @@ Restart (`R` on the pause screen and after the last gem) only works in a game yo
   `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.
 - `.on_event_burst(..)` in `main` makes the dots that fly apart where something was picked up. `Burst` has their `count`, `size`,
   `speed`, `seconds`, `push` and `gravity`. The event says where it happened, so give your own events a place too.
+- `.on_event_popup(|picked: &Picked| Some(..))` with `Popup::new([x, y, z], color, "+1")` does the same with a text that rises and fades.
 - `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
   `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
   the `theme` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.

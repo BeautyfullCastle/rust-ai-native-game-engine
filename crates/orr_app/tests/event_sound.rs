@@ -1,4 +1,4 @@
-//! Event sounds (`Views::on_event_sound`) and bursts (`Views::on_event_burst`), the audio controls of `ctx.audio()` and WAV clips, against the
+//! Event sounds (`Views::on_event_sound`) bursts (`Views::on_event_burst`) and popups (`Views::on_event_popup`), the audio controls of `ctx.audio()` and WAV clips, against the
 //! real mixer. The rollback test runs two prediction sessions on a delayed loopback link, as
 //! `tests/views.rs` does, so the bridge itself delivers `Predicted`, `Verified` and `Canceled`.
 #![allow(clippy::float_arithmetic)]
@@ -405,6 +405,60 @@ fn a_view_starts_a_burst_too_and_a_pause_holds_it() {
     views.set_game_seconds(0.1);
     send(&mut views, &mut bridge, vec![]);
     assert!(views.overlay().dots().is_empty());
+}
+
+// ---- rising texts ----
+
+/// Every flash writes its tick for five seconds.
+fn views_with_popups() -> Views<Burst> {
+    let mut views = Views::<Burst>::new();
+    views.on_event_popup(|flash: &Flash| Some(app::Popup::flat([flash.owner as f32, 0.0], [1.0; 3], flash.tick.to_string()).seconds(5.0)));
+    views
+}
+
+#[test]
+fn across_real_rollbacks_only_the_popups_of_what_happened_stay() {
+    let mut views = views_with_popups();
+    let mut bridge = rolling_back_bridge();
+    let mut most = 0;
+    for _ in 0..120 {
+        bridge.update(ONE_TICK);
+        let update = bridge.poll_view();
+        views.dispatch(&mut bridge, &update, &[]);
+        most = most.max(views.overlay().labels().len());
+    }
+    assert!(bridge.snapshot().unwrap().stats().rollbacks >= 2);
+    let texts: BTreeSet<&str> = views.overlay().labels().iter().map(|label| label.text.as_str()).collect();
+    assert_eq!((views.overlay().labels().len(), texts.len()), (10, 10), "one for each of the ten real flashes");
+    assert!(most > 10, "the guesses showed at once and went away again");
+}
+
+#[test]
+fn a_popup_grows_with_the_window_stands_still_in_a_pause_and_a_view_starts_one_too() {
+    struct Start;
+    impl SceneView<Burst> for Start {
+        fn on_start(&mut self, ctx: &mut ViewContext<'_, Burst>) {
+            ctx.popup(app::Popup::new([1.0, 2.0, 3.0], [1.0; 3], "GO").size(10.0).seconds(1.0));
+        }
+    }
+    let mut views = views_with_popups();
+    views.scene_view(Start);
+    views.set_screen_size([1920.0, 1080.0]);
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![]);
+    let label = &views.overlay().labels()[0];
+    assert_eq!((label.at, label.size, label.text.as_str()), ([1.0, 2.0, 3.0], 15.0, "GO"));
+
+    send(&mut views, &mut bridge, vec![]);
+    let shown = views.overlay().labels().to_vec();
+    assert!(shown[0].at[1] > 2.0);
+    views.set_game_seconds(0.0);
+    send(&mut views, &mut bridge, vec![]);
+    assert_eq!(views.overlay().labels(), shown);
+
+    views.session_replaced();
+    send(&mut views, &mut offline_bridge(), vec![]);
+    assert!(views.overlay().labels().is_empty(), "a new game starts without the texts of the old one");
 }
 
 type Run = (Rc<RefCell<Recorder>>, Views<Burst>, InProc<Burst, PlayHost<Burst>>);

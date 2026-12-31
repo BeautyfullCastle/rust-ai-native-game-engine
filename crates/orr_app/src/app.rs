@@ -31,7 +31,7 @@ use winit::window::{Fullscreen, Icon, Window, WindowId};
 use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
 use crate::clipboard::{self, Clipboard, Edit};
-use crate::effects::Burst;
+use crate::effects::{Burst, Popup};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::frame_limit::{FrameClock, FrameLimit};
 use crate::overlay::{Overlay, TextPass};
@@ -826,6 +826,14 @@ impl<G: Game> App<G> {
     /// away. The bursts stand still in a pause. A view can also start one itself with [`crate::ViewContext::burst`].
     pub fn on_event_burst(mut self, burst_of: impl Fn(&G::Event) -> Option<Burst> + 'static) -> Self {
         self.views.on_event_burst(burst_of);
+        self
+    }
+
+    /// Shows a [`Popup`] (a text that rises and fades) for each event of the game that `popup_of` makes one of:
+    /// `|event| Some(Popup::flat([x, y], color, format!("+{}", event.value)))`. It follows the prediction and the pause
+    /// like [`App::on_event_burst`]. A view can also start one itself with [`crate::ViewContext::popup`].
+    pub fn on_event_popup(mut self, popup_of: impl Fn(&G::Event) -> Option<Popup> + 'static) -> Self {
+        self.views.on_event_popup(popup_of);
         self
     }
 
