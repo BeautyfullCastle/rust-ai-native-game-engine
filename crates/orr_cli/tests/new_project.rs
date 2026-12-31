@@ -83,6 +83,10 @@ fn writes_the_project_without_a_host() {
     assert!(fs::read(project.join("assets/icon.png")).unwrap().starts_with(b"\x89PNG"));
     assert!(read("src/main.rs").contains(".sound_file(\"pickup\", data_file(\"assets/pickup.wav\"))"));
     assert!(read("src/main.rs").contains(".sound_file(\"theme\", data_file(\"assets/theme.ogg\"))"));
+    for picture in ["player", "coin"] {
+        assert!(read("src/main.rs").contains(&format!(".image_file(\"{picture}\", data_file(\"assets/{picture}.png\"))")));
+        assert!(fs::read(project.join(format!("assets/{picture}.png"))).unwrap().starts_with(b"\x89PNG"));
+    }
     assert!(orr_app::clip_from_wav(&fs::read(project.join("assets/pickup.wav")).unwrap()).is_ok());
     let theme = fs::read(project.join("assets/theme.ogg")).unwrap();
     assert!(orr_app::clip_from_ogg(&theme).is_ok());

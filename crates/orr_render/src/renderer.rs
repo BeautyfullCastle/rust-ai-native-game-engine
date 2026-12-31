@@ -8,6 +8,7 @@ use orr_rhi::{
 
 use crate::camera::Camera;
 use crate::list::{LineInstance, RenderList, ShapeInstance};
+use crate::pictures::{PictureImage, Pictures};
 use crate::stats::{CpuClock, FrameStats};
 
 const SHADER: &str = include_str!("shader2d.wgsl");
@@ -71,6 +72,8 @@ pub struct Renderer<B: Rhi> {
     line_bind: B::BindGroup,
     shapes: Growing<B>,
     lines: Growing<B>,
+    /// Made with the first image or picture, so a renderer of shapes only does not pay for it.
+    pictures: Option<Pictures<B>>,
     last_frame_stats: FrameStats,
 }
 
@@ -135,6 +138,7 @@ impl<B: Rhi> Renderer<B> {
             line_bind,
             shapes,
             lines,
+            pictures: None,
             last_frame_stats: FrameStats::default(),
         }
     }
@@ -147,17 +151,23 @@ impl<B: Rhi> Renderer<B> {
         &self.rhi
     }
 
+    /// The image that pictures called `name` show, in place of an earlier one of that name.
+    pub fn set_image(&mut self, name: &str, image: &PictureImage) {
+        self.pictures.get_or_insert_with(|| Pictures::new(&self.rhi, self.format, &self.globals)).set(&self.rhi, &self.globals, name, image);
+    }
+
     /// Work submitted by the last completed draw, excluding target/presentation work.
     pub fn last_frame_stats(&self) -> FrameStats {
         self.last_frame_stats
     }
 
     /// Draws `list` into `view` (`size` pixels) seen through `camera`, and
-    /// submits it. Shapes first (later on top), then lines.
+    /// submits it. Shapes and pictures first (later on top), then lines. A picture
+    /// whose image is not there (see [`Renderer::set_image`]) is a magenta rectangle.
     pub fn draw(&mut self, view: &B::TextureView, size: (u32, u32), list: &RenderList, camera: &Camera) {
         let prepare_clock = CpuClock::start();
         let mut stats = FrameStats {
-            shape_instances: list.shapes.len() as u64,
+            shape_instances: (list.shapes.len() + list.pictures.len()) as u64,
             line_instances: list.lines.len() as u64,
             msaa_samples: 1,
             ..FrameStats::default()
@@ -174,6 +184,10 @@ impl<B: Rhi> Renderer<B> {
         if !list.shapes.is_empty() {
             self.shapes.upload(rhi, list.shapes.len(), bytemuck::cast_slice(&list.shapes), &mut stats);
         }
+        if !list.pictures.is_empty() {
+            let pictures = self.pictures.get_or_insert_with(|| Pictures::new(rhi, self.format, &self.globals));
+            pictures.prepare(rhi, &list.pictures, list.shapes.len() as u32, &mut stats);
+        }
         if !list.lines.is_empty() {
             self.lines.upload(rhi, list.lines.len(), bytemuck::cast_slice(&list.lines), &mut stats);
         }
@@ -181,12 +195,24 @@ impl<B: Rhi> Renderer<B> {
         stats.cpu_prepare_time = prepare_clock.elapsed();
         let encode_clock = CpuClock::start();
         let mut commands: Vec<Command<B>> = Vec::with_capacity(8);
-        if !list.shapes.is_empty() {
-            commands.push(Command::SetPipeline(&self.shape_pipeline));
-            commands.push(Command::SetBindGroup(0, &self.shape_bind));
-            commands.push(Command::SetVertexBuffer(0, &self.shapes.buffer));
-            commands.push(Command::Draw { vertices: 0..6, instances: 0..list.shapes.len() as u32 });
-            stats.main.draw(list.shapes.len() as u32);
+        // The runs of pictures cut the shapes into ranges, so that everything is drawn in the order of the list.
+        let runs = self.pictures.as_ref().filter(|_| !list.pictures.is_empty()).map_or(&[][..], |p| p.runs());
+        let all = list.shapes.len() as u32;
+        let mut drawn = 0;
+        for run in runs.iter().map(Some).chain([None]) {
+            let end = run.map_or(all, |r| r.above);
+            if end > drawn {
+                commands.push(Command::SetPipeline(&self.shape_pipeline));
+                commands.push(Command::SetBindGroup(0, &self.shape_bind));
+                commands.push(Command::SetVertexBuffer(0, &self.shapes.buffer));
+                commands.push(Command::Draw { vertices: 0..6, instances: drawn..end });
+                stats.main.draw(end - drawn);
+                drawn = end;
+            }
+            if let (Some(run), Some(pictures)) = (run, &self.pictures) {
+                pictures.draw(run, &mut commands);
+                stats.main.draw(run.instances.len() as u32);
+            }
         }
         if !list.lines.is_empty() {
             commands.push(Command::SetPipeline(&self.line_pipeline));

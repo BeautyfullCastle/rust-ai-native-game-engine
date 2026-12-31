@@ -31,25 +31,13 @@ pub(crate) fn read(path: &Path) -> Result<Icon, String> {
 }
 
 fn decode(png: impl BufRead + Seek) -> Result<Pixels, String> {
-    let mut decoder = png::Decoder::new(png);
-    // Every kind of PNG becomes 8 bits per channel without a palette.
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().map_err(|e| format!("not a readable PNG: {e}"))?;
-    let (width, height) = reader.info().size();
-    if width != height || width > MAX_SIDE {
-        return Err(format!("the picture is {width}x{height}; an icon is a square of at most {MAX_SIDE}x{MAX_SIDE} pixels"));
-    }
-    let mut bytes = vec![0; reader.output_buffer_size().ok_or("the picture is too large")?];
-    let frame = reader.next_frame(&mut bytes).map_err(|e| format!("not a readable PNG: {e}"))?;
-    bytes.truncate(frame.buffer_size());
-    let rgba = match frame.color_type {
-        png::ColorType::Rgba => bytes,
-        png::ColorType::Rgb => bytes.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => bytes.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
-        png::ColorType::Grayscale => bytes.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::Indexed => return Err("the palette was not resolved".to_string()),
-    };
-    Ok(Pixels { side: width, rgba })
+    let ([side, _], rgba) = crate::images::decode_png(png, |width, height| {
+        if width != height || width > MAX_SIDE {
+            return Err(format!("the picture is {width}x{height}; an icon is a square of at most {MAX_SIDE}x{MAX_SIDE} pixels"));
+        }
+        Ok(())
+    })?;
+    Ok(Pixels { side, rgba })
 }
 
 /// Gives the window its icon. X11 and Windows show it; Wayland and macOS take the icon of the installed program.

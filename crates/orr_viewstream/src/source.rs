@@ -109,7 +109,8 @@ impl<X: Extractor, K: StreamKinds> FrameEncoder<X, K> {
             let (shape, mode) = (
                 match item.style.shape {
                     Shape::Circle => SHAPE_CIRCLE,
-                    Shape::Quad => SHAPE_QUAD,
+                    // The stream has no images: a viewer gets the rectangle of the picture.
+                    Shape::Quad | Shape::Picture(_) => SHAPE_QUAD,
                     Shape::Capsule => SHAPE_CAPSULE,
                 },
                 match item.mode {

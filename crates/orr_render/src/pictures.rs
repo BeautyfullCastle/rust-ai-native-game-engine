@@ -1,0 +1,196 @@
+//! The images of the 2D renderer: what [`crate::list::PictureItem`]s show.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use bytemuck::{Pod, Zeroable};
+use orr_rhi::{
+    Binding, Blend, Command, PipelineDesc, Rhi, SamplerDesc, TextureFormat, VertexAttr, VertexFormat, VertexLayout, VertexStep,
+};
+
+use crate::list::PictureItem;
+use crate::renderer::Growing;
+use crate::stats::FrameStats;
+use crate::surface::TextureKind;
+use crate::surface_texture::{linear_to_srgb, srgb_to_linear, GpuTexture, SurfaceTexture};
+
+/// Largest width and height of an image, in pixels.
+pub const MAX_PICTURE_SIZE: u32 = crate::surface_texture::MAX_SURFACE_TEXTURE_SIZE;
+
+/// An image for [`crate::Renderer::set_image`], with its smaller levels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureImage {
+    /// The colors are multiplied by the alpha (in linear light), so that the color of a clear pixel does not
+    /// leak into its neighbors when the image is filtered. The shader divides them again.
+    texture: SurfaceTexture,
+    smooth: bool,
+}
+
+impl PictureImage {
+    /// `rgba`: straight-alpha sRGB pixels in rows from top to bottom. A `smooth` image is filtered when it is drawn
+    /// larger or smaller; otherwise its pixels stay sharp squares, as pixel art wants.
+    pub fn from_rgba8(width: u32, height: u32, rgba: &[u8], smooth: bool) -> Result<Self, String> {
+        if width == 0 || height == 0 || width > MAX_PICTURE_SIZE || height > MAX_PICTURE_SIZE {
+            return Err(format!("the picture is {width}x{height}; a side has 1 to {MAX_PICTURE_SIZE} pixels"));
+        }
+        let mut pixels = rgba.to_vec();
+        for pixel in pixels.chunks_exact_mut(4).filter(|p| p[3] < 255) {
+            let alpha = f32::from(pixel[3]) / 255.0;
+            for channel in &mut pixel[..3] {
+                *channel = linear_to_srgb(srgb_to_linear(*channel) * alpha);
+            }
+        }
+        Ok(Self { texture: SurfaceTexture::from_rgba8(TextureKind::Color, width, height, &pixels)?, smooth })
+    }
+
+    /// Width and height in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.texture.size()
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Instance {
+    center: [f32; 2],
+    half_size: [f32; 2],
+    uv: [f32; 4],
+    color: [f32; 4],
+    rot: f32,
+}
+
+const ATTRS: [VertexAttr; 5] = [
+    VertexAttr { location: 0, format: VertexFormat::Float32x2, offset: 0 },
+    VertexAttr { location: 1, format: VertexFormat::Float32x2, offset: 8 },
+    VertexAttr { location: 2, format: VertexFormat::Float32x4, offset: 16 },
+    VertexAttr { location: 3, format: VertexFormat::Float32x4, offset: 32 },
+    VertexAttr { location: 4, format: VertexFormat::Float32, offset: 48 },
+];
+
+struct GpuImage<B: Rhi> {
+    _texture: GpuTexture<B>,
+    bind: B::BindGroup,
+    size: (u32, u32),
+}
+
+/// Pictures of one image that follow each other, drawn with one call.
+pub(crate) struct Run {
+    /// How many shapes are drawn before it.
+    pub above: u32,
+    pub instances: Range<u32>,
+    image: usize,
+}
+
+/// The images of one renderer and the pictures of its current frame.
+pub(crate) struct Pictures<B: Rhi> {
+    pipeline: B::Pipeline,
+    /// The first one stands in for every name that is not there.
+    images: Vec<GpuImage<B>>,
+    names: BTreeMap<String, usize>,
+    buffer: Growing<B>,
+    instances: Vec<Instance>,
+    runs: Vec<Run>,
+}
+
+impl<B: Rhi> Pictures<B> {
+    /// `globals`: the uniform buffer of the shapes, which starts with the camera.
+    pub fn new(rhi: &B, format: TextureFormat, globals: &B::Buffer) -> Self {
+        let shader = rhi.create_shader("orr_render pictures", include_str!("shader_picture.wgsl"));
+        let layout = VertexLayout { stride: std::mem::size_of::<Instance>() as u64, step: VertexStep::Instance, attrs: &ATTRS };
+        let pipeline = rhi.create_pipeline(&PipelineDesc::<B>::color("2d pictures", &shader, ("vs_picture", "fs_picture"), &[layout], format, Blend::Alpha));
+        let mut pictures = Self {
+            pipeline,
+            images: Vec::new(),
+            names: BTreeMap::new(),
+            buffer: Growing::new(rhi, "picture instances", std::mem::size_of::<Instance>()),
+            instances: Vec::new(),
+            runs: Vec::new(),
+        };
+        let missing = PictureImage { texture: SurfaceTexture::solid(TextureKind::Color, [1.0, 0.0, 1.0, 1.0]), smooth: false };
+        let missing = pictures.upload(rhi, globals, &missing);
+        pictures.images.push(missing);
+        pictures
+    }
+
+    fn upload(&self, rhi: &B, globals: &B::Buffer, image: &PictureImage) -> GpuImage<B> {
+        let texture = GpuTexture::upload(rhi, &image.texture);
+        let sampler = rhi.create_sampler(&SamplerDesc { linear: image.smooth, compare: false, repeat: false, mipmaps: image.smooth });
+        let bind = rhi.create_bind_group(
+            &self.pipeline,
+            0,
+            &[
+                Binding::Uniform { binding: 0, buffer: globals },
+                Binding::Texture { binding: 1, view: &texture.view },
+                Binding::Sampler { binding: 2, sampler: &sampler },
+            ],
+        );
+        GpuImage { _texture: texture, bind, size: image.size() }
+    }
+
+    pub fn set(&mut self, rhi: &B, globals: &B::Buffer, name: &str, image: &PictureImage) {
+        let image = self.upload(rhi, globals, image);
+        match self.names.get(name) {
+            Some(&at) => self.images[at] = image,
+            None => {
+                self.names.insert(name.to_string(), self.images.len());
+                self.images.push(image);
+            }
+        }
+    }
+
+    /// Uploads the pictures of a frame that has `shapes` shapes.
+    pub fn prepare(&mut self, rhi: &B, items: &[PictureItem], shapes: u32, stats: &mut FrameStats) {
+        self.instances.clear();
+        self.runs.clear();
+        for item in items {
+            let image = self.names.get(item.picture.image).copied().unwrap_or(0);
+            let half_size = [item.half_size[0], if item.half_size[1] > 0.0 { item.half_size[1] } else { item.half_size[0] * height_per_width(self.images[image].size, item.picture.grid) }];
+            let at = self.instances.len() as u32;
+            self.instances.push(Instance { center: item.center, half_size, uv: item.picture.uv(), color: item.color, rot: item.rot });
+            let above = item.above.min(shapes);
+            match self.runs.last_mut() {
+                Some(run) if run.image == image && run.above == above => run.instances.end = at + 1,
+                _ => self.runs.push(Run { above, instances: at..at + 1, image }),
+            }
+        }
+        stats.buffer_reallocations += u32::from(self.buffer.reserve(rhi, self.instances.len()));
+        stats.upload(rhi, &self.buffer.buffer, 0, bytemuck::cast_slice(&self.instances));
+    }
+
+    /// What [`Pictures::prepare`] made of the frame, in drawing order.
+    pub fn runs(&self) -> &[Run] {
+        &self.runs
+    }
+
+    pub fn draw<'a>(&'a self, run: &Run, commands: &mut Vec<Command<'a, B>>) {
+        commands.push(Command::SetPipeline(&self.pipeline));
+        commands.push(Command::SetBindGroup(0, &self.images[run.image].bind));
+        commands.push(Command::SetVertexBuffer(0, &self.buffer.buffer));
+        commands.push(Command::Draw { vertices: 0..6, instances: run.instances.clone() });
+    }
+}
+
+/// The proportions of one cell of a sheet of `size` pixels.
+fn height_per_width(size: (u32, u32), grid: [u16; 2]) -> f32 {
+    (size.1 as f32 / f32::from(grid[1].max(1))) / (size.0 as f32 / f32::from(grid[0].max(1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_keeps_its_proportions() {
+        assert_eq!(height_per_width((64, 32), [1, 1]), 0.5);
+        assert_eq!(height_per_width((64, 32), [4, 1]), 2.0);
+    }
+
+    #[test]
+    fn an_image_is_refused_with_its_size() {
+        assert!(PictureImage::from_rgba8(1, 1, &[1, 2, 3, 4], true).is_ok());
+        assert!(PictureImage::from_rgba8(0, 1, &[], true).is_err());
+        assert!(PictureImage::from_rgba8(2, 1, &[0; 4], true).is_err(), "too few bytes");
+        let error = PictureImage::from_rgba8(MAX_PICTURE_SIZE + 1, 1, &[], true).unwrap_err();
+        assert!(error.contains("2049x1") && error.contains("2048"), "{error}");
+    }
+}

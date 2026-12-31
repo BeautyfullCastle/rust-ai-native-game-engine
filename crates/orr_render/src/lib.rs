@@ -31,6 +31,7 @@ pub mod list;
 pub mod list3d;
 pub mod math3;
 pub mod mesh;
+mod pictures;
 pub mod renderer;
 pub mod renderer3d;
 pub mod scene_lights;
@@ -58,7 +59,8 @@ pub use scene_lights::{
     SPOT_SHADOW_MAP_SIZE,
 };
 pub use extract::{extract_items, instance_of};
-pub use list::{LineInstance, RenderList, ShapeInstance};
+pub use list::{LineInstance, PictureItem, RenderList, ShapeInstance};
+pub use pictures::{PictureImage, MAX_PICTURE_SIZE};
 pub use renderer::{Renderer, DEFAULT_CLEAR};
 pub use stats::{FrameStats, PassStats};
 pub use targets::{OffscreenTarget, WindowRenderer, WindowRenderer3D};

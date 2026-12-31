@@ -8,7 +8,8 @@
 mod offscreen;
 
 use orr_render::orr_rhi::{TextureFormat, Wgpu, WgpuOptions};
-use orr_render::{Camera, OffscreenTarget, RenderList, Renderer};
+use orr_render::{Camera, OffscreenTarget, PictureImage, RenderList, Renderer};
+use orr_view::Picture;
 use std::sync::{Mutex, MutexGuard};
 
 const BLACK: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
@@ -552,4 +553,91 @@ fn frame_stats_track_empty_growing_warm_and_resized_frames() {
         "the caller's target resize is not a renderer allocation"
     );
     assert_eq!(px(&target.read_rgba8(), 80, 40, 20), [0, 0, 0, 255]);
+}
+
+/// Draws `list` with the images "sheet" (two cells: red with a green left column, and blue) and "fade" in a 64 x 64 picture.
+fn render_pictures(gpu: &Wgpu, list: &RenderList, smooth: bool) -> Vec<u8> {
+    let (r, g, b) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
+    let sheet: Vec<u8> = [g, r, b, b, g, r, b, b].concat();
+    // A clear white pixel beside an opaque red one.
+    let fade: Vec<u8> = [r, [255, 255, 255, 0]].concat();
+    let mut renderer = Renderer::new(gpu.clone(), TextureFormat::Rgba8UnormSrgb);
+    renderer.clear = Some(BLACK);
+    renderer.set_image("sheet", &PictureImage::from_rgba8(4, 2, &sheet, smooth).unwrap());
+    renderer.set_image("fade", &PictureImage::from_rgba8(2, 1, &fade, smooth).unwrap());
+    let target = OffscreenTarget::new(gpu, 64, 64, TextureFormat::Rgba8UnormSrgb);
+    target.render_into(|_, view, size| renderer.draw(view, size, list, &Camera::new([0.0, 0.0], 1.0)));
+    target.read_rgba8()
+}
+
+const WHITE: [f32; 4] = [1.0; 4];
+
+#[test]
+fn a_picture_shows_its_cell_upright_mirrored_and_turned() {
+    let Some((_g, gpu)) = gpu() else { return };
+    let sheet = Picture::new("sheet").cell(2, 1, 0);
+    let draw = |picture: Picture, rot: f32| {
+        let mut list = RenderList::new();
+        list.picture(picture, [0.0, 0.0], [0.5, 0.5], rot, WHITE);
+        render_pictures(&gpu, &list, false)
+    };
+    let (red, green, blue, black) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 0, 255]);
+    let plain = draw(sheet, 0.0);
+    assert_eq!((px(&plain, 64, 20, 32), px(&plain, 64, 44, 32), px(&plain, 64, 47, 32)), (green, red, red), "no blue from the next cell");
+    assert_eq!((px(&plain, 64, 12, 32), px(&plain, 64, 52, 32)), (black, black));
+    let mirrored = draw(sheet.flip_x(true), 0.0);
+    assert_eq!((px(&mirrored, 64, 20, 32), px(&mirrored, 64, 44, 32)), (red, green));
+    let turned = draw(sheet, std::f32::consts::FRAC_PI_2);
+    assert_eq!((px(&turned, 64, 32, 44), px(&turned, 64, 32, 20)), (green, red), "a quarter turn to the left takes the left side down");
+    assert_eq!(px(&draw(sheet.cell(2, 1, 1), 0.0), 64, 32, 32), blue);
+    assert_eq!(px(&draw(Picture::new("nothing"), 0.0), 64, 32, 32), [255, 0, 255, 255], "a name without an image");
+}
+
+#[test]
+fn a_picture_without_a_height_keeps_the_proportions_of_the_image() {
+    let Some((_g, gpu)) = gpu() else { return };
+    let mut list = RenderList::new();
+    list.picture(Picture::new("sheet"), [0.0, 0.0], [0.5, 0.0], 0.0, WHITE);
+    let out = render_pictures(&gpu, &list, false);
+    // 32 x 16 pixels: rows 24 to 39.
+    assert_ne!(px(&out, 64, 40, 25), [0, 0, 0, 255]);
+    assert_eq!(px(&out, 64, 40, 22), [0, 0, 0, 255]);
+}
+
+#[test]
+fn pictures_and_shapes_cover_each_other_in_the_order_of_the_list() {
+    let Some((_g, gpu)) = gpu() else { return };
+    let blue = Picture::new("sheet").cell(2, 1, 1);
+    let mut list = RenderList::new();
+    list.picture(blue, [-0.5, 0.0], [0.25, 0.25], 0.0, WHITE);
+    list.quad([-0.5, 0.0], [0.1, 0.1], 0.0, WHITE);
+    list.quad([0.5, 0.0], [0.25, 0.25], 0.0, WHITE);
+    list.picture(blue, [0.5, 0.0], [0.1, 0.1], 0.0, [1.0, 1.0, 1.0, 0.5]);
+    let out = render_pictures(&gpu, &list, false);
+    assert_eq!((px(&out, 64, 16, 32), px(&out, 64, 10, 32)), ([255, 255, 255, 255], [0, 0, 255, 255]), "the shape is on top");
+    assert!(near(px(&out, 64, 48, 32), [188, 188, 255, 255], 2), "half of the picture over white: {:?}", px(&out, 64, 48, 32));
+    assert_eq!(px(&out, 64, 54, 32), [255, 255, 255, 255]);
+}
+
+#[test]
+fn a_smooth_picture_does_not_mix_in_the_color_of_clear_pixels() {
+    let Some((_g, gpu)) = gpu() else { return };
+    let mut list = RenderList::new();
+    list.picture(Picture::new("fade"), [0.0, 0.0], [1.0, 1.0], 0.0, WHITE);
+    let out = render_pictures(&gpu, &list, true);
+    let middle = px(&out, 64, 32, 32);
+    assert!(middle[0] > 150 && middle[0] < 220, "half clear: {middle:?}");
+    for x in 0..64 {
+        let p = px(&out, 64, x, 32);
+        assert!(p[1] <= 2 && p[2] <= 2, "white leaks in at {x}: {p:?}");
+    }
+}
+
+#[test]
+fn a_smooth_cell_drawn_small_keeps_the_next_cell_out() {
+    let Some((_g, gpu)) = gpu() else { return };
+    let mut list = RenderList::new();
+    list.picture(Picture::new("sheet").cell(2, 1, 0), [0.0, 0.0], [0.5, 0.5], 0.0, WHITE);
+    let out = render_pictures(&gpu, &list, true);
+    assert!((16..48).all(|x| px(&out, 64, x, 32)[2] <= 2), "no blue");
 }

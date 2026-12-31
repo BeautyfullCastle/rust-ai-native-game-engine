@@ -4,6 +4,7 @@
 //! the renderer only reads it and never sees the sim.
 
 use bytemuck::{Pod, Zeroable};
+use orr_view::Picture;
 
 pub const SHAPE_CIRCLE: u32 = 0;
 pub const SHAPE_QUAD: u32 = 1;
@@ -34,10 +35,26 @@ pub struct LineInstance {
     pub color: [f32; 4],
 }
 
-/// Shapes (drawn first, in order, later on top) and lines (drawn over all shapes).
+/// One image. The renderer that draws the list needs it under its name (`Renderer::set_image`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureItem {
+    /// How many entries of [`RenderList::shapes`] are drawn before it.
+    pub above: u32,
+    pub picture: Picture,
+    pub center: [f32; 2],
+    /// A half height of `0.0` keeps the proportions of the image.
+    pub half_size: [f32; 2],
+    pub rot: f32,
+    /// Multiplied with the colors of the image.
+    pub color: [f32; 4],
+}
+
+/// Shapes and pictures (drawn first, in the order they were added, later on top) and lines (drawn over all of them).
 #[derive(Default, Clone, Debug)]
 pub struct RenderList {
     pub shapes: Vec<ShapeInstance>,
+    /// In the order of [`PictureItem::above`].
+    pub pictures: Vec<PictureItem>,
     pub lines: Vec<LineInstance>,
 }
 
@@ -48,11 +65,17 @@ impl RenderList {
 
     pub fn clear(&mut self) {
         self.shapes.clear();
+        self.pictures.clear();
         self.lines.clear();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.shapes.is_empty() && self.lines.is_empty()
+        self.shapes.is_empty() && self.pictures.is_empty() && self.lines.is_empty()
+    }
+
+    /// An image over everything added so far (see [`PictureItem`]).
+    pub fn picture(&mut self, picture: Picture, center: [f32; 2], half_size: [f32; 2], rot: f32, color: [f32; 4]) {
+        self.pictures.push(PictureItem { above: self.shapes.len() as u32, picture, center, half_size, rot, color });
     }
 
     pub fn circle(&mut self, center: [f32; 2], radius: f32, color: [f32; 4]) {

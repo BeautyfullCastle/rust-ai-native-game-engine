@@ -96,6 +96,10 @@ Restart (`R` on the pause screen) only works in a game you play alone. For a net
 - `src/main.rs` holds the whole game: the rules first, then the drawing. `src/tests.rs` tests the rules.
 - `screens` in `src/main.rs` is the pause screen. `Screens::new` in place of `Screens::playing` adds a title screen.
 - When `read_input` reads a new key, add a `KeyRow` for it in `screens`, so that players can change it too.
+- `assets/player.png` and `assets/coin.png` are the pictures (CC0, free to use): replace them with your own PNG files, at most 2048 pixels
+  on a side. For another picture add an `.image_file(..)` line in `src/main.rs` and show it with `Picture::new(name)` in `Look`.
+  The coin is a sheet of 8 drawings side by side that `cell` plays one after the other; for a sheet of another length change `COIN_CELLS`.
+  `.pixel_art()` in `main` keeps the pixels of small pictures sharp.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024 (256x256 is a good size). Windows and Linux with X11 show it.
   On Windows `orr pack` also makes it the icon of the program file.
 - `version` and `[package.metadata.orrery]` (`title`, `company`, `copyright`) in `Cargo.toml` are what Windows shows in
