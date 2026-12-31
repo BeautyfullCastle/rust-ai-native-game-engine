@@ -229,6 +229,8 @@ pub struct PlaySession<G: Game> {
     pending_signals: Vec<RawPlayerSignal>,
     /// Notes of the signals of ticks that ran, until taken.
     signal_notes: EventBatch<RawPlayerSignal>,
+    /// See [`PlaySession::first_mismatch`].
+    mismatch: Option<u64>,
 }
 
 impl<G: Game> PlaySession<G> {
@@ -298,6 +300,7 @@ impl<G: Game> PlaySession<G> {
             notes: Vec::new(),
             pending_signals: Vec::new(),
             signal_notes: EventBatch::empty(),
+            mismatch: None,
         };
         s.sync_keyframes();
         s
@@ -363,6 +366,7 @@ impl<G: Game> PlaySession<G> {
             notes: Vec::new(),
             pending_signals: Vec::new(),
             signal_notes: EventBatch::empty(),
+            mismatch: None,
         };
         s.sync_keyframes();
         Ok(s)
@@ -428,6 +432,12 @@ impl<G: Game> PlaySession<G> {
     /// The recorded checksum of `tick`.
     pub fn checksum_at(&self, tick: u64) -> Option<u64> {
         self.writer.checksum_at(tick)
+    }
+    /// The first tick that a `Viewer` played whose checksum is not the recorded one: the rules of this build are not
+    /// those of the recording, or they are not deterministic. Seeking does not look, because it starts from recorded
+    /// frames.
+    pub fn first_mismatch(&self) -> Option<u64> {
+        self.mismatch
     }
     pub fn branch_count(&self) -> u32 {
         self.branches
@@ -678,6 +688,9 @@ impl<G: Game> PlaySession<G> {
                 let events = self.replay_tick(next, self.preview_applied)?;
                 self.note_signals(next);
                 self.preview_applied = 0;
+                if self.mismatch.is_none() && self.writer.checksum_at(next).is_some_and(|sum| sum != self.sim.checksum()) {
+                    self.mismatch = Some(next);
+                }
                 self.ring.store(self.sim.frame());
                 return Some(events);
             }

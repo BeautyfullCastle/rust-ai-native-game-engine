@@ -57,6 +57,7 @@ mod shot;
 mod sound_menu;
 mod start_menu;
 mod typeset;
+mod recording;
 mod view2d;
 mod view3d;
 mod views;

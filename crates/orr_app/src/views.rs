@@ -849,6 +849,11 @@ impl<G: Game> Views<G> {
         self.restart.allowed = true;
     }
 
+    #[cfg(test)]
+    pub(crate) fn ask_restart(&mut self) {
+        self.restart.asked = self.restart.allowed;
+    }
+
     /// Whether a view asked to start the game over since the last call.
     pub(crate) fn take_restart(&mut self) -> bool {
         std::mem::take(&mut self.restart.asked)
