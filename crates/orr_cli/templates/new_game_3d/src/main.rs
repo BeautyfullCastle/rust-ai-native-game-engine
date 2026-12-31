@@ -65,9 +65,9 @@ impl Game for Roll {
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
         // Run in this order every tick.
-        let mut systems = fn_systems([push_player]);
+        let mut systems = fn_systems![push_player];
         systems.push(Box::new(PhysicsSystem::new())); // gravity, movement and collisions
-        systems.extend(fn_systems([collect_gems]));
+        systems.extend(fn_systems![collect_gems]);
         systems
     }
 }

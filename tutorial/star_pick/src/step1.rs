@@ -35,7 +35,7 @@ impl Game for StarPick {
     }
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([sweep])
+        fn_systems![sweep]
     }
 }
 

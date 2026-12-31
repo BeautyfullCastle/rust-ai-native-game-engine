@@ -332,7 +332,7 @@ mod tests {
         }
         fn systems() -> Vec<Box<dyn System<Self>>> {
             let mut systems = vec![player_signals::<Self>()];
-            systems.extend(fn_systems([count]));
+            systems.extend(fn_systems![count]);
             systems
         }
     }

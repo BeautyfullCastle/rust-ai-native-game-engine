@@ -78,6 +78,11 @@ impl<G: Game, H: SimHost<G>> InProc<G, H> {
     pub fn host(&self) -> &H {
         self.core.host()
     }
+
+    /// The sim host, for what a tool sets on it (for example a step observer of its session).
+    pub fn host_mut(&mut self) -> &mut H {
+        self.core.host_mut()
+    }
 }
 
 impl<G: Game, H: SimHost<G>> Bridge<G> for InProc<G, H> {

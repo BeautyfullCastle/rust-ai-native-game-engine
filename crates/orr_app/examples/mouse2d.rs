@@ -84,7 +84,7 @@ impl Game for Mouse2d {
     }
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([fly])
+        fn_systems![fly]
     }
 }
 

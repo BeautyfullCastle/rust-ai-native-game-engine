@@ -118,7 +118,7 @@ impl Game for StarPick {
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
         // The order matters: a restart comes first, and a star that appears is not picked in the same tick.
-        fn_systems([restart, spawn_stars, move_player, pick_stars])
+        fn_systems![restart, spawn_stars, move_player, pick_stars]
     }
 }
 

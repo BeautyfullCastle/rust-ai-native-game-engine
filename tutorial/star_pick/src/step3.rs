@@ -92,7 +92,7 @@ impl Game for StarPick {
     }
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([spawn_stars, move_players, pick_stars])
+        fn_systems![spawn_stars, move_players, pick_stars]
     }
 }
 

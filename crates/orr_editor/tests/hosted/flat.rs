@@ -44,7 +44,7 @@ impl Game for Board {
     fn setup(_frame: &mut Frame, _config: &()) {}
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([walk])
+        fn_systems![walk]
     }
 }
 

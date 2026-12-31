@@ -86,7 +86,7 @@ impl Game for LookGame {
     }
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([walk])
+        fn_systems![walk]
     }
 }
 

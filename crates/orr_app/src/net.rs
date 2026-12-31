@@ -22,6 +22,7 @@ use orr_session::{RelayClient, RelayClientConfig, Tape};
 use orr_sim::{build_hash_of, frame_build_id, Frame, Game, PlayerSlot};
 
 use crate::finder::Beacon;
+use crate::times::StepTimes;
 
 /// The one room of an in-process server.
 const ROOM: u64 = 1;
@@ -207,8 +208,9 @@ fn reason(error: ConnectError, addr: &str, has_scene: bool) -> String {
 }
 
 /// Connects to the server and waits until the game has started. Blocks: with an unfilled room
-/// that means until the other players joined, or until `watch` cancels it. `tape` records the game.
-pub(crate) fn join<G: Game>(join: Join, config: G::Config, scene: Option<NetScene>, tape: Option<Tape<G>>, watch: &Watch) -> Result<Joined<G>, String> {
+/// that means until the other players joined, or until `watch` cancels it. `tape` records the game, and
+/// `steps` times its rules.
+pub(crate) fn join<G: Game>(join: Join, config: G::Config, scene: Option<NetScene>, tape: Option<Tape<G>>, steps: Option<Arc<StepTimes>>, watch: &Watch) -> Result<Joined<G>, String> {
     let watch = watch.clone();
     let (seat_tx, seat_rx) = mpsc::channel();
     let bridge = Threaded::try_spawn(
@@ -231,6 +233,9 @@ pub(crate) fn join<G: Game>(join: Join, config: G::Config, scene: Option<NetScen
             }
             if let Some(tape) = tape {
                 client = client.record_into(tape);
+            }
+            if let Some(steps) = steps {
+                client = client.observe_steps(steps);
             }
             let cancel = watch.cancel.clone();
             let options = RelayHostOptions::<G> {
@@ -280,7 +285,7 @@ mod tests {
     }
 
     fn join_slot(server: &Hosted, slot: u8, token: u64) -> Result<Joined<Roster>, String> {
-        join::<Roster>(Join { addr: server.client_address(), slot: Some(slot), token, player_data: Vec::new() }, (), None, None, &Watch::default())
+        join::<Roster>(Join { addr: server.client_address(), slot: Some(slot), token, player_data: Vec::new() }, (), None, None, None, &Watch::default())
     }
 
     /// Plays `window` for `ms` milliseconds of real time and keeps the verified signals it saw.
@@ -327,7 +332,7 @@ mod tests {
     #[test]
     fn a_window_that_cannot_reach_a_server_fails_with_a_message() {
         let nobody = Join { addr: "127.0.0.1:1".to_string(), slot: None, token: 0, player_data: Vec::new() };
-        let error = join::<Roster>(nobody, (), None, None, &Watch::default()).err().unwrap();
+        let error = join::<Roster>(nobody, (), None, None, None, &Watch::default()).err().unwrap();
         assert!(!error.is_empty());
     }
 

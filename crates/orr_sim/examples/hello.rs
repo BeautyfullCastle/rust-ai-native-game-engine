@@ -46,7 +46,7 @@ impl Game for Hello {
     }
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([fall, bounce])
+        fn_systems![fall, bounce]
     }
 }
 

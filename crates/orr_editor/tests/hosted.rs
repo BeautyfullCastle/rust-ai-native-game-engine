@@ -74,7 +74,7 @@ impl Game for Custom {
     fn setup(_frame: &mut Frame, _config: &()) {}
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([count])
+        fn_systems![count]
     }
 }
 

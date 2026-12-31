@@ -105,7 +105,7 @@ impl Game for Together {
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
         let mut systems = vec![player_signals::<Self>()]; // calls `on_player` below
-        systems.extend(fn_systems([restart, spawn_coins, move_players, collect_coins])); // run in this order every tick
+        systems.extend(fn_systems![restart, spawn_coins, move_players, collect_coins]); // run in this order every tick
         systems
     }
 }

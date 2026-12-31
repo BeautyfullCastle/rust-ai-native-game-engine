@@ -114,7 +114,7 @@ impl Game for Swing {
     fn setup(_frame: &mut Frame, _config: &()) {}
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
-        fn_systems([drop_notes])
+        fn_systems![drop_notes]
     }
 }
 

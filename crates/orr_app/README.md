@@ -244,7 +244,7 @@ impl Players for MyGame {
         }
     }
 }
-// Game::systems()의 맨 앞에 넣는다:  let mut s = vec![player_signals::<Self>()]; s.extend(fn_systems([..]));
+// Game::systems()의 맨 앞에 넣는다:  let mut s = vec![player_signals::<Self>()]; s.extend(fn_systems![..]);
 ```
 
 - **`Players`는 선택이다.** 기존 `Game` 구현은 바꾸지 않는다. `player_signals::<G>()`를 `systems()` 맨 앞에 넣은 게임만 신호를 `on_player`로 받는다. 넣지 않은 게임에서 신호는 시뮬레이션이 무시한다(`TickInputs::signals()`로는 읽을 수 있다). 신호가 없는 틱은 비용이 없다(빈 목록). 신호를 쓰지 않는 게임의 체크섬과 리플레이 파일은 그대로다.
@@ -307,6 +307,7 @@ cargo run -p orr_app --release --example roster -- --connect 127.0.0.1:7777
 --size <WxH>        창 크기이자 그림 크기 (기본 900x900)
 --no-vsync          이 실행은 화면 주사율을 기다리지 않는다 (플레이어는 `Screens::with_graphics`의 화면에서 고른다)
 --fps-limit <n>     이 실행은 1초에 많아야 n번 그린다 (30~1000, 0은 제한 없음)
+--times             그림, 틱, 규칙마다의 시간을 창에 보여 주고 끝날 때 터미널에 적는다. 쓰는 법은 docs/getting-started.md "느린 곳 찾기"
 --quality <단계>    이 실행의 3D 그림 품질: low, medium, high
 --record <파일>     게임이 끝나거나 죽을 때 플레이를 파일로 남긴다. --host, --connect와도 되고 창마다 자기 파일을 쓴다 (있는 파일은 두고 번호를 붙인다)
 --replay <파일>     남긴 플레이를 다시 본다 (K 멈춤, J·L 1초 뒤로·앞으로, 쉼표·마침표 한 틱 뒤로·앞으로). 쓰는 법은 docs/getting-started.md "플레이 기록하고 다시 보기"

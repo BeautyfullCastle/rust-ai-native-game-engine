@@ -44,7 +44,7 @@ impl Game for Walk {
 
     fn systems() -> Vec<Box<dyn System<Self>>> {
         let mut systems = vec![player_signals::<Self>()];
-        systems.extend(fn_systems([walk]));
+        systems.extend(fn_systems![walk]);
         systems
     }
 }

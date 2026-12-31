@@ -150,7 +150,7 @@ impl Game for StarPick {
     fn systems() -> Vec<Box<dyn System<Self>>> {
         // `player_signals` goes first: the players of this tick exist before the other systems run.
         let mut systems = vec![player_signals::<Self>()];
-        systems.extend(fn_systems([spawn_stars, move_players, pick_stars]));
+        systems.extend(fn_systems![spawn_stars, move_players, pick_stars]);
         systems
     }
 }

@@ -132,6 +132,10 @@ impl<G: Game, H: SimHost<G>> SimCore<G, H> {
         &self.host
     }
 
+    pub(crate) fn host_mut(&mut self) -> &mut H {
+        &mut self.host
+    }
+
     /// Applies one admitted reliable message.
     pub(crate) fn apply(&mut self, msg: ToSim<G>) {
         match msg {
