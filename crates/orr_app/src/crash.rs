@@ -13,11 +13,13 @@
 //! backtrace:
 //! ...
 //! ```
+//!
+//! The game that was played goes beside it as a recording for `--replay`, and the report then has the line
+//! `recording crash.orrp` after `system`.
 
 use std::backtrace::Backtrace;
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::player_file::{Place, PlayerFile};
@@ -26,6 +28,9 @@ use crate::save::SaveError;
 const FILE: &str = "crash.txt";
 /// The report of an earlier run, which a new one does not replace at once.
 const OLD_FILE: &str = "crash-old.txt";
+/// The game that died, for `--replay`.
+const GAME: &str = "crash.orrp";
+const OLD_GAME: &str = "crash-old.orrp";
 /// The first failure is the cause; a few more show what it led to.
 const MAX_FAILURES: usize = 4;
 /// Of one failure, so that a deep recursion does not fill the disk.
@@ -39,10 +44,24 @@ struct Reporter {
 
 #[derive(Default)]
 struct Written {
+    header: String,
     text: String,
     failures: usize,
+    /// The files of the earlier run made room.
+    moved: bool,
+    game: Game,
     /// The file has the text.
     kept: bool,
+}
+
+/// The recording of the game that died.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Game {
+    #[default]
+    Missing,
+    /// The first game that is offered is the one that failed, also when it cannot be written.
+    Failed,
+    Kept,
 }
 
 /// A process has one panic hook, so it has one reporter.
@@ -56,8 +75,8 @@ pub(crate) fn install(place: Place, version: &str) -> Result<(), SaveError> {
     };
     let Some(file) = PlayerFile::locate(place, FILE, "reasons of crashes")? else { return Ok(()) };
     let engine = env!("CARGO_PKG_VERSION");
-    let text = format!("orrery-crash 1\n{game}\nengine {engine}\nsystem {} {}\n", std::env::consts::OS, std::env::consts::ARCH);
-    let reporter = Reporter { file, start: Instant::now(), written: Mutex::new(Written { text, ..Written::default() }) };
+    let header = format!("orrery-crash 1\n{game}\nengine {engine}\nsystem {} {}\n", std::env::consts::OS, std::env::consts::ARCH);
+    let reporter = Reporter { file, start: Instant::now(), written: Mutex::new(Written { header, ..Written::default() }) };
     if REPORTER.set(reporter).is_err() {
         return Ok(());
     }
@@ -79,10 +98,40 @@ pub(crate) fn error(reason: &str) {
     say(&note());
 }
 
+/// Does a game that dies in this run leave its recording?
+pub(crate) fn wants_game() -> bool {
+    REPORTER.get().is_some_and(|reporter| reporter.lock().game == Game::Missing)
+}
+
+/// Did something fail in this run, on any thread?
+pub(crate) fn has_failed() -> bool {
+    REPORTER.get().is_some_and(|reporter| reporter.lock().failures > 0)
+}
+
+/// Writes the recording of the game that failed beside the report. The report can come before it or after it.
+pub(crate) fn keep_game(recording: &[u8]) {
+    let Some(reporter) = REPORTER.get() else { return };
+    let mut written = reporter.lock();
+    if written.game != Game::Missing {
+        return;
+    }
+    reporter.make_room(&mut written);
+    let file = reporter.file.beside(GAME);
+    if let Err(error) = file.write(recording) {
+        written.game = Game::Failed;
+        return say(&format!("the game that failed was not written to {}: {error}", file.path().display()));
+    }
+    written.game = Game::Kept;
+    say(&format!("The game that failed: {} (watch it with --replay)", file.path().display()));
+    if written.failures > 0 {
+        reporter.write(&mut written);
+    }
+}
+
 /// Where the report is, to put after the reason that the player sees; empty without one.
 pub(crate) fn note() -> String {
     match REPORTER.get() {
-        Some(reporter) if reporter.written.lock().unwrap_or_else(PoisonError::into_inner).kept => {
+        Some(reporter) if reporter.lock().kept => {
             format!("\n\nCrash report: {}", reporter.file.path().display())
         }
         _ => String::new(),
@@ -99,7 +148,7 @@ fn say(text: &str) {
 
 fn failed(title: &str, text: &str) {
     let Some(reporter) = REPORTER.get() else { return };
-    let mut written = reporter.written.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut written = reporter.lock();
     if written.failures == MAX_FAILURES {
         return;
     }
@@ -108,18 +157,36 @@ fn failed(title: &str, text: &str) {
     let text = shorten(text.trim_end(), MAX_FAILURE_BYTES);
     written.text += &format!("\n{title}, {}, {after:.1} s after the start\n{text}\n", utc(now));
     written.failures += 1;
-    if !written.kept {
-        let path = reporter.file.path();
-        let _ = std::fs::rename(path, old_file(path.to_path_buf()));
-    }
-    match reporter.file.write(&written.text) {
-        Ok(()) => written.kept = true,
-        Err(error) => say(&format!("the crash report was not written to {}: {error}", reporter.file.path().display())),
-    }
+    reporter.make_room(&mut written);
+    reporter.write(&mut written);
 }
 
-fn old_file(path: PathBuf) -> PathBuf {
-    path.with_file_name(OLD_FILE)
+impl Reporter {
+    fn lock(&self) -> MutexGuard<'_, Written> {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Before the first file of this run: a report and the game beside it are always of the same run.
+    fn make_room(&self, written: &mut Written) {
+        if std::mem::replace(&mut written.moved, true) {
+            return;
+        }
+        let path = |name| self.file.beside(name).path().to_path_buf();
+        // A file that is not there is fine.
+        if std::fs::rename(self.file.path(), path(OLD_FILE)).is_ok() {
+            let _ = std::fs::remove_file(path(OLD_GAME));
+            let _ = std::fs::rename(path(GAME), path(OLD_GAME));
+        }
+        let _ = std::fs::remove_file(path(GAME));
+    }
+
+    fn write(&self, written: &mut Written) {
+        let recording = if written.game == Game::Kept { format!("recording {GAME}\n") } else { String::new() };
+        match self.file.write(format!("{}{recording}{}", written.header, written.text)) {
+            Ok(()) => written.kept = true,
+            Err(error) => say(&format!("the crash report was not written to {}: {error}", self.file.path().display())),
+        }
+    }
 }
 
 fn shorten(text: &str, max: usize) -> String {
@@ -162,6 +229,18 @@ mod tests {
                 (0..9).for_each(|i| error(&format!("after it {i}")));
             }
             "panic" => panic!("lost window"),
+            "game, error" => {
+                keep_game(b"first game");
+                keep_game(b"another");
+                error("no window");
+            }
+            "error, game" => {
+                assert!(wants_game() && !has_failed());
+                error("no window");
+                assert!(wants_game() && has_failed());
+                keep_game(b"second game");
+                assert!(!wants_game());
+            }
             _ => {}
         }
     }
@@ -197,6 +276,33 @@ mod tests {
         assert_eq!(read(OLD_FILE), first);
         let second = read(FILE);
         assert!(second.contains("\nerror, 20") && second.ends_with(" s after the start\nno window\n"), "{second}");
+    }
+
+    #[test]
+    fn the_game_that_failed_stays_with_its_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("game").join(FILE);
+        let read = |name: &str| std::fs::read_to_string(file.with_file_name(name)).ok();
+        let marked = |name: &str| read(name).unwrap().contains("\nrecording crash.orrp\n\nerror, 20");
+
+        let told = run("game, error", &file);
+        assert!(told.contains(&file.with_file_name(GAME).display().to_string()), "{told}");
+        assert_eq!((read(GAME).as_deref(), marked(FILE)), (Some("first game"), true));
+        run("error, game", &file);
+        assert_eq!((read(GAME).as_deref(), marked(FILE)), (Some("second game"), true));
+        assert_eq!((read(OLD_GAME).as_deref(), marked(OLD_FILE)), (Some("first game"), true));
+
+        // A run that failed without a game does not get the game of another run, now or as the older one.
+        run("error", &file);
+        assert_eq!((read(GAME), marked(FILE)), (None, false));
+        assert_eq!((read(OLD_GAME).as_deref(), marked(OLD_FILE)), (Some("second game"), true));
+        run("error", &file);
+        assert_eq!((read(GAME), read(OLD_GAME), marked(OLD_FILE)), (None, None, false));
+        // The player sent the report and deleted it.
+        run("error, game", &file);
+        std::fs::remove_file(&file).unwrap();
+        run("error", &file);
+        assert_eq!((read(GAME), marked(FILE)), (None, false));
     }
 
     #[test]

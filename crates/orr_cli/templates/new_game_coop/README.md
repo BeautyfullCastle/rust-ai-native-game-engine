@@ -126,7 +126,9 @@ Give the whole folder to the player, who double-clicks the program. `orr pack --
   `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
   the `theme` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.
 - When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
-  `~/.local/share/orrery/games/{{name}}` on Linux. Ask your players for this file; nothing is sent by itself.
+  `~/.local/share/orrery/games/{{name}}` on Linux. `crash.orrp` beside it is the game that died:
+  `--replay crash.orrp` plays it again up to the same tick, in the same version of the game. Ask your players for
+  both files; nothing is sent by itself.
 - Read your own files through `data_file` in `src/main.rs`, so they are found after packing too.
 - `Cargo.toml` points at the engine folder. Update the two `path` values if you move the engine.
 - The engine tutorial is in `docs/tutorial` of the engine folder.

@@ -49,6 +49,11 @@ impl PlayerFile {
         &self.path
     }
 
+    /// Another file in the same folder.
+    pub(crate) fn beside(&self, name: &str) -> Self {
+        Self { path: self.path.with_file_name(name), own_folders: self.own_folders }
+    }
+
     /// `None` when there is no file yet.
     pub(crate) fn read(&self) -> Result<Option<String>, String> {
         let file = match orr_fsid::open_file(&self.path) {
@@ -65,10 +70,10 @@ impl PlayerFile {
     }
 
     /// Replaces the file as a whole.
-    pub(crate) fn write(&self, text: &str) -> Result<(), SaveError> {
+    pub(crate) fn write(&self, content: impl AsRef<[u8]>) -> Result<(), SaveError> {
         // The parent of a bare file name is "", which is the working folder.
         let dir = self.path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
         make_real_dir(dir, self.own_folders)?;
-        write_atomic(&dir.join(self.path.file_name().unwrap_or_default()), text.as_bytes())
+        write_atomic(&dir.join(self.path.file_name().unwrap_or_default()), content.as_ref())
     }
 }

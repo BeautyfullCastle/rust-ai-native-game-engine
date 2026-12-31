@@ -495,7 +495,7 @@ impl KeyMenu {
         }
         self.chosen = chosen;
         if let Some(file) = &self.file {
-            if let Err(error) = file.write(&self.encode()) {
+            if let Err(error) = file.write(self.encode()) {
                 eprintln!("the keys were not remembered in {}: {error}", file.path().display());
             }
         }

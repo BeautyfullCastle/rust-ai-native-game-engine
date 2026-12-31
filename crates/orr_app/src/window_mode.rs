@@ -205,7 +205,7 @@ impl WindowMode {
 
     fn write(&self) {
         if let Some(file) = &self.file {
-            if let Err(error) = file.write(&encode(&self.choice)) {
+            if let Err(error) = file.write(encode(&self.choice)) {
                 eprintln!("the window settings were not remembered in {}: {error}", file.path().display());
             }
         }
