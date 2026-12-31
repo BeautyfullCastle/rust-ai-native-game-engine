@@ -37,6 +37,7 @@ cargo run --profile iterate --features orr_app/erp -- --erp --erp-dev   # 127.0.
 ```
 
 - `--erp [port|addr]` with `--erp-dev` (loopback only) or `--erp-token name:token:capabilities`. It is refused with `--host`, `--connect` and `--ticks`, and `orr pack` builds without it.
+- `--record <file>` writes an offline game to a file when it ends, also when a rule panics. `--replay <file>` runs the rules of this build on it in the window, with `--ticks N --screenshot out.png` for one picture. Stderr names the first tick that differs from the recording.
 - The game starts playing. The commands below work with the game's own component and singleton types (those its level file can hold).
 - `orr set`, `apply`, `undo` and `orr save --write` change the level, so stop first: `orr sim stop`. The window then shows the level as you change it. `orr sim start` and `orr sim play` run it again.
 - `orr save --write` writes the open level file. `orr save --write --as level2` writes a new one next to it, and `orr load <file>` opens one; the game starts from its own level again next time. Closing the game drops unsaved changes.

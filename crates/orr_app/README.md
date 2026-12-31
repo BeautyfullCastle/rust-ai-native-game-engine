@@ -308,6 +308,8 @@ cargo run -p orr_app --release --example roster -- --connect 127.0.0.1:7777
 --no-vsync          이 실행은 화면 주사율을 기다리지 않는다 (플레이어는 `Screens::with_graphics`의 화면에서 고른다)
 --fps-limit <n>     이 실행은 1초에 많아야 n번 그린다 (30~1000, 0은 제한 없음)
 --quality <단계>    이 실행의 3D 그림 품질: low, medium, high
+--record <파일>     혼자 하는 게임이 끝나거나 죽을 때 플레이를 파일로 남긴다 (있는 파일은 두고 번호를 붙인다)
+--replay <파일>     남긴 플레이를 다시 본다. 쓰는 법은 docs/getting-started.md "플레이 기록하고 다시 보기"
 --host [포트|주소]  릴레이 서버를 이 프로세스에서 띄우고 접속한다 (기본 127.0.0.1:7777)
 --connect <주소>    릴레이 서버에 접속한다 (host:port)
 --slot <n>          --connect와 함께: 이 슬롯을 요청한다

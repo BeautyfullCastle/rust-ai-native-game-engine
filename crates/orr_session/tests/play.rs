@@ -4,6 +4,7 @@ use orr_ecs::{ComponentId, Entity, SingletonId};
 use orr_fp::FP;
 use orr_session::{
     replay_verify, ControlOp, DebugCommand, DebugError, PlayConfig, PlayError, PlayMode, PlayNote, PlaySession, PlayerSlot,
+    ReplayHeader, ReplayWriter,
     Speed,
 };
 use orr_sim::{Simulation, TickInputs};
@@ -550,4 +551,26 @@ fn replay_file_is_format_version_5() {
     let bytes = s.save_replay();
     assert_eq!(&bytes[..4], b"ORRP");
     assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 5);
+}
+
+#[test]
+fn a_viewer_names_the_first_tick_that_is_not_the_recorded_one() {
+    let mut s = new_session();
+    play(&mut s, 50, 1);
+    let mut same = PlaySession::<Arena>::open_replay(&s.save_replay(), ArenaConfig { player_count: 2 }, 0).unwrap();
+    same.control(ControlOp::Step(100));
+    assert_eq!((same.head_tick(), same.first_mismatch()), (50, None));
+
+    // The same recording, as if the rules gave another state from tick 31 on.
+    let header = ReplayHeader { game_id: String::new(), build_hash: 0, seed: 7, player_count: 2, tick_rate: 60, input_size: size_of::<ArenaInput>() as u32 };
+    let mut writer = ReplayWriter::<Arena>::new(header);
+    for (tick, sum) in (1..=50).zip(straight(50, 1)) {
+        writer.record_tick(tick, &[input_for(0, tick, 1), input_for(1, tick, 1)], &[]);
+        writer.record_checksum(tick, if tick > 30 { !sum } else { sum });
+    }
+    let mut other = PlaySession::<Arena>::open_replay(&writer.finish(), ArenaConfig { player_count: 2 }, 0).unwrap();
+    other.control(ControlOp::Step(30));
+    assert_eq!(other.first_mismatch(), None);
+    other.control(ControlOp::Step(20));
+    assert_eq!((other.head_tick(), other.first_mismatch()), (50, Some(31)));
 }

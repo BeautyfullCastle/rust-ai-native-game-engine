@@ -6,7 +6,8 @@ use std::fmt;
 use std::hash::BuildHasher;
 use std::io::Read;
 use std::marker::PhantomData;
-use std::path::PathBuf;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,6 +42,7 @@ use crate::pace::{presses_seen, Advance, Outcome, Pacer};
 use crate::models::ModelScene;
 use crate::mouse::{Eye, WheelEcho};
 use crate::player_file::{Place, PlayerFile};
+use crate::recording::{self, ReplayWatch};
 use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::screens::Screens;
 use crate::start_menu::{self, Choice, StartMenu, StartWords};
@@ -1013,6 +1015,14 @@ impl<G: Game> App<G> {
         Ok(bridge)
     }
 
+    /// `--replay`: the recorded game. It has its own first frame, seed and players; only who sits at this screen
+    /// comes from the app.
+    fn build_replay(&mut self, path: &Path) -> Result<Offline<G>, Error> {
+        let session = recording::open::<G>(path, self.next_config()?)?;
+        let host = PlayHost::new(session, LOCAL_SLOT).with_extra_local_slots((1..self.local_players).map(PlayerSlot));
+        Ok(InProc::new(host, BridgeConfig::default()))
+    }
+
     /// The config of the next game. Only a run with a start menu can have more than one.
     fn next_config(&mut self) -> Result<G::Config, Error> {
         let config = match self.copy_config {
@@ -1153,13 +1163,17 @@ impl<G: Game> App<G> {
         let mut runner = self.into_runner(args)?;
         let event_loop = EventLoop::new().map_err(|e| Error(format!("event loop: {e}")))?;
         event_loop.set_control_flow(ControlFlow::Poll);
-        let ran = event_loop.run_app(&mut runner).map_err(|e| Error(format!("run: {e}")));
+        // A game that dies in a tick has that tick in its recording, so the replay dies there too.
+        let ran = catch_unwind(AssertUnwindSafe(|| event_loop.run_app(&mut runner)));
+        let recorded = runner.keep_recording();
+        let ran = ran.unwrap_or_else(|panic| resume_unwind(panic)).map_err(|e| Error(format!("run: {e}")));
         runner.bridge.warn_unsaved();
         runner.views.store_audio();
         if let Err(error) = runner.views.finish_autosave() {
             eprintln!("the last autosave was not written: {error}");
         }
         ran?;
+        recorded?;
         runner.error.map_or(Ok(()), |e| Err(Error(e)))
     }
 
@@ -1181,6 +1195,9 @@ impl<G: Game> App<G> {
         let window_mode = self.resolve_window(&args)?;
         let icon = self.icon.take().map(|path| crate::icon::read(&path)).transpose().map_err(Error)?;
         let mode = args.mode()?;
+        if let Some(path) = &args.record {
+            recording::check_target(path)?;
+        }
         let menu = self.resolve_menu(&args, &mode)?;
         let mut keys = InputContext::default();
         for (slot, device) in &self.devices {
@@ -1224,6 +1241,7 @@ impl<G: Game> App<G> {
             app: self,
             joining_at: None,
             menu,
+            replay: ReplayWatch::default(),
             server: None,
         };
         if runner.menu.is_some() {
@@ -1662,6 +1680,8 @@ struct Runner<G: Game> {
     app: App<G>,
     /// See [`App::start_menu`]. It is shown while the bridge is [`Driver::Choosing`].
     menu: Option<StartMenu>,
+    /// See [`Runner::watch_replay`].
+    replay: ReplayWatch,
     /// The server that this window joins or joined, unless it is its own.
     joining_at: Option<String>,
     /// The relay server of `--host`. Declared last so it stops after the bridge left the room.
@@ -1674,10 +1694,22 @@ impl<G: Game> Runner<G> {
     fn enter(&mut self, mode: RunMode, slot: Option<u8>, token: u64) -> Result<(), Error> {
         let app = &mut self.app;
         let (tools, networked) = (self.args.erp.is_some(), mode != RunMode::Offline);
+        let replayed = self.args.replay.is_some();
+        if networked && self.args.record.is_some() {
+            eprintln!("recording: a networked game is not recorded");
+        }
         self.joining_at = None;
         match mode {
             RunMode::Offline if tools => self.bridge = app.tool_driver(&self.args)?,
-            RunMode::Offline => self.bridge = Driver::Offline(Box::new(app.build_bridge()?)),
+            RunMode::Offline => {
+                let bridge = match &self.args.replay {
+                    Some(path) => app.build_replay(path)?,
+                    None => app.build_bridge()?,
+                };
+                // The recording has no tick after its last one to wait for.
+                self.args.ticks = self.args.ticks.map(|tick| if replayed { tick.min(bridge.host().session().last_tick()) } else { tick });
+                self.bridge = Driver::Offline(Box::new(bridge));
+            }
             RunMode::Host { bind } => {
                 let (bridge, server) = app.build_hosted(bind)?;
                 (self.bridge, self.server) = (bridge, Some(server));
@@ -1694,13 +1726,14 @@ impl<G: Game> Runner<G> {
                 self.views.allow_restart();
             }
             None if app.saves.is_some() && tools => eprintln!("save slots: a run with --erp has none"),
+            None if app.saves.is_some() && replayed => eprintln!("save slots: a replay has none"),
             None if app.saves.is_some() => eprintln!("save slots: a networked run has none (networked games do not load saves)"),
             None => {}
         }
         // A networked window has no slots until it gets its seat.
         self.local.own(self.bridge.local_slots());
         self.pacer = if networked { Pacer::new(&self.args).following_clock() } else { Pacer::new(&self.args) };
-        if !networked && !tools {
+        if !networked && !tools && !replayed {
             self.hotkeys = std::mem::take(&mut app.hotkeys);
         }
         // With --erp the player leaves the window to use the tools; the game must go on.
@@ -1771,8 +1804,37 @@ impl<G: Game> Runner<G> {
         self.server = None;
     }
 
+    /// `--record`: writes the game that is over, or that another one replaces.
+    fn keep_recording(&mut self) -> Result<(), Error> {
+        let (Some(path), Driver::Offline(bridge)) = (&self.args.record, &self.bridge) else { return Ok(()) };
+        if let Some(file) = recording::keep(bridge.host().session(), path)? {
+            eprintln!("recording: {} (watch it with --replay)", file.display());
+        }
+        Ok(())
+    }
+
+    /// The same where the run goes on after a failure.
+    fn keep_recording_and_go_on(&mut self) {
+        if let Err(error) = self.keep_recording() {
+            eprintln!("recording: {error}");
+        }
+    }
+
+    /// `--replay`: the title of the window shows how far it is.
+    fn watch_replay(&mut self) {
+        if self.args.replay.is_none() {
+            return;
+        }
+        if let (Driver::Offline(bridge), Some(window)) = (&self.bridge, &self.window) {
+            if let Some(title) = self.replay.look(bridge.host().session(), &self.title) {
+                window.set_title(title);
+            }
+        }
+    }
+
     /// From the game to the menu. What only an offline game has goes back to the builder for the next one.
     fn leave_game(&mut self) {
+        self.keep_recording_and_go_on();
         self.views.game_left();
         self.leave_room();
         self.parts = None;
@@ -1851,6 +1913,7 @@ impl<G: Game> Runner<G> {
             Advance::Steps(n) => self.bridge.step(n),
             Advance::Frozen | Advance::Paused => {}
         }
+        self.watch_replay();
 
         // Before the snapshot: a number that is late is seen in the next frame, one that is early is not.
         let sessions = self.bridge.sessions();
@@ -1981,6 +2044,7 @@ impl<G: Game> Runner<G> {
             None if restart => parts.bridge_from_start(),
             None => return,
         };
+        self.keep_recording_and_go_on();
         self.bridge = Driver::Offline(Box::new(bridge));
         self.epoch = None;
         self.display.reset();
@@ -2097,9 +2161,9 @@ impl Focus {
 }
 
 /// Is this an offline run that a player plays (see [`App::on_leave`] and [`App::autosave`]), not one that goes
-/// to a tick or makes a picture?
+/// to a tick, makes a picture or shows a recording?
 fn is_played(args: &Args, networked: bool) -> bool {
-    !networked && args.ticks.is_none() && args.screenshot.is_none()
+    !networked && args.ticks.is_none() && args.screenshot.is_none() && args.replay.is_none()
 }
 
 fn borderless(fullscreen: bool) -> Option<Fullscreen> {
@@ -3083,5 +3147,142 @@ mod tests {
         let mut runner = app.into_runner(args).unwrap();
         assert!(matches!(runner.bridge, Driver::Offline(_)) && !runner.go_back());
         assert!(show(&mut runner));
+    }
+
+    thread_local! {
+        /// Stands for a change of the rules between a recording and its replay.
+        static STEP: Cell<u32> = const { Cell::new(1) };
+    }
+    /// Counts what its player holds, and dies at 13.
+    struct Counts;
+    #[repr(C)]
+    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+    struct Total(u32);
+    impl Game for Counts {
+        type Input = u32;
+        type Command = ();
+        type Event = ();
+        type Config = ();
+        fn register(builder: &mut orr_ecs::ComponentRegistryBuilder) {
+            builder.register_component::<Total>("Total");
+        }
+        fn setup(frame: &mut Frame, _config: &()) {
+            let total = frame.spawn();
+            frame.add(total, Total(0));
+        }
+        fn systems() -> Vec<Box<dyn orr_sim::System<Self>>> {
+            fn count(ctx: &mut orr_sim::SimContext<Counts>) {
+                let held = *ctx.inputs.input(PlayerSlot(0));
+                for (_, (total,)) in ctx.frame.query::<(&mut Total,)>() {
+                    total.0 += held * STEP.get();
+                    assert_ne!(total.0, 13, "thirteen");
+                }
+            }
+            orr_sim::fn_systems([count])
+        }
+    }
+
+    fn counts(line: &str, folder: &Path) -> Result<Runner<Counts>, Error> {
+        let words = line.split_whitespace().map(|word| if word.ends_with(".orrp") { folder.join(word).display().to_string() } else { word.to_string() });
+        App::<Counts>::new()
+            .start_menu(StartWords::default())
+            .saves("counts", 1)
+            .save_folder(folder.join("saves"))
+            .save_key(KeyCode::F5, "quick")
+            .autosave("auto", Duration::from_secs(600), || Some(String::new()))
+            .bitmap_font()
+            .input(|_, _| 0)
+            .view(Nothing)
+            .into_runner(Args::parse(words).unwrap())
+    }
+
+    fn hold(runner: &mut Runner<Counts>, held: u32, ticks: u32) {
+        // A replay refuses it.
+        assert_eq!(runner.bridge.set_input(PlayerSlot(0), held).is_ok(), runner.args.replay.is_none());
+        runner.bridge.step(ticks);
+    }
+
+    fn total(runner: &Runner<Counts>) -> (u64, u32) {
+        let snapshot = runner.bridge.snapshot().unwrap();
+        (snapshot.tick(), snapshot.predicted().dense::<Total>().1[0].0)
+    }
+
+    fn session(runner: &Runner<Counts>) -> &PlaySession<Counts> {
+        let Driver::Offline(bridge) = &runner.bridge else { panic!("an offline game") };
+        bridge.host().session()
+    }
+
+    #[test]
+    fn every_offline_game_of_a_run_is_recorded_and_plays_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let there = |name: &str| folder.path().join(name).exists();
+        let mut runner = counts("--record a.orrp", folder.path()).unwrap();
+        assert!(matches!(runner.bridge, Driver::Choosing), "the player still gets the menu");
+        runner.enter(RunMode::Offline, None, 0).unwrap();
+        runner.keep_recording().unwrap();
+        assert!(!there("a.orrp"), "nothing was played");
+        hold(&mut runner, 1, 5);
+        hold(&mut runner, 0, 60);
+
+        // A restart begins another game, and the first one is not lost.
+        runner.views.ask_restart();
+        runner.change_session();
+        hold(&mut runner, 2, 3);
+        runner.leave_game();
+        assert!(there("a.orrp") && there("a-2.orrp") && !there("a-3.orrp"));
+
+        for (file, ticks, sum) in [("a.orrp", 65, 5), ("a-2.orrp", 3, 6)] {
+            let mut replay = counts(&format!("--replay {file}"), folder.path()).unwrap();
+            assert!(replay.menu.is_none() && replay.hotkeys.is_empty() && replay.parts.is_none(), "no menu, no saves, no restart");
+            assert!(!folder.path().join("saves").exists());
+            hold(&mut replay, 9, 1); // what is pressed now does not count
+            replay.bridge.update(Duration::from_millis(100)); // it plays with the clock
+            assert!(total(&replay).0 > 1);
+            replay.bridge.step(100);
+            assert_eq!((total(&replay), session(&replay).first_mismatch()), ((ticks, sum), None));
+        }
+
+        // `--ticks` after the end holds at the end, so that `--screenshot` gets its picture.
+        assert_eq!(counts("--replay a.orrp --ticks 999", folder.path()).unwrap().args.ticks, Some(65));
+
+        STEP.set(2);
+        let mut changed = counts("--replay a.orrp", folder.path()).unwrap();
+        let mut watch = ReplayWatch::default();
+        assert_eq!(watch.look(session(&changed), "counts"), Some("counts - replay 0:00 / 0:01"));
+        assert_eq!(watch.look(session(&changed), "counts"), None);
+        changed.bridge.step(100);
+        assert_eq!(watch.look(session(&changed), "counts"), Some("counts - replay 0:01 / 0:01 (different from tick 1)"));
+        STEP.set(1);
+    }
+
+    #[test]
+    fn a_game_that_dies_is_recorded_with_the_tick_that_kills_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let dies = |runner: &mut Runner<Counts>, ticks| catch_unwind(AssertUnwindSafe(|| hold(runner, 1, ticks))).is_err();
+        let mut runner = counts("--record bug.orrp --ticks 100", folder.path()).unwrap();
+        assert!(dies(&mut runner, 100));
+        runner.keep_recording().unwrap();
+
+        let mut replay = counts("--replay bug.orrp", folder.path()).unwrap();
+        assert!(!dies(&mut replay, 12));
+        assert_eq!(total(&replay), (12, 12));
+        assert!(dies(&mut replay, 1));
+    }
+
+    #[test]
+    fn a_recording_that_cannot_be_written_or_played_stops_the_run_at_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let fails = |line: &str| counts(line, folder.path()).err().expect(line).0;
+        assert!(fails("--record none/a.orrp").contains("there is no folder"));
+        std::fs::create_dir(folder.path().join("dir.orrp")).unwrap();
+        assert!(fails("--record dir.orrp").contains("needs a file name"));
+        assert!(fails("--replay none.orrp").contains("cannot read"));
+        std::fs::write(folder.path().join("text.orrp"), "hello").unwrap();
+        assert!(fails("--replay text.orrp").contains("not an ORRP"));
+
+        let mut other = physics().build_bridge().unwrap();
+        other.step(3);
+        recording::keep(other.host().session(), &folder.path().join("other.orrp")).unwrap();
+        assert!(fails("--replay other.orrp").contains("another game"));
     }
 }
