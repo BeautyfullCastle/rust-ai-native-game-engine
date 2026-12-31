@@ -1,9 +1,10 @@
 # Orrery 현재 상태
 
-갱신: 2026-12-30 · [설계 v2](design-v2.md) · [상위 추적 #2](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/2) · [게임 제작 #94](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/94)
+갱신: 2026-12-31 · [설계 v2](design-v2.md) · [상위 추적 #2](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/2) · [게임 제작 #94](https://github.com/BeautyfullCastle/rust-ai-native-game-engine/issues/94)
 
 ## 지금 되는 것
 
+- **`check_replay`가 달라진 컴포넌트를 알려 줌 (2026-12-31, #104)**: 규칙 시험의 `check_replay`가 처음 달라진 틱과 함께 무엇이 달라졌는지 이름으로 알린다(예: ``tick 3 came out different the second time, in: `Count` ``). 전에는 틱 번호뿐이라 어느 규칙이 `static`이나 `HashMap` 순서를 쓰는지 직접 찾아야 했다. 난수를 다른 횟수로 뽑은 것과 개체를 다르게 만든 것은 따로 말한다. 어느 개체인지와 값은 알려 주지 않는다. 새 `Frame::part_checksums`(`orr_ecs`)를 쓰며, 게임 상태의 체크섬과 골든 값은 그대로다. 전에 만든 프로젝트도 고칠 것 없이 나온다. 윈도우에서는 확인하지 않았다. 설명은 [getting-started.md](getting-started.md#규칙-시험하기)다.
 - **규칙 시험의 난수 시드 (2026-12-30, #104)**: `RulesTest::new(..).seed(7)`이 `App::seed`와 같은 시드로 게임을 시작한다. 전에는 늘 기본 시드 42로 돌아서, 시드를 바꾼 게임은 창과 다른 난수로 시험했고 난수를 쓰는 규칙을 여러 시드로 확인할 수 없었다. 같은 시드의 창 실행(`PlaySession`)과 틱마다 체크섬이 같은지 시험한다. 첫 `run`이나 `edit` 뒤에 부르면 이유를 알리고 멈춘다. `App::tick_rate`는 넣을 것이 없다: 규칙이 그 값을 읽을 길이 없어 결과가 같다. 전에 만든 프로젝트도 고칠 것 없이 쓴다. 새 의존성은 없다. 윈도우에서는 확인하지 않았다. 설명은 [getting-started.md](getting-started.md#규칙-시험하기)다.
 - **씬 파일 없는 게임의 규칙 시험 (2026-12-30, #104)**: `orr_app::RulesTest::from_setup(설정, 플레이어 수)`가 `Game::setup`으로 시작하는 게임을 창 없이 시험한다. 전에는 씬 파일로 시작하는 게임만 됐다. 이름이 없으므로 개체는 컴포넌트로 찾는다. 튜토리얼 3단계의 시험이 이것을 쓰고, 틱마다 창 실행이 쓰는 `PlaySession`과 체크섬이 같은지 시험한다. 새 의존성은 없다. 설명은 [getting-started.md](getting-started.md#규칙-시험하기)다.
 - **`orr new` 게임의 규칙 시험 (2026-12-30, #104)**: 새로 만든 2D·3D·협동 게임에 `src/tests.rs`가 들어 있어 `cargo test --profile iterate`가 창 없이 레벨을 플레이하며 규칙을 확인한다. 전에는 시험이 없었고, 직접 쓰려면 씬 읽기와 틱 입력을 손으로 이어야 했다. 새 `orr_app::RulesTest`가 씬의 이름으로 개체를 찾고, 입력·명령·연결 끊김을 넣고, 상황을 고치고, 이벤트를 돌려준다. `check_replay`는 같은 입력을 다시 돌려 규칙이 게임 상태 밖의 것(`static`, 시계, `HashMap` 순서)을 쓰면 처음 달라진 틱을 알린다. 전에 만든 프로젝트는 파일과 한 줄을 더하면 된다. 새 의존성은 없다. 리눅스에서 세 게임을 새로 만들어 시험이 통과하고, 일부러 넣은 `static`과 `HashMap`을 잡는 것을 확인했다. 한 줄 고친 뒤 다시 빌드해 시험하는 데 약 0.5초다(첫 빌드는 엔진 때문에 몇 분). 윈도우에서는 확인하지 않았다. 설명은 [getting-started.md](getting-started.md#규칙-시험하기)다.

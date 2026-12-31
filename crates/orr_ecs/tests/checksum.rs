@@ -1,4 +1,4 @@
-use orr_ecs::{ComponentRegistryBuilder, Frame, FrameDecodeError, FRAME_FORMAT_VERSION};
+use orr_ecs::{ComponentRegistryBuilder, Frame, FramePart, FrameDecodeError, FRAME_FORMAT_VERSION};
 use xxhash_rust::xxh3::xxh3_64;
 
 fn assert_body_checksum(frame: &Frame) {
@@ -186,4 +186,34 @@ fn legacy_frame_version_is_rejected_explicitly() {
     assert_eq!(&bytes[4..8], &2u32.to_le_bytes());
     bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
     assert_eq!(Frame::from_bytes(registry, &bytes).err(), Some(FrameDecodeError::UnsupportedVersion(1)));
+}
+
+#[test]
+fn part_checksums_differ_only_in_the_changed_part() {
+    let mut registry = ComponentRegistryBuilder::new();
+    registry.register_component::<u32>("Health");
+    registry.register_component::<i32>("Speed");
+    registry.register_singleton::<u64>("Score");
+    registry.register_list::<u16>("Items");
+    let mut frame = Frame::new(registry.build());
+    let entity = frame.spawn();
+    frame.add(entity, 7u32);
+    frame.add(entity, 7i32);
+    let list = frame.alloc_list::<u16>();
+    let changed = |change: &dyn Fn(&mut Frame)| {
+        let mut other = frame.clone();
+        assert_eq!(other.part_checksums(), frame.part_checksums());
+        change(&mut other);
+        let (old, new) = (frame.part_checksums(), other.part_checksums());
+        old.iter().zip(&new).filter(|(a, b)| a != b).map(|(a, _)| a.0).collect::<Vec<_>>()
+    };
+    assert_eq!(changed(&|f| *f.get_mut::<i32>(entity).unwrap() = 8), [FramePart::Component("Speed")]);
+    assert_eq!(changed(&|f| f.set_singleton(1u64)), [FramePart::Singleton("Score")]);
+    assert_eq!(changed(&|f| f.list_push(list, 1u16)), [FramePart::List("Items")]);
+    assert_eq!(changed(&|f| { f.spawn(); }), [FramePart::Entities]);
+    assert_eq!(changed(&|f| { f.despawn(entity); }), [
+        FramePart::Entities,
+        FramePart::Component("Health"),
+        FramePart::Component("Speed"),
+    ]);
 }

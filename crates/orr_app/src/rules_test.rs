@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use orr_bridge::{FrameView, PlayerSlot, RawPlayerSignal};
-use orr_ecs::{Entity, Frame};
+use orr_ecs::{Entity, Frame, FramePart};
 use orr_reflect::TypeRegistry;
 use orr_sim::{Game, Simulation, TickInputs};
 
@@ -43,8 +43,37 @@ type Names = Option<BTreeMap<String, Option<Entity>>>;
 /// The first frame, from the seed.
 type Make<G> = Box<dyn Fn(u64) -> (Simulation<G>, Names) + Send>;
 
-/// What one tick got, and the checksum after it.
-type Ticked<G> = (TickInputs<<G as Game>::Input, <G as Game>::Command>, u64);
+/// What one tick got, and the state after it.
+type Ticked<G> = (TickInputs<<G as Game>::Input, <G as Game>::Command>, State);
+
+/// The checksum of a frame and those of its parts.
+#[derive(PartialEq)]
+struct State {
+    checksum: u64,
+    parts: Vec<(FramePart, u64)>,
+}
+
+impl State {
+    fn of(frame: &Frame) -> Self {
+        Self { checksum: frame.checksum(), parts: frame.part_checksums() }
+    }
+
+    /// What differs from `other`, a state of the same game, in words.
+    fn difference(&self, other: &Self) -> String {
+        let parts = self.parts.iter().zip(&other.parts).filter(|(one, two)| one != two);
+        let names: Vec<_> = parts.map(|((part, _), _)| in_words(*part)).collect();
+        if names.is_empty() { "the tick number".into() } else { names.join(", ") }
+    }
+}
+
+fn in_words(part: FramePart) -> String {
+    match part {
+        FramePart::Entities => "the entities (another one was spawned or despawned)".into(),
+        FramePart::Singleton("orr_sim::FrameRng") => "the random numbers (`ctx.rng()` was used another number of times)".into(),
+        FramePart::Component(name) | FramePart::Singleton(name) => format!("`{name}`"),
+        FramePart::List(name) => format!("the lists of `{name}`"),
+    }
+}
 
 /// The ticks from the start, or from one [`RulesTest::edit`], up to the next one.
 struct Part<G: Game> {
@@ -175,13 +204,13 @@ impl<G: Game> RulesTest<G> {
             let inputs = std::mem::replace(&mut self.next, after);
             events.extend(self.sim.step(&inputs).into_iter().map(|event| event.payload));
             let part = self.parts.last_mut().expect("there is always a part");
-            part.ticks.push((inputs, self.sim.checksum()));
+            part.ticks.push((inputs, State::of(self.sim.frame())));
         }
         events
     }
 
     /// Runs every tick so far a second time, from the first frame and with the same inputs, and panics at the first
-    /// tick that comes out different.
+    /// tick that comes out different. The message names the components that differ: look at the rules that write them.
     ///
     /// The engine does the same when it corrects a guess in a networked game. Rules pass when they use only the
     /// frame, the inputs, the commands and `ctx.rng()`. A `static`, a field of a [`orr_sim::System`], the clock or the
@@ -189,13 +218,15 @@ impl<G: Game> RulesTest<G> {
     pub fn check_replay(&mut self) {
         for part in &self.parts {
             self.sim.restore(&part.first);
-            for (inputs, checksum) in &part.ticks {
+            for (inputs, before) in &part.ticks {
                 self.sim.step(inputs);
+                let now = State::of(self.sim.frame());
                 assert!(
-                    self.sim.checksum() == *checksum,
-                    "tick {} came out different the second time. The rules use something that is not in the frame, such \
+                    now == *before,
+                    "tick {} came out different the second time, in: {}. The rules use something that is not in the frame, such \
                      as a static, a field of a system, the clock or the order of a HashMap",
-                    inputs.tick()
+                    inputs.tick(),
+                    now.difference(before)
                 );
             }
         }
@@ -277,7 +308,8 @@ mod tests {
         }
     }
 
-    /// An input of 100 uses the hidden state, one of 200 a random number.
+    /// An input of 100 uses the hidden state, one of 200 a random number. With 300 and 400 the hidden state decides
+    /// about a random number and a spawn.
     fn count(ctx: &mut SimContext<Counting>) {
         let (one, two) = (*ctx.inputs.input(ONE), *ctx.inputs.input(TWO));
         let sent: u32 = ctx.inputs.commands().iter().map(|(slot, ping)| ping.0 * u32::from(slot.0)).sum();
@@ -287,6 +319,12 @@ mod tests {
             if one == 100 {
                 count.inputs += HIDDEN.replace(HIDDEN.get() + 1);
             }
+        }
+        if one == 300 && HIDDEN.replace(1) == 0 {
+            ctx.rng().next_u32();
+        }
+        if one == 400 && HIDDEN.replace(1) == 0 {
+            ctx.frame.spawn();
         }
         if one == 200 {
             let drawn = ctx.rng().next_u32();
@@ -416,12 +454,32 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "tick 3 came out different the second time")]
+    #[should_panic(expected = "tick 3 came out different the second time, in: `Count`. The rules use")]
     fn rules_with_a_state_outside_of_the_frame_fail_the_replay() {
         let (mut game, _) = start();
         game.run(2);
         game.hold(ONE, 100);
         game.run(5);
+        game.check_replay();
+    }
+
+    #[test]
+    #[should_panic(expected = "tick 1 came out different the second time, in: the random numbers (`ctx.rng()` was used")]
+    fn a_random_number_that_is_not_drawn_again_is_named() {
+        let (mut game, _) = start();
+        HIDDEN.set(0);
+        game.hold(ONE, 300);
+        game.run(1);
+        game.check_replay();
+    }
+
+    #[test]
+    #[should_panic(expected = "tick 1 came out different the second time, in: the entities (another one was spawned")]
+    fn an_entity_that_is_not_spawned_again_is_named() {
+        let (mut game, _) = start();
+        HIDDEN.set(0);
+        game.hold(ONE, 400);
+        game.run(1);
         game.check_replay();
     }
 

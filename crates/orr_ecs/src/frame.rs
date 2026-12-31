@@ -10,6 +10,16 @@ use crate::registry::ComponentRegistry;
 use crate::singleton::SingletonSlot;
 use crate::store::SparseSet;
 
+/// A part of the state of a [`Frame`], with the registered name of its type. See [`Frame::part_checksums`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FramePart {
+    /// Which entities exist, and which ids the next spawns get.
+    Entities,
+    Component(&'static str),
+    Singleton(&'static str),
+    List(&'static str),
+}
+
 /// The entire deterministic simulation state at one tick.
 ///
 /// A `Frame` owns: the entity allocator, one sparse-set store per registered
@@ -317,6 +327,28 @@ impl Frame {
             l.hash_into(&mut h);
         }
         h.digest()
+    }
+
+    /// One checksum for each part that [`checksum`](Self::checksum) covers, so that a tool can say which types of two
+    /// frames differ. Always in the same order: the entities, then the components, singletons and lists as registered.
+    /// These values are for diagnostics in one process, not for the wire or a file.
+    pub fn part_checksums(&self) -> Vec<(FramePart, u64)> {
+        let digest = |feed: &dyn Fn(&mut Xxh3)| {
+            let mut h = Xxh3::new();
+            feed(&mut h);
+            h.digest()
+        };
+        let mut parts = vec![(FramePart::Entities, digest(&|h| self.allocator.hash_into(h)))];
+        parts.extend(self.components.iter().enumerate().map(|(i, store)| {
+            (FramePart::Component(self.registry.component_name(ComponentId(i as u16))), digest(&|h| store.hash_into(h)))
+        }));
+        parts.extend(self.singletons.iter().enumerate().map(|(i, value)| {
+            (FramePart::Singleton(self.registry.singleton_name(SingletonId(i as u16))), digest(&|h| h.update(value.bytes())))
+        }));
+        parts.extend(self.lists.iter().enumerate().map(|(i, pool)| {
+            (FramePart::List(self.registry.list_name(ListId(i as u16))), digest(&|h| pool.hash_into(h)))
+        }));
+        parts
     }
 
     // ---- byte serialization ----
