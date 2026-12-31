@@ -231,6 +231,10 @@ pub struct PlaySession<G: Game> {
     signal_notes: EventBatch<RawPlayerSignal>,
     /// See [`PlaySession::first_mismatch`].
     mismatch: Option<u64>,
+    /// See [`PlaySession::seek_by_rules`].
+    by_rules: bool,
+    /// Every tick up to this one was run by this build and has the recorded checksum.
+    same_until: u64,
 }
 
 impl<G: Game> PlaySession<G> {
@@ -301,6 +305,8 @@ impl<G: Game> PlaySession<G> {
             pending_signals: Vec::new(),
             signal_notes: EventBatch::empty(),
             mismatch: None,
+            by_rules: false,
+            same_until: base_tick,
         };
         s.sync_keyframes();
         s
@@ -361,6 +367,8 @@ impl<G: Game> PlaySession<G> {
             pending_signals: Vec::new(),
             signal_notes: EventBatch::empty(),
             mismatch: None,
+            by_rules: false,
+            same_until: base_tick,
         };
         s.sync_keyframes();
         Ok(s)
@@ -429,9 +437,16 @@ impl<G: Game> PlaySession<G> {
     }
     /// The first tick that a `Viewer` played whose checksum is not the recorded one: the rules of this build are not
     /// those of the recording, or they are not deterministic. Seeking does not look, because it starts from recorded
-    /// frames.
+    /// frames, unless [`seek_by_rules`](Self::seek_by_rules) is on.
     pub fn first_mismatch(&self) -> Option<u64> {
         self.mismatch
+    }
+    /// Makes a `Viewer` show only what the rules of this build make of the recorded inputs, also after a seek. A seek
+    /// normally starts from the nearest recorded frame, which is another game when the rules changed since. With `on` it
+    /// starts from a recorded frame only where this build came to the same one, and runs the ticks after it, so the
+    /// first seek far ahead takes as long as those ticks. Set it before the first tick or seek.
+    pub fn seek_by_rules(&mut self, on: bool) {
+        self.by_rules = on;
     }
     pub fn branch_count(&self) -> u32 {
         self.branches
@@ -682,9 +697,7 @@ impl<G: Game> PlaySession<G> {
                 let events = self.replay_tick(next, self.preview_applied)?;
                 self.note_signals(next);
                 self.preview_applied = 0;
-                if self.mismatch.is_none() && self.writer.checksum_at(next).is_some_and(|sum| sum != self.sim.checksum()) {
-                    self.mismatch = Some(next);
-                }
+                self.compare(next);
                 self.ring.store(self.sim.frame());
                 return Some(events);
             }
@@ -720,6 +733,16 @@ impl<G: Game> PlaySession<G> {
         self.preview_applied = 0;
         self.after_step(next);
         Some(events)
+    }
+
+    /// Compares the played `tick` of a `Viewer` with the recording.
+    fn compare(&mut self, tick: u64) {
+        let Some(recorded) = self.writer.checksum_at(tick) else { return };
+        if recorded != self.sim.checksum() {
+            self.mismatch.get_or_insert(tick);
+        } else if tick == self.same_until + 1 {
+            self.same_until = tick;
+        }
     }
 
     fn after_step(&mut self, tick: u64) {
@@ -796,7 +819,8 @@ impl<G: Game> PlaySession<G> {
             }
             t -= 1;
         }
-        if let Some(k) = self.writer.nearest_keyframe(target) {
+        let trusted = if self.by_rules { target.min(self.same_until) } else { target };
+        if let Some(k) = self.writer.nearest_keyframe(trusted) {
             if best.as_ref().is_none_or(|(bt, _)| k > *bt) {
                 best = Some((k, Anchor::Key(k)));
             }
@@ -835,6 +859,9 @@ impl<G: Game> PlaySession<G> {
                 self.notes.push(PlayNote::SeekRejected { target });
                 self.notes.push(PlayNote::Seeked { from, to: self.sim.tick() });
                 return Err(PlayError::MissingTick(tick));
+            }
+            if self.by_rules {
+                self.compare(tick);
             }
             self.ring.store(self.sim.frame());
         }

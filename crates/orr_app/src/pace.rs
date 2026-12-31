@@ -56,6 +56,20 @@ impl Pacer {
         self
     }
 
+    /// Does the run stand at its target tick, or has it none?
+    pub fn arrived(&self, head_tick: u64) -> bool {
+        self.target.is_none_or(|target| head_tick >= target)
+    }
+
+    pub fn has_target(&self) -> bool {
+        self.target.is_some()
+    }
+
+    /// The run goes on from here with the clock.
+    pub fn drop_target(&mut self) {
+        self.target = None;
+    }
+
     /// `paused`: the game wants no ticks now. Only a run that follows the clock of this machine can stop: a server
     /// goes on, and a run to a target tick must reach it.
     pub fn advance(&self, head_tick: u64, paused: bool) -> Advance {
@@ -87,7 +101,7 @@ impl Pacer {
 
     /// Call after each drawn frame with the tick the sim is at.
     pub fn frame_done(&mut self, head_tick: u64) -> Outcome {
-        let settled = self.target.is_none_or(|t| head_tick >= t);
+        let settled = self.arrived(head_tick);
         if settled {
             self.settled_frames += 1;
         }

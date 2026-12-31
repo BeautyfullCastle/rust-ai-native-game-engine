@@ -574,3 +574,35 @@ fn a_viewer_names_the_first_tick_that_is_not_the_recorded_one() {
     other.control(ControlOp::Step(20));
     assert_eq!((other.head_tick(), other.first_mismatch()), (50, Some(31)));
 }
+
+#[test]
+fn a_viewer_that_seeks_by_rules_never_shows_the_frames_of_other_rules() {
+    // A recording of other rules: its frames and checksums are those of other inputs from tick 31 on.
+    let header = ReplayHeader { game_id: String::new(), build_hash: 0, seed: 7, player_count: 2, tick_rate: 60, input_size: size_of::<ArenaInput>() as u32 };
+    let mut writer = ReplayWriter::<Arena>::new(header);
+    let mut old = new_session();
+    writer.record_keyframe(old.frame());
+    let own = straight(100, 1);
+    for tick in 1..=100u64 {
+        play(&mut old, 1, if tick > 30 { 2 } else { 1 });
+        writer.record_tick(tick, &[input_for(0, tick, 1), input_for(1, tick, 1)], &[]);
+        writer.record_checksum(tick, old.frame().checksum());
+        if tick % 20 == 0 {
+            writer.record_keyframe(old.frame());
+        }
+    }
+    let bytes = writer.finish();
+    let open = || PlaySession::<Arena>::open_replay(&bytes, ArenaConfig { player_count: 2 }, 0).unwrap();
+
+    let mut plain = open();
+    plain.control(ControlOp::Seek(80));
+    assert_eq!((plain.frame().checksum(), plain.first_mismatch()), (old.checksum_at(80).unwrap(), None));
+
+    let mut s = open();
+    s.seek_by_rules(true);
+    for tick in [90, 45, 10, 100, 60, 25, 81] {
+        s.control(ControlOp::Seek(tick));
+        assert_eq!((s.head_tick(), s.frame().checksum()), (tick, own[tick as usize - 1]), "seek to {tick}");
+        assert_eq!(s.first_mismatch(), Some(31));
+    }
+}

@@ -21,7 +21,9 @@ pub const USAGE: &str = "options:
   --fps-limit <n>     draw at most n pictures a second in this run (30 to 1000; 0: no limit)
   --record <file>     write the offline game to a file when it ends, also when it crashes; a file that
                       exists stays, the new one gets a number (bug.orrp, bug-2.orrp)
-  --replay <file>     watch a recorded game again; with --ticks, from the start to tick n at once
+  --replay <file>     watch a recorded game again; with --ticks, from the start to tick n at once.
+                      K pauses and goes on, J and L jump a second back and on, comma and period go
+                      one tick back and on
   --quality <level>   low, medium or high: how much work the 3D pictures of this run take
   --host [port|addr]  run a relay server in this process and play on it (default 127.0.0.1:7777;
                       use 0.0.0.0:7777 for other PCs); the game starts when every player joined

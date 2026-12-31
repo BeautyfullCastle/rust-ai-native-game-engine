@@ -13,12 +13,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orr_audio::{Bus, Clip};
-use orr_bridge::{Bridge, BridgeConfig, BridgeError, BridgeEvent, FrameView, InProc, PlayHost, PlayerSlot, Snapshot, Threaded, ViewUpdate};
+use orr_bridge::{Bridge, BridgeConfig, BridgeError, BridgeEvent, FrameView, InProc, PlayHost, PlayerSlot, SimControl, Snapshot, Threaded, ViewUpdate};
 use orr_ecs::{Component, Frame};
 use orr_reflect::{Scene, TypeRegistry};
 use orr_render::orr_rhi::Wgpu;
 use orr_render::{Camera, Camera3D, RenderList, RenderList3D, Renderer3D, WindowRenderer, WindowRenderer3D};
-use orr_session::{PlayConfig, PlaySession};
+use orr_session::{ControlOp, PlayConfig, PlaySession};
 use orr_sim::{Game, Players, Simulation};
 use orr_view::{RenderItem, RenderItem3, ViewConfig, ViewWorld, ViewWorld3};
 use winit::application::ApplicationHandler;
@@ -42,7 +42,7 @@ use crate::pace::{presses_seen, Advance, Outcome, Pacer};
 use crate::models::ModelScene;
 use crate::mouse::{Eye, WheelEcho};
 use crate::player_file::{Place, PlayerFile};
-use crate::recording::{self, ReplayWatch};
+use crate::recording::{self, ReplayWatch, Wind};
 use crate::save::{LoadedSave, SaveError, SaveMigration, SaveStore};
 use crate::screens::Screens;
 use crate::start_menu::{self, Choice, StartMenu, StartWords};
@@ -1242,6 +1242,7 @@ impl<G: Game> App<G> {
             joining_at: None,
             menu,
             replay: ReplayWatch::default(),
+            winds: Vec::new(),
             server: None,
         };
         if runner.menu.is_some() {
@@ -1682,6 +1683,8 @@ struct Runner<G: Game> {
     menu: Option<StartMenu>,
     /// See [`Runner::watch_replay`].
     replay: ReplayWatch,
+    /// The keys of a replay that were pressed since the last frame.
+    winds: Vec<Wind>,
     /// The server that this window joins or joined, unless it is its own.
     joining_at: Option<String>,
     /// The relay server of `--host`. Declared last so it stops after the bridge left the room.
@@ -1709,6 +1712,9 @@ impl<G: Game> Runner<G> {
                 // The recording has no tick after its last one to wait for.
                 self.args.ticks = self.args.ticks.map(|tick| if replayed { tick.min(bridge.host().session().last_tick()) } else { tick });
                 self.bridge = Driver::Offline(Box::new(bridge));
+                if replayed && self.args.screenshot.is_none() {
+                    eprintln!("{}", recording::KEYS);
+                }
             }
             RunMode::Host { bind } => {
                 let (bridge, server) = app.build_hosted(bind)?;
@@ -1832,6 +1838,39 @@ impl<G: Game> Runner<G> {
         }
     }
 
+    /// The key of a replay that `code` is. A picture is always the one of its tick.
+    fn wind_key(&self, code: KeyCode) -> Option<Wind> {
+        let shortcut = [KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight, KeyCode::AltLeft, KeyCode::AltRight];
+        let replayed = self.args.replay.is_some() && self.args.screenshot.is_none();
+        Wind::of(code).filter(|_| replayed && !self.keys.any_held(&shortcut))
+    }
+
+    /// Does what the keys of a replay asked for since the last frame. `true` when they did something.
+    fn wind_replay(&mut self) -> bool {
+        let winds = std::mem::take(&mut self.winds);
+        let Driver::Offline(bridge) = &mut self.bridge else { return false };
+        // On the way to the tick of `--ticks` they would stop at a tick that nobody chose.
+        if winds.is_empty() || !self.pacer.arrived(bridge.host().session().head_tick()) {
+            return false;
+        }
+        if self.pacer.has_target() {
+            // It stood still there, whatever the session says.
+            self.pacer.drop_target();
+            let _ = bridge.control(ControlOp::Pause);
+        }
+        let jumps = winds.into_iter().filter(|wind| wind.turn(bridge)).count();
+        self.epoch = None;
+        if jumps > 0 {
+            self.views.session_replaced();
+        }
+        true
+    }
+
+    /// Does the player hold the replay?
+    fn replay_held(&self) -> bool {
+        matches!(&self.bridge, Driver::Offline(bridge) if self.args.replay.is_some() && recording::is_held(bridge.host().session()))
+    }
+
     /// From the game to the menu. What only an offline game has goes back to the builder for the next one.
     fn leave_game(&mut self) {
         self.keep_recording_and_go_on();
@@ -1894,10 +1933,11 @@ impl<G: Game> Runner<G> {
         self.keys.set_frame_seconds(real.as_secs_f32());
         self.local.send(&self.keys, &mut self.bridge);
         self.keys.end_motion();
+        let wound = self.wind_replay();
 
         let head = self.bridge.snapshot().map_or(0, |s| s.tick());
         // After the input function: it may just have opened or closed the pause screen.
-        let wants_pause = self.pause.as_ref().is_some_and(|paused| paused());
+        let wants_pause = self.pause.as_ref().is_some_and(|paused| paused()) || self.replay_held();
         let advance = self.pacer.advance(head, wants_pause);
         if wants_pause != self.told_paused && self.bridge.set_paused(wants_pause) {
             self.told_paused = wants_pause;
@@ -1930,7 +1970,9 @@ impl<G: Game> Runner<G> {
                 self.local.forget();
             }
         }
-        self.display.advance(self.pacer.view_dt(advance, real.as_secs_f32(), self.bridge.tick_rate()), &update);
+        // The picture of a replay that stopped is the one of the tick in the title, not on the way to it.
+        let dt = if wound { 1.0 / self.bridge.tick_rate().max(1) as f32 } else { self.pacer.view_dt(advance, real.as_secs_f32(), self.bridge.tick_rate()) };
+        self.display.advance(dt, &update);
 
         let screen = self.screen_size();
         self.views.set_screen_size(screen);
@@ -2135,6 +2177,11 @@ impl<G: Game> Runner<G> {
         } else if self.window_mode.is_quality_key(code) {
             if down && !repeat {
                 self.set_quality(self.window_mode.quality().next());
+            }
+        } else if let Some(wind) = self.wind_key(code) {
+            // A held key winds on, at most one step a frame.
+            if down && (!repeat || self.winds.is_empty() && wind != Wind::PlayOrPause) {
+                self.winds.push(wind);
             }
         } else {
             if down && !repeat {
@@ -3253,6 +3300,70 @@ mod tests {
         changed.bridge.step(100);
         assert_eq!(watch.look(session(&changed), "counts"), Some("counts - replay 0:01 / 0:01 (different from tick 1)"));
         STEP.set(1);
+    }
+
+    #[test]
+    fn the_keys_of_a_replay_wind_it_with_the_rules_of_this_build() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut runner = counts("--record a.orrp --ticks 1", folder.path()).unwrap();
+        hold(&mut runner, 1, 5);
+        hold(&mut runner, 0, 395);
+        runner.keep_recording().unwrap();
+
+        fn press(replay: &mut Runner<Counts>, keys: &str) -> (u64, u32) {
+            for key in keys.chars() {
+                let code = match key {
+                    'K' => KeyCode::KeyK,
+                    'J' => KeyCode::KeyJ,
+                    'L' => KeyCode::KeyL,
+                    ',' => KeyCode::Comma,
+                    _ => KeyCode::Period,
+                };
+                let wind = replay.wind_key(code).expect("a key of the replay");
+                replay.winds.push(wind);
+            }
+            replay.wind_replay();
+            total(replay)
+        }
+        // The rules changed: 2 for each tick, where the recording has 1.
+        STEP.set(2);
+        let mut replay = counts("--replay a.orrp", folder.path()).unwrap();
+        assert_eq!(press(&mut replay, "L"), (60, 10));
+        assert!(session(&replay).is_playing(), "a jump goes on");
+        assert_eq!(session(&replay).first_mismatch(), Some(1));
+        assert_eq!(press(&mut replay, "LLLL"), (300, 10), "from no recorded frame");
+        assert_eq!(press(&mut replay, "JJJJ"), (60, 10));
+        assert_eq!(press(&mut replay, "J"), (0, 0));
+        assert_eq!(press(&mut replay, "J"), (0, 0));
+        assert_eq!(press(&mut replay, ".."), (2, 4));
+        assert!(replay.replay_held());
+        assert_eq!(press(&mut replay, ","), (1, 2));
+        assert_eq!(ReplayWatch::default().look(session(&replay), "counts"), Some("counts - replay 0:00 / 0:06, paused at tick 1 (different from tick 1)"));
+        press(&mut replay, "K");
+        assert!(!replay.replay_held());
+        press(&mut replay, "K");
+        assert!(replay.replay_held());
+        // The end is no pause, and from there it plays again.
+        assert_eq!(press(&mut replay, "LLLLLLLL"), (400, 10));
+        assert!(!replay.replay_held() && !session(&replay).is_playing());
+        assert_eq!(press(&mut replay, "."), (400, 10));
+        assert_eq!(press(&mut replay, "K"), (0, 0));
+        assert!(session(&replay).is_playing());
+        STEP.set(1);
+
+        // `--ticks`: the keys wait until the replay is there, and take it on from there.
+        let mut replay = counts("--replay a.orrp --ticks 90", folder.path()).unwrap();
+        assert_eq!(press(&mut replay, "L"), (0, 0));
+        replay.bridge.step(90);
+        assert_eq!(press(&mut replay, ","), (89, 5));
+        assert_eq!(replay.pacer.advance(89, replay.replay_held()), Advance::Paused);
+        press(&mut replay, "K");
+        assert_eq!(replay.pacer.advance(89, replay.replay_held()), Advance::Realtime);
+
+        replay.keys.set(KeyCode::ControlLeft, true);
+        assert_eq!(replay.wind_key(KeyCode::KeyK), None);
+        assert_eq!(counts("--replay a.orrp --screenshot a.png", folder.path()).unwrap().wind_key(KeyCode::KeyK), None);
+        assert_eq!(counts("", folder.path()).unwrap().wind_key(KeyCode::KeyK), None, "a game has its own keys");
     }
 
     #[test]

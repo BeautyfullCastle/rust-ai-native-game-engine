@@ -418,7 +418,8 @@ pub trait SceneView<G: Game> {
         let _ = ctx;
     }
 
-    /// A load of a save, [`ViewContext::restart_game`], or another game from the start menu replaced the session. Called once with the first frame of the new session,
+    /// A load of a save, [`ViewContext::restart_game`], or another game from the start menu replaced the session, or the
+    /// player of a `--replay` jumped to another tick of it. Called once with the first frame of the new session (or the frame of that tick),
     /// right after `on_resync` (which is also called then). A plain resync does not call it. Use it
     /// to put the screens of the game in line with the loaded state, for example to leave the title, and
     /// to drop what the entity views remember of the way here (a trail): an entity that is in both
