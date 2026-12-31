@@ -1612,7 +1612,7 @@ impl Display {
                 overlay.add_to_list(&mut d.list);
                 let d = &mut **d;
                 let (Some(renderer), Some(text)) = (d.renderer.as_mut(), d.text.as_mut()) else { return false };
-                renderer.render_with_overlay(&d.list, &d.camera, |_, view, size| text.draw(view, size, overlay));
+                renderer.render_with_overlay(&d.list, &d.camera, |_, view, size| text.draw(view, size, overlay, &Eye::D2(d.camera)));
                 true
             }
             Display::D3(d) => {
@@ -1633,7 +1633,7 @@ impl Display {
                         let text = d.text.as_mut().expect("made with the renderer");
                         renderer.render_with(false, |_, target, size| {
                             scene.draw(target, size, list, &camera, models, assets);
-                            text.draw(target, size, overlay);
+                            text.draw(target, size, overlay, &Eye::D3(camera));
                         });
                     }
                     None => {
@@ -1642,7 +1642,7 @@ impl Display {
                         let list = &d.list;
                         renderer.render_with(false, |renderer3, target, size| {
                             renderer3.draw(target, size, list, &camera);
-                            text.draw(target, size, overlay);
+                            text.draw(target, size, overlay, &Eye::D3(camera));
                         });
                     }
                 }
@@ -1657,7 +1657,7 @@ impl Display {
             Display::D2(d) => {
                 let d = &mut **d;
                 let (Some(renderer), Some(text)) = (d.renderer.as_mut(), d.text.as_mut()) else { return };
-                renderer.render_with_overlay(&RenderList::new(), &d.camera, |_, view, size| text.draw(view, size, overlay));
+                renderer.render_with_overlay(&RenderList::new(), &d.camera, |_, view, size| text.draw(view, size, overlay, &Eye::D2(d.camera)));
             }
             Display::D3(d) => {
                 let d = &mut **d;
@@ -1665,7 +1665,7 @@ impl Display {
                 let camera = Camera3D::perspective([0.0, 0.0, 5.0], [0.0; 3], 60.0);
                 renderer.render_with(false, |renderer3, target, size| {
                     renderer3.draw(target, size, &RenderList3D::new(), &camera);
-                    text.draw(target, size, overlay);
+                    text.draw(target, size, overlay, &Eye::D3(camera));
                 });
             }
         }
@@ -1696,7 +1696,7 @@ impl Display {
                     let d = &mut **d;
                     let scene = d.scene.as_mut().expect("made above");
                     let text = d.text.as_mut()?;
-                    return Some(scene.capture(size, &d.list, &camera, &d.models, assets, |view, size| text.draw(view, size, overlay)));
+                    return Some(scene.capture(size, &d.list, &camera, &d.models, assets, |view, size| text.draw(view, size, overlay, &Eye::D3(camera))));
                 }
                 let d = &mut **d;
                 let (renderer, text) = (d.renderer.as_mut()?, d.text.as_mut()?);

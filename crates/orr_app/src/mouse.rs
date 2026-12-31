@@ -12,6 +12,16 @@ pub(crate) enum Eye {
     D3(Camera3D),
 }
 
+impl Eye {
+    /// Where a point of the world is in a picture of `size` pixels, from the top left. `None`: behind the camera.
+    pub(crate) fn screen_of(&self, at: [f32; 3], size: (u32, u32)) -> Option<[f32; 2]> {
+        match self {
+            Eye::D2(camera) => Some(camera.world_to_screen([at[0], at[1]], size)),
+            Eye::D3(camera) => camera.world_to_screen(at, size),
+        }
+    }
+}
+
 /// Fed by the window, read through [`crate::InputContext`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Mouse {

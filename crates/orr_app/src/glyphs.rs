@@ -15,7 +15,7 @@ use orr_render::orr_rhi::{
 };
 
 use crate::font::{em_for, FontHandle};
-use crate::overlay::Overlay;
+use crate::overlay::TextItem;
 
 /// Stands for every character the font lacks: the atlas holds one hollow box for it.
 /// U+FFFF is a noncharacter, so no font has a glyph for it.
@@ -234,15 +234,15 @@ impl GlyphPass {
         rhi.create_buffer(&BufferDesc { label: "overlay glyph quads", size: (capacity * std::mem::size_of::<Instance>()) as u64, usage: BufferUsage::VERTEX.or(BufferUsage::COPY_DST) })
     }
 
-    /// Draws the text of `overlay` with `font` into `view` (`size` pixels) and keeps what is there.
-    pub(crate) fn draw(&mut self, view: &<Wgpu as Rhi>::TextureView, size: (u32, u32), overlay: &Overlay, font: &FontHandle) {
+    /// Draws `texts` with `font` into `view` (`size` pixels) and keeps what is there.
+    pub(crate) fn draw(&mut self, view: &<Wgpu as Rhi>::TextureView, size: (u32, u32), texts: &[TextItem], font: &FontHandle) {
         if self.font.as_ref() != Some(font) {
             self.atlas.clear();
             self.font = Some(font.clone());
         }
         self.quads.clear();
         self.keys.clear();
-        for item in overlay.texts() {
+        for item in texts {
             let em = em_for(item.size) as u16;
             for c in item.text.chars().filter(|c| !c.is_control()) {
                 self.keys.push(GlyphKey { ch: if font.has_glyph(c) { c } else { MISSING }, em });
@@ -267,7 +267,7 @@ impl GlyphPass {
                 eprintln!("overlay text: the glyph atlas could not be written: {e:?}");
             }
         }
-        glyph_quads(overlay, font, &self.atlas, &mut self.quads);
+        glyph_quads(texts, font, &self.atlas, &mut self.quads);
         if self.quads.is_empty() {
             return;
         }
@@ -289,11 +289,11 @@ impl GlyphPass {
     }
 }
 
-/// The quads of all the text of `overlay`, in order. Glyphs sit on whole pixels, so the atlas
+/// The quads of `texts`, in order. Glyphs sit on whole pixels, so the atlas
 /// is read one texel to one pixel. A glyph that has no place in the atlas is left out.
-pub(crate) fn glyph_quads(overlay: &Overlay, font: &FontHandle, atlas: &GlyphAtlas, quads: &mut Vec<Instance>) {
+pub(crate) fn glyph_quads(texts: &[TextItem], font: &FontHandle, atlas: &GlyphAtlas, quads: &mut Vec<Instance>) {
     let extent = atlas.extent() as f32;
-    for item in overlay.texts() {
+    for item in texts {
         let em = em_for(item.size);
         let baseline = (item.pos[1] + item.size).round();
         let mut pen = item.pos[0];
@@ -318,6 +318,7 @@ pub(crate) fn glyph_quads(overlay: &Overlay, font: &FontHandle, atlas: &GlyphAtl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overlay::Overlay;
 
     fn raster(w: u32, h: u32) -> Raster {
         Raster { w, h, left: 1.0, top: -(h as f32), coverage: vec![200; (w * h) as usize] }
@@ -437,7 +438,7 @@ mod tests {
     /// Draws `overlay` with the glyph pass into a black picture and returns the RGBA8 pixels.
     fn render(pass: &mut GlyphPass, rhi: &Wgpu, overlay: &Overlay, size: (u32, u32)) -> Vec<u8> {
         let target = orr_render::OffscreenTarget::new(rhi, size.0, size.1, TextureFormat::Rgba8UnormSrgb);
-        target.render_into(|_, view, size| pass.draw(view, size, overlay, overlay.font().expect("the overlay has a font")));
+        target.render_into(|_, view, size| pass.draw(view, size, overlay.texts(), overlay.font().expect("the overlay has a font")));
         target.read_rgba8()
     }
 

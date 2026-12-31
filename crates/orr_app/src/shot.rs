@@ -7,6 +7,7 @@ use std::path::Path;
 use orr_render::orr_rhi::Wgpu;
 use orr_render::{Camera, Camera3D, OffscreenTarget, RenderList, RenderList3D, Renderer, Renderer3D};
 
+use crate::mouse::Eye;
 use crate::overlay::{Overlay, TextPass};
 
 /// Draws `list` and then the text of `overlay` into an offscreen picture of exactly `size` pixels
@@ -16,7 +17,7 @@ pub(crate) fn render_rgba(renderer: &mut Renderer<Wgpu>, text: &mut TextPass, ov
     let target = OffscreenTarget::new(&rhi, size.0, size.1, renderer.format());
     target.render_into(|_, view, size| {
         renderer.draw(view, size, list, camera);
-        text.draw(view, size, overlay);
+        text.draw(view, size, overlay, &Eye::D2(*camera));
     });
     target.read_rgba8()
 }
@@ -27,7 +28,7 @@ pub(crate) fn render_rgba3(renderer: &mut Renderer3D<Wgpu>, text: &mut TextPass,
     let target = OffscreenTarget::new(&rhi, size.0, size.1, renderer.format());
     target.render_into(|_, view, size| {
         renderer.draw(view, size, list, camera);
-        text.draw(view, size, overlay);
+        text.draw(view, size, overlay, &Eye::D3(*camera));
     });
     target.read_rgba8()
 }
