@@ -32,7 +32,7 @@ pub use codec::FrameDecodeError;
 pub use commands::{Commands, EntityRef, PendingEntity};
 pub use component::{Component, ComponentId, ListId, SingletonId};
 pub use entity::{Entity, EntityAllocator};
-pub use frame::Frame;
+pub use frame::{Frame, FramePart};
 pub use prefab::{spawn_prefab, Prefab, PrefabError, PrefabId, PrefabLibrary, PrefabPart};
 pub use list::FrameList;
 pub use query::{QueryFetch, QueryIter, QueryTuple};
