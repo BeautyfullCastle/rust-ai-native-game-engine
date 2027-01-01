@@ -14,10 +14,12 @@ use std::collections::BTreeSet;
 use orr_render::orr_rhi::{Rhi, TextureFormat, Wgpu};
 use orr_render::text::{draw_text_marked, has_glyph, pixel_camera, text_width, GLYPH_H};
 use orr_render::{Material, RenderList, RenderList3D, Renderer};
+use orr_view::Picture;
 
 use crate::effects::Dot;
 use crate::font::FontHandle;
 use crate::glyphs::GlyphPass;
+use crate::images::ImageSet;
 use crate::mouse::Eye;
 use crate::typeset::{wrap, Align, Anchor, Face, ScreenRect};
 
@@ -66,6 +68,18 @@ pub struct RectItem {
     pub color: [f32; 4],
 }
 
+/// A PNG image on the screen (see [`Overlay::picture`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureBox {
+    /// Where it is, in pixels from the top left corner of the window. Without a height it keeps the shape of the image.
+    pub rect: ScreenRect,
+    pub picture: Picture,
+    /// Multiplied with the colors of the image.
+    pub color: [f32; 4],
+    /// How many panels of the frame are under it.
+    above: usize,
+}
+
 /// What the views want drawn on top of this frame. See `ViewContext::draw()`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overlay {
@@ -74,6 +88,7 @@ pub struct Overlay {
     lines: Vec<LineItem>,
     rects: Vec<RectItem>,
     panels: Vec<(ScreenRect, [f32; 4])>,
+    pictures: Vec<PictureBox>,
     dots: Vec<Dot>,
     shake: [f32; 2],
     /// The characters without a glyph that were drawn so far (kept when the frame is cleared).
@@ -249,6 +264,31 @@ impl Overlay {
         }
     }
 
+    /// A PNG image on the screen, in 2D and 3D runs: a heart, the icon of an item, the title of the game. `picture`
+    /// names an image of [`crate::App::image_file`] and can choose one cell of a sheet. It fills `rect`, in pixels from
+    /// the top left corner of the window; a `rect` with the height `0.0` keeps the shape of the image. `color` is
+    /// multiplied with the image: `[1.0; 4]` shows it as it is.
+    ///
+    /// ```
+    /// # use orr_app::{Overlay, Picture, ScreenRect};
+    /// # fn on_update(draw: &mut Overlay, lives: u32) {
+    /// let side = 32.0 * draw.ui_scale();
+    /// for i in 0..3 {
+    ///     // The sheet has two cells: a full heart and an empty one.
+    ///     let heart = Picture::new("heart").cell(2, 1, u64::from(i >= lives));
+    ///     draw.picture(ScreenRect::new(side * (0.5 + 1.25 * i as f32), side * 0.5, side, side), heart, [1.0; 4]);
+    /// }
+    /// # }
+    /// ```
+    ///
+    /// Panels and pictures cover each other in the order of the calls. They are over the labels and under all texts.
+    /// A name without an image is a magenta rectangle and is reported once on stderr.
+    pub fn picture(&mut self, rect: ScreenRect, picture: Picture, color: [f32; 4]) {
+        if [rect.x, rect.y, rect.w, rect.h].iter().all(|n| n.is_finite()) && rect.w > 0.0 && rect.h >= 0.0 {
+            self.pictures.push(PictureBox { rect, picture, color, above: self.panels.len() });
+        }
+    }
+
     /// The twelve edges of an axis aligned box in space (a 2D run draws its flat outline).
     pub fn aabb3(&mut self, min: [f32; 3], max: [f32; 3], color: [f32; 4]) {
         let corner = |i: usize| [if i & 1 == 0 { min[0] } else { max[0] }, if i & 2 == 0 { min[1] } else { max[1] }, if i & 4 == 0 { min[2] } else { max[2] }];
@@ -297,6 +337,15 @@ impl Overlay {
         &self.panels
     }
 
+    pub fn pictures(&self) -> &[PictureBox] {
+        &self.pictures
+    }
+
+    /// The names of the images that this frame shows on the screen.
+    pub(crate) fn image_names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.pictures.iter().map(|p| p.picture.image)
+    }
+
     /// The dots of the bursts (see [`crate::Burst`]) that this frame shows, the oldest burst first.
     pub fn dots(&self) -> &[Dot] {
         &self.dots
@@ -317,7 +366,7 @@ impl Overlay {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.dots.is_empty() && self.texts.is_empty() && self.labels.is_empty() && self.panels.is_empty() && self.lines.is_empty() && self.rects.is_empty()
+        self.dots.is_empty() && self.texts.is_empty() && self.labels.is_empty() && self.panels.is_empty() && self.pictures.is_empty() && self.lines.is_empty() && self.rects.is_empty()
     }
 
     pub(crate) fn clear(&mut self) {
@@ -326,6 +375,7 @@ impl Overlay {
         self.lines.clear();
         self.rects.clear();
         self.panels.clear();
+        self.pictures.clear();
         self.dots.clear();
         self.shake = [0.0; 2];
     }
@@ -362,14 +412,35 @@ impl Overlay {
         }
     }
 
-    /// Adds the panels as quads of a draw list, with the camera of [`Overlay::fill_text_list`].
-    fn fill_panel_list(&self, list: &mut RenderList, size: (u32, u32)) {
-        for (rect, color) in &self.panels {
-            let half = [rect.w * 0.5, rect.h * 0.5];
-            list.quad([rect.x + half[0], size.1 as f32 - rect.y - half[1]], half, 0.0, *color);
+    /// Adds the panels and the pictures to a draw list in the order of the calls, with the camera of [`fill_text_list`].
+    /// `images` gives a picture without a height the one of its image.
+    fn fill_panel_list(&self, list: &mut RenderList, size: (u32, u32), images: &ImageSet) {
+        let place = |rect: &ScreenRect, height: f32| {
+            let half = [rect.w * 0.5, height * 0.5];
+            ([rect.x + half[0], size.1 as f32 - rect.y - half[1]], half)
+        };
+        let mut pictures = self.pictures.iter().peekable();
+        for under in 0..=self.panels.len() {
+            while let Some(item) = pictures.next_if(|item| item.above == under) {
+                let height = if item.rect.h > 0.0 { item.rect.h } else { item.rect.w * height_per_width(&item.picture, images) };
+                let (center, half) = place(&item.rect, height);
+                list.picture(item.picture, center, half, 0.0, item.color);
+            }
+            if let Some((rect, color)) = self.panels.get(under) {
+                let (center, half) = place(rect, rect.h);
+                list.quad(center, half, 0.0, *color);
+            }
         }
     }
+}
 
+/// The height of the shown cell of `picture` for the width 1. An image that is not there is a square.
+fn height_per_width(picture: &Picture, images: &ImageSet) -> f32 {
+    images.get(picture.image).map_or(1.0, |image| {
+        let (width, height) = image.size();
+        let [columns, rows] = picture.grid.map(f32::from);
+        (height as f32 / rows) / (width as f32 / columns)
+    })
 }
 
 /// Adds `texts` as quads of the bitmap font to a draw list for a picture of `size` pixels, to be drawn with
@@ -380,27 +451,40 @@ fn fill_text_list(texts: &[TextItem], list: &mut RenderList, size: (u32, u32)) {
     }
 }
 
-/// Draws the labels, the panels and the text of an [`Overlay`] over a picture that is already drawn.
+/// Draws the labels, the panels, the pictures and the text of an [`Overlay`] over a picture that is already drawn.
 pub(crate) struct TextPass {
     renderer: Renderer<Wgpu>,
     list: RenderList,
     glyphs: GlyphPass,
+    images: ImageSet,
+    /// The images that the renderer has. Each one goes there when a frame first shows it, so that the images of the
+    /// world of a 2D game are not on the GPU twice.
+    uploaded: BTreeSet<&'static str>,
 }
 
 impl TextPass {
-    pub(crate) fn new(rhi: Wgpu, format: TextureFormat) -> Self {
-        Self { glyphs: GlyphPass::new(rhi.clone(), format), renderer: Renderer::new(rhi, format), list: RenderList::new() }
+    pub(crate) fn new(rhi: Wgpu, format: TextureFormat, images: ImageSet) -> Self {
+        Self { glyphs: GlyphPass::new(rhi.clone(), format), renderer: Renderer::new(rhi, format), list: RenderList::new(), images, uploaded: BTreeSet::new() }
     }
 
-    /// Draws the labels of the world that `eye` sees, then the panels, then the text of `overlay` into `view` (`size`
-    /// pixels) and keeps what is there.
+    fn upload_images(&mut self, overlay: &Overlay) {
+        for name in overlay.image_names() {
+            if let Some(image) = self.images.get(name).filter(|_| self.uploaded.insert(name)) {
+                self.renderer.set_image(name, image);
+            }
+        }
+    }
+
+    /// Draws the labels of the world that `eye` sees, then the panels and the pictures, then the text of
+    /// `overlay` into `view` (`size` pixels) and keeps what is there.
     pub(crate) fn draw(&mut self, view: &<Wgpu as Rhi>::TextureView, size: (u32, u32), overlay: &Overlay, eye: &Eye) {
         self.list.clear();
         let labels = overlay.placed_labels(eye, size);
         if !labels.is_empty() {
             self.write(view, size, &labels, overlay.font());
         }
-        overlay.fill_panel_list(&mut self.list, size);
+        self.upload_images(overlay);
+        overlay.fill_panel_list(&mut self.list, size, &self.images);
         self.write(view, size, &overlay.texts, overlay.font());
     }
 
@@ -489,7 +573,7 @@ mod tests {
             overlay.text([60.0, 80.0], 14.0, [0.0, 0.0, 1.0, 1.0], "HH");
             let mut scene = RenderList::new();
             scene.quad([0.0; 2], [1.0; 2], 0.0, WHITE);
-            let (mut renderer, mut text) = (Renderer::new(rhi.clone(), format), TextPass::new(rhi.clone(), format));
+            let (mut renderer, mut text) = (Renderer::new(rhi.clone(), format), TextPass::new(rhi.clone(), format, ImageSet::default()));
             let camera = orr_render::Camera::new([0.0; 2], 1.0);
             let pixels = crate::shot::render_rgba(&mut renderer, &mut text, &overlay, &scene, &camera, (100, 100));
             let found = |wanted: [bool; 3]| {
@@ -501,6 +585,68 @@ mod tests {
             assert!(green.iter().all(|&(x, y)| (10..40).contains(&x) && (35..=50).contains(&y)), "it stands on (25, 50), and the panel hides the other one: {green:?}");
             assert!(!found([false, false, true]).is_empty(), "the text is over the panel");
         }
+    }
+
+    /// An image 4 pixels wide and 2 high: the left half is green, the right half blue.
+    fn flag() -> ImageSet {
+        let row: [[u8; 4]; 4] = [[0, 255, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 255, 255]];
+        let image = orr_render::PictureImage::from_rgba8(4, 2, [row, row].concat().as_flattened(), false).unwrap();
+        ImageSet::new([("flag".to_string(), image)].into())
+    }
+
+    #[test]
+    fn pictures_and_panels_keep_the_order_of_the_calls_and_a_picture_without_a_height_the_shape_of_its_image() {
+        let mut overlay = Overlay::default();
+        let flag_at = |x: f32, w: f32, h: f32| ScreenRect::new(x, 10.0, w, h);
+        overlay.picture(flag_at(0.0, 40.0, 0.0), Picture::new("flag"), WHITE);
+        overlay.panel(ScreenRect::new(0.0, 0.0, 10.0, 10.0), WHITE);
+        overlay.panel(ScreenRect::new(0.0, 0.0, 10.0, 10.0), WHITE);
+        overlay.picture(flag_at(1.0, 40.0, 0.0), Picture::new("flag").cell(2, 1, 1), WHITE);
+        overlay.picture(flag_at(2.0, 40.0, 30.0), Picture::new("flag"), WHITE);
+        overlay.picture(flag_at(3.0, 40.0, 0.0), Picture::new("gone"), WHITE);
+        overlay.picture(flag_at(4.0, 0.0, 30.0), Picture::new("flag"), WHITE);
+        overlay.picture(flag_at(f32::NAN, 40.0, 30.0), Picture::new("flag"), WHITE);
+        assert_eq!(overlay.pictures().len(), 4, "no picture without a place or a width");
+
+        let mut list = RenderList::new();
+        overlay.fill_panel_list(&mut list, (100, 100), &flag());
+        assert_eq!(list.shapes.len(), 2);
+        assert_eq!(list.pictures.iter().map(|p| p.above).collect::<Vec<_>>(), [0, 2, 2, 2]);
+        assert_eq!(list.pictures.iter().map(|p| p.half_size).collect::<Vec<_>>(), [[20.0, 10.0], [20.0, 20.0], [20.0, 15.0], [20.0, 20.0]]);
+        // The top edge is 10 pixels below the top of the window, which is y = 100 of the pixel camera.
+        assert!(list.pictures.iter().all(|p| p.center[1] + p.half_size[1] == 90.0));
+
+        overlay.clear();
+        assert!(overlay.is_empty());
+    }
+
+    #[test]
+    fn a_picture_is_on_the_screen_of_a_2d_and_a_3d_run_under_the_text() {
+        let Ok(rhi) = Wgpu::headless(orr_render::orr_rhi::WgpuOptions::default()) else {
+            eprintln!("no GPU adapter: the picture check is skipped");
+            return;
+        };
+        let format = TextureFormat::Rgba8UnormSrgb;
+        let mut overlay = Overlay::default();
+        overlay.panel(ScreenRect::new(0.0, 0.0, 100.0, 100.0), [1.0, 0.0, 0.0, 1.0]);
+        overlay.picture(ScreenRect::new(20.0, 10.0, 40.0, 0.0), Picture::new("flag"), WHITE);
+        overlay.picture(ScreenRect::new(20.0, 60.0, 40.0, 20.0), Picture::new("flag").flip_x(true), WHITE);
+        overlay.panel(ScreenRect::new(50.0, 60.0, 50.0, 40.0), [1.0, 0.0, 0.0, 1.0]);
+        overlay.text([22.0, 12.0], 14.0, WHITE, "H");
+        let mut text = TextPass::new(rhi.clone(), format, flag());
+        let mut flat = Renderer::new(rhi.clone(), format);
+        let flat = crate::shot::render_rgba(&mut flat, &mut text, &overlay, &RenderList::new(), &orr_render::Camera::new([0.0; 2], 1.0), (100, 100));
+        let mut space = orr_render::Renderer3D::with_settings(rhi, format, crate::Quality::Low.settings());
+        let camera = orr_render::Camera3D::perspective([0.0, 0.0, 5.0], [0.0; 3], 60.0);
+        let space = crate::shot::render_rgba3(&mut space, &mut text, &overlay, &RenderList3D::new(), &camera, (100, 100));
+        for pixels in [flat, space] {
+            let at = |x: usize, y: usize| <[u8; 3]>::try_from(&pixels[(y * 100 + x) * 4..][..3]).unwrap();
+            let (red, green, blue) = ([255, 0, 0], [0, 255, 0], [0, 0, 255]);
+            assert_eq!([at(18, 20), at(38, 28), at(42, 28), at(62, 20), at(38, 8), at(38, 32)], [red, green, blue, red, red, red]);
+            assert_eq!([at(22, 70), at(45, 70), at(55, 70)], [blue, green, red], "mirrored, and the later panel covers it");
+            assert_eq!(at(23, 20), [255; 3], "the text is over the picture");
+        }
+        assert_eq!(text.uploaded.len(), 1);
     }
 
     #[test]
@@ -591,7 +737,7 @@ mod tests {
             overlay.panel(ScreenRect::new(20.0, 10.0, 36.0, 24.0), [1.0, 0.0, 0.0, 1.0]);
             overlay.panel(ScreenRect::new(0.0, 0.0, 0.0, 9.0), WHITE);
             assert_eq!(overlay.panels().len(), 1, "a panel without an area is not kept");
-            let (mut scene, mut text) = (Renderer::new(rhi.clone(), format), TextPass::new(rhi.clone(), format));
+            let (mut scene, mut text) = (Renderer::new(rhi.clone(), format), TextPass::new(rhi.clone(), format, ImageSet::default()));
             let pixels = crate::shot::render_rgba(&mut scene, &mut text, &overlay, &RenderList::new(), &pixel_camera((64, 48)), (64, 48));
             let red = |x: usize, y: usize| pixels[(y * 64 + x) * 4] > 200 && pixels[(y * 64 + x) * 4 + 1] < 60;
             assert!([(20, 10), (55, 10), (20, 33), (55, 33)].iter().all(|&(x, y)| red(x, y)), "the corners are filled");

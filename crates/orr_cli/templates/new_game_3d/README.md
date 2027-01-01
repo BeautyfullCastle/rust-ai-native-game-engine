@@ -113,6 +113,8 @@ Restart (`R` on the pause screen and after the last gem) only works in a game yo
 - `src/main.rs` holds the whole game: the rules first, then the drawing. `src/tests.rs` tests the rules.
 - `screens` in `src/main.rs` is the pause and win screen. `Screens::new` in place of `Screens::playing` adds a title screen.
 - When `read_input` reads a new key, add a `KeyRow` for it in `screens`, so that players can change it too.
+- `ctx.draw().picture(ScreenRect::new(x, y, w, h), Picture::new(name), [1.0; 4])` in `Hud` shows a PNG on the screen, such as a heart
+  or an icon. Register it in `main` with `.image_file(name, data_file(..))`.
 - `assets/icon.png` is the icon of the window: a square PNG, at most 1024x1024 (256x256 is a good size). Windows and Linux with X11 show it.
   On Windows `orr pack` also makes it the icon of the program file.
 - `version` and `[package.metadata.orrery]` (`title`, `company`, `copyright`) in `Cargo.toml` are what Windows shows in

@@ -238,7 +238,24 @@ style: Style { shape: Shape::Picture(Picture::new("player")), size: 0.4, half_y:
 - 그림은 줄이거나 늘릴 때 부드럽게 처리합니다. 작은 픽셀 그림을 또렷하게 보이려면 `App`에 `.pixel_art()`를 더합니다(모든 그림에 적용).
 - 한 변은 2048픽셀까지입니다. 파일이 없거나 읽을 수 없으면 게임이 시작할 때 그림 이름과 파일을 알려 주고 멈춥니다. 등록하지 않은 이름을 그리면 자홍색 사각형이 나오고 터미널에 이름이 나옵니다.
 - 파일 없이 실행 파일에 넣으려면 `.image_bytes("player", include_bytes!("player.png"))`를 씁니다.
-- 3D 뷰(`view3d`)와 글자 오버레이에서는 아직 쓸 수 없습니다. 전에 만든 프로젝트에서도 위 줄을 더하면 됩니다.
+- 화면에 붙는 하트나 아이콘은 아래의 `picture`로 그립니다. 3D 세계 안의 물체에는 아직 PNG를 붙일 수 없습니다. 전에 만든 프로젝트에서도 위 줄을 더하면 됩니다.
+
+### 화면에 하트와 아이콘 그리기
+
+`ctx.draw().picture(자리, 그림, 색)`은 PNG 그림을 창의 픽셀 자리에 그립니다. 2D와 3D 게임에서 모두 됩니다. `App`에 `.image_file("heart", data_file("assets/heart.png"))`로 등록하고 뷰에서 매 프레임 부릅니다.
+
+```rust
+// SceneView::on_update에서. heart.png에는 찬 하트와 빈 하트가 나란히 있습니다.
+let side = 32.0 * ctx.ui_scale();
+for i in 0..3 {
+    let heart = Picture::new("heart").cell(2, 1, u64::from(i >= lives));
+    ctx.draw().picture(ScreenRect::new(side * (0.5 + 1.25 * i as f32), side * 0.5, side, side), heart, [1.0; 4]);
+}
+```
+
+- 자리는 왼쪽 위 모서리에서 잰 픽셀입니다. 높이를 0으로 주면 그림의 비율을 지킵니다. 색, `cell`, `flip_x`, `.pixel_art()`는 위와 같습니다.
+- `panel`과는 부른 순서대로 겹칩니다. `label`보다 위에, 모든 화면 글자보다 아래에 그립니다.
+- 창 모서리나 가운데에 놓으려면 `ctx.draw().screen_rect().anchored(Anchor::TopRight, 폭, 높이, [-16.0, 16.0])`으로 자리를 얻습니다.
 
 ### 2D에서 무엇이 앞에 보일지 정하기
 

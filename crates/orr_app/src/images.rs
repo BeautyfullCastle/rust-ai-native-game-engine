@@ -1,11 +1,12 @@
-//! The PNG images of a 2D game (see [`crate::App::image_file`]).
+//! The PNG images of a game (see [`crate::App::image_file`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Cursor, Read, Seek};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use orr_render::orr_rhi::Wgpu;
-use orr_render::{PictureImage, RenderList, Renderer, MAX_PICTURE_SIZE};
+use orr_render::{PictureImage, Renderer, MAX_PICTURE_SIZE};
 
 /// What a file may hold: the pixels of the largest picture with 16 bits per channel, and some text chunks.
 const MAX_BYTES: u64 = 40 << 20;
@@ -37,10 +38,13 @@ pub(crate) fn decode_png(png: impl BufRead + Seek, check: impl Fn(u32, u32) -> R
     Ok(([width, height], rgba))
 }
 
+/// The images of a run by their name.
+pub(crate) type ImageSet = Rc<BTreeMap<String, PictureImage>>;
+
 /// The images of a run, ready for the renderer.
 #[derive(Default)]
 pub(crate) struct Images {
-    images: BTreeMap<String, PictureImage>,
+    images: ImageSet,
     /// Names that a picture asked for and that were reported.
     missing: BTreeSet<&'static str>,
 }
@@ -63,23 +67,30 @@ impl Images {
             let image = prepare(bytes, smooth).map_err(|e| format!("image {name:?} ({origin}): {e}"))?;
             images.insert(name, image);
         }
-        Ok(Self { images, missing: BTreeSet::new() })
+        Ok(Self { images: Rc::new(images), missing: BTreeSet::new() })
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.images.is_empty()
+    /// The same images for another renderer.
+    pub(crate) fn set(&self) -> ImageSet {
+        self.images.clone()
     }
 
     pub(crate) fn upload(&self, renderer: &mut Renderer<Wgpu>) {
-        for (name, image) in &self.images {
+        for (name, image) in self.images.iter() {
             renderer.set_image(name, image);
         }
     }
 
-    /// The names that `list` shows, that are not there and that were not returned before.
-    pub(crate) fn new_missing(&mut self, list: &RenderList) -> Vec<&'static str> {
-        let unknown = list.pictures.iter().map(|p| p.picture.image).filter(|name| !self.images.contains_key(*name));
-        unknown.filter(|name| self.missing.insert(name)).collect()
+    /// Those of `names` that are not there and that were not returned before.
+    fn new_missing(&mut self, names: impl Iterator<Item = &'static str>) -> Vec<&'static str> {
+        names.filter(|name| !self.images.contains_key(*name)).filter(|name| self.missing.insert(name)).collect()
+    }
+
+    /// Says once on stderr which of the shown `names` have no image.
+    pub(crate) fn report_missing(&mut self, names: impl Iterator<Item = &'static str>) {
+        for name in self.new_missing(names) {
+            eprintln!("no image {name:?}: register it with App::image_file or App::image_bytes. A magenta rectangle is drawn");
+        }
     }
 }
 
@@ -99,7 +110,6 @@ fn prepare(bytes: Vec<u8>, smooth: bool) -> Result<PictureImage, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orr_view::Picture;
 
     fn file(width: u32, height: u32) -> Vec<u8> {
         let mut out = Vec::new();
@@ -137,11 +147,7 @@ mod tests {
     #[test]
     fn a_name_without_an_image_is_reported_once() {
         let mut images = read("hero", ImageSource::Bytes(file(1, 1))).unwrap();
-        let mut list = RenderList::new();
-        for name in ["hero", "her0", "her0"] {
-            list.picture(Picture::new(name), [0.0; 2], [1.0; 2], 0.0, [1.0; 4]);
-        }
-        assert_eq!(images.new_missing(&list), ["her0"]);
-        assert!(images.new_missing(&list).is_empty());
+        assert_eq!(images.new_missing(["hero", "her0", "her0"].into_iter()), ["her0"]);
+        assert!(images.new_missing(["her0"].into_iter()).is_empty());
     }
 }
