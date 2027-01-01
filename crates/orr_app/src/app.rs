@@ -1613,7 +1613,8 @@ impl Display {
     fn draw(&mut self, frame: FrameView<'_>, overlay: &Overlay) -> bool {
         match self {
             Display::D2(d) => {
-                d.camera = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list);
+                let [width, height] = overlay.screen_size();
+                d.camera = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32));
                 for name in d.images.new_missing(&d.list) {
                     eprintln!("no image {name:?}: register it with App::image_file or App::image_bytes. A magenta rectangle is drawn");
                 }
