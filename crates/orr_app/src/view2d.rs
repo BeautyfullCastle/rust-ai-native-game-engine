@@ -7,7 +7,7 @@ use crate::camera_delay::CameraDelay;
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
 use orr_render::{extract_items, Camera, RenderList};
-use orr_view::{Extracted, Extractor, RenderItem, Shape, Style, Transform2, Vec2, ViewWorld};
+use orr_view::{Extracted, Extractor, Picture, RenderItem, Shape, Style, Transform2, Vec2, ViewWorld};
 
 /// The game's 2D look. The [`Extractor`] part reads drawable entities out of a sim
 /// frame (shape, color, and how the entity is smoothed between ticks).
@@ -116,6 +116,22 @@ pub fn solid_quad(center: [f32; 2], half_size: [f32; 2], color: [f32; 4]) -> Ren
         transform: Transform2::new(Vec2::new(center[0], center[1]), 0.0),
         style: Style { shape: Shape::Quad, size: half_size[0], half_y: half_size[1], color },
     }
+}
+
+/// An image in a rectangle that belongs to no entity, for [`View2D::backdrop`]: one large picture, or with
+/// [`Picture::tile`] a ground of equal tiles. The height `0.0` keeps the proportions of the image.
+///
+/// ```
+/// use orr_app::{picture_quad, Picture};
+///
+/// // A field of 40 x 20 units with tiles 1 unit wide.
+/// let grass = picture_quad([0.0, 0.0], [20.0, 10.0], Picture::new("grass").tile(1.0));
+/// # let _ = grass;
+/// ```
+pub fn picture_quad(center: [f32; 2], half_size: [f32; 2], picture: Picture) -> RenderItem {
+    let mut item = solid_quad(center, half_size, [1.0; 4]);
+    item.style.shape = Shape::Picture(picture);
+    item
 }
 
 /// The view shared by the extracting world and the draw-list builder.
@@ -319,6 +335,15 @@ mod tests {
         assert_eq!(order(SharedView(Rc::new(FromAbove))), (vec![ground, by_id[1], by_id[0], by_id[2]], 2));
         assert_eq!(order(SharedView(Rc::new(Look))).1, 2, "the backdrop and entity 0 are below the picture");
         assert_eq!(list.shapes[1..].iter().map(|s| s.center).collect::<Vec<_>>(), by_id, "without an order the ids decide");
+    }
+
+    #[test]
+    fn a_tiled_ground_reaches_the_draw_list() {
+        let grass = Picture::new("grass").tile(1.0);
+        let mut list = RenderList::new();
+        extract_items(&[picture_quad([1.0, 2.0], [20.0, 10.0], grass)], &mut list);
+        let [drawn] = list.pictures[..] else { panic!("{:?}", list.pictures) };
+        assert_eq!((drawn.picture, drawn.center, drawn.half_size, drawn.color), (grass, [1.0, 2.0], [20.0, 10.0], [1.0; 4]));
     }
 
     /// The left, bottom, right and top edge of what `camera` shows.

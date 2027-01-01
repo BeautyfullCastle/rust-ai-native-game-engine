@@ -555,7 +555,7 @@ fn frame_stats_track_empty_growing_warm_and_resized_frames() {
     assert_eq!(px(&target.read_rgba8(), 80, 40, 20), [0, 0, 0, 255]);
 }
 
-/// Draws `list` with the images "sheet" (two cells: red with a green left column, and blue) and "fade" in a 64 x 64 picture.
+/// Draws `list` with the images "sheet" (two cells: red with a green left column, and blue), "fade" and "tall" (red over blue) in a 64 x 64 picture.
 fn render_pictures(gpu: &Wgpu, list: &RenderList, smooth: bool) -> Vec<u8> {
     let (r, g, b) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
     let sheet: Vec<u8> = [g, r, b, b, g, r, b, b].concat();
@@ -565,6 +565,7 @@ fn render_pictures(gpu: &Wgpu, list: &RenderList, smooth: bool) -> Vec<u8> {
     renderer.clear = Some(BLACK);
     renderer.set_image("sheet", &PictureImage::from_rgba8(4, 2, &sheet, smooth).unwrap());
     renderer.set_image("fade", &PictureImage::from_rgba8(2, 1, &fade, smooth).unwrap());
+    renderer.set_image("tall", &PictureImage::from_rgba8(1, 2, &[r, b].concat(), smooth).unwrap());
     let target = OffscreenTarget::new(gpu, 64, 64, TextureFormat::Rgba8UnormSrgb);
     target.render_into(|_, view, size| renderer.draw(view, size, list, &Camera::new([0.0, 0.0], 1.0)));
     target.read_rgba8()
@@ -602,6 +603,45 @@ fn a_picture_without_a_height_keeps_the_proportions_of_the_image() {
     // 32 x 16 pixels: rows 24 to 39.
     assert_ne!(px(&out, 64, 40, 25), [0, 0, 0, 255]);
     assert_eq!(px(&out, 64, 40, 22), [0, 0, 0, 255]);
+}
+
+#[test]
+fn a_tiled_picture_repeats_from_the_top_left_corner_and_is_cut_off_at_the_end() {
+    let Some((_g, gpu)) = gpu() else { return };
+    let (red, green, blue, black) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 0, 255]);
+    let draw = |picture: Picture, half: [f32; 2], rot: f32, smooth: bool| {
+        let mut list = RenderList::new();
+        list.picture(picture, [0.0, 0.0], half, rot, WHITE);
+        render_pictures(&gpu, &list, smooth)
+    };
+    let row = |out: &[u8], xs: &[u32]| xs.iter().map(|x| px(out, 64, *x, 32)).collect::<Vec<_>>();
+    // One image is 32 pixels wide, so each of its four columns has 8.
+    let whole = Picture::new("sheet").tile(1.0);
+    assert_eq!(row(&draw(whole, [1.0, 1.0], 0.0, false), &[4, 12, 20, 28, 36, 44, 52, 60]), [green, red, blue, blue, green, red, blue, blue]);
+    assert_eq!(row(&draw(whole.flip_x(true), [1.0, 1.0], 0.0, false), &[4, 20, 28, 36, 60]), [blue, red, green, blue, green]);
+    // 16 pixels wide and 32 high, in a rectangle 48 pixels high: one and a half, from the top.
+    let tall = draw(Picture::new("tall").tile(0.5), [1.0, 0.75], 0.0, false);
+    assert_eq!([4, 12, 20, 28, 36, 44, 52, 60].map(|y| px(&tall, 64, 32, y)), [black, red, red, blue, blue, red, red, black]);
+    let turned = draw(Picture::new("tall").tile(0.5), [1.0, 0.75], std::f32::consts::FRAC_PI_2, false);
+    assert_eq!(row(&turned, &[4, 12, 28, 44, 60]), [black, red, blue, red, black], "the tiles turn with the picture");
+
+    // One cell of a sheet: its neighbor never shows, also where the tiles meet.
+    let cell = draw(Picture::new("sheet").cell(2, 1, 0).tile(0.3), [1.0, 1.0], 0.0, true);
+    assert!((0..64).all(|x| (0..64).all(|y| px(&cell, 64, x, y)[2] <= 2 && px(&cell, 64, x, y)[3] == 255)));
+    assert!((0..64).filter(|x| px(&cell, 64, *x, 32)[1] == 255).count() >= 6, "about seven tiles beside each other");
+}
+
+#[test]
+fn smooth_tiles_go_over_into_each_other_without_a_seam() {
+    let Some((_g, gpu)) = gpu() else { return };
+    let mut list = RenderList::new();
+    list.picture(Picture::new("sheet").tile(1.0), [0.0, 0.0], [1.0, 1.0], 0.0, WHITE);
+    let out = render_pictures(&gpu, &list, true);
+    // The blue end of one image meets the green start of the next one between the pixels 31 and 32.
+    for x in [31, 32] {
+        let [_, g, b, _] = px(&out, 64, x, 32);
+        assert!(g > 150 && g < 220 && b > 150 && b < 220, "{x}: {g} {b}");
+    }
 }
 
 #[test]

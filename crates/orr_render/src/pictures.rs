@@ -67,14 +67,17 @@ struct Instance {
     uv: [f32; 4],
     color: [f32; 4],
     rot: f32,
+    /// How many images fit beside and below each other; 0 stretches one.
+    repeat: [f32; 2],
 }
 
-const ATTRS: [VertexAttr; 5] = [
+const ATTRS: [VertexAttr; 6] = [
     VertexAttr { location: 0, format: VertexFormat::Float32x2, offset: 0 },
     VertexAttr { location: 1, format: VertexFormat::Float32x2, offset: 8 },
     VertexAttr { location: 2, format: VertexFormat::Float32x4, offset: 16 },
     VertexAttr { location: 3, format: VertexFormat::Float32x4, offset: 32 },
     VertexAttr { location: 4, format: VertexFormat::Float32, offset: 48 },
+    VertexAttr { location: 5, format: VertexFormat::Float32x2, offset: 52 },
 ];
 
 struct GpuImage<B: Rhi> {
@@ -124,7 +127,7 @@ impl<B: Rhi> Pictures<B> {
 
     fn upload(&self, rhi: &B, globals: &B::Buffer, image: &PictureImage) -> GpuImage<B> {
         let texture = GpuTexture::upload(rhi, &image.texture);
-        let sampler = rhi.create_sampler(&SamplerDesc { linear: image.smooth, compare: false, repeat: false, mipmaps: image.smooth });
+        let [sampler, repeating] = [false, true].map(|repeat| rhi.create_sampler(&SamplerDesc { linear: image.smooth, compare: false, repeat, mipmaps: image.smooth }));
         let bind = rhi.create_bind_group(
             &self.pipeline,
             0,
@@ -132,6 +135,7 @@ impl<B: Rhi> Pictures<B> {
                 Binding::Uniform { binding: 0, buffer: globals },
                 Binding::Texture { binding: 1, view: &texture.view },
                 Binding::Sampler { binding: 2, sampler: &sampler },
+                Binding::Sampler { binding: 3, sampler: &repeating },
             ],
         );
         GpuImage { _texture: texture, bind, size: image.size() }
@@ -154,9 +158,11 @@ impl<B: Rhi> Pictures<B> {
         self.runs.clear();
         for item in items {
             let image = self.names.get(item.picture.image).copied().unwrap_or(0);
-            let half_size = [item.half_size[0], if item.half_size[1] > 0.0 { item.half_size[1] } else { item.half_size[0] * height_per_width(self.images[image].size, item.picture.grid) }];
+            let proportions = height_per_width(self.images[image].size, item.picture.grid);
+            let half_size = [item.half_size[0], if item.half_size[1] > 0.0 { item.half_size[1] } else { item.half_size[0] * proportions }];
+            let repeat = repeat(half_size, item.picture.tile, proportions);
             let at = self.instances.len() as u32;
-            self.instances.push(Instance { center: item.center, half_size, uv: item.picture.uv(), color: item.color, rot: item.rot });
+            self.instances.push(Instance { center: item.center, half_size, uv: item.picture.uv(), color: item.color, rot: item.rot, repeat });
             let above = item.above.min(shapes);
             match self.runs.last_mut() {
                 Some(run) if run.image == image && run.above == above => run.instances.end = at + 1,
@@ -180,6 +186,15 @@ impl<B: Rhi> Pictures<B> {
     }
 }
 
+/// How many tiles of the width `tile` fit into a rectangle; 0 for a picture that does not repeat.
+fn repeat(half_size: [f32; 2], tile: f32, height_per_width: f32) -> [f32; 2] {
+    // A tile smaller than this is a mistake, and the numbers of the shader must stay finite.
+    if !tile.is_finite() || tile < 1e-3 {
+        return [0.0; 2];
+    }
+    [2.0 * half_size[0] / tile, 2.0 * half_size[1] / (tile * height_per_width)]
+}
+
 /// The proportions of one cell of a sheet of `size` pixels.
 fn height_per_width(size: (u32, u32), grid: [u16; 2]) -> f32 {
     (size.1 as f32 / f32::from(grid[1].max(1))) / (size.0 as f32 / f32::from(grid[0].max(1)))
@@ -193,6 +208,14 @@ mod tests {
     fn a_cell_keeps_its_proportions() {
         assert_eq!(height_per_width((64, 32), [1, 1]), 0.5);
         assert_eq!(height_per_width((64, 32), [4, 1]), 2.0);
+    }
+
+    #[test]
+    fn tiles_keep_their_proportions_and_a_broken_width_does_not_repeat() {
+        assert_eq!(repeat([4.0, 1.0], 2.0, 0.5), [4.0, 2.0]);
+        for tile in [0.0, -1.0, 1e-9, f32::NAN, f32::INFINITY] {
+            assert_eq!(repeat([4.0, 1.0], tile, 0.5), [0.0; 2], "{tile}");
+        }
     }
 
     #[test]

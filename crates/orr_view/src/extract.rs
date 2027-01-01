@@ -26,7 +26,7 @@ pub enum InterpMode {
     None,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Shape {
     Circle,
     Quad,
@@ -39,7 +39,7 @@ pub enum Shape {
 }
 
 /// Which image a [`Shape::Picture`] shows: all of it, or one cell of a sheet with several drawings.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Picture {
     /// The name the image was registered under.
     pub image: &'static str,
@@ -51,12 +51,14 @@ pub struct Picture {
     pub flip_x: bool,
     /// Mirrored top to bottom.
     pub flip_y: bool,
+    /// The width of one image when it repeats; `0.0` stretches one over the whole rectangle.
+    pub tile: f32,
 }
 
 impl Picture {
     /// The whole image registered under `image`.
     pub const fn new(image: &'static str) -> Self {
-        Self { image, grid: [1, 1], cell: 0, flip_x: false, flip_y: false }
+        Self { image, grid: [1, 1], cell: 0, flip_x: false, flip_y: false, tile: 0.0 }
     }
 
     /// One cell of a sheet of equal cells, counted from left to right, then from top to bottom. It starts again after the
@@ -76,6 +78,14 @@ impl Picture {
     /// Mirrors the picture top to bottom.
     pub const fn flip_y(mut self, flip: bool) -> Self {
         self.flip_y = flip;
+        self
+    }
+
+    /// Repeats the image (or its cell) over the rectangle, for a floor or a wall: one is `width` wide, in the units of
+    /// the rectangle, and keeps its proportions. The first one begins at the top left corner, and the last ones are cut
+    /// off. Give the rectangle a height too: without one it has the proportions of a single image.
+    pub const fn tile(mut self, width: f32) -> Self {
+        self.tile = width;
         self
     }
 
