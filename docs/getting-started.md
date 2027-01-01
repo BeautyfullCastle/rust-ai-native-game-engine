@@ -288,7 +288,32 @@ style: Style { shape: Shape::Picture(Picture::new("player")), size: 0.4, half_y:
 - 그림은 줄이거나 늘릴 때 부드럽게 처리합니다. 작은 픽셀 그림을 또렷하게 보이려면 `App`에 `.pixel_art()`를 더합니다(모든 그림에 적용).
 - 한 변은 2048픽셀까지입니다. 파일이 없거나 읽을 수 없으면 게임이 시작할 때 그림 이름과 파일을 알려 주고 멈춥니다. 등록하지 않은 이름을 그리면 자홍색 사각형이 나오고 터미널에 이름이 나옵니다.
 - 파일 없이 실행 파일에 넣으려면 `.image_bytes("player", include_bytes!("player.png"))`를 씁니다.
-- 화면에 붙는 하트나 아이콘은 아래의 `picture`로 그립니다. 3D 세계 안의 물체에는 아직 PNG를 붙일 수 없습니다. 전에 만든 프로젝트에서도 위 줄을 더하면 됩니다.
+- 화면에 붙는 하트나 아이콘은 아래의 `picture`로 그립니다. 3D 게임의 상자와 바닥에는 [아래](#3d-물체에-그림-입히기)의 `View3D::picture`로 입힙니다. 전에 만든 프로젝트에서도 위 줄을 더하면 됩니다.
+
+### 3D 물체에 그림 입히기
+
+3D 게임은 상자, 바닥, 구, 캡슐에 PNG 그림을 입힙니다. `App`에 `.image_file("crate", data_file("assets/crate.png"))`처럼 등록하고, 뷰의 `picture`에서 엔티티마다 그림을 고릅니다. 아래는 `orr new --template 3d` 게임의 `Look`에 넣는 예입니다. `Picture3`는 `orr_app`에서 가져옵니다.
+
+```rust
+// impl View3D for Look 안에서
+fn picture(&self, frame: FrameView<'_>, item: &RenderItem3) -> Option<Picture3> {
+    let (body, collider) = (frame.get::<Body>(item.entity)?, frame.get::<Collider>(item.entity)?);
+    match collider.layer {
+        PLAYER_LAYER => Some(Picture3::new("ball")),
+        GEM_LAYER => None, // 전처럼 색만
+        _ if body.kind != BODY_STATIC => Some(Picture3::new("crate")),
+        _ if body.pos.y < FP::ZERO => Some(Picture3::new("tiles").tile(2.0)), // 바닥: 그림 하나가 2단위
+        _ => Some(Picture3::new("bricks").tile(1.2)),
+    }
+}
+```
+
+- 상자는 여섯 면마다 그림 전체가 똑바로 나옵니다. 윗면과 바닥에서는 그림의 위쪽이 뒤(-z)입니다. 면이 정사각형이 아니면 그림이 늘어납니다.
+- `.tile(폭)`은 그림을 반복합니다. 폭은 그림 하나의 너비(게임 세계의 단위)이고 비율을 지킵니다. 면의 왼쪽 위부터 깔립니다.
+- 구와 캡슐은 그림이 한 바퀴를 두릅니다. 가운데가 앞(+z)입니다. 지구본처럼 가로가 세로의 두 배인 그림이 구에 맞습니다.
+- 투명한 곳에는 물체의 색(`Style3`)이 보입니다. `.tint([빨강, 초록, 파랑])`은 그림에 색을 곱합니다. 빛과 그림자, 거칠기는 물체의 것을 그대로 씁니다.
+- 볼록 다면체(`Shape3::Hull`)와 모델로 그리는 엔티티에는 나오지 않습니다. 시트의 한 칸만 입힐 수는 없습니다. 에디터의 뷰포트에도 나오지 않습니다.
+- `.pixel_art()`, 그림의 크기 한도, 없는 이름의 자홍색은 2D와 같습니다.
 
 ### 화면에 하트와 아이콘 그리기
 

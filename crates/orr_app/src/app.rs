@@ -57,6 +57,7 @@ use crate::ogg_vorbis::{clip_from_ogg, is_ogg};
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
 use crate::view2d::{fill_draw_list, SharedView, View2D};
+use crate::picture3::ShapeImages;
 use crate::view3d::{fill_draw_list3, ModelDraw, SharedView3, View3D};
 use crate::views::{EntityFactory, Picture, SceneView, Views};
 use crate::window_mode::WindowMode;
@@ -627,7 +628,8 @@ impl<G: Game> App<G> {
 
     /// Registers the PNG file `path` under `name`. Every view shows it on the screen with
     /// `ctx.draw().picture(..)` (see [`Overlay::picture`]). In a 2D view an entity whose style has the shape
-    /// `Shape::Picture(Picture::new(name))` is drawn with it too, and so is a backdrop item. [`crate::Picture::cell`] shows one
+    /// `Shape::Picture(Picture::new(name))` is drawn with it too, and so is a backdrop item. In a 3D view
+    /// [`View3D::picture`] puts it on the shape of an entity. [`crate::Picture::cell`] shows one
     /// drawing of a sheet. A side has at most 2048 pixels, and the image is filtered when it is drawn larger or
     /// smaller (see [`App::pixel_art`]).
     /// The file is read when the run starts (a relative path is relative to the working directory).
@@ -1598,8 +1600,9 @@ struct Display3 {
     steady: Option<Camera3D>,
     delay: CameraDelay<3>,
     renderer: Option<WindowRenderer3D<Wgpu>>,
-    /// Only the overlay shows images in 3D.
     images: Images,
+    /// Which of the images `renderer` has for its shapes.
+    shape_images: ShapeImages,
     text: Option<TextPass>,
 }
 
@@ -1620,6 +1623,7 @@ impl Display3 {
             delay: CameraDelay::default(),
             renderer: None,
             images,
+            shape_images: ShapeImages::default(),
             text: None,
         }
     }
@@ -1658,6 +1662,7 @@ impl Display {
                 let renderer = WindowRenderer3D::new(window, size, vsync, quality.settings())?;
                 d.text = Some(TextPass::new(renderer.renderer.rhi().clone(), renderer.renderer.format(), d.images.set()));
                 d.renderer = Some(renderer);
+                d.shape_images = ShapeImages::default();
             }
         }
         Ok(())
@@ -1669,6 +1674,7 @@ impl Display {
         if let Some(window) = &mut d.renderer {
             let (rhi, format) = (window.renderer.rhi().clone(), window.renderer.format());
             window.renderer = Renderer3D::with_settings(rhi, format, quality.settings());
+            d.shape_images = ShapeImages::default();
         }
         if let Some(scene) = &mut d.scene {
             scene.set_settings(quality.settings());
@@ -1773,7 +1779,7 @@ impl Display {
                 true
             }
             Display::D3(d) => {
-                let steady = fill_draw_list3(&d.view, &d.world, frame, &mut d.items, &mut d.list, &mut d.models, &mut d.delay);
+                let steady = fill_draw_list3(&d.view, &d.world, frame, &mut d.items, &mut d.list, &mut d.models, &mut d.delay, &mut d.images);
                 let camera = shaken3(steady, overlay.shake());
                 d.steady = Some(steady);
                 overlay.add_to_list3(&mut d.list);
@@ -1789,10 +1795,10 @@ impl Display {
                     Some(assets) => {
                         let d = &mut **d;
                         let (scene, renderer) = (d.scene.as_mut().expect("made above"), d.renderer.as_mut().expect("checked above"));
-                        let (list, models) = (&d.list, &d.models);
+                        let (list, models, images) = (&d.list, &d.models, &d.images);
                         let text = d.text.as_mut().expect("made with the renderer");
                         renderer.render_with(false, |_, target, size| {
-                            scene.draw(target, size, list, &camera, models, assets);
+                            scene.draw(target, size, list, &camera, models, assets, images);
                             text.draw(target, size, overlay, &Eye::D3(camera));
                         });
                     }
@@ -1800,6 +1806,7 @@ impl Display {
                         let d = &mut **d;
                         let (renderer, text) = (d.renderer.as_mut().expect("checked above"), d.text.as_mut().expect("made with the renderer"));
                         let list = &d.list;
+                        d.shape_images.prepare(&mut renderer.renderer, &d.images, list);
                         renderer.render_with(false, |renderer3, target, size| {
                             renderer3.draw(target, size, list, &camera);
                             text.draw(target, size, overlay, &Eye::D3(camera));
@@ -1856,10 +1863,11 @@ impl Display {
                     let d = &mut **d;
                     let scene = d.scene.as_mut().expect("made above");
                     let text = d.text.as_mut()?;
-                    return Some(scene.capture(size, &d.list, &camera, &d.models, assets, |view, size| text.draw(view, size, overlay, &Eye::D3(camera))));
+                    return Some(scene.capture(size, &d.list, &camera, &d.models, assets, &d.images, |view, size| text.draw(view, size, overlay, &Eye::D3(camera))));
                 }
                 let d = &mut **d;
                 let (renderer, text) = (d.renderer.as_mut()?, d.text.as_mut()?);
+                d.shape_images.prepare(&mut renderer.renderer, &d.images, &d.list);
                 Some(render_rgba3(&mut renderer.renderer, text, overlay, &d.list, &camera, size))
             }
         }

@@ -47,6 +47,16 @@ impl PictureImage {
     pub fn size(&self) -> (u32, u32) {
         self.texture.size()
     }
+
+    /// The pixels for a surface shader ([`crate::Renderer3D::add_texture`]): colors multiplied by the alpha.
+    pub fn surface_texture(&self) -> &SurfaceTexture {
+        &self.texture
+    }
+
+    /// Whether it is filtered when it is drawn larger.
+    pub fn is_smooth(&self) -> bool {
+        self.smooth
+    }
 }
 
 #[repr(C)]

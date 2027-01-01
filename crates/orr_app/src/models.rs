@@ -12,6 +12,8 @@ use orr_render::model_renderer::{MAX_STATIC_INSTANCES, MAX_STATIC_INSTANCE_DRAWS
 use orr_render::orr_rhi::{Rhi, TextureFormat, Wgpu};
 use orr_render::{Camera3D, OffscreenTarget, ImportedBatch, ImportedSceneRenderer, ImportedSceneTarget, ModelRenderer, PointLightSettings, RenderList3D, Renderer3D, Settings3D, StaticInstance};
 
+use crate::images::Images;
+use crate::picture3::ShapeImages;
 use crate::view3d::ModelDraw;
 
 /// Shapes and models of a frame, drawn by one [`ImportedSceneRenderer`].
@@ -19,6 +21,7 @@ pub(crate) struct ModelScene {
     composer: ImportedSceneRenderer<Wgpu>,
     /// The shapes of the look. The composed pass has one sample per pixel, so this renderer has no MSAA.
     shapes: Renderer3D<Wgpu>,
+    shape_images: ShapeImages,
     rhi: Wgpu,
     format: TextureFormat,
     /// One renderer per model file; `None` for a file that could not be loaded (reported once).
@@ -90,18 +93,20 @@ impl ModelScene {
     pub(crate) fn new(rhi: Wgpu, format: TextureFormat, settings: Settings3D) -> Result<Self, String> {
         let composer = ImportedSceneRenderer::new(rhi.clone(), format).map_err(|e| e.to_string())?;
         let shapes = Renderer3D::with_settings(rhi.clone(), format, Settings3D { msaa: 1, ..settings });
-        Ok(Self { composer, shapes, rhi, format, renderers: BTreeMap::new(), last_error: None, dropped_instances: 0, was_dropping: false })
+        Ok(Self { composer, shapes, shape_images: ShapeImages::default(), rhi, format, renderers: BTreeMap::new(), last_error: None, dropped_instances: 0, was_dropping: false })
     }
 
     /// Another quality for the shapes; the loaded models stay. The composed pass always has one sample per pixel and
     /// a shadow map of its own size, so only the detail of round shapes changes.
     pub(crate) fn set_settings(&mut self, settings: Settings3D) {
         self.shapes = Renderer3D::with_settings(self.rhi.clone(), self.format, Settings3D { msaa: 1, ..settings });
+        self.shape_images = ShapeImages::default();
     }
 
     /// Draws the shapes of `list` and the `draws` into `view`.
     /// The sun and the other lights of `list` light both. A model that cannot be loaded is
     /// reported on stderr once and left out.
+    #[allow(clippy::too_many_arguments)] // the parts of `Display3`, borrowed one by one
     pub(crate) fn draw(
         &mut self,
         view: &<Wgpu as Rhi>::TextureView,
@@ -110,7 +115,9 @@ impl ModelScene {
         camera: &Camera3D,
         draws: &[ModelDraw],
         assets: &ViewAssets,
+        images: &Images,
     ) {
+        self.shape_images.prepare(&mut self.shapes, images, list);
         let mut groups: BTreeMap<&str, Vec<StaticInstance>> = BTreeMap::new();
         for draw in draws {
             groups.entry(draw.model.as_str()).or_default().push(draw.instance);
@@ -174,6 +181,7 @@ impl ModelScene {
 
     /// Draws like [`ModelScene::draw`] into a picture of exactly `size` pixels, then `on_top` over it
     /// (the overlay text), and reads it back as RGBA8, top row first. It does not depend on the window.
+    #[allow(clippy::too_many_arguments)] // see `draw`
     pub(crate) fn capture(
         &mut self,
         size: (u32, u32),
@@ -181,11 +189,12 @@ impl ModelScene {
         camera: &Camera3D,
         draws: &[ModelDraw],
         assets: &ViewAssets,
+        images: &Images,
         on_top: impl FnOnce(&<Wgpu as Rhi>::TextureView, (u32, u32)),
     ) -> Vec<u8> {
         let target = OffscreenTarget::new(&self.rhi.clone(), size.0, size.1, self.format);
         target.render_into(|_, view, size| {
-            self.draw(view, size, list, camera, draws, assets);
+            self.draw(view, size, list, camera, draws, assets, images);
             on_top(view, size);
         });
         target.read_rgba8()
