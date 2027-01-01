@@ -37,6 +37,8 @@ pub struct LevelWord(pub u32);
 pub struct LevelLibrary {
     /// Where each level starts in this list, then the levels.
     pub words: FrameList<LevelWord>,
+    /// The entities that [`enter`] made last, two words each (see [`entered`]).
+    pub entered: FrameList<LevelWord>,
     /// How many levels are installed.
     pub count: u32,
     /// The level that [`enter`] made last, 0 before that.
@@ -108,6 +110,16 @@ pub fn current(frame: &Frame) -> u32 {
     if is_registered(frame) { frame.singleton::<LevelLibrary>().current } else { 0 }
 }
 
+/// The entities that [`enter`] made last, in the order of [`Level::entities`], which is the order of the ids in the
+/// scene file. Some may be gone by now. Empty before the first [`enter`].
+pub fn entered(frame: &Frame) -> Vec<Entity> {
+    if count(frame) == 0 {
+        return Vec::new();
+    }
+    let words = frame.list(frame.singleton::<LevelLibrary>().entered);
+    words.chunks_exact(2).map(|pair| Entity { index: pair[0].0, version: pair[1].0 }).collect()
+}
+
 /// Copies `levels` into the frame, once, before the first tick. The entities of the first one are not made: the
 /// frame is expected to hold them already.
 pub fn install(frame: &mut Frame, levels: &[Level]) -> Result<(), LevelError> {
@@ -127,7 +139,8 @@ pub fn install(frame: &mut Frame, levels: &[Level]) -> Result<(), LevelError> {
     }
     let list = frame.alloc_list::<LevelWord>();
     words.into_iter().for_each(|word| frame.list_push(list, LevelWord(word)));
-    *frame.singleton_mut::<LevelLibrary>() = LevelLibrary { words: list, count: levels.len() as u32, current: 0 };
+    let entered = frame.alloc_list::<LevelWord>();
+    *frame.singleton_mut::<LevelLibrary>() = LevelLibrary { words: list, entered, count: levels.len() as u32, current: 0 };
     Ok(())
 }
 
@@ -174,7 +187,11 @@ pub fn enter_keeping(frame: &mut Frame, level: u32, keep: impl Fn(&Frame, Entity
             old.iter_mut().zip(bytes.iter().zip(mask)).for_each(|(old, (new, mask))| *old = (*old & !mask) | (new & mask));
         }
     }
-    frame.singleton_mut::<LevelLibrary>().current = level;
+    let library = frame.singleton_mut::<LevelLibrary>();
+    library.current = level;
+    let entered = library.entered;
+    frame.list_clear(entered);
+    made.iter().flat_map(|entity| [entity.index, entity.version]).for_each(|word| frame.list_push(entered, LevelWord(word)));
     true
 }
 
@@ -317,6 +334,7 @@ mod tests {
         let mut frame = start();
         assert_eq!((count(&frame), current(&frame)), (2, 0));
         let old: Vec<Entity> = frame.entities().collect();
+        assert_eq!(entered(&frame), []);
 
         assert!(enter(&mut frame, 1));
 
@@ -325,12 +343,15 @@ mod tests {
         let (entities, links) = frame.dense::<Link>();
         assert_eq!(links, [Link { value: 10, to: entities[1] }, Link { value: 20, to: entities[0] }]);
         assert_eq!(frame.dense::<Tag>().1, [Tag([1, 2, 3]); 2]);
+        let made = entered(&frame);
+        assert_eq!((made.len(), &made[..2]), (3, entities), "in the order of the level");
         let rules = *frame.singleton::<Rules>();
         assert_eq!((rules.gravity, rules.hidden), (9, 5), "a field outside of the mask keeps its value");
         assert_eq!(frame.get::<Tag>(rules.boss), Some(&Tag([1, 2, 3])));
 
         assert!(enter(&mut frame, 0), "and back to the first");
         assert_eq!((current(&frame), frame.dense::<Link>().1.to_vec()), (0, vec![Link { value: 1, to: Entity::NONE }]));
+        assert_eq!(entered(&frame), frame.entities().collect::<Vec<_>>(), "only those of the last call");
         assert_eq!(frame.singleton::<Rules>().gravity, 9, "level 0 says nothing about the singleton");
     }
 
@@ -345,6 +366,7 @@ mod tests {
         let mut bare = Frame::new(registry(false));
         assert!(!enter(&mut bare, 0));
         assert_eq!((count(&bare), current(&bare)), (0, 0));
+        assert_eq!(entered(&bare), []);
     }
 
     #[test]
