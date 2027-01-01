@@ -594,8 +594,9 @@ impl<G: Game> App<G> {
         self
     }
 
-    /// Registers the PNG file `path` under `name` for the 2D view: an entity whose style has the shape
-    /// `Shape::Picture(Picture::new(name))` is drawn with it, and so is a backdrop item. [`crate::Picture::cell`] shows one
+    /// Registers the PNG file `path` under `name`. Every view shows it on the screen with
+    /// `ctx.draw().picture(..)` (see [`Overlay::picture`]). In a 2D view an entity whose style has the shape
+    /// `Shape::Picture(Picture::new(name))` is drawn with it too, and so is a backdrop item. [`crate::Picture::cell`] shows one
     /// drawing of a sheet. A side has at most 2048 pixels, and the image is filtered when it is drawn larger or
     /// smaller (see [`App::pixel_art`]).
     /// The file is read when the run starts (a relative path is relative to the working directory).
@@ -1252,10 +1253,7 @@ impl<G: Game> App<G> {
         let images = Images::read(std::mem::take(&mut self.images), !self.pixel_art).map_err(Error)?;
         let display = match (self.view.take(), self.view3.take()) {
             (Some(view), None) => Display::D2(Box::new(Display2::new(view, images))),
-            (None, Some(_)) if !images.is_empty() => {
-                return Err(Error("images are drawn by a 2D view: .image_file(..) and .image_bytes(..) do nothing for .view3d(..)".to_string()))
-            }
-            (None, Some(view)) => Display::D3(Box::new(Display3::new(view))),
+            (None, Some(view)) => Display::D3(Box::new(Display3::new(view, images))),
             (None, None) => return Err(Error("no view: call .view(..) for 2D or .view3d(..) for 3D before .run()".to_string())),
             (Some(_), Some(_)) => return Err(Error("both .view(..) and .view3d(..) are set: a run draws in 2D or in 3D, not both".to_string())),
         };
@@ -1493,11 +1491,13 @@ struct Display3 {
     steady: Option<Camera3D>,
     delay: CameraDelay<3>,
     renderer: Option<WindowRenderer3D<Wgpu>>,
+    /// Only the overlay shows images in 3D.
+    images: Images,
     text: Option<TextPass>,
 }
 
 impl Display3 {
-    fn new(view: Rc<dyn View3D>) -> Self {
+    fn new(view: Rc<dyn View3D>, images: Images) -> Self {
         let view = SharedView3(view);
         Self {
             world: ViewWorld3::new(view.clone(), ViewConfig::default()),
@@ -1512,6 +1512,7 @@ impl Display3 {
             steady: None,
             delay: CameraDelay::default(),
             renderer: None,
+            images,
             text: None,
         }
     }
@@ -1543,12 +1544,12 @@ impl Display {
             Display::D2(d) => {
                 let mut renderer = WindowRenderer::new(window, size, vsync)?;
                 d.images.upload(&mut renderer.renderer);
-                d.text = Some(TextPass::new(renderer.renderer.rhi().clone(), renderer.renderer.format()));
+                d.text = Some(TextPass::new(renderer.renderer.rhi().clone(), renderer.renderer.format(), d.images.set()));
                 d.renderer = Some(renderer);
             }
             Display::D3(d) => {
                 let renderer = WindowRenderer3D::new(window, size, vsync, quality.settings())?;
-                d.text = Some(TextPass::new(renderer.renderer.rhi().clone(), renderer.renderer.format()));
+                d.text = Some(TextPass::new(renderer.renderer.rhi().clone(), renderer.renderer.format(), d.images.set()));
                 d.renderer = Some(renderer);
             }
         }
@@ -1657,9 +1658,7 @@ impl Display {
                 let [width, height] = overlay.screen_size();
                 d.steady = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32), &mut d.delay);
                 d.camera = shaken(d.steady, overlay.shake());
-                for name in d.images.new_missing(&d.list) {
-                    eprintln!("no image {name:?}: register it with App::image_file or App::image_bytes. A magenta rectangle is drawn");
-                }
+                d.images.report_missing(d.list.pictures.iter().map(|p| p.picture.image).chain(overlay.image_names()));
                 overlay.add_to_list(&mut d.list);
                 let d = &mut **d;
                 let (Some(renderer), Some(text)) = (d.renderer.as_mut(), d.text.as_mut()) else { return false };
@@ -1672,6 +1671,7 @@ impl Display {
                 d.steady = Some(steady);
                 overlay.add_to_list3(&mut d.list);
                 d.camera = Some(camera);
+                d.images.report_missing(overlay.image_names());
                 if d.renderer.is_none() {
                     return false;
                 }
@@ -2584,7 +2584,7 @@ mod tests {
         assert_eq!(d.camera.center, [2.5, 0.75]);
         assert!(matches!(flat.eye(), Some(Eye::D2(eye)) if eye.center == [2.0, 1.0]));
 
-        let mut space = Display::D3(Box::new(Display3::new(Rc::new(Still3))));
+        let mut space = Display::D3(Box::new(Display3::new(Rc::new(Still3), Images::default())));
         space.draw(frame, &overlay);
         let steady = crate::view3d::default_orbit().camera();
         let Display::D3(d) = &space else { unreachable!() };
@@ -2900,12 +2900,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_image_and_images_of_a_3d_view_stop_the_run_with_the_reason() {
-        let refused = |app: App<PhysGame>| app.input(|_, _| Default::default()).bitmap_font().into_runner(Args::default()).err().unwrap().to_string();
-        let missing = refused(physics().view(Nothing).image_file("hero", "no/such/hero.png"));
-        assert!(missing.contains("hero") && missing.contains("no/such/hero.png"), "{missing}");
-        let solid = refused(physics().view3d(crate::Look3D::new()).image_bytes("icon", include_bytes!("../../orr_cli/templates/new_game/icon.png").as_slice()));
-        assert!(solid.contains("2D view"), "{solid}");
+    fn a_bad_image_stops_a_2d_and_a_3d_run_with_the_reason_and_both_take_a_good_one() {
+        let start = |app: App<PhysGame>| app.input(|_, _| Default::default()).bitmap_font().into_runner(Args::default()).err().map(|e| e.to_string());
+        let good = include_bytes!("../../orr_cli/templates/new_game/icon.png").as_slice();
+        for app in [|| physics().view(Nothing), || physics().view3d(crate::Look3D::new())] {
+            let missing = start(app().image_file("hero", "no/such/hero.png")).unwrap();
+            assert!(missing.contains("hero") && missing.contains("no/such/hero.png"), "{missing}");
+            assert_eq!(start(app().image_bytes("icon", good)), None);
+        }
     }
 
     #[test]
