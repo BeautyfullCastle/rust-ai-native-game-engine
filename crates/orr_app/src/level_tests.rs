@@ -123,6 +123,34 @@ fn a_registered_game_without_more_files_can_start_its_level_again() {
 }
 
 #[test]
+fn a_rules_test_knows_the_names_of_the_level_that_was_entered() {
+    const NAMED: &str = "schema: orr.scene/1\nentities:\n  e_00000001:\n    Door: { opens_in: 50 }\n  e_00000002:\n    name: exit\n    Door: { opens_in: 60 }\n  e_00000003:\n    name: first\n    Door: { opens_in: 70 }\n";
+    const TWINS: &str = "schema: orr.scene/1\nentities:\n  e_00000001:\n    name: first\n    Door: { opens_in: 80 }\n  e_00000002:\n    name: first\n    Door: { opens_in: 90 }\n";
+    let opens_in = |test: &RulesTest<Doors>, name| test.frame().get::<Door>(test.entity(name)).map(|door| door.opens_in);
+    let mut test = RulesTest::<Doors>::new(ONE, types, 1).levels(&[NAMED, TWINS]);
+    assert_eq!(opens_in(&test, "first"), Some(3));
+    test.run(3); // the rules enter level 1
+    assert_eq!((opens_in(&test, "first"), opens_in(&test, "exit")), (Some(70), Some(60)));
+
+    // The same level again: the same names, other entities.
+    let exit = test.entity("exit");
+    test.run(5);
+    test.edit(|frame| assert!(level::enter(frame, 1)));
+    assert!(!test.frame().exists(exit));
+    assert_eq!(opens_in(&test, "exit"), Some(60));
+    test.check_replay();
+
+    // An entity that was taken along keeps its name.
+    let exit = test.entity("exit");
+    test.edit(|frame| assert!(level::enter_keeping(frame, 0, |_, entity| entity == exit)));
+    assert_eq!((test.entity("exit"), opens_in(&test, "exit"), opens_in(&test, "first")), (exit, Some(60), Some(3)));
+
+    test.edit(|frame| assert!(level::enter(frame, 2)));
+    let twins = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test.entity("first")));
+    assert!(twins.unwrap_err().downcast_ref::<String>().unwrap().contains("more than one"));
+}
+
+#[test]
 fn levels_that_cannot_work_are_errors_that_say_why() {
     let why = |mut app: App<Doors>| app.build_bridge().err().unwrap().to_string();
     let (_folder, mut paths) = files(&[ONE, "schema: orr.scene/1\nentities:\n  e_00000001:\n    Dor: {}\n"]);

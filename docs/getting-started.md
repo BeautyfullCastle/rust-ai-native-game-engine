@@ -248,7 +248,7 @@ fn next_level(ctx: &mut SimContext<Collect>) {
 - **점수처럼 레벨을 넘어 남을 값은 싱글턴에 둡니다.** 개체에 붙은 값은 개체와 함께 사라집니다. `orr new` 2D 게임의 `Score`는 플레이어에 붙어 있으므로 그대로 두면 레벨마다 0이 됩니다. 씬 파일의 `singletons`에 적힌 값은 그 레벨에 들어갈 때 다시 쓰입니다.
 - 플레이어를 데리고 가려면 `level::enter_keeping(ctx.frame, next, |frame, entity| frame.has::<Score>(entity))`를 씁니다. 이때 다음 레벨의 파일에는 플레이어를 넣지 않고, 자리는 규칙이 옮깁니다. 플레이어가 들어올 때 캐릭터를 만드는 게임(`on_player`)도 이것을 씁니다.
 - 뷰에서는 `frame.level()`이 지금 번호, `frame.level_count()`가 레벨의 수입니다.
-- 시험은 `RulesTest::<Collect>::new(LEVEL_1, scene_types, 1).levels(&[LEVEL_2, LEVEL_3])`로 시작합니다. `entity("이름")`은 첫 레벨의 이름만 압니다.
+- 시험은 `RulesTest::<Collect>::new(LEVEL_1, scene_types, 1).levels(&[LEVEL_2, LEVEL_3])`로 시작합니다. 규칙이 레벨에 들어간 뒤의 `entity("이름")`은 그 레벨 파일의 개체를 줍니다. 같은 레벨을 다시 시작해도 개체는 새로 생기므로 이름으로 다시 찾습니다. 그 파일에 없는 이름은 앞 레벨의 개체라서, `enter_keeping`으로 데리고 온 플레이어도 이름으로 찾습니다.
 - 레벨들은 게임 상태에 들어 있습니다. 그래서 저장, 기록, 늦게 들어온 플레이어가 같은 레벨을 이어 갑니다. 저장을 불러온 게임은 저장할 때의 레벨 파일을 계속 씁니다. 네트워크 게임은 모든 창의 레벨 파일이 같아야 하고, 다르면 접속이 거절됩니다.
 - 난수는 이어집니다. `camera_delay`를 쓰면 카메라가 새 자리로 미끄러져 갑니다. 새 레벨을 어둠에서 서서히 보이게 하려면 아래의 [`Flash`](#맞거나-레벨이-바뀔-때-화면을-색으로-덮기)를 씁니다.
 

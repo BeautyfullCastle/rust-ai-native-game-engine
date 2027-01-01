@@ -40,6 +40,10 @@ pub struct RulesTest<G: Game> {
     begun: bool,
     sim: Simulation<G>,
     names: Names,
+    /// The names of each level's entities, in the order of its file.
+    level_names: Vec<Vec<Option<String>>>,
+    /// The entities that `names` knows from the last level that the rules entered.
+    entered: Vec<Entity>,
     /// The inputs, commands and signals of the next tick.
     next: TickInputs<G::Input, G::Command>,
     /// The ticks of a recording that did not run yet. They come before `next`.
@@ -91,6 +95,21 @@ struct Part<G: Game> {
     ticks: Vec<Ticked<G>>,
 }
 
+/// Gives the names of one scene file to its entities. A name that two of them have names none of them.
+fn named<'a>(entities: impl IntoIterator<Item = (Option<&'a String>, Entity)>) -> BTreeMap<String, Option<Entity>> {
+    let mut names = BTreeMap::new();
+    for (name, entity) in entities {
+        if let Some(name) = name {
+            names.entry(name.clone()).and_modify(|known| *known = None).or_insert(Some(entity));
+        }
+    }
+    names
+}
+
+fn names_of(scene: &Scene) -> Vec<Option<String>> {
+    scene.entities.values().map(|entity| entity.name.clone()).collect()
+}
+
 fn baked<G: Game>(scene: &Scene, types: &TypeRegistry, name: &str) -> Level {
     scene.bake_level(types, &Simulation::<G>::build_registry()).unwrap_or_else(|why| panic!("{name}: {why}"))
 }
@@ -101,20 +120,16 @@ impl<G: Game> RulesTest<G> {
     pub fn new(level: &str, register: fn(&mut TypeRegistry), players: u8) -> Self {
         let (scene, types) = parse_scene::<G>(level, "the level", register).unwrap_or_else(|why| panic!("{why}"));
         let levels = if level::is_registered(&Frame::new(Simulation::<G>::build_registry())) { vec![baked::<G>(&scene, &types, "the level")] } else { Vec::new() };
+        let level_names = vec![names_of(&scene)];
         let make = move |seed, levels: &[Level]| {
             let mut names = BTreeMap::new();
             let sim = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, seed, 0, |frame| {
                 let index = bake_start(&scene, &types, levels, frame).unwrap_or_else(|why| panic!("the level: {why}"));
-                for (guid, entity) in &scene.entities {
-                    if let (Some(name), Some(entity)) = (&entity.name, index.entity(guid)) {
-                        // A name that two entities have names none of them.
-                        names.entry(name.clone()).and_modify(|known| *known = None).or_insert(Some(entity));
-                    }
-                }
+                names = named(scene.entities.iter().filter_map(|(guid, entity)| Some((entity.name.as_ref(), index.entity(guid)?))));
             });
             (sim, Some(names))
         };
-        Self { register: Some(register), ..Self::start(Box::new(make), levels, players) }
+        Self { register: Some(register), level_names, ..Self::start(Box::new(make), levels, players) }
     }
 
     /// The texts of the scene files that the game gives to [`crate::App::levels`], the levels after the one of
@@ -126,15 +141,17 @@ impl<G: Game> RulesTest<G> {
     /// assert_eq!(game.frame().level(), 1);
     /// ```
     ///
-    /// [`RulesTest::entity`] knows the names of the first level only. Find the entities of the others by their components.
+    /// After the rules enter a level, [`RulesTest::entity`] knows the names of its file.
     pub fn levels(mut self, others: &[&str]) -> Self {
         let register = self.register.expect("`levels` needs the first level: start the test with `RulesTest::new`");
         assert!(!self.levels.is_empty(), "{}", level::LevelError::NotRegistered);
         self.levels.truncate(1);
+        self.level_names.truncate(1);
         for (number, text) in (1..).zip(others) {
             let name = format!("level {number}");
             let (scene, types) = parse_scene::<G>(text, &name, register).unwrap_or_else(|why| panic!("{why}"));
             self.levels.push(baked::<G>(&scene, &types, &name));
+            self.level_names.push(names_of(&scene));
         }
         self.start_again("levels");
         self
@@ -187,7 +204,7 @@ impl<G: Game> RulesTest<G> {
             .collect();
         let next = TickInputs::new(sim.tick() + 1, players);
         let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
-        Self { make: None, seed: recording.header.seed, levels: Vec::new(), register: None, begun: false, sim, names: None, next, recorded, parts }
+        Self { make: None, seed: recording.header.seed, levels: Vec::new(), register: None, begun: false, sim, names: None, next, recorded, parts, level_names: Vec::new(), entered: Vec::new() }
     }
 
     /// How many ticks of the recording did not run yet: 0 after its end, and in a test without a recording.
@@ -201,7 +218,7 @@ impl<G: Game> RulesTest<G> {
         (0..players).for_each(|slot| next.push_signal(RawPlayerSignal::added(PlayerSlot(slot))));
         let (sim, names) = make(DEFAULT_SEED, &levels);
         let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
-        Self { make: Some(make), seed: DEFAULT_SEED, levels, register: None, begun: false, sim, names, next, recorded: VecDeque::new(), parts }
+        Self { make: Some(make), seed: DEFAULT_SEED, levels, register: None, begun: false, sim, names, next, recorded: VecDeque::new(), parts, level_names: Vec::new(), entered: Vec::new() }
     }
 
     /// The seed of the random numbers, as in [`crate::App::seed`] (default 42). Right after the start, before the
@@ -218,7 +235,23 @@ impl<G: Game> RulesTest<G> {
         self
     }
 
-    /// The entity with this name in the level. It may be gone by now: `frame().exists(entity)` says so.
+    /// Learns the names of the level that the rules entered since the last call.
+    fn learn_names(&mut self) {
+        let frame = self.sim.frame();
+        let entered = level::entered(frame);
+        if entered == self.entered {
+            return;
+        }
+        if let (Some(names), Some(level)) = (&mut self.names, self.level_names.get(level::current(frame) as usize)) {
+            names.extend(named(level.iter().map(Option::as_ref).zip(entered.iter().copied())));
+        }
+        self.entered = entered;
+    }
+
+    /// The entity with this name in the scene file of the level that is played. A name that this file does not have is
+    /// the one of an earlier level, for a player that [`level::enter_keeping`] took along. The entity may be gone by
+    /// now: `frame().exists(entity)` says so. Ask again after the rules entered a level, also the same one: its
+    /// entities are new.
     pub fn entity(&self, name: &str) -> Entity {
         let Some(names) = &self.names else {
             panic!("no entity has the name {name:?}: `Game::setup` gives no names, and a recording has none. Find it by its components, with `frame().iter()`")
@@ -264,6 +297,7 @@ impl<G: Game> RulesTest<G> {
     pub fn edit(&mut self, change: impl FnOnce(&mut Frame)) {
         self.begun = true;
         change(self.sim.frame_mut());
+        self.learn_names();
         let first = self.sim.frame().clone();
         match self.parts.last_mut() {
             Some(part) if part.ticks.is_empty() => part.first = first,
@@ -285,6 +319,7 @@ impl<G: Game> RulesTest<G> {
             events.extend(self.sim.step(&inputs).into_iter().map(|event| event.payload));
             let part = self.parts.last_mut().expect("there is always a part");
             part.ticks.push((inputs, State::of(self.sim.frame())));
+            self.learn_names();
         }
         events
     }
