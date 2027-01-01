@@ -219,6 +219,39 @@ target\release\orr.exe pack C:\Games\my_game
 
 세 템플릿 모두 P로 멈춥니다. 그 화면에서 R은 처음부터 다시 시작하고([설명](app-saves-audio.md#처음부터-다시-시작)), G는 전체 화면과 그림 품질(3D)을, V는 소리 크기를, C는 [키](app-saves-audio.md#키-바꾸기-화면)를 고르는 화면을 엽니다. 고른 값은 다음 실행에도 남습니다. 키보드 대신 게임패드(왼쪽 스틱이나 십자키, Start로 멈춤)로도 할 수 있습니다. 동전과 보석을 모으면 `assets/pickup.wav`가 납니다. 규칙이 이벤트를 보내고 창이 소리를 내는 방법은 [이벤트 소리](app-saves-audio.md#이벤트-소리)에 있습니다.
 
+### 다음 레벨로 넘어가기
+
+레벨마다 씬 파일을 하나씩 두고, 규칙이 다음 레벨로 넘어갑니다. 2D, 3D, 네트워크 게임에서 모두 됩니다.
+
+```rust
+use orr_sim::level; // 다른 `use` 옆에
+
+// `Game::register` 안에: 레벨을 쓴다는 표시
+level::register(builder);
+
+// `systems`의 마지막 규칙: 동전을 다 모으면 다음 레벨
+fn next_level(ctx: &mut SimContext<Collect>) {
+    if ctx.frame.count::<Coin>() == 0 {
+        let next = level::current(ctx.frame) + 1;
+        if !level::enter(ctx.frame, next) {
+            // 마지막 레벨이었다: 여기서 이긴 것을 기록한다
+        }
+    }
+}
+
+// `main`의 `App`에: 첫 레벨은 `scene`, 그다음 레벨들은 순서대로 `levels`
+.scene(data_file("scenes/level.scene.yaml"), scene_types)
+.levels([data_file("scenes/level2.scene.yaml"), data_file("scenes/level3.scene.yaml")])
+```
+
+- `level::enter(frame, 번호)`는 개체를 모두 없애고 그 레벨의 개체를 만듭니다. `scene`의 파일이 0번입니다. 없는 번호면 아무것도 바꾸지 않고 `false`를 돌려줍니다. 지금 번호를 주면 그 레벨을 처음부터 다시 합니다.
+- **점수처럼 레벨을 넘어 남을 값은 싱글턴에 둡니다.** 개체에 붙은 값은 개체와 함께 사라집니다. `orr new` 2D 게임의 `Score`는 플레이어에 붙어 있으므로 그대로 두면 레벨마다 0이 됩니다. 씬 파일의 `singletons`에 적힌 값은 그 레벨에 들어갈 때 다시 쓰입니다.
+- 플레이어를 데리고 가려면 `level::enter_keeping(ctx.frame, next, |frame, entity| frame.has::<Score>(entity))`를 씁니다. 이때 다음 레벨의 파일에는 플레이어를 넣지 않고, 자리는 규칙이 옮깁니다. 플레이어가 들어올 때 캐릭터를 만드는 게임(`on_player`)도 이것을 씁니다.
+- 뷰에서는 `frame.level()`이 지금 번호, `frame.level_count()`가 레벨의 수입니다.
+- 시험은 `RulesTest::<Collect>::new(LEVEL_1, scene_types, 1).levels(&[LEVEL_2, LEVEL_3])`로 시작합니다. `entity("이름")`은 첫 레벨의 이름만 압니다.
+- 레벨들은 게임 상태에 들어 있습니다. 그래서 저장, 기록, 늦게 들어온 플레이어가 같은 레벨을 이어 갑니다. 저장을 불러온 게임은 저장할 때의 레벨 파일을 계속 씁니다. 네트워크 게임은 모든 창의 레벨 파일이 같아야 하고, 다르면 접속이 거절됩니다.
+- 난수는 이어집니다. `camera_delay`를 쓰면 카메라가 새 자리로 미끄러져 갑니다. 레벨 사이의 화면 전환 효과는 없습니다.
+
 ### 2D 게임에 내 그림 쓰기
 
 2D 게임은 PNG 그림을 씁니다. `src/main.rs`의 `App`에 이름을 붙여 등록하고, 뷰의 `Look`에서 그 이름으로 그립니다.

@@ -45,5 +45,5 @@ pub use system::{fn_systems, named_system, System};
 
 // Re-exported so games don't need a direct `orr_ecs`/`orr_fp` dependency
 // just to write systems.
-pub use orr_ecs::{prefab, spawn_prefab, Commands, Component, ComponentId, ComponentRegistryBuilder, Entity, Frame, Prefab, PrefabId, SingletonId};
+pub use orr_ecs::{level, prefab, spawn_prefab, Commands, Component, ComponentId, ComponentRegistryBuilder, Entity, Frame, Prefab, PrefabId, SingletonId};
 pub use orr_fp::{fp, FPVec2, FPVec3, FrameRng, FP};

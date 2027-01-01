@@ -191,7 +191,7 @@ fn play_pause_and_step_run_the_same_game_as_an_offline_run() {
     c.call("sim.start", J::Null).unwrap();
     let state = c.call("sim.step", json!({"n": 40})).unwrap();
 
-    let (scene, registry) = read_scene::<Walk>(&SceneSource { path: path.clone(), register: types }).unwrap();
+    let (scene, registry) = read_scene::<Walk>(&SceneSource { path: path.clone(), register: types, levels: Vec::new() }).unwrap();
     let mut offline = PlaySession::<Walk>::from_setup(PlayConfig::new(1, 42, 60), |frame| {
         scene.bake(&registry, frame).unwrap();
     });
@@ -247,7 +247,7 @@ fn a_physics_level_runs_and_replays_as_it_does_offline() {
     c.call("sim.start", J::Null).unwrap();
     let state = c.call("sim.step", json!({"n": 90})).unwrap();
 
-    let (scene, registry) = read_scene::<Fall>(&SceneSource { path: path.clone(), register: orr_physics3d::register_reflect }).unwrap();
+    let (scene, registry) = read_scene::<Fall>(&SceneSource { path: path.clone(), register: orr_physics3d::register_reflect, levels: Vec::new() }).unwrap();
     let mut offline = PlaySession::<Fall>::from_setup(PlayConfig::new(1, 42, 60), |frame| {
         scene.bake(&registry, frame).unwrap();
     });

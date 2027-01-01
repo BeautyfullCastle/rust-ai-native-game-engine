@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use orr_bridge::{FrameView, PlayerSlot, RawPlayerSignal};
+use orr_ecs::level::{self, Level};
 use orr_ecs::{Entity, Frame, FramePart};
-use orr_reflect::TypeRegistry;
+use orr_reflect::{Scene, TypeRegistry};
 use orr_session::ReplayReader;
 use orr_sim::{Game, Simulation, TickInputs};
 
-use crate::app::{parse_scene, DEFAULT_SEED, DEFAULT_TICK_RATE};
+use crate::app::{bake_start, parse_scene, DEFAULT_SEED, DEFAULT_TICK_RATE};
 use crate::recording;
 
 /// Runs the rules of a game from its level in a test, as [`crate::App`] runs them without a server: every player joins
@@ -31,6 +32,10 @@ use crate::recording;
 pub struct RulesTest<G: Game> {
     /// Makes the first frame again, for another seed. A recording has only the one it was played with.
     make: Option<Make<G>>,
+    seed: u64,
+    /// The levels that the rules can enter, and the function that registers the types of their files.
+    levels: Vec<Level>,
+    register: Option<fn(&mut TypeRegistry)>,
     /// A tick or an edit came after the first frame.
     begun: bool,
     sim: Simulation<G>,
@@ -45,8 +50,8 @@ pub struct RulesTest<G: Game> {
 /// The entities by their names in the level, or `None` for a game that did not start from one.
 type Names = Option<BTreeMap<String, Option<Entity>>>;
 
-/// The first frame, from the seed.
-type Make<G> = Box<dyn Fn(u64) -> (Simulation<G>, Names) + Send>;
+/// The first frame, from the seed and the levels.
+type Make<G> = Box<dyn Fn(u64, &[Level]) -> (Simulation<G>, Names) + Send>;
 
 /// What one tick got, and the state after it.
 type Ticked<G> = (TickInputs<<G as Game>::Input, <G as Game>::Command>, State);
@@ -86,15 +91,20 @@ struct Part<G: Game> {
     ticks: Vec<Ticked<G>>,
 }
 
+fn baked<G: Game>(scene: &Scene, types: &TypeRegistry, name: &str) -> Level {
+    scene.bake_level(types, &Simulation::<G>::build_registry()).unwrap_or_else(|why| panic!("{name}: {why}"))
+}
+
 impl<G: Game> RulesTest<G> {
     /// The first frame of `level`, the text of a scene file. `register` is the function that [`crate::App::scene`]
     /// takes, and `players` the number of seats.
     pub fn new(level: &str, register: fn(&mut TypeRegistry), players: u8) -> Self {
         let (scene, types) = parse_scene::<G>(level, "the level", register).unwrap_or_else(|why| panic!("{why}"));
-        let make = move |seed| {
+        let levels = if level::is_registered(&Frame::new(Simulation::<G>::build_registry())) { vec![baked::<G>(&scene, &types, "the level")] } else { Vec::new() };
+        let make = move |seed, levels: &[Level]| {
             let mut names = BTreeMap::new();
             let sim = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, seed, 0, |frame| {
-                let index = scene.bake(&types, frame).unwrap_or_else(|why| panic!("the level: {why}"));
+                let index = bake_start(&scene, &types, levels, frame).unwrap_or_else(|why| panic!("the level: {why}"));
                 for (guid, entity) in &scene.entities {
                     if let (Some(name), Some(entity)) = (&entity.name, index.entity(guid)) {
                         // A name that two entities have names none of them.
@@ -104,7 +114,38 @@ impl<G: Game> RulesTest<G> {
             });
             (sim, Some(names))
         };
-        Self::start(Box::new(make), players)
+        Self { register: Some(register), ..Self::start(Box::new(make), levels, players) }
+    }
+
+    /// The texts of the scene files that the game gives to [`crate::App::levels`], the levels after the one of
+    /// [`RulesTest::new`]. Right after the start, as [`RulesTest::seed`].
+    ///
+    /// ```ignore
+    /// let mut game = RulesTest::<Collect>::new(LEVEL_1, scene_types, 1).levels(&[LEVEL_2, LEVEL_3]);
+    /// // ... collect all coins ...
+    /// assert_eq!(game.frame().level(), 1);
+    /// ```
+    ///
+    /// [`RulesTest::entity`] knows the names of the first level only. Find the entities of the others by their components.
+    pub fn levels(mut self, others: &[&str]) -> Self {
+        let register = self.register.expect("`levels` needs the first level: start the test with `RulesTest::new`");
+        assert!(!self.levels.is_empty(), "{}", level::LevelError::NotRegistered);
+        self.levels.truncate(1);
+        for (number, text) in (1..).zip(others) {
+            let name = format!("level {number}");
+            let (scene, types) = parse_scene::<G>(text, &name, register).unwrap_or_else(|why| panic!("{why}"));
+            self.levels.push(baked::<G>(&scene, &types, &name));
+        }
+        self.start_again("levels");
+        self
+    }
+
+    /// Makes the first frame again, for the method `what`.
+    fn start_again(&mut self, what: &str) {
+        assert!(!self.begun, "`{what}` comes right after the start of the test, before the first `run` or `edit`");
+        let make = self.make.as_ref().expect("a recording has the seed that it was played with");
+        (self.sim, self.names) = make(self.seed, &self.levels);
+        self.parts = vec![Part { first: self.sim.frame().clone(), ticks: Vec::new() }];
     }
 
     /// The first frame that [`Game::setup`] makes from `config`, for a game that calls no [`crate::App::scene`].
@@ -114,11 +155,11 @@ impl<G: Game> RulesTest<G> {
     /// let (player, _) = game.frame().iter::<Score>().next().unwrap(); // a setup gives no names
     /// ```
     pub fn from_setup(config: G::Config, players: u8) -> Self {
-        let make = move |seed| {
+        let make = move |seed, _: &[Level]| {
             let sim = Simulation::with_setup(DEFAULT_TICK_RATE, seed, 0, |frame| G::setup(frame, &config));
             (sim, None)
         };
-        Self::start(Box::new(make), players)
+        Self::start(Box::new(make), Vec::new(), players)
     }
 
     /// The game that somebody played with `--record`, from its first frame. [`RulesTest::run`] gives the rules of this
@@ -146,7 +187,7 @@ impl<G: Game> RulesTest<G> {
             .collect();
         let next = TickInputs::new(sim.tick() + 1, players);
         let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
-        Self { make: None, begun: false, sim, names: None, next, recorded, parts }
+        Self { make: None, seed: recording.header.seed, levels: Vec::new(), register: None, begun: false, sim, names: None, next, recorded, parts }
     }
 
     /// How many ticks of the recording did not run yet: 0 after its end, and in a test without a recording.
@@ -154,13 +195,13 @@ impl<G: Game> RulesTest<G> {
         u32::try_from(self.recorded.len()).unwrap_or(u32::MAX)
     }
 
-    fn start(make: Make<G>, players: u8) -> Self {
+    fn start(make: Make<G>, levels: Vec<Level>, players: u8) -> Self {
         assert!(players > 0, "a game has at least one player");
         let mut next = TickInputs::new(1, players);
         (0..players).for_each(|slot| next.push_signal(RawPlayerSignal::added(PlayerSlot(slot))));
-        let (sim, names) = make(DEFAULT_SEED);
+        let (sim, names) = make(DEFAULT_SEED, &levels);
         let parts = vec![Part { first: sim.frame().clone(), ticks: Vec::new() }];
-        Self { make: Some(make), begun: false, sim, names, next, recorded: VecDeque::new(), parts }
+        Self { make: Some(make), seed: DEFAULT_SEED, levels, register: None, begun: false, sim, names, next, recorded: VecDeque::new(), parts }
     }
 
     /// The seed of the random numbers, as in [`crate::App::seed`] (default 42). Right after the start, before the
@@ -172,10 +213,8 @@ impl<G: Game> RulesTest<G> {
     /// }
     /// ```
     pub fn seed(mut self, seed: u64) -> Self {
-        assert!(!self.begun, "`seed` comes right after the start of the test, before the first `run` or `edit`");
-        let make = self.make.as_ref().expect("a recording has the seed that it was played with");
-        (self.sim, self.names) = make(seed);
-        self.parts = vec![Part { first: self.sim.frame().clone(), ticks: Vec::new() }];
+        self.seed = seed;
+        self.start_again("seed");
         self
     }
 

@@ -284,6 +284,12 @@ impl Scene {
         bake::bake_prefabs(self, types, registry)
     }
 
+    /// The scene as a level for [`orr_ecs::level::install`], so that the rules of a game can enter it while it runs.
+    /// Entering it makes the same entities as [`Scene::bake`] in the same order. Its entities may refer to each other.
+    pub fn bake_level(&self, types: &TypeRegistry, registry: &std::sync::Arc<orr_ecs::ComponentRegistry>) -> Result<orr_ecs::level::Level, BakeError> {
+        bake::bake_level(self, types, registry)
+    }
+
     /// Reads a `Frame` back into a scene document. See [`bake`](bake).
     pub fn unbake(registry: &TypeRegistry, frame: &orr_ecs::Frame, index: Option<&SceneIndex>) -> Result<Scene, BakeError> {
         bake::unbake(registry, frame, index)

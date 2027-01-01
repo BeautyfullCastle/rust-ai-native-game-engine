@@ -57,6 +57,7 @@ App::<PhysGame>::with_config(PhysConfig::new(600, SceneMode::Rain))
 | `App::new()` | `G::Config: Default`일 때 |
 | `App::with_config(cfg)` | `G::setup(frame, &cfg)`로 시작 |
 | `.scene(path, register)` | 씬 파일로 시작한다 (`G::setup`은 부르지 않는다). `register`는 게임의 `register_reflect` 같은 함수 |
+| `.levels([path, ..])` | 첫 레벨(`.scene`) 다음의 씬 파일들. 게임은 `Game::register`에서 `orr_sim::level::register(builder)`를 부르고, 규칙이 `level::enter(ctx.frame, 번호)`로 넘어간다. 뷰는 `frame.level()`로 번호를 읽는다. 레벨들은 프레임 안에 있어 롤백, 저장, 리플레이, 늦은 입장, `--erp`에서 같다 ([쓰는 법](../../docs/getting-started.md#다음-레벨로-넘어가기)) |
 | `.tick_rate(n)`, `.players(n)`, `.seed(n)`, `.title(s)` | 기본값은 60, 1, 42, "Orrery" |
 | `.icon(path)` | 창 아이콘: 정사각형 PNG, 1024×1024까지(256×256 권장). 제목 줄과 작업 표시줄에 나온다. 윈도우와 리눅스 X11에서만 된다(Wayland와 macOS는 설치된 프로그램의 아이콘을 쓴다). 실행 파일 자체의 아이콘은 바뀌지 않는다. 파일이 없거나 틀리면 이유를 말하고 실행하지 않는다 |
 | `.image_file(name, path)`, `.image_bytes(name, png)`, `.pixel_art()` | PNG 그림을 이름으로 등록한다. 화면에는 `ctx.draw().picture(rect, Picture::new(name), color)`(2D와 3D), 2D 세계에는 `Shape::Picture`로 그린다. `panel`과는 부른 순서로 겹치고 화면 글자보다 아래다. 쓰는 법은 [Getting Started](../../docs/getting-started.md#화면에-하트와-아이콘-그리기)에 있다 |

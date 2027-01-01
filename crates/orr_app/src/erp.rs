@@ -7,16 +7,20 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use orr_bridge::{Bridge, BridgeError, BridgeEvent, PlayerSlot, Snapshot, ViewUpdate};
-use orr_edit::EditorDoc;
+use orr_ecs::level::{self, Level};
+use orr_ecs::{ComponentRegistry, Frame};
+use orr_edit::{BakeAdmission, EditError, EditorDoc};
+use orr_reflect::{Scene, SceneIndex, TypeRegistry};
 use orr_remote::{Auth, Caps, ErpClient, GameHooks, LocalHost, RemoteBridge, RemoteConfig, ServerConfig, TokenEntry, USER_CLIENT};
 use orr_session::PlayMode;
 use orr_sim::{Game, Simulation};
 use serde_json::{json, Value as J};
 
-use crate::app::{read_scene, SceneSource};
+use crate::app::{read_levels, read_scene, SceneSource};
 
 /// What the host of a run needs.
 pub(crate) struct Setup {
@@ -65,20 +69,40 @@ fn game_name<G>() -> &'static str {
     full.split('<').next().unwrap_or(full).rsplit("::").next().unwrap_or(full)
 }
 
+/// Puts the levels into the frame that the host starts to play from. The first one is the document as it is now.
+struct WithLevels {
+    types: TypeRegistry,
+    registry: Arc<ComponentRegistry>,
+    others: Vec<Level>,
+}
+
+impl BakeAdmission for WithLevels {
+    fn admit(&self, scene: &Scene, frame: &mut Frame, _index: &SceneIndex) -> Result<(), EditError> {
+        let mut levels = vec![scene.bake_level(&self.types, &self.registry)?];
+        levels.extend(self.others.iter().cloned());
+        level::install(frame, &levels).map_err(|e| EditError::Invalid(e.to_string()))
+    }
+}
+
 impl<G: Game> Tools<G> {
     /// Starts the host, connects the window to it and starts the game.
     pub(crate) fn start(setup: Setup) -> Result<Self, String> {
         let path = setup.scene.path.clone();
-        let source = SceneSource { path: path.clone(), register: setup.scene.register };
+        let source = setup.scene.clone();
         let cfg = config(&setup, game_name::<G>(), path.clone())?;
         let (seed, tick_rate, players, local_players) = (setup.seed, setup.tick_rate, setup.players, setup.local_players);
         let data = setup.player_data;
         let host = LocalHost::spawn_with_play_setup::<G>(
             move || {
-                let (_, types) = read_scene::<G>(&source).map_err(|e| e.to_string())?;
+                let (scene, types) = read_scene::<G>(&source).map_err(|e| e.to_string())?;
+                let levels = read_levels::<G>(&source, &scene, &types).map_err(|e| e.to_string())?;
+                let registry = Simulation::<G>::build_registry();
+                let admission = (!levels.is_empty()).then(|| {
+                    Arc::new(WithLevels { types: types.clone(), registry: registry.clone(), others: levels[1..].to_vec() }) as Arc<dyn BakeAdmission>
+                });
                 let shown = source.path.display();
                 let text = std::fs::read_to_string(&source.path).map_err(|e| format!("read {shown}: {e}"))?;
-                let doc = EditorDoc::from_yaml(&text, types, Simulation::<G>::build_registry(), seed).map_err(|e| format!("{shown}: {e}"))?;
+                let doc = EditorDoc::from_yaml_with_admission(&text, types, registry, seed, admission).map_err(|e| format!("{shown}: {e}"))?;
                 Ok((doc, cfg))
             },
             // As an offline run does: the players are announced in the first tick.

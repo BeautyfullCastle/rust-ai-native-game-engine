@@ -93,6 +93,16 @@ impl<'a> FrameView<'a> {
         self.frame.list(list)
     }
 
+    /// The number of the level that is played, the first is 0 (see [`orr_ecs::level`]).
+    pub fn level(&self) -> u32 {
+        orr_ecs::level::current(self.frame)
+    }
+
+    /// How many levels the game has, 0 for a game that does not register levels.
+    pub fn level_count(&self) -> u32 {
+        orr_ecs::level::count(self.frame)
+    }
+
     /// The frame checksum (xxh3), for tests and desync diagnostics.
     pub fn checksum(&self) -> u64 {
         self.frame.checksum()

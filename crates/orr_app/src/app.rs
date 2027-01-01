@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 
 use orr_audio::{Bus, Clip};
 use orr_bridge::{Bridge, BridgeConfig, BridgeError, BridgeEvent, FrameView, InProc, PlayHost, PlayerSlot, SimControl, Snapshot, Threaded, ViewUpdate};
+use orr_ecs::level::{self, Level};
 use orr_ecs::{Component, Frame};
-use orr_reflect::{Scene, TypeRegistry};
+use orr_reflect::{Scene, SceneIndex, TypeRegistry};
 use orr_render::orr_rhi::Wgpu;
 use orr_render::{Camera, Camera3D, RenderList, RenderList3D, Renderer3D, WindowRenderer, WindowRenderer3D};
 use orr_session::{ControlOp, PlayConfig, PlaySession, Tape};
@@ -224,6 +225,8 @@ enum FontChoice {
 pub(crate) struct SceneSource {
     pub(crate) path: PathBuf,
     pub(crate) register: fn(&mut TypeRegistry),
+    /// The files of [`App::levels`], the levels after `path`.
+    pub(crate) levels: Vec<PathBuf>,
 }
 
 /// Where the bytes of a sound file come from (see [`App::sound_file`] and [`App::sound_bytes`]).
@@ -319,6 +322,7 @@ impl<G: Game> Parts<G> {
 pub struct App<G: Game> {
     config: Option<G::Config>,
     scene: Option<SceneSource>,
+    levels: Vec<PathBuf>,
     tick_rate: u32,
     players: u8,
     local_players: u8,
@@ -409,6 +413,7 @@ impl<G: Game> App<G> {
         Self {
             config: Some(config),
             scene: None,
+            levels: Vec::new(),
             tick_rate: DEFAULT_TICK_RATE,
             players: 1,
             local_players: 1,
@@ -455,7 +460,32 @@ impl<G: Game> App<G> {
     /// Starts from a scene file instead of `G::setup`. `register` adds the reflected
     /// types of `G` (for example the game's `register_reflect` function).
     pub fn scene(mut self, path: impl Into<PathBuf>, register: fn(&mut TypeRegistry)) -> Self {
-        self.scene = Some(SceneSource { path: path.into(), register });
+        self.scene = Some(SceneSource { path: path.into(), register, levels: Vec::new() });
+        self
+    }
+
+    /// The scene files of the levels after the one of [`App::scene`], in order. The file of `scene` is level 0, the
+    /// first one here is level 1. The rules go to a level with [`orr_sim::level::enter`]:
+    ///
+    /// ```ignore
+    /// fn register(builder: &mut ComponentRegistryBuilder) {
+    ///     level::register(builder); // without this the run stops with an error
+    ///     // ...
+    /// }
+    ///
+    /// fn next_level(ctx: &mut SimContext<Collect>) {
+    ///     if ctx.frame.count::<Coin>() == 0 {
+    ///         let next = level::current(ctx.frame) + 1;
+    ///         if !level::enter(ctx.frame, next) { /* that was the last one */ }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// A game without this method that registers levels has one, level 0. `level::enter(ctx.frame, 0)` starts it again,
+    /// also in a networked game. The levels are in the state of the game: saves, recordings and players who join late
+    /// use the levels that the game started with, and in a networked game all windows need the same files.
+    pub fn levels<P: Into<PathBuf>>(mut self, paths: impl IntoIterator<Item = P>) -> Self {
+        self.levels = paths.into_iter().map(Into::into).collect();
         self
     }
 
@@ -1060,8 +1090,8 @@ impl<G: Game> App<G> {
         self.check_player_data()?;
         let players = self.players.max(self.local_players);
         let cfg = PlayConfig::new(players, self.seed, self.tick_rate);
-        let session = match &self.scene {
-            Some(source) => session_from_scene::<G>(cfg, source)?,
+        let session = match self.scene_source()? {
+            Some(source) => session_from_scene::<G>(cfg, &source)?,
             None => PlaySession::<G>::new(cfg, self.next_config()?),
         };
         // Offline, the app is the "server": it announces every player in tick 1.
@@ -1099,9 +1129,18 @@ impl<G: Game> App<G> {
         config.ok_or_else(|| Error("the app was already run".to_string()))
     }
 
+    /// The files of [`App::scene`] and [`App::levels`].
+    fn scene_source(&self) -> Result<Option<SceneSource>, Error> {
+        match &self.scene {
+            Some(source) => Ok(Some(SceneSource { levels: self.levels.clone(), ..source.clone() })),
+            None if self.levels.is_empty() => Ok(None),
+            None => Err(Error("`App::levels` needs the first level: call .scene(path, types) too".to_string())),
+        }
+    }
+
     /// The build hash of the games that this window can join.
     fn build_hash(&self) -> Result<u64, Error> {
-        let scene = self.scene.as_ref().map(NetScene::load::<G>).transpose()?;
+        let scene = self.scene_source()?.as_ref().map(NetScene::load::<G>).transpose()?;
         Ok(net::build_hash::<G>(scene.as_ref()))
     }
 
@@ -1119,7 +1158,7 @@ impl<G: Game> App<G> {
     /// config of the game, and its scene file.
     fn net_parts(&mut self) -> Result<(u8, G::Config, Option<NetScene>), Error> {
         self.check_player_data()?;
-        let scene = self.scene.as_ref().map(NetScene::load::<G>).transpose()?;
+        let scene = self.scene_source()?.as_ref().map(NetScene::load::<G>).transpose()?;
         let config = self.next_config()?;
         Ok((self.players.max(self.local_players), config, scene))
     }
@@ -1148,7 +1187,7 @@ impl<G: Game> App<G> {
     pub(crate) fn build_tools(&mut self, args: &Args) -> Result<crate::erp::Tools<G>, Error> {
         self.check_player_data()?;
         let Some(bind) = args.erp_address()? else { return Err(Error("no --erp address".to_string())) };
-        let scene = self.scene.take().ok_or_else(|| Error("--erp needs a level file: build the game with .scene(path, types)".to_string()))?;
+        let scene = self.scene_source()?.ok_or_else(|| Error("--erp needs a level file: build the game with .scene(path, types)".to_string()))?;
         if self.bot.take().is_some() {
             eprintln!("tools: the bot does not run with --erp; its players get no input");
         }
@@ -1347,14 +1386,35 @@ pub(crate) fn parse_scene<G: Game>(text: &str, name: &str, register: fn(&mut Typ
     Ok((scene, types))
 }
 
+/// The levels that the rules can enter, `scene` as the first. Empty for a game that does not register levels.
+pub(crate) fn read_levels<G: Game>(source: &SceneSource, scene: &Scene, types: &TypeRegistry) -> Result<Vec<Level>, Error> {
+    let registry = Simulation::<G>::build_registry();
+    if !level::is_registered(&Frame::new(registry.clone())) {
+        return if source.levels.is_empty() { Ok(Vec::new()) } else { Err(Error(level::LevelError::NotRegistered.to_string())) };
+    }
+    let baked = |path: &Path, scene: &Scene| scene.bake_level(types, &registry).map_err(|e| Error(format!("{}: {e}", path.display())));
+    let mut levels = vec![baked(&source.path, scene)?];
+    for path in &source.levels {
+        let (scene, _) = read_scene::<G>(&SceneSource { path: path.clone(), register: source.register, levels: Vec::new() })?;
+        levels.push(baked(path, &scene)?);
+    }
+    Ok(levels)
+}
+
+/// Makes the first frame of a game: the entities of the first level, and the levels for the rules.
+pub(crate) fn bake_start(scene: &Scene, types: &TypeRegistry, levels: &[Level], frame: &mut Frame) -> Result<SceneIndex, String> {
+    let index = scene.bake(types, frame).map_err(|e| e.to_string())?;
+    if !levels.is_empty() {
+        level::install(frame, levels).map_err(|e| e.to_string())?;
+    }
+    Ok(index)
+}
+
 fn session_from_scene<G: Game>(cfg: PlayConfig, source: &SceneSource) -> Result<PlaySession<G>, Error> {
     let (scene, types) = read_scene::<G>(source)?;
+    let levels = read_levels::<G>(source, &scene, &types)?;
     let mut bake_error = None;
-    let session = PlaySession::<G>::from_setup(cfg, |frame| {
-        if let Err(e) = scene.bake(&types, frame) {
-            bake_error = Some(e.to_string());
-        }
-    });
+    let session = PlaySession::<G>::from_setup(cfg, |frame| bake_error = bake_start(&scene, &types, &levels, frame).err());
     match bake_error {
         Some(e) => Err(Error(format!("{}: {e}", source.path.display()))),
         None => Ok(session),
@@ -1362,23 +1422,21 @@ fn session_from_scene<G: Game>(cfg: PlayConfig, source: &SceneSource) -> Result<
 }
 
 impl NetScene {
-    /// Reads and bakes the file once, so that a broken one fails before anybody joins.
+    /// Reads and bakes the files once, so that a broken one fails before anybody joins.
     pub(crate) fn load<G: Game>(source: &SceneSource) -> Result<Self, Error> {
         let (scene, types) = read_scene::<G>(source)?;
+        let levels = read_levels::<G>(source, &scene, &types)?;
         let mut bake_error = None;
-        let first = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, 0, 0, |frame| {
-            if let Err(e) = scene.bake(&types, frame) {
-                bake_error = Some(e.to_string());
-            }
-        });
+        let first = Simulation::<G>::with_setup(DEFAULT_TICK_RATE, 0, 0, |frame| bake_error = bake_start(&scene, &types, &levels, frame).err());
         if let Some(e) = bake_error {
             return Err(Error(format!("{}: {e}", source.path.display())));
         }
         Ok(NetScene {
-            // The first frame is the canonical form: comments, line endings and number spellings are gone.
+            // The first frame is the canonical form: comments, line endings and number spellings are gone. It holds
+            // all levels, so the number also tells whether the later ones are the same.
             checksum: first.checksum(),
             bake: Box::new(move |frame| {
-                scene.bake(&types, frame).expect("the same scene was baked a moment ago");
+                bake_start(&scene, &types, &levels, frame).expect("the same scene was baked a moment ago");
             }),
         })
     }
@@ -3744,3 +3802,7 @@ mod tests {
         assert!(fails("--replay other.orrp").contains("another game"));
     }
 }
+
+#[cfg(test)]
+#[path = "level_tests.rs"]
+mod level_tests;
