@@ -38,6 +38,27 @@ pub trait View2D: Extractor {
         self.camera(frame)
     }
 
+    /// The part of the world that the picture stays inside: `[[left, bottom], [right, top]]`. The camera of
+    /// [`View2D::follow_camera`] is moved so that nothing outside shows, whatever the shape of the window.
+    /// Where the window shows more than the whole part, the part is in the middle. The zoom never changes.
+    /// `f32::INFINITY` leaves a side open. By default `None`: the camera goes anywhere.
+    ///
+    /// ```
+    /// # use orr_app::{Camera, Extracted, Extractor, FrameView, View2D};
+    /// # struct Look;
+    /// # impl Extractor for Look { fn extract(&self, _: FrameView<'_>, _: &mut Vec<Extracted>) {} }
+    /// # impl View2D for Look {
+    /// # fn camera(&self, _: FrameView<'_>) -> Camera { Camera::new([0.0, 0.0], 5.0) }
+    /// fn camera_bounds(&self, _frame: FrameView<'_>) -> Option<[[f32; 2]; 2]> {
+    ///     Some([[-20.0, -10.0], [20.0, 10.0]]) // a level 40 wide and 20 high
+    /// }
+    /// # }
+    /// ```
+    fn camera_bounds(&self, frame: FrameView<'_>) -> Option<[[f32; 2]; 2]> {
+        let _ = frame;
+        None
+    }
+
     /// Items drawn below every extracted entity (floor, background). None by default.
     fn backdrop(&self, frame: FrameView<'_>, out: &mut Vec<RenderItem>) {
         let _ = (frame, out);
@@ -63,13 +84,29 @@ impl Extractor for SharedView {
     }
 }
 
-/// Fills `list` with the backdrop, then every entity of `world`, and returns the camera.
+/// `camera` moved so that a picture of `screen` pixels shows nothing outside `bounds` (see [`View2D::camera_bounds`]).
+fn keep_inside(mut camera: Camera, [min, max]: [[f32; 2]; 2], screen: (u32, u32)) -> Camera {
+    let per_unit = camera.pixels_per_unit(screen.0, screen.1);
+    for (axis, pixels) in [screen.0, screen.1].into_iter().enumerate() {
+        let shown = pixels as f32 * 0.5 / per_unit; // from the middle of the picture to its edge
+        let (low, high) = (min[axis] + shown, max[axis] - shown);
+        if low <= high {
+            camera.center[axis] = camera.center[axis].clamp(low, high);
+        } else if low > high {
+            camera.center[axis] = (min[axis] + max[axis]) * 0.5;
+        } // else a bound is not a number: leave the camera alone
+    }
+    camera
+}
+
+/// Fills `list` with the backdrop, then every entity of `world`, and returns the camera for a picture of `screen` pixels.
 pub(crate) fn fill_draw_list(
     view: &SharedView,
     world: &ViewWorld<SharedView>,
     frame: FrameView<'_>,
     items: &mut Vec<RenderItem>,
     list: &mut RenderList,
+    screen: (u32, u32),
 ) -> Camera {
     items.clear();
     view.0.backdrop(frame, items);
@@ -77,7 +114,11 @@ pub(crate) fn fill_draw_list(
     world.render_items(items);
     list.clear();
     extract_items(items, list);
-    view.0.follow_camera(frame, &items[backdrop..])
+    let camera = view.0.follow_camera(frame, &items[backdrop..]);
+    match view.0.camera_bounds(frame) {
+        Some(bounds) => keep_inside(camera, bounds, screen),
+        None => camera,
+    }
 }
 
 #[cfg(test)]
@@ -86,6 +127,8 @@ mod tests {
     use orr_ecs::{ComponentRegistryBuilder, Frame};
     use orr_render::list::{SHAPE_CIRCLE, SHAPE_QUAD};
     use orr_view::{InterpMode, ViewConfig};
+
+    const SCREEN: (u32, u32) = (960, 540);
 
     struct Look;
 
@@ -121,7 +164,7 @@ mod tests {
         let frame = Frame::new(ComponentRegistryBuilder::new().build());
         let (mut items, mut list) = (Vec::new(), RenderList::new());
 
-        let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list);
+        let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN);
 
         let kinds: Vec<u32> = list.shapes.iter().map(|s| s.shape).collect();
         assert_eq!(kinds, [SHAPE_QUAD, SHAPE_CIRCLE]);
@@ -161,9 +204,85 @@ mod tests {
         let (mut items, mut list) = (Vec::new(), RenderList::new());
         for alpha in [0.25, 0.5, 0.75] {
             world.advance(0.25 / 60.0); // a quarter of a tick
-            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list);
+            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN);
             assert_eq!(camera.center, list.shapes[1].center);
             assert!((camera.center[0] - (3.0 + alpha)).abs() < 1e-5, "{camera:?} at {alpha}");
+        }
+    }
+
+    /// The left, bottom, right and top edge of what `camera` shows.
+    fn edges(camera: Camera, screen: (u32, u32)) -> [f32; 4] {
+        let [left, top] = camera.screen_to_world([0.0, 0.0], screen);
+        let [right, bottom] = camera.screen_to_world([screen.0 as f32, screen.1 as f32], screen);
+        [left, bottom, right, top]
+    }
+
+    #[test]
+    fn a_kept_camera_shows_nothing_outside_the_level_in_any_window() {
+        let level = [[-20.0, -15.0], [20.0, 15.0]];
+        for screen in [(960, 540), (540, 960), (600, 600), (1920, 800)] {
+            for center in [[-50.0, -50.0], [50.0, 50.0], [-19.0, 14.0], [3.0, -2.0]] {
+                let camera = keep_inside(Camera::new(center, 5.0), level, screen);
+                let [left, bottom, right, top] = edges(camera, screen);
+                assert!(left > -20.001 && bottom > -15.001 && right < 20.001 && top < 15.001, "{camera:?} in {screen:?}");
+                assert_eq!(camera.half_extent, 5.0);
+            }
+            let free = Camera::new([3.0, -2.0], 5.0);
+            assert_eq!(keep_inside(free, level, screen), free, "nothing outside shows, so the camera stays");
+        }
+        // At the corner the picture ends exactly where the level does.
+        let corner = edges(keep_inside(Camera::new([50.0, 50.0], 5.0), level, SCREEN), SCREEN);
+        assert!((corner[2] - 20.0).abs() < 1e-3 && (corner[3] - 15.0).abs() < 1e-3, "{corner:?}");
+    }
+
+    #[test]
+    fn a_level_smaller_than_the_window_is_in_the_middle_and_an_open_side_has_no_end() {
+        // 960 x 540 shows 17.8 x 10 units: the level is too narrow, but high enough to follow.
+        let camera = keep_inside(Camera::new([9.0, 9.0], 5.0), [[0.0, 0.0], [6.0, 12.0]], SCREEN);
+        assert_eq!(camera.center, [3.0, 7.0]);
+
+        let endless = [[0.0, f32::NEG_INFINITY], [f32::INFINITY, f32::INFINITY]];
+        let camera = keep_inside(Camera::new([500.0, -70.0], 5.0), endless, SCREEN);
+        assert_eq!(camera.center, [500.0, -70.0]);
+        let camera = keep_inside(Camera::new([-3.0, 1.0], 5.0), endless, SCREEN);
+        assert!(edges(camera, SCREEN)[0].abs() < 1e-3, "{camera:?}");
+
+        let free = Camera::new([1.0, 2.0], 5.0);
+        assert_eq!(keep_inside(free, [[f32::NAN; 2], [1.0; 2]], SCREEN), free);
+        assert!(keep_inside(free, [[0.0; 2], [6.0; 2]], (0, 0)).center[0].is_finite(), "a minimized window");
+    }
+
+    struct Bounded;
+
+    impl Extractor for Bounded {
+        fn extract(&self, _frame: FrameView<'_>, _out: &mut Vec<Extracted>) {}
+    }
+
+    impl View2D for Bounded {
+        fn camera(&self, _frame: FrameView<'_>) -> Camera {
+            Camera::new([0.0, 0.0], 5.0)
+        }
+
+        fn follow_camera(&self, _frame: FrameView<'_>, drawn: &[RenderItem]) -> Camera {
+            Camera::new([drawn[0].transform.pos.x, drawn[0].transform.pos.y], 5.0)
+        }
+
+        fn camera_bounds(&self, _frame: FrameView<'_>) -> Option<[[f32; 2]; 2]> {
+            Some([[-20.0, -10.0], [20.0, 10.0]])
+        }
+    }
+
+    #[test]
+    fn the_bounds_of_the_view_stop_the_following_camera() {
+        let view = SharedView(Rc::new(Bounded));
+        let mut world = ViewWorld::new(view.clone(), ViewConfig::default());
+        world.push_predicted(1, &[], &[circle_at(19.0)], false);
+        world.advance(0.0);
+        let frame = Frame::new(ComponentRegistryBuilder::new().build());
+        let (mut items, mut list) = (Vec::new(), RenderList::new());
+        let mut right_edge = |screen| edges(fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, screen), screen)[2];
+        for screen in [SCREEN, (540, 960)] {
+            assert!((right_edge(screen) - 20.0).abs() < 1e-3, "{screen:?}");
         }
     }
 
@@ -174,7 +293,7 @@ mod tests {
         let frame = Frame::new(ComponentRegistryBuilder::new().build());
         let (mut items, mut list) = (Vec::new(), RenderList::new());
         for _ in 0..3 {
-            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list);
+            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN);
         }
         assert_eq!(list.shapes.len(), 1);
     }
