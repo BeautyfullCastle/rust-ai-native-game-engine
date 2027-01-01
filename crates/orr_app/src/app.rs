@@ -34,6 +34,7 @@ use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
 use crate::clipboard::{self, Clipboard, Edit};
 use crate::effects::{Burst, Popup};
+use crate::flash::Flash;
 use crate::shake::{shaken, shaken3, Shake};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::frame_limit::{FrameClock, FrameLimit};
@@ -875,6 +876,15 @@ impl<G: Game> App<G> {
     /// start one itself with [`crate::ViewContext::shake`], for example when only one of the players should see it.
     pub fn on_event_shake(mut self, shake_of: impl Fn(&G::Event) -> Option<Shake> + 'static) -> Self {
         self.views.on_event_shake(shake_of);
+        self
+    }
+
+    /// Lays the [`Flash`] that `flash_of` makes of an event of the game over the world, a color that fades:
+    /// `|hit| Some(Flash::new([0.9, 0.1, 0.1, 0.35]))`. An event that a rule sends when it enters the next level can show
+    /// that level out of the dark. It follows the prediction and the pause like [`App::on_event_burst`]. A view can also
+    /// start one itself with [`crate::ViewContext::flash`].
+    pub fn on_event_flash(mut self, flash_of: impl Fn(&G::Event) -> Option<Flash> + 'static) -> Self {
+        self.views.on_event_flash(flash_of);
         self
     }
 

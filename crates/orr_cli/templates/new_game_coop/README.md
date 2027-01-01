@@ -141,6 +141,8 @@ Give the whole folder to the player, who double-clicks the program. `orr pack --
   `speed`, `seconds`, `push` and `gravity`. The event says where it happened, so give your own events a place too.
 - `.on_event_popup(..)` writes the points that rise from a coin. `Popup` has their `size`, `rise` and `seconds`.
 - `.on_event_shake(|_: &Hit| Some(Shake::new(0.3)))` shakes the picture for a moment at an event of your own, such as a hit.
+- `.on_event_flash(|_: &Hit| Some(Flash::new([0.9, 0.1, 0.1, 0.35])))` lays a color over the world that fades. Black with the
+  opacity 1.0 shows a new level out of the dark.
 - `NameTag` writes the name over each player. `ctx.draw().label([x, y], size, color, text)` puts a text over any place of the world.
 - `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
   `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
