@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use orr_render::orr_rhi::Wgpu;
-use orr_render::{PictureImage, Renderer, MAX_PICTURE_SIZE};
+use orr_render::{PictureImage, Renderer, TextureId, MAX_PICTURE_SIZE};
 
 /// What a file may hold: the pixels of the largest picture with 16 bits per channel, and some text chunks.
 const MAX_BYTES: u64 = 40 << 20;
@@ -47,6 +47,8 @@ pub(crate) struct Images {
     images: ImageSet,
     /// Names that a picture asked for and that were reported.
     missing: BTreeSet<&'static str>,
+    /// Those that a 3D shape showed, in the order of their [`TextureId`]s in every renderer of the run.
+    on_shapes: Vec<&'static str>,
 }
 
 impl Images {
@@ -67,7 +69,7 @@ impl Images {
             let image = prepare(bytes, smooth).map_err(|e| format!("image {name:?} ({origin}): {e}"))?;
             images.insert(name, image);
         }
-        Ok(Self { images: Rc::new(images), missing: BTreeSet::new() })
+        Ok(Self { images: Rc::new(images), ..Self::default() })
     }
 
     /// The same images for another renderer.
@@ -81,6 +83,21 @@ impl Images {
         }
     }
 
+    /// The image that a 3D shape shows, and its id. From now on [`Images::on_shapes`] has it.
+    pub(crate) fn for_shape(&mut self, name: &'static str) -> Option<(TextureId, &PictureImage)> {
+        let image = self.images.get(name)?;
+        let at = self.on_shapes.iter().position(|known| *known == name).unwrap_or_else(|| {
+            self.on_shapes.push(name);
+            self.on_shapes.len() - 1
+        });
+        Some((TextureId(at as u32), image))
+    }
+
+    /// The images of the 3D shapes after the first `skip`.
+    pub(crate) fn on_shapes(&self, skip: usize) -> impl Iterator<Item = &PictureImage> {
+        self.on_shapes[skip..].iter().map(|name| &self.images[*name])
+    }
+
     /// Those of `names` that are not there and that were not returned before.
     fn new_missing(&mut self, names: impl Iterator<Item = &'static str>) -> Vec<&'static str> {
         names.filter(|name| !self.images.contains_key(*name)).filter(|name| self.missing.insert(name)).collect()
@@ -89,7 +106,7 @@ impl Images {
     /// Says once on stderr which of the shown `names` have no image.
     pub(crate) fn report_missing(&mut self, names: impl Iterator<Item = &'static str>) {
         for name in self.new_missing(names) {
-            eprintln!("no image {name:?}: register it with App::image_file or App::image_bytes. A magenta rectangle is drawn");
+            eprintln!("no image {name:?}: register it with App::image_file or App::image_bytes. Magenta is drawn in its place");
         }
     }
 }

@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::camera_delay::CameraDelay;
+use crate::images::Images;
+use crate::picture3::{self, Picture3};
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
 use orr_gfx::{Material, Transform3 as PlacedTransform, ViewRef};
@@ -66,6 +68,19 @@ pub trait View3D: Extractor3 {
     /// here is drawn with the model of its asset. An entity whose id is not here (or a view
     /// without assets, the default) keeps its stand-in box, so a missing asset can be seen.
     fn view_assets(&self) -> Option<&ViewAssets> {
+        None
+    }
+
+    /// The PNG image on the shape of `item`, by the name that [`crate::App::image_file`] gave it. By default none has one:
+    /// a shape has only its color.
+    ///
+    /// ```ignore
+    /// fn picture(&self, frame: FrameView<'_>, item: &RenderItem3) -> Option<Picture3> {
+    ///     frame.has::<Crate>(item.entity).then(|| Picture3::new("crate"))
+    /// }
+    /// ```
+    fn picture(&self, frame: FrameView<'_>, item: &RenderItem3) -> Option<Picture3> {
+        let _ = (frame, item);
         None
     }
 }
@@ -323,9 +338,9 @@ fn model_draw(item: &RenderItem3, asset: &ViewAsset, frame: FrameView<'_>) -> Op
 
 /// Moves the view items into a render list (instances are sorted by mesh kind by the list).
 /// An item whose entity asks for a known view asset becomes a model draw instead of a shape.
-fn fill_items(items: &[RenderItem3], list: &mut RenderList3D, models: &mut Vec<ModelDraw>, lookup: Option<(&ModelLookup<'_>, FrameView<'_>)>) {
+fn fill_items(view: &dyn View3D, frame: FrameView<'_>, items: &[RenderItem3], list: &mut RenderList3D, models: &mut Vec<ModelDraw>, lookup: Option<&ModelLookup<'_>>, images: &mut Images) {
     for item in items {
-        if let Some((lookup, frame)) = lookup {
+        if let Some(lookup) = lookup {
             if let Some(draw) = lookup.asset_of(item.entity).and_then(|asset| model_draw(item, asset, frame)) {
                 models.push(draw);
                 continue;
@@ -334,19 +349,34 @@ fn fill_items(items: &[RenderItem3], list: &mut RenderList3D, models: &mut Vec<M
         let (p, r) = (item.transform.pos.to_array(), item.transform.rot.to_array());
         let s = &item.style;
         let m = SurfaceMaterial { color: [s.color[0], s.color[1], s.color[2]], roughness: s.roughness, metallic: s.metallic, emissive: 0.0, checker: s.checker, layers: s.layers };
-        match s.shape {
+        let add = |list: &mut RenderList3D| match s.shape {
             Shape3::Sphere { radius } => list.sphere(p, r, radius, &m),
             Shape3::Box { half } => list.cuboid(p, r, half, &m),
             Shape3::Capsule { half_length, radius } => list.capsule(p, r, half_length, radius, &m),
             Shape3::Plane { half_x, half_z } => list.plane(p, half_x, half_z, &m),
             Shape3::Hull { hull, .. } => list.hull(p, r, hull, &m),
+        };
+        let Some(picture) = view.picture(frame, item) else {
+            add(list);
+            continue;
+        };
+        let image = images.for_shape(picture.image);
+        let (size, smooth) = image.as_ref().map_or(((1, 1), true), |(_, image)| (image.size(), image.is_smooth()));
+        let id = image.map(|(id, _)| id);
+        if id.is_none() {
+            images.report_missing([picture.image].into_iter());
+        }
+        match picture.params(&s.shape, size, smooth) {
+            Some(params) => list.with_textured_surface(picture3::SURFACE, params, picture3::slots(id), add),
+            None => add(list),
         }
     }
 }
 
 /// Fills `list` with the lights of the scene (or the view's sun when the scene has none),
 /// then every entity of `world`, and returns the camera. The entities with a known view asset
-/// go to `models` and not to `list`.
+/// go to `models` and not to `list`. The shapes with a picture take it from `images`.
+#[allow(clippy::too_many_arguments)] // the parts of `Display3`, borrowed one by one
 pub(crate) fn fill_draw_list3(
     view: &SharedView3,
     world: &ViewWorld3<SharedView3>,
@@ -355,6 +385,7 @@ pub(crate) fn fill_draw_list3(
     list: &mut RenderList3D,
     models: &mut Vec<ModelDraw>,
     delay: &mut CameraDelay<3>,
+    images: &mut Images,
 ) -> Camera3D {
     items.clear();
     world.render_items(items);
@@ -362,7 +393,7 @@ pub(crate) fn fill_draw_list3(
     models.clear();
     orr_gfx_view::scene_look(frame, &view.0.lighting(frame)).apply(list);
     let lookup = ModelLookup::new(view.0.view_assets(), frame);
-    fill_items(items, list, models, lookup.as_ref().map(|l| (l, frame)));
+    fill_items(&*view.0, frame, items, list, models, lookup.as_ref(), images);
     let goal = view.0.follow_camera(frame, items);
     let target = delay.follow(goal.target, view.0.camera_delay(frame));
     let eye = std::array::from_fn(|axis| goal.eye[axis] + (target[axis] - goal.target[axis]));
@@ -400,7 +431,7 @@ mod tests {
         world.push_predicted(1, &[], &now, false);
         world.advance(0.0);
         let (mut items, mut list, mut models) = (Vec::new(), RenderList3D::new(), Vec::new());
-        fill_draw_list3(&view, &world, FrameView::of(frame), &mut items, &mut list, &mut models, &mut CameraDelay::default());
+        fill_draw_list3(&view, &world, FrameView::of(frame), &mut items, &mut list, &mut models, &mut CameraDelay::default(), &mut Images::default());
         (models, list)
     }
 
@@ -539,14 +570,49 @@ mod tests {
         world.advance(0.0);
         let (mut items, mut list) = (Vec::new(), RenderList3D::new());
 
-        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default());
+        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default(), &mut Images::default());
 
         assert_eq!(list.lighting.intensity, 7.0);
         assert_eq!((list.instances(MeshKind::Sphere).len(), list.instances(MeshKind::Box).len()), (1, 1));
         assert_eq!(camera, default_orbit().camera());
         // A second fill replaces the first.
-        fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default());
+        fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default(), &mut Images::default());
         assert_eq!(list.instance_count(), 2);
+    }
+
+    /// Every box shows the image `crate`.
+    struct Crates;
+
+    impl Extractor3 for Crates {
+        fn extract(&self, frame: FrameView<'_>, out: &mut Vec<Extracted3>) {
+            extract_default(frame, out);
+        }
+    }
+
+    impl View3D for Crates {
+        fn picture(&self, _frame: FrameView<'_>, item: &RenderItem3) -> Option<Picture3> {
+            matches!(item.style.shape, Shape3::Box { .. }).then(|| Picture3::new("crate"))
+        }
+    }
+
+    #[test]
+    fn a_shape_with_a_picture_is_drawn_with_it_and_the_others_keep_their_color() {
+        let mut f = frame();
+        dynamic(&mut f, FPVec3::new(fp!(1), fp!(2), fp!(3)), Shape::cuboid(fp!(1), fp!(1), fp!(1)));
+        dynamic(&mut f, FPVec3::ZERO, Shape::sphere(fp!(1)));
+        let view = SharedView3(Rc::new(Crates));
+        let mut world = ViewWorld3::new(view.clone(), ViewConfig::default());
+        let mut now = Vec::new();
+        view.extract(FrameView::of(&f), &mut now);
+        world.push_predicted(1, &[], &now, false);
+        world.advance(0.0);
+        let mut list = RenderList3D::new();
+        for _ in 0..2 {
+            // An image that is not there is magenta, and does not stop the run.
+            fill_draw_list3(&view, &world, FrameView::of(&f), &mut Vec::new(), &mut list, &mut Vec::new(), &mut CameraDelay::default(), &mut Images::default());
+            assert_eq!((list.boxes.len(), list.spheres.len(), list.surfaces.len()), (0, 1, 1));
+            assert_eq!((list.surfaces[0].instance.pos, list.surfaces[0].textures), ([1.0, 2.0, 3.0], picture3::slots(None)));
+        }
     }
 
     /// Looks at the first entity of the picture.
@@ -576,7 +642,7 @@ mod tests {
         world.advance(0.0);
         let (mut items, mut list) = (Vec::new(), RenderList3D::new());
 
-        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default());
+        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default(), &mut Images::default());
 
         assert_eq!(camera, Camera3D::perspective([0.0, 9.0, 9.0], [1.0, 2.0, 3.0], 50.0));
     }
@@ -616,7 +682,7 @@ mod tests {
             view.extract(FrameView::of(&f), &mut now);
             world.push_predicted(1, &[], &now, false);
             world.advance(0.0);
-            fill_draw_list3(&view, &world, FrameView::of(&f), &mut Vec::new(), &mut RenderList3D::new(), &mut Vec::new(), &mut delay)
+            fill_draw_list3(&view, &world, FrameView::of(&f), &mut Vec::new(), &mut RenderList3D::new(), &mut Vec::new(), &mut delay, &mut Images::default())
         };
         assert_eq!(picture(fp!(0), 0), Camera3D::perspective([8.0, 4.0, 0.0], [0.0; 3], 50.0));
 
