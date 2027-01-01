@@ -849,6 +849,17 @@ impl<G: Game> Views<G> {
         self.music.choose(Box::new(move |frame| track_of(frame).map(Into::into)));
     }
 
+    /// See [`crate::App::menu_music`].
+    pub(crate) fn menu_music(&mut self, track: String) {
+        self.music.choose_for_menu(track);
+    }
+
+    /// One picture of `seconds` real time in which the start menu, or the wait that began there, is shown and no view runs.
+    pub(crate) fn menu_shown(&mut self, seconds: f32) {
+        self.music.update_in_menu(seconds, &mut self.audio);
+        self.poll_audio();
+    }
+
     /// Shows the [`Burst`] that `burst_of` makes of an event. It follows rollbacks like [`Views::on_event_sound`]: a
     /// `Predicted` event starts it at once, a `Canceled` event takes it away, and `Verified` starts one only when
     /// there was no `Predicted` (offline). A resync takes away the ones that were still unconfirmed, and a new session
@@ -966,7 +977,7 @@ impl<G: Game> Views<G> {
             eprintln!("the last autosave was not written: {error}");
         }
         self.session_replaced();
-        self.music.stop(&mut self.audio);
+        self.music.game_left(&mut self.audio);
         self.saves.disable();
         self.game_paused(false);
         self.restart = Wish::default();

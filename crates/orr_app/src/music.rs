@@ -1,4 +1,4 @@
-//! The music that the state of the game chooses (`App::music`).
+//! The music that the state of the game chooses (`App::music`), and that of the start menu (`App::menu_music`).
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -34,10 +34,12 @@ impl Track {
     }
 }
 
-/// See [`crate::Views::music`].
+/// See [`crate::Views::music`] and [`crate::App::menu_music`].
 #[derive(Default)]
 pub(crate) struct Music {
     track_of: Option<TrackOf>,
+    /// The track of the start menu.
+    menu: Option<String>,
     playing: Option<Track>,
     /// The tracks that fade out.
     leaving: Vec<Track>,
@@ -50,16 +52,31 @@ impl Music {
         self.track_of = Some(track_of);
     }
 
+    pub(crate) fn choose_for_menu(&mut self, track: String) {
+        self.menu = Some(track);
+    }
+
     pub(crate) fn is_chosen(&self) -> bool {
-        self.track_of.is_some()
+        self.track_of.is_some() || self.menu.is_some()
+    }
+
+    /// One picture of the start menu, or of the wait for the other players that began there.
+    pub(crate) fn update_in_menu(&mut self, seconds: f32, audio: &mut Audio) {
+        self.turn_to(self.menu.clone(), audio);
+        self.fade(seconds, audio);
     }
 
     /// One picture of `seconds` real time. `frame` is the state that chooses; without one the track stays.
     pub(crate) fn update(&mut self, frame: Option<FrameView<'_>>, seconds: f32, audio: &mut Audio) {
-        if let (Some(track_of), Some(frame)) = (&self.track_of, frame) {
-            let wanted = track_of(frame);
+        if let Some(frame) = frame {
+            // A game that chooses nothing is silent: the track of the menu ends here.
+            let wanted = self.track_of.as_ref().and_then(|track_of| track_of(frame));
             self.turn_to(wanted, audio);
         }
+        self.fade(seconds, audio);
+    }
+
+    fn fade(&mut self, seconds: f32, audio: &mut Audio) {
         let step = seconds.clamp(0.0, LONGEST_STEP) / CROSSFADE_SECONDS;
         if let Some(track) = &mut self.playing {
             track.fade(step, audio);
@@ -103,8 +120,11 @@ impl Music {
         self.leaving.extend(self.playing.replace(next));
     }
 
-    /// The game is over and nothing chooses any more.
-    pub(crate) fn stop(&mut self, audio: &mut Audio) {
+    /// The start menu opens. Its track takes over in the next picture; without one the music ends with the game.
+    pub(crate) fn game_left(&mut self, audio: &mut Audio) {
+        if self.menu.is_some() {
+            return;
+        }
         for track in self.leaving.drain(..).chain(self.playing.take()) {
             audio.stop(track.handle);
         }
@@ -131,7 +151,7 @@ mod tests {
         }
         let handles = [music.leaving[0].handle, music.playing.as_ref().unwrap().handle];
         assert!(handles.iter().all(|handle| audio.is_playing(*handle)));
-        music.stop(&mut audio);
+        music.game_left(&mut audio);
         assert!(music.playing.is_none() && music.leaving.is_empty());
         assert!(handles.iter().all(|handle| !audio.is_playing(*handle)));
     }

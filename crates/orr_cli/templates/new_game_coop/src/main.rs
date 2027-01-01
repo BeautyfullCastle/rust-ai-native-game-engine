@@ -441,6 +441,7 @@ fn main() -> Result<(), orr_app::Error> {
         .on_event_popup(|picked: &Picked| Some(Popup::flat([fp_to_f32(picked.at.x), fp_to_f32(picked.at.y) + 0.3], SPARK, format!("+{}", picked.value))))
         .sound_file("theme", data_file("assets/theme.ogg"))
         .music(|_frame| Some("theme")) // in a loop, also on the pause screen. Another name for another level: `frame.level()`
+        .menu_music("theme") // the same in the start menu, so it goes on without a break; another name for a title track
         .bus_volume(Bus::Music, 0.5) // until the players choose another volume
         .remember_audio("{{name}}") // the volumes, for the next run
         .title("{{name}}")
