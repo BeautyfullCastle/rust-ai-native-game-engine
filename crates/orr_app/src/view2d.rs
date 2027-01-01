@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use crate::camera_delay::CameraDelay;
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
 use orr_render::{extract_items, Camera, RenderList};
@@ -59,6 +60,27 @@ pub trait View2D: Extractor {
         None
     }
 
+    /// How many seconds late the camera comes after the place that [`View2D::follow_camera`] gives: it starts softly when
+    /// the followed entity does, and comes to rest after it. 0.1 to 0.3 is usual. Only the place is late, the zoom
+    /// is not. The camera jumps to its place at the start, after a restart and after a load. It stays inside
+    /// [`View2D::camera_bounds`]. By default 0: the camera is never late.
+    ///
+    /// ```
+    /// # use orr_app::{Camera, Extracted, Extractor, FrameView, View2D};
+    /// # struct Look;
+    /// # impl Extractor for Look { fn extract(&self, _: FrameView<'_>, _: &mut Vec<Extracted>) {} }
+    /// # impl View2D for Look {
+    /// # fn camera(&self, _: FrameView<'_>) -> Camera { Camera::new([0.0, 0.0], 5.0) }
+    /// fn camera_delay(&self, _frame: FrameView<'_>) -> f32 {
+    ///     0.15
+    /// }
+    /// # }
+    /// ```
+    fn camera_delay(&self, frame: FrameView<'_>) -> f32 {
+        let _ = frame;
+        0.0
+    }
+
     /// Items drawn below every extracted entity (floor, background). None by default.
     fn backdrop(&self, frame: FrameView<'_>, out: &mut Vec<RenderItem>) {
         let _ = (frame, out);
@@ -107,6 +129,7 @@ pub(crate) fn fill_draw_list(
     items: &mut Vec<RenderItem>,
     list: &mut RenderList,
     screen: (u32, u32),
+    delay: &mut CameraDelay<2>,
 ) -> Camera {
     items.clear();
     view.0.backdrop(frame, items);
@@ -114,11 +137,14 @@ pub(crate) fn fill_draw_list(
     world.render_items(items);
     list.clear();
     extract_items(items, list);
-    let camera = view.0.follow_camera(frame, &items[backdrop..]);
-    match view.0.camera_bounds(frame) {
-        Some(bounds) => keep_inside(camera, bounds, screen),
-        None => camera,
-    }
+    let bounds = view.0.camera_bounds(frame);
+    let inside = |camera| bounds.map_or(camera, |bounds| keep_inside(camera, bounds, screen));
+    // The goal is inside too, else the camera would wait at the edge while the goal comes back from behind it.
+    let goal = inside(view.0.follow_camera(frame, &items[backdrop..]));
+    let late = Camera { center: delay.follow(goal.center, view.0.camera_delay(frame)), ..goal };
+    let camera = inside(late); // the window or the bounds may have changed since the last picture
+    delay.moved_to(camera.center);
+    camera
 }
 
 #[cfg(test)]
@@ -164,7 +190,7 @@ mod tests {
         let frame = Frame::new(ComponentRegistryBuilder::new().build());
         let (mut items, mut list) = (Vec::new(), RenderList::new());
 
-        let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN);
+        let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default());
 
         let kinds: Vec<u32> = list.shapes.iter().map(|s| s.shape).collect();
         assert_eq!(kinds, [SHAPE_QUAD, SHAPE_CIRCLE]);
@@ -204,7 +230,7 @@ mod tests {
         let (mut items, mut list) = (Vec::new(), RenderList::new());
         for alpha in [0.25, 0.5, 0.75] {
             world.advance(0.25 / 60.0); // a quarter of a tick
-            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN);
+            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default());
             assert_eq!(camera.center, list.shapes[1].center);
             assert!((camera.center[0] - (3.0 + alpha)).abs() < 1e-5, "{camera:?} at {alpha}");
         }
@@ -280,10 +306,65 @@ mod tests {
         world.advance(0.0);
         let frame = Frame::new(ComponentRegistryBuilder::new().build());
         let (mut items, mut list) = (Vec::new(), RenderList::new());
-        let mut right_edge = |screen| edges(fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, screen), screen)[2];
+        let mut right_edge = |screen| edges(fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, screen, &mut CameraDelay::default()), screen)[2];
         for screen in [SCREEN, (540, 960)] {
             assert!((right_edge(screen) - 20.0).abs() < 1e-3, "{screen:?}");
         }
+    }
+
+    struct Late(Bounded);
+
+    impl Extractor for Late {
+        fn extract(&self, _frame: FrameView<'_>, _out: &mut Vec<Extracted>) {}
+    }
+
+    impl View2D for Late {
+        fn camera(&self, frame: FrameView<'_>) -> Camera {
+            self.0.camera(frame)
+        }
+
+        fn follow_camera(&self, frame: FrameView<'_>, drawn: &[RenderItem]) -> Camera {
+            self.0.follow_camera(frame, drawn)
+        }
+
+        fn camera_bounds(&self, frame: FrameView<'_>) -> Option<[[f32; 2]; 2]> {
+            self.0.camera_bounds(frame)
+        }
+
+        fn camera_delay(&self, _frame: FrameView<'_>) -> f32 {
+            0.2
+        }
+    }
+
+    #[test]
+    fn a_late_camera_stays_in_the_level_and_leaves_its_edge_at_once() {
+        let view = SharedView(Rc::new(Late(Bounded)));
+        let frame = Frame::new(ComponentRegistryBuilder::new().build());
+        let (mut items, mut list) = (Vec::new(), RenderList::new());
+        let mut delay = CameraDelay::default();
+        delay.seconds = 1.0 / 60.0;
+        let mut picture = |x: f32, screen| {
+            let mut world = ViewWorld::new(view.clone(), ViewConfig::default());
+            world.push_predicted(1, &[], &[circle_at(x)], false);
+            world.advance(0.0);
+            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, screen, &mut delay);
+            let [left, _, right, _] = edges(camera, screen);
+            assert!(left > -20.001 && right < 20.001, "{camera:?}");
+            camera.center[0]
+        };
+        assert_eq!(picture(0.0, SCREEN), 0.0);
+        let first = picture(19.0, SCREEN);
+        assert!(first > 0.0 && first < 2.0, "{first}");
+        for _ in 0..120 {
+            picture(19.0, SCREEN);
+        }
+        let edge = picture(19.0, SCREEN); // 20 - 8.89
+        assert!((edge - 11.111).abs() < 1e-2, "{edge}");
+        // A wider window shows more: the camera must step back at once.
+        assert!((picture(19.0, (1080, 540)) - 10.0).abs() < 1e-3);
+        // The goal was held at the edge, so the camera turns back with the entity.
+        let back = picture(9.0, (1080, 540));
+        assert!(back < 10.0 - 0.01, "{back}");
     }
 
     #[test]
@@ -293,7 +374,7 @@ mod tests {
         let frame = Frame::new(ComponentRegistryBuilder::new().build());
         let (mut items, mut list) = (Vec::new(), RenderList::new());
         for _ in 0..3 {
-            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN);
+            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default());
         }
         assert_eq!(list.shapes.len(), 1);
     }

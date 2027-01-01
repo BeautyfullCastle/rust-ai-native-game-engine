@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::camera_delay::CameraDelay;
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
 use orr_gfx::{Material, Transform3 as PlacedTransform, ViewRef};
@@ -42,6 +43,16 @@ pub trait View3D: Extractor3 {
     fn follow_camera(&self, frame: FrameView<'_>, drawn: &[RenderItem3]) -> Camera3D {
         let _ = drawn;
         self.camera(frame)
+    }
+
+    /// How many seconds late the camera comes after the place that [`View3D::follow_camera`] gives: it starts softly when
+    /// the followed entity does, and comes to rest after it. 0.1 to 0.3 is usual. What is late is the point that the
+    /// camera looks at (`target`), and the eye moves along with it: the distance, the direction and the zoom are never
+    /// late. So the target must be the followed entity, or a fixed step away from it. The camera jumps
+    /// to its place at the start, after a restart and after a load. By default 0: the camera is never late.
+    fn camera_delay(&self, frame: FrameView<'_>) -> f32 {
+        let _ = frame;
+        0.0
     }
 
     /// The sun and the ambient light when the scene has no `orr_gfx::Light` of its own
@@ -343,6 +354,7 @@ pub(crate) fn fill_draw_list3(
     items: &mut Vec<RenderItem3>,
     list: &mut RenderList3D,
     models: &mut Vec<ModelDraw>,
+    delay: &mut CameraDelay<3>,
 ) -> Camera3D {
     items.clear();
     world.render_items(items);
@@ -351,7 +363,10 @@ pub(crate) fn fill_draw_list3(
     orr_gfx_view::scene_look(frame, &view.0.lighting(frame)).apply(list);
     let lookup = ModelLookup::new(view.0.view_assets(), frame);
     fill_items(items, list, models, lookup.as_ref().map(|l| (l, frame)));
-    view.0.follow_camera(frame, items)
+    let goal = view.0.follow_camera(frame, items);
+    let target = delay.follow(goal.target, view.0.camera_delay(frame));
+    let eye = std::array::from_fn(|axis| goal.eye[axis] + (target[axis] - goal.target[axis]));
+    Camera3D { eye, target, ..goal }
 }
 
 #[cfg(test)]
@@ -385,7 +400,7 @@ mod tests {
         world.push_predicted(1, &[], &now, false);
         world.advance(0.0);
         let (mut items, mut list, mut models) = (Vec::new(), RenderList3D::new(), Vec::new());
-        fill_draw_list3(&view, &world, FrameView::of(frame), &mut items, &mut list, &mut models);
+        fill_draw_list3(&view, &world, FrameView::of(frame), &mut items, &mut list, &mut models, &mut CameraDelay::default());
         (models, list)
     }
 
@@ -524,13 +539,13 @@ mod tests {
         world.advance(0.0);
         let (mut items, mut list) = (Vec::new(), RenderList3D::new());
 
-        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new());
+        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default());
 
         assert_eq!(list.lighting.intensity, 7.0);
         assert_eq!((list.instances(MeshKind::Sphere).len(), list.instances(MeshKind::Box).len()), (1, 1));
         assert_eq!(camera, default_orbit().camera());
         // A second fill replaces the first.
-        fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new());
+        fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default());
         assert_eq!(list.instance_count(), 2);
     }
 
@@ -561,9 +576,55 @@ mod tests {
         world.advance(0.0);
         let (mut items, mut list) = (Vec::new(), RenderList3D::new());
 
-        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new());
+        let camera = fill_draw_list3(&view, &world, FrameView::of(&f), &mut items, &mut list, &mut Vec::new(), &mut CameraDelay::default());
 
         assert_eq!(camera, Camera3D::perspective([0.0, 9.0, 9.0], [1.0, 2.0, 3.0], 50.0));
+    }
+
+    /// Looks at the first entity from a side that changes with the tick.
+    struct Late;
+
+    impl Extractor3 for Late {
+        fn extract(&self, frame: FrameView<'_>, out: &mut Vec<Extracted3>) {
+            extract_default(frame, out);
+        }
+    }
+
+    impl View3D for Late {
+        fn follow_camera(&self, frame: FrameView<'_>, drawn: &[RenderItem3]) -> Camera3D {
+            let [x, y, z] = drawn[0].transform.pos.to_array();
+            let side = if frame.tick() == 0 { 8.0 } else { -8.0 };
+            Camera3D::perspective([x + side, y + 4.0, z], [x, y, z], 50.0)
+        }
+
+        fn camera_delay(&self, _frame: FrameView<'_>) -> f32 {
+            0.2
+        }
+    }
+
+    #[test]
+    fn a_late_camera_is_late_with_its_place_and_not_with_its_direction() {
+        let view = SharedView3(Rc::new(Late));
+        let mut delay = CameraDelay::default();
+        delay.seconds = 1.0 / 60.0;
+        let mut picture = |x: FP, tick: u64| {
+            let mut f = frame();
+            f.set_tick(tick);
+            dynamic(&mut f, FPVec3::new(x, fp!(0), fp!(0)), Shape::sphere(fp!(1)));
+            let mut world = ViewWorld3::new(view.clone(), ViewConfig::default());
+            let mut now = Vec::new();
+            view.extract(FrameView::of(&f), &mut now);
+            world.push_predicted(1, &[], &now, false);
+            world.advance(0.0);
+            fill_draw_list3(&view, &world, FrameView::of(&f), &mut Vec::new(), &mut RenderList3D::new(), &mut Vec::new(), &mut delay)
+        };
+        assert_eq!(picture(fp!(0), 0), Camera3D::perspective([8.0, 4.0, 0.0], [0.0; 3], 50.0));
+
+        let camera = picture(fp!(5), 1);
+
+        assert!(camera.target[0] > 0.0 && camera.target[0] < 1.0, "{camera:?}");
+        let arm: [f32; 3] = std::array::from_fn(|axis| camera.eye[axis] - camera.target[axis]);
+        assert!((arm[0] + 8.0).abs() < 1e-5 && arm[1] == 4.0 && arm[2] == 0.0, "{arm:?}");
     }
 
     #[test]
