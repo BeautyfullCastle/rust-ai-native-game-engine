@@ -106,6 +106,7 @@ Restart (`R` on the pause screen) only works in a game you play alone. For a net
   the properties of the packed program. The title of the window is `.title(..)` in `src/main.rs`.
 - `assets/pickup.wav` is the pickup sound (CC0, free to use): replace it with your own WAV or Ogg Vorbis file. For another sound add a
   `.sound_file(..)` line, `emit` an event in the rules, and name the sound for it in `.on_event_sound(..)`.
+- `draw_order` in `impl View2D for Look` says what lies in front: `-item.transform.pos.y` for a game seen from above, else any number.
 - `.on_event_burst(..)` in `main` makes the dots that fly apart where something was picked up. `Burst` has their `count`, `size`,
   `speed`, `seconds`, `push` and `gravity`. The event says where it happened, so give your own events a place too.
 - `.on_event_popup(|picked: &Picked| Some(..))` with `Popup::flat([x, y], color, "+1")` does the same with a text that rises and fades.

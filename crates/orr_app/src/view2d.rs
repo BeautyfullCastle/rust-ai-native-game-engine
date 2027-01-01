@@ -81,6 +81,28 @@ pub trait View2D: Extractor {
         0.0
     }
 
+    /// What lies in front where entities overlap: an entity with a higher number is drawn over one with a lower number.
+    /// Equal numbers keep the order of the entity ids, and so does everything by default (0). `item` is at its
+    /// smoothed place. `frame` may not hold its entity any more. NaN counts as 0. Called once per entity and picture.
+    ///
+    /// ```
+    /// # use orr_app::{Camera, Entity, Extracted, Extractor, FrameView, RenderItem, View2D};
+    /// # struct Look { hero: Entity }
+    /// # impl Extractor for Look { fn extract(&self, _: FrameView<'_>, _: &mut Vec<Extracted>) {} }
+    /// # impl View2D for Look {
+    /// # fn camera(&self, _: FrameView<'_>) -> Camera { Camera::new([0.0, 0.0], 5.0) }
+    /// fn draw_order(&self, _frame: FrameView<'_>, item: &RenderItem) -> f32 {
+    ///     if item.entity == self.hero { 1.0 } else { 0.0 } // the hero is never hidden
+    /// }
+    /// # }
+    /// ```
+    ///
+    /// In a game seen from above, `-item.transform.pos.y` puts what is lower on the screen in front.
+    fn draw_order(&self, frame: FrameView<'_>, item: &RenderItem) -> f32 {
+        let _ = (frame, item);
+        0.0
+    }
+
     /// Items drawn below every extracted entity (floor, background). None by default.
     fn backdrop(&self, frame: FrameView<'_>, out: &mut Vec<RenderItem>) {
         let _ = (frame, out);
@@ -121,6 +143,15 @@ fn keep_inside(mut camera: Camera, [min, max]: [[f32; 2]; 2], screen: (u32, u32)
     camera
 }
 
+/// An integer that sorts like `order`. Both zeros and NaN are 0.
+fn order_key(order: f32) -> i32 {
+    if order.is_nan() || order == 0.0 {
+        return 0;
+    }
+    let size = order.abs().to_bits() as i32;
+    if order < 0.0 { -size } else { size }
+}
+
 /// Fills `list` with the backdrop, then every entity of `world`, and returns the camera for a picture of `screen` pixels.
 pub(crate) fn fill_draw_list(
     view: &SharedView,
@@ -135,6 +166,7 @@ pub(crate) fn fill_draw_list(
     view.0.backdrop(frame, items);
     let backdrop = items.len();
     world.render_items(items);
+    items[backdrop..].sort_by_cached_key(|item| order_key(view.0.draw_order(frame, item))); // stable
     list.clear();
     extract_items(items, list);
     let bounds = view.0.camera_bounds(frame);
@@ -234,6 +266,59 @@ mod tests {
             assert_eq!(camera.center, list.shapes[1].center);
             assert!((camera.center[0] - (3.0 + alpha)).abs() < 1e-5, "{camera:?} at {alpha}");
         }
+    }
+
+    #[test]
+    fn order_keys_sort_like_the_numbers() {
+        let sorted = [f32::NEG_INFINITY, -2.0, -1.5, -1e-40, 0.0, 1e-40, 0.5, 3.0, f32::INFINITY];
+        assert!(sorted.windows(2).all(|w| order_key(w[0]) < order_key(w[1])));
+        assert_eq!([-0.0, f32::NAN, -f32::NAN].map(order_key), [0; 3]);
+    }
+
+    /// Draws what is lower on the screen in front.
+    struct FromAbove;
+
+    impl Extractor for FromAbove {
+        fn extract(&self, _frame: FrameView<'_>, _out: &mut Vec<Extracted>) {}
+    }
+
+    impl View2D for FromAbove {
+        fn camera(&self, _frame: FrameView<'_>) -> Camera {
+            Camera::new([0.0, 0.0], 5.0)
+        }
+
+        fn draw_order(&self, _frame: FrameView<'_>, item: &RenderItem) -> f32 {
+            -item.transform.pos.y
+        }
+
+        fn backdrop(&self, _frame: FrameView<'_>, out: &mut Vec<RenderItem>) {
+            out.push(solid_quad([0.0, -9.0], [4.0, 1.0], [0.1, 0.1, 0.1, 1.0]));
+        }
+    }
+
+    #[test]
+    fn the_draw_order_moves_shapes_and_pictures_but_never_the_backdrop() {
+        let mut frame = Frame::new(ComponentRegistryBuilder::new().build());
+        let entities = [0; 4].map(|_| frame.spawn());
+        let item = |i: usize, x: f32, y: f32, shape| {
+            let base = circle_at(x);
+            Extracted { entity: entities[i], transform: Transform2::new(Vec2::new(x, y), 0.0), style: Style { shape, ..base.style }, ..base }
+        };
+        let hero = Shape::Picture(orr_view::Picture::new("hero"));
+        // Entity 1 is the picture. Entities 0 and 3 are at the same height.
+        let all = [item(0, 0.0, 1.0, Shape::Circle), item(1, 1.0, 2.0, hero), item(2, 2.0, 5.0, Shape::Circle), item(3, 3.0, 1.0, Shape::Circle)];
+        let (mut items, mut list) = (Vec::new(), RenderList::new());
+        let mut order = |view: SharedView| {
+            let mut world = ViewWorld::new(view.clone(), ViewConfig::default());
+            world.push_predicted(1, &[], &all, false);
+            world.advance(0.0);
+            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default());
+            (list.shapes.iter().map(|s| s.center).collect::<Vec<_>>(), list.pictures[0].above)
+        };
+        let (ground, by_id) = ([0.0, -9.0], [[0.0, 1.0], [2.0, 5.0], [3.0, 1.0]]);
+        assert_eq!(order(SharedView(Rc::new(FromAbove))), (vec![ground, by_id[1], by_id[0], by_id[2]], 2));
+        assert_eq!(order(SharedView(Rc::new(Look))).1, 2, "the backdrop and entity 0 are below the picture");
+        assert_eq!(list.shapes[1..].iter().map(|s| s.center).collect::<Vec<_>>(), by_id, "without an order the ids decide");
     }
 
     /// The left, bottom, right and top edge of what `camera` shows.
