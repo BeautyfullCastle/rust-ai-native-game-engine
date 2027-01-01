@@ -21,6 +21,7 @@ mod component;
 mod entity;
 mod frame;
 mod list;
+pub mod level;
 pub mod prefab;
 mod query;
 mod registry;

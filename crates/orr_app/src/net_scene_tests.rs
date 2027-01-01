@@ -28,6 +28,7 @@ impl Game for Dots {
 
     fn register(builder: &mut ComponentRegistryBuilder) {
         builder.register_component::<Dot>("Dot");
+        orr_sim::level::register(builder);
     }
 
     fn setup(_frame: &mut Frame, _config: &()) {}
@@ -37,11 +38,15 @@ impl Game for Dots {
     }
 }
 
-/// Moves every dot by what the two players press, so both inputs show in the checksum.
+/// Moves every dot by what the two players press, so both inputs show in the checksum. At 100 the next level starts.
 fn walk(ctx: &mut SimContext<Dots>) {
     let dx = ctx.inputs.input(PlayerSlot(0)).dx + ctx.inputs.input(PlayerSlot(1)).dx;
     for (_, (dot,)) in ctx.frame.query::<(&mut Dot,)>() {
         dot.x += dx;
+    }
+    if ctx.frame.dense::<Dot>().1.iter().any(|dot| dot.x >= 100) {
+        let next = orr_sim::level::current(ctx.frame) + 1;
+        orr_sim::level::enter(ctx.frame, next);
     }
 }
 
@@ -51,11 +56,19 @@ fn types(types: &mut TypeRegistry) {
 
 const LEVEL: &str = "schema: orr.scene/1\nentities:\n  e_00000001:\n    name: a\n    Dot: { x: 10 }\n  e_00000002:\n    name: b\n    Dot: { x: 20 }\n";
 
+/// The next level, which is far from its end.
+const NEXT: &str = "schema: orr.scene/1\nentities:\n  e_00000001:\n    Dot: { x: -100000 }\n  e_00000002:\n    Dot: { x: -200000 }\n";
+
 fn scene(text: &str) -> NetScene {
+    scenes(text, NEXT)
+}
+
+fn scenes(text: &str, next: &str) -> NetScene {
     let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("level.scene.yaml");
+    let (path, other) = (folder.path().join("level.scene.yaml"), folder.path().join("next.scene.yaml"));
     std::fs::write(&path, text).unwrap();
-    NetScene::load::<Dots>(&SceneSource { path, register: types }).unwrap()
+    std::fs::write(&other, next).unwrap();
+    NetScene::load::<Dots>(&SceneSource { path, register: types, levels: vec![other] }).unwrap()
 }
 
 fn server(min_to_start: u8) -> Hosted {
@@ -102,6 +115,8 @@ fn comments_and_line_endings_do_not_change_the_build_id() {
     assert_eq!(id(LEVEL), id(&dressed));
     assert_ne!(id(LEVEL), id(&LEVEL.replace("x: 10", "x: 11")));
     assert_ne!(id(LEVEL), build_id::<Dots>(None));
+    let other = build_id::<Dots>(Some(&scenes(LEVEL, &NEXT.replace("-200000", "-200001"))));
+    assert_ne!(id(LEVEL), other, "a later level counts too");
 }
 
 #[test]
@@ -132,10 +147,12 @@ fn a_late_joiner_gets_the_running_game() {
     let mut a = enter(&server, 0, 0, LEVEL).unwrap();
     let mut seen_a = Seen::new();
     play(&mut [(&mut a, &mut seen_a)], 1500);
+    assert_eq!(a.bridge.snapshot().unwrap().predicted().level(), 1, "the game went on to the next level");
     let mut b = enter(&server, 1, 0, LEVEL).unwrap();
     let mut seen_b = Seen::new();
     play(&mut [(&mut a, &mut seen_a), (&mut b, &mut seen_b)], 1500);
     assert_same(&seen_a, &seen_b);
+    assert_eq!(b.bridge.snapshot().unwrap().predicted().level(), 1);
 }
 
 #[test]

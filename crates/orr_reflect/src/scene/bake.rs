@@ -36,11 +36,14 @@
 //! starts them from their defaults.
 
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use orr_ecs::{Entity, Frame};
+use orr_ecs::level::{Level, LevelBytes};
+use orr_ecs::{ComponentRegistry, Entity, Frame, SingletonId};
 
 use super::decode::map_entities;
 use super::{Guid, Scene, SceneEntity};
+use crate::desc::TypeDesc;
 use crate::registry::{TypeKind, TypeRegistry};
 use crate::value::{ReflectError, Value};
 
@@ -231,6 +234,57 @@ pub(super) fn bake_prefabs(scene: &Scene, reg: &TypeRegistry, registry: &orr_ecs
         out.push(prefab);
     }
     Ok(out)
+}
+
+/// The scene as a level that rules can enter. The values are those of a bake: the default bytes of the type, then the
+/// scene fields; of a singleton only the scene fields. Init hooks of singletons do not run when a level is entered.
+pub(super) fn bake_level(scene: &Scene, reg: &TypeRegistry, registry: &Arc<ComponentRegistry>) -> Result<Level, BakeError> {
+    // Finds everything that is wrong with the scene.
+    bake(scene, reg, &mut Frame::new(registry.clone()))?;
+    let places: BTreeMap<&str, u32> = scene.entities.keys().map(Guid::as_str).zip(0..).collect();
+    // Writes the value with `version` in every reference to an entity, and its place in the level as the index.
+    let write = |desc: &TypeDesc, start: &[u8], value: &Value, version: u32, at: &str| {
+        let mut bytes = start.to_vec();
+        let resolved = map_entities(value, &mut |guid| match guid {
+            None => Entity::NONE,
+            Some(guid) => Entity { index: places[guid], version },
+        });
+        desc.write(&mut bytes, &resolved).map_err(|error| BakeError::Value { at: at.to_string(), error })?;
+        Ok::<_, BakeError>(bytes)
+    };
+    // The references are where the two versions show.
+    let level_bytes = |desc: &TypeDesc, start: &[u8], value: &Value, at: &str| {
+        let bytes = write(desc, start, value, 0, at)?;
+        let other = write(desc, start, value, u32::MAX, at)?;
+        let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+        let versions = (4..bytes.len()).step_by(4).filter(|&at| bytes[at..(at + 4).min(bytes.len())] != other[at..(at + 4).min(bytes.len())]);
+        let refs = versions.map(|at| (at as u32 - 4, word(at - 4))).collect();
+        Ok::<_, BakeError>(LevelBytes { bytes, refs })
+    };
+    let missing = |name: &str| BakeError::NotInFrame(name.to_string());
+
+    let mut level = Level::default();
+    for (guid, ent) in &scene.entities {
+        let mut components = Vec::new();
+        for (name, value) in &ent.components {
+            let t = reg.get(name).ok_or_else(|| missing(name))?;
+            let id = orr_ecs::prefab::component_id_by_name(registry, name).ok_or_else(|| missing(name))?;
+            components.push((id, level_bytes(t.desc(), &t.default_bytes(), value, &format!("{guid}.{name}"))?));
+        }
+        level.entities.push(components);
+    }
+    for (name, value) in &scene.singletons {
+        let t = reg.get(name).ok_or_else(|| missing(name))?;
+        let id = (0..registry.singleton_count()).map(SingletonId).find(|id| registry.singleton_name(*id) == name.as_str()).ok_or_else(|| missing(name))?;
+        let at = format!("singleton {name}");
+        let size = registry.singleton_size(id) as usize;
+        let value_bytes = level_bytes(t.desc(), &vec![0; size], value, &at)?;
+        // The bits that a write sets, whatever was there before.
+        let over_ones = write(t.desc(), &vec![0xff; size], value, 0, &at)?;
+        let mask = value_bytes.bytes.iter().zip(over_ones).map(|(zeros, ones)| !(zeros ^ ones)).collect();
+        level.singletons.push((id, value_bytes, mask));
+    }
+    Ok(level)
 }
 
 fn resolve(v: &Value, index: &SceneIndex) -> Value {

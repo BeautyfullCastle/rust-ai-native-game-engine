@@ -22,6 +22,10 @@ cargo run --profile iterate -- --ticks 60 --screenshot shot.png
 `scenes/level.scene.yaml` is the start of the level: the ball, the floor, the walls, the crates, the gems and the sun.
 Change a number, for example a `pos`, save and run again. No rebuild of the code is needed.
 
+For more levels, add a scene file for each, name them in `main` with `.levels([data_file("scenes/level2.scene.yaml")])`, call
+`orr_sim::level::register(builder)` in `register` and go to one in a rule with `level::enter(ctx.frame, 1)`.
+"다음 레벨로 넘어가기" in `docs/getting-started.md` of the engine shows how, and what happens to the score.
+
 To move things with the mouse, open the file in the Orrery editor. Run this in the engine folder:
 
 ```sh

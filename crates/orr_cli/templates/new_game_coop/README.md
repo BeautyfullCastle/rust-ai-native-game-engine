@@ -115,6 +115,9 @@ Give the whole folder to the player, who double-clicks the program. `orr pack --
 ## Change
 
 - `scenes/level.scene.yaml` is the start of the level: where the players and the first coins are.
+- For more levels, add a scene file for each, name them in `main` with `.levels([data_file("scenes/level2.scene.yaml")])`, call
+  `orr_sim::level::register(builder)` in `register` and go to one in a rule with `level::enter(ctx.frame, 1)`.
+  "다음 레벨로 넘어가기" in `docs/getting-started.md` of the engine shows how, and what happens to the score.
 - `src/main.rs` holds the whole game: the rules first, then the drawing. `src/tests.rs` tests the rules.
 - The rules may only use the frame, the inputs, the commands and `ctx.rng()`. A rule that reads the clock, a file or a value of the view
   gives another result on the other computer.

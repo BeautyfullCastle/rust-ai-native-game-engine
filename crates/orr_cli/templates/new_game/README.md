@@ -93,6 +93,9 @@ Restart (`R` on the pause screen) only works in a game you play alone. For a net
 ## Change
 
 - `scenes/level.scene.yaml` is the start of the level: where the player and the first coins are.
+- For more levels, add a scene file for each, name them in `main` with `.levels([data_file("scenes/level2.scene.yaml")])`, call
+  `orr_sim::level::register(builder)` in `register` and go to one in a rule with `level::enter(ctx.frame, 1)`.
+  "다음 레벨로 넘어가기" in `docs/getting-started.md` of the engine shows how, and what happens to the score.
 - `src/main.rs` holds the whole game: the rules first, then the drawing. `src/tests.rs` tests the rules.
 - `screens` in `src/main.rs` is the pause screen. `Screens::new` in place of `Screens::playing` adds a title screen.
 - When `read_input` reads a new key, add a `KeyRow` for it in `screens`, so that players can change it too.
