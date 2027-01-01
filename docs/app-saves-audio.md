@@ -177,7 +177,7 @@ ctx.audio().set_bus_muted(Bus::Music, true);
 
 ### 배경 음악
 
-`App::music(|frame| Some("theme"))`은 확정된 프레임을 보고 고른 이름의 소리를 반복해 틀고, 이름이 바뀌면 1초에 걸쳐 다음 곡으로 넘어갑니다. 버스를 따로 정하지 않으면 `Bus::Music`이라 `sound_bus`가 필요 없습니다. 사용법: [getting-started.md](getting-started.md#레벨마다-다른-음악-틀기).
+`App::music(|frame| Some("theme"))`은 확정된 프레임을 보고 고른 이름의 소리를 반복해 틀고, 이름이 바뀌면 1초에 걸쳐 다음 곡으로 넘어갑니다. 버스를 따로 정하지 않으면 `Bus::Music`이라 `sound_bus`가 필요 없습니다. 시작 메뉴의 곡은 `App::menu_music("title")`로 정합니다. 사용법: [getting-started.md](getting-started.md#레벨마다-다른-음악-틀기).
 
 ### 고른 음량 기억하기
 

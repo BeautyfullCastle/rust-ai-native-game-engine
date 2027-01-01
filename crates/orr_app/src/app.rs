@@ -868,10 +868,28 @@ impl<G: Game> App<G> {
     /// ```
     ///
     /// The music is in [`Bus::Music`] unless [`App::sound_bus`] names another bus. The frame is the verified one, so a
-    /// wrong prediction never changes the music. In the start menu there is no game and no music. A second call
-    /// replaces the first.
+    /// wrong prediction never changes the music. In the start menu there is no game: [`App::menu_music`] names its
+    /// track. A second call replaces the first.
     pub fn music<S: Into<String>>(mut self, track_of: impl Fn(FrameView<'_>) -> Option<S> + 'static) -> Self {
         self.views.music(track_of);
+        self
+    }
+
+    /// The background music of the menu of [`App::start_menu`] and of the wait for the other players: the sound `name`
+    /// ([`App::sound_file`]) in a loop. The music goes over into that of the game ([`App::music`]) and back in a second,
+    /// and goes on without a break when both name the same sound. In a game that names none it fades out. Without this
+    /// call the menu is silent. A run without the menu does not play it.
+    ///
+    /// ```no_run
+    /// # use orr_app::{App, StartWords};
+    /// # fn tracks<G: orr_sim::Game<Config = ()>>(app: App<G>) -> App<G> {
+    /// app.start_menu(StartWords::default())
+    ///     .sound_file("title", "assets/title.ogg")
+    ///     .menu_music("title")
+    /// # }
+    /// ```
+    pub fn menu_music(mut self, name: impl Into<String>) -> Self {
+        self.views.menu_music(name.into());
         self
     }
 
@@ -2161,6 +2179,9 @@ impl<G: Game> Runner<G> {
             self.joining(event_loop)
         };
         if before_game {
+            if self.menu.is_some() {
+                self.views.menu_shown(real.as_secs_f32());
+            }
             // What is pressed on this screen is not for the game.
             self.keys.end_motion();
             self.keys.ticked();
@@ -2623,7 +2644,7 @@ impl<G: Game> ApplicationHandler for Runner<G> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use orr_games::physics_game::{register_reflect, PhysConfig, PhysGame, PhysInput, SceneMode, TICK_RATE};
     use orr_testgame::roster::{Avatar, Profile, Roster};
@@ -3448,6 +3469,91 @@ mod tests {
 
         assert_eq!(offline(&mut runner), first, "the same game from its first frame, with the data of the player");
         assert_eq!((diary.now.get(), diary.starts.get()), ((3, true, true, true, 1), 1));
+    }
+
+    /// How loud the left and the right side are after `pictures` 60ths of a second.
+    fn hear(mixer: &RefCell<orr_audio::OfflineAudio>, pictures: usize, mut picture: impl FnMut()) -> [f32; 2] {
+        let mut last = vec![0.0; 2 * 800];
+        for _ in 0..pictures {
+            picture();
+            mixer.borrow_mut().render(&mut last).unwrap();
+        }
+        [0, 1].map(|side| last[last.len() - 100..].iter().skip(side).step_by(2).fold(0.0f32, |peak, v| peak.max(v.abs())))
+    }
+
+    /// The menu plays on the left side, the game on the right one.
+    #[test]
+    fn the_music_goes_from_the_menu_to_the_game_and_back() {
+        let near = |heard: [f32; 2], expected: [f32; 2]| {
+            assert!(heard.iter().zip(expected).all(|(heard, expected)| (heard - expected).abs() < 0.03), "heard {heard:?}, expected {expected:?}");
+        };
+        let run = |menu: Option<&str>, game: Option<&'static str>| {
+            let side = |left, right| Clip::from_stereo(48_000, vec![[left, right]; 2400]).unwrap();
+            let mut app = App::<Roster>::new()
+                .players(1)
+                .start_menu(StartWords::default())
+                .sound("title", side(0.4, 0.0))
+                .sound("level", side(0.0, 0.6))
+                .bitmap_font()
+                .input(|_, _| Default::default())
+                .view(Nothing);
+            if let Some(name) = menu {
+                app = app.menu_music(name);
+            }
+            if let Some(name) = game {
+                app = app.music(move |_| Some(name));
+            }
+            let mut runner = app.into_runner(Args::default()).unwrap();
+            let mixer = Rc::new(RefCell::new(orr_audio::OfflineAudio::new_offline(Default::default(), 48_000).unwrap()));
+            runner.views.set_sound_out(mixer.clone());
+            (runner, mixer)
+        };
+        let in_menu = |runner: &mut Runner<Roster>| runner.views.menu_shown(1.0 / 60.0);
+        let in_game = |runner: &mut Runner<Roster>| {
+            runner.bridge.step(1);
+            assert!(!runner.views.is_empty(), "the window would not ask the views");
+            show(runner);
+        };
+        let leave = |runner: &mut Runner<Roster>| {
+            assert!(runner.go_back());
+            assert!(!show(runner));
+        };
+
+        let (mut runner, mixer) = run(Some("title"), Some("level"));
+        near(hear(&mixer, 3, || in_menu(&mut runner)), [0.4, 0.0]);
+        runner.enter(RunMode::Offline, None, 0).unwrap();
+        // Half of the way: the sine of 45 degrees.
+        near(hear(&mixer, 30, || in_game(&mut runner)), [0.283, 0.424]);
+        near(hear(&mixer, 40, || in_game(&mut runner)), [0.0, 0.6]);
+        leave(&mut runner);
+        near(hear(&mixer, 30, || in_menu(&mut runner)), [0.283, 0.424]);
+        near(hear(&mixer, 40, || in_menu(&mut runner)), [0.4, 0.0]);
+
+        // The same track goes on.
+        let (mut runner, mixer) = run(Some("title"), Some("title"));
+        near(hear(&mixer, 3, || in_menu(&mut runner)), [0.4, 0.0]);
+        runner.enter(RunMode::Offline, None, 0).unwrap();
+        for _ in 0..10 {
+            near(hear(&mixer, 1, || in_game(&mut runner)), [0.4, 0.0]);
+        }
+        leave(&mut runner);
+        for _ in 0..10 {
+            near(hear(&mixer, 1, || in_menu(&mut runner)), [0.4, 0.0]);
+        }
+
+        // A game without music.
+        let (mut runner, mixer) = run(Some("title"), None);
+        near(hear(&mixer, 3, || in_menu(&mut runner)), [0.4, 0.0]);
+        runner.enter(RunMode::Offline, None, 0).unwrap();
+        near(hear(&mixer, 70, || in_game(&mut runner)), [0.0, 0.0]);
+
+        // A menu without music.
+        let (mut runner, mixer) = run(None, Some("level"));
+        near(hear(&mixer, 3, || in_menu(&mut runner)), [0.0, 0.0]);
+        runner.enter(RunMode::Offline, None, 0).unwrap();
+        near(hear(&mixer, 3, || in_game(&mut runner)), [0.0, 0.6]);
+        leave(&mut runner);
+        near(hear(&mixer, 10, || in_menu(&mut runner)), [0.0, 0.0]);
     }
 
     /// Two games on the same [`Screens`], each left with a pad.
