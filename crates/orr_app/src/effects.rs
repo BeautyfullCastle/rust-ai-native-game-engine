@@ -1,5 +1,5 @@
-//! Bursts of small dots that fly apart and texts that rise, both for a moment: the answer of the picture to a hit, a
-//! pick-up, a landing.
+//! Bursts of small dots that fly apart, texts that rise and a picture that shakes, all for a moment: the answer of the
+//! picture to a hit, a pick-up, a landing.
 //!
 //! Only the views have them. The simulation never sees them, so they change no checksum, save or recording. A dot
 //! is not stored: its place follows from the burst, its number and the age of the burst, so a burst costs the same
@@ -11,6 +11,7 @@
 use orr_bridge::EventKey;
 
 use crate::overlay::LabelItem;
+use crate::shake::{self, Shake};
 
 /// The most dots of one burst.
 const MAX_DOTS: u32 = 256;
@@ -18,8 +19,10 @@ const MAX_DOTS: u32 = 256;
 const MAX_LIVE_DOTS: u32 = 2048;
 /// The most rising texts at a time. The oldest ones go first.
 const MAX_LIVE_POPUPS: usize = 128;
+/// The most shakes at a time. The oldest ones go first.
+const MAX_LIVE_SHAKES: usize = 32;
 /// The longest time an effect lasts, in seconds.
-const MAX_SECONDS: f32 = 10.0;
+pub(crate) const MAX_SECONDS: f32 = 10.0;
 
 /// Dots that fly out of one place, get smaller and vanish. For [`crate::App::on_event_burst`] and
 /// [`crate::ViewContext::burst`].
@@ -122,7 +125,7 @@ impl Burst {
 }
 
 /// An even number in `0..1` that depends on `seed` and `number` only.
-fn unit(seed: u32, number: u32) -> f32 {
+pub(crate) fn unit(seed: u32, number: u32) -> f32 {
     let mut x = (u64::from(seed) << 32 | u64::from(number)).wrapping_add(0x9e37_79b9_7f4a_7c15);
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -216,6 +219,7 @@ impl Popup {
 pub(crate) enum Effect {
     Burst(Burst),
     Popup(Popup),
+    Shake(Shake),
 }
 
 impl Effect {
@@ -223,6 +227,7 @@ impl Effect {
         match self {
             Effect::Burst(burst) => burst.shows(),
             Effect::Popup(popup) => popup.shows(),
+            Effect::Shake(shake) => shake.shows(),
         }
     }
 
@@ -230,13 +235,7 @@ impl Effect {
         match self {
             Effect::Burst(burst) => burst.seconds,
             Effect::Popup(popup) => popup.seconds,
-        }
-    }
-
-    fn dots(&self) -> u32 {
-        match self {
-            Effect::Burst(burst) => burst.count,
-            Effect::Popup(_) => 0,
+            Effect::Shake(shake) => shake.seconds,
         }
     }
 }
@@ -250,6 +249,12 @@ impl From<Burst> for Effect {
 impl From<Popup> for Effect {
     fn from(popup: Popup) -> Self {
         Effect::Popup(popup)
+    }
+}
+
+impl From<Shake> for Effect {
+    fn from(shake: Shake) -> Self {
+        Effect::Shake(shake)
     }
 }
 
@@ -278,19 +283,23 @@ impl Effects {
         }
         self.live.push(Live { guess, effect, seed: self.started, age });
         self.started = self.started.wrapping_add(1);
-        let mut dots: u32 = self.live.iter().map(|live| live.effect.dots()).sum();
-        let mut popups = self.live.iter().filter(|live| live.effect.dots() == 0).count();
+        let (mut dots, mut popups, mut shakes) = (0, 0, 0);
+        for live in &self.live {
+            match &live.effect {
+                Effect::Burst(burst) => dots += burst.count,
+                Effect::Popup(_) => popups += 1,
+                Effect::Shake(_) => shakes += 1,
+            }
+        }
         // The oldest ones of the kind that is over its limit make room.
-        self.live.retain(|live| match live.effect.dots() {
-            0 if popups > MAX_LIVE_POPUPS => {
-                popups -= 1;
-                false
+        self.live.retain(|live| {
+            match &live.effect {
+                Effect::Burst(burst) if dots > MAX_LIVE_DOTS => dots -= burst.count,
+                Effect::Popup(_) if popups > MAX_LIVE_POPUPS => popups -= 1,
+                Effect::Shake(_) if shakes > MAX_LIVE_SHAKES => shakes -= 1,
+                _ => return true,
             }
-            count if count > 0 && dots > MAX_LIVE_DOTS => {
-                dots -= count;
-                false
-            }
-            _ => true,
+            false
         });
     }
 
@@ -324,7 +333,7 @@ impl Effects {
     pub(crate) fn dots(&self) -> impl Iterator<Item = Dot> + '_ {
         let bursts = self.live.iter().filter_map(|live| match &live.effect {
             Effect::Burst(burst) => Some((live, burst)),
-            Effect::Popup(_) => None,
+            _ => None,
         });
         bursts.flat_map(|(live, burst)| (0..burst.count).map(|number| burst.dot(live.seed, number, live.age)))
     }
@@ -333,8 +342,16 @@ impl Effects {
     pub(crate) fn labels(&self) -> impl Iterator<Item = LabelItem> + '_ {
         self.live.iter().filter_map(|live| match &live.effect {
             Effect::Popup(popup) => Some(popup.label(live.age)),
-            Effect::Burst(_) => None,
+            _ => None,
         })
+    }
+
+    /// How far the picture is from its place: to the right and up, in units of the world.
+    pub(crate) fn shake(&self) -> [f32; 2] {
+        shake::sum(self.live.iter().filter_map(|live| match &live.effect {
+            Effect::Shake(shake) => Some((shake, live.seed, live.age)),
+            _ => None,
+        }))
     }
 }
 
@@ -455,5 +472,26 @@ mod tests {
         }
         assert_eq!(effects.dots().count(), MAX_LIVE_DOTS as usize);
         assert_eq!(effects.labels().count(), MAX_LIVE_POPUPS);
+    }
+
+    #[test]
+    fn a_shake_that_cannot_be_shown_is_left_out_and_shakes_push_out_only_shakes() {
+        let mut effects = Effects::default();
+        for bad in [Shake::new(0.0), Shake::new(-1.0), Shake::new(f32::NAN), Shake::new(f32::INFINITY), Shake::new(1.0).seconds(0.0)] {
+            effects.start(None, bad, 0.0);
+        }
+        assert!(effects.live.is_empty());
+
+        effects.start(None, Burst::new([0.0; 3], [1.0; 3]).count(7), 0.0);
+        effects.start(None, Popup::new([0.0; 3], [1.0; 3], "a"), 0.0);
+        for _ in 0..MAX_LIVE_SHAKES + 5 {
+            effects.start(None, Shake::new(1.0), 0.0);
+        }
+        assert_eq!(effects.live.len(), MAX_LIVE_SHAKES + 2);
+        assert_eq!((effects.dots().count(), effects.labels().count()), (7, 1));
+        effects.advance(0.1);
+        assert_ne!(effects.shake(), [0.0; 2]);
+        effects.advance(0.25);
+        assert_eq!(effects.shake(), [0.0; 2], "it is over");
     }
 }

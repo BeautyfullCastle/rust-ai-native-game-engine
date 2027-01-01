@@ -33,6 +33,7 @@ use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
 use crate::clipboard::{self, Clipboard, Edit};
 use crate::effects::{Burst, Popup};
+use crate::shake::{shaken, shaken3, Shake};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::frame_limit::{FrameClock, FrameLimit};
 use crate::overlay::{Overlay, TextPass};
@@ -838,6 +839,14 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Shakes the picture with the [`Shake`] that `shake_of` makes of an event of the game:
+    /// `|hit| Some(Shake::new(0.3))`. It follows the prediction and the pause like [`App::on_event_burst`]. A view can also
+    /// start one itself with [`crate::ViewContext::shake`], for example when only one of the players should see it.
+    pub fn on_event_shake(mut self, shake_of: impl Fn(&G::Event) -> Option<Shake> + 'static) -> Self {
+        self.views.on_event_shake(shake_of);
+        self
+    }
+
     /// Gives an offline run save slots for `game`, a stable id of 1 to 64 letters, digits, `-` or `_`
     /// (it names the folder: `%LOCALAPPDATA%\orrery\games\<game>\saves` on Windows, see
     /// [`SaveStore::default_dir`]), and `version`, a number of yours that you raise when old saves no longer fit
@@ -1441,6 +1450,8 @@ struct Display2 {
     list: RenderList,
     images: Images,
     camera: Camera,
+    /// `camera` without the shake of the picture, for the mouse: a shake must not move the aim.
+    steady: Camera,
     delay: CameraDelay<2>,
     renderer: Option<WindowRenderer<Wgpu>>,
     /// Draws the text of the overlay over the picture; made with the renderer.
@@ -1458,6 +1469,7 @@ impl Display2 {
             list: RenderList::new(),
             images,
             camera: Camera::new([0.0, 0.0], 1.0),
+            steady: Camera::new([0.0, 0.0], 1.0),
             delay: CameraDelay::default(),
             renderer: None,
             text: None,
@@ -1477,6 +1489,8 @@ struct Display3 {
     scene: Option<ModelScene>,
     scene_failed: bool,
     camera: Option<Camera3D>,
+    /// See [`Display2::steady`].
+    steady: Option<Camera3D>,
     delay: CameraDelay<3>,
     renderer: Option<WindowRenderer3D<Wgpu>>,
     text: Option<TextPass>,
@@ -1495,6 +1509,7 @@ impl Display3 {
             scene: None,
             scene_failed: false,
             camera: None,
+            steady: None,
             delay: CameraDelay::default(),
             renderer: None,
             text: None,
@@ -1640,7 +1655,8 @@ impl Display {
         match self {
             Display::D2(d) => {
                 let [width, height] = overlay.screen_size();
-                d.camera = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32), &mut d.delay);
+                d.steady = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32), &mut d.delay);
+                d.camera = shaken(d.steady, overlay.shake());
                 for name in d.images.new_missing(&d.list) {
                     eprintln!("no image {name:?}: register it with App::image_file or App::image_bytes. A magenta rectangle is drawn");
                 }
@@ -1651,7 +1667,9 @@ impl Display {
                 true
             }
             Display::D3(d) => {
-                let camera = fill_draw_list3(&d.view, &d.world, frame, &mut d.items, &mut d.list, &mut d.models, &mut d.delay);
+                let steady = fill_draw_list3(&d.view, &d.world, frame, &mut d.items, &mut d.list, &mut d.models, &mut d.delay);
+                let camera = shaken3(steady, overlay.shake());
+                d.steady = Some(steady);
                 overlay.add_to_list3(&mut d.list);
                 d.camera = Some(camera);
                 if d.renderer.is_none() {
@@ -1706,11 +1724,11 @@ impl Display {
         }
     }
 
-    /// The camera of the last picture.
+    /// The camera of the last picture, for the mouse: without its shake.
     fn eye(&self) -> Option<Eye> {
         match self {
-            Display::D2(d) => Some(Eye::D2(d.camera)),
-            Display::D3(d) => d.camera.map(Eye::D3),
+            Display::D2(d) => Some(Eye::D2(d.steady)),
+            Display::D3(d) => d.steady.map(Eye::D3),
         }
     }
 
@@ -2536,6 +2554,42 @@ mod tests {
     fn a_notch_of_the_wheel_is_a_line_or_its_pixels() {
         assert_eq!(notches(MouseScrollDelta::LineDelta(3.0, -1.0), 2.0), -1.0, "only up and down count");
         assert_eq!(notches(MouseScrollDelta::PixelDelta((0.0, 120.0).into()), 1.5), 2.0);
+    }
+
+    #[test]
+    fn a_shake_moves_the_picture_and_not_what_the_mouse_points_at() {
+        struct Still;
+        impl orr_view::Extractor for Still {
+            fn extract(&self, _frame: FrameView<'_>, _out: &mut Vec<orr_view::Extracted>) {}
+        }
+        impl View2D for Still {
+            fn camera(&self, _frame: FrameView<'_>) -> Camera {
+                Camera::new([2.0, 1.0], 5.0)
+            }
+        }
+        struct Still3;
+        impl orr_view::Extractor3 for Still3 {
+            fn extract(&self, _frame: FrameView<'_>, _out: &mut Vec<orr_view::Extracted3>) {}
+        }
+        impl View3D for Still3 {}
+
+        let frame = orr_ecs::Frame::new(orr_ecs::ComponentRegistryBuilder::new().build());
+        let frame = FrameView::of(&frame);
+        let mut overlay = Overlay::default();
+        overlay.set_shake([0.5, -0.25]);
+
+        let mut flat = Display::D2(Box::new(Display2::new(Rc::new(Still), Images::default())));
+        flat.draw(frame, &overlay); // there is no renderer, but the cameras are set
+        let Display::D2(d) = &flat else { unreachable!() };
+        assert_eq!(d.camera.center, [2.5, 0.75]);
+        assert!(matches!(flat.eye(), Some(Eye::D2(eye)) if eye.center == [2.0, 1.0]));
+
+        let mut space = Display::D3(Box::new(Display3::new(Rc::new(Still3))));
+        space.draw(frame, &overlay);
+        let steady = crate::view3d::default_orbit().camera();
+        let Display::D3(d) = &space else { unreachable!() };
+        assert!(d.camera.is_some_and(|camera| camera.eye == steady.eye && camera.target != steady.target));
+        assert!(matches!(space.eye(), Some(Eye::D3(eye)) if eye == steady));
     }
 
     #[test]
