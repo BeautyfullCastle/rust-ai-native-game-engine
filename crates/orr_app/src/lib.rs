@@ -15,6 +15,7 @@
 mod app;
 mod audio;
 mod audio_settings;
+mod camera_delay;
 mod capture;
 mod cli;
 mod clicks;

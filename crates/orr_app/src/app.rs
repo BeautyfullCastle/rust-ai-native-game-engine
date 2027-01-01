@@ -28,6 +28,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Icon, Window, WindowId};
 
+use crate::camera_delay::CameraDelay;
 use crate::capture::{Capture, Wanted};
 use crate::cli::{Args, RunMode, USAGE};
 use crate::clipboard::{self, Clipboard, Edit};
@@ -1440,6 +1441,7 @@ struct Display2 {
     list: RenderList,
     images: Images,
     camera: Camera,
+    delay: CameraDelay<2>,
     renderer: Option<WindowRenderer<Wgpu>>,
     /// Draws the text of the overlay over the picture; made with the renderer.
     text: Option<TextPass>,
@@ -1456,6 +1458,7 @@ impl Display2 {
             list: RenderList::new(),
             images,
             camera: Camera::new([0.0, 0.0], 1.0),
+            delay: CameraDelay::default(),
             renderer: None,
             text: None,
         }
@@ -1474,6 +1477,7 @@ struct Display3 {
     scene: Option<ModelScene>,
     scene_failed: bool,
     camera: Option<Camera3D>,
+    delay: CameraDelay<3>,
     renderer: Option<WindowRenderer3D<Wgpu>>,
     text: Option<TextPass>,
 }
@@ -1491,6 +1495,7 @@ impl Display3 {
             scene: None,
             scene_failed: false,
             camera: None,
+            delay: CameraDelay::default(),
             renderer: None,
             text: None,
         }
@@ -1572,8 +1577,14 @@ impl Display {
     /// A jump of the timeline: the entities show their new place at once.
     fn reset(&mut self) {
         match self {
-            Display::D2(d) => d.world.reset(),
-            Display::D3(d) => d.world.reset(),
+            Display::D2(d) => {
+                d.world.reset();
+                d.delay.reset();
+            }
+            Display::D3(d) => {
+                d.world.reset();
+                d.delay.reset();
+            }
         }
     }
 
@@ -1589,6 +1600,21 @@ impl Display {
                 d.world.update_from_bridge(dt, update);
                 drop(d.world.take_lifecycle());
             }
+        }
+        // The view world starts anew too.
+        if update.resync.is_some() || update.events.iter().any(|event| matches!(event, BridgeEvent::ViewResynced(_))) {
+            match self {
+                Display::D2(d) => d.delay.reset(),
+                Display::D3(d) => d.delay.reset(),
+            }
+        }
+    }
+
+    /// How far the next picture is after the last one: a late camera moves only as long as the game does.
+    fn set_game_seconds(&mut self, seconds: f32) {
+        match self {
+            Display::D2(d) => d.delay.seconds = seconds,
+            Display::D3(d) => d.delay.seconds = seconds,
         }
     }
 
@@ -1614,7 +1640,7 @@ impl Display {
         match self {
             Display::D2(d) => {
                 let [width, height] = overlay.screen_size();
-                d.camera = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32));
+                d.camera = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32), &mut d.delay);
                 for name in d.images.new_missing(&d.list) {
                     eprintln!("no image {name:?}: register it with App::image_file or App::image_bytes. A magenta rectangle is drawn");
                 }
@@ -1625,7 +1651,7 @@ impl Display {
                 true
             }
             Display::D3(d) => {
-                let camera = fill_draw_list3(&d.view, &d.world, frame, &mut d.items, &mut d.list, &mut d.models);
+                let camera = fill_draw_list3(&d.view, &d.world, frame, &mut d.items, &mut d.list, &mut d.models, &mut d.delay);
                 overlay.add_to_list3(&mut d.list);
                 d.camera = Some(camera);
                 if d.renderer.is_none() {
@@ -2078,11 +2104,13 @@ impl<G: Game> Runner<G> {
         // The picture of a replay that stopped is the one of the tick in the title, not on the way to it.
         let dt = if wound { 1.0 / self.bridge.tick_rate().max(1) as f32 } else { self.pacer.view_dt(advance, real.as_secs_f32(), self.bridge.tick_rate()) };
         self.display.advance(dt, &update);
-        self.views.set_game_seconds(match advance {
+        let game_seconds = match advance {
             Advance::Steps(n) => n as f32 / self.bridge.tick_rate().max(1) as f32,
             Advance::Frozen => 0.0, // the pictures after the last tick of `--ticks` all show that tick
             Advance::Paused | Advance::Realtime => dt,
-        });
+        };
+        self.views.set_game_seconds(game_seconds);
+        self.display.set_game_seconds(game_seconds);
 
         let screen = self.screen_size();
         self.views.set_screen_size(screen);
