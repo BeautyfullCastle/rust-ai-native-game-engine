@@ -75,6 +75,7 @@ pub struct Overlay {
     rects: Vec<RectItem>,
     panels: Vec<(ScreenRect, [f32; 4])>,
     dots: Vec<Dot>,
+    shake: [f32; 2],
     /// The characters without a glyph that were drawn so far (kept when the frame is cleared).
     missing: BTreeSet<char>,
     /// The font of the run, or `None` for the 5x7 bitmap font. Kept when the frame is cleared.
@@ -305,6 +306,16 @@ impl Overlay {
         self.dots.extend(dots);
     }
 
+    /// How far this frame shows the picture beside its place (see [`crate::Shake`]): to the right and up, in units of the
+    /// world. `[0.0, 0.0]` when nothing shakes.
+    pub fn shake(&self) -> [f32; 2] {
+        self.shake
+    }
+
+    pub(crate) fn set_shake(&mut self, shake: [f32; 2]) {
+        self.shake = shake;
+    }
+
     pub fn is_empty(&self) -> bool {
         self.dots.is_empty() && self.texts.is_empty() && self.labels.is_empty() && self.panels.is_empty() && self.lines.is_empty() && self.rects.is_empty()
     }
@@ -316,6 +327,7 @@ impl Overlay {
         self.rects.clear();
         self.panels.clear();
         self.dots.clear();
+        self.shake = [0.0; 2];
     }
 
     /// Adds the world items to the 2D draw list of the scene (after its own items).

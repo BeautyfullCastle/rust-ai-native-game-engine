@@ -109,6 +109,7 @@ Restart (`R` on the pause screen) only works in a game you play alone. For a net
 - `.on_event_burst(..)` in `main` makes the dots that fly apart where something was picked up. `Burst` has their `count`, `size`,
   `speed`, `seconds`, `push` and `gravity`. The event says where it happened, so give your own events a place too.
 - `.on_event_popup(|picked: &Picked| Some(..))` with `Popup::flat([x, y], color, "+1")` does the same with a text that rises and fades.
+- `.on_event_shake(|_: &Hit| Some(Shake::new(0.3)))` shakes the picture for a moment at an event of your own, such as a hit.
 - `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
   `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
   the `theme` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.

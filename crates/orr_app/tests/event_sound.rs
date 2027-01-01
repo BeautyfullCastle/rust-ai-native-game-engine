@@ -1,4 +1,4 @@
-//! Event sounds (`Views::on_event_sound`) bursts (`Views::on_event_burst`) and popups (`Views::on_event_popup`), the audio controls of `ctx.audio()` and WAV clips, against the
+//! Event sounds (`Views::on_event_sound`) bursts (`Views::on_event_burst`), popups (`Views::on_event_popup`) and shakes (`Views::on_event_shake`), the audio controls of `ctx.audio()` and WAV clips, against the
 //! real mixer. The rollback test runs two prediction sessions on a delayed loopback link, as
 //! `tests/views.rs` does, so the bridge itself delivers `Predicted`, `Verified` and `Canceled`.
 #![allow(clippy::float_arithmetic)]
@@ -405,6 +405,55 @@ fn a_view_starts_a_burst_too_and_a_pause_holds_it() {
     views.set_game_seconds(0.1);
     send(&mut views, &mut bridge, vec![]);
     assert!(views.overlay().dots().is_empty());
+}
+
+// ---- a shaking picture ----
+
+fn views_with_shakes() -> Views<Burst> {
+    let mut views = Views::<Burst>::new();
+    views.on_event_shake(|_: &Flash| Some(app::Shake::new(0.5).seconds(5.0)));
+    views
+}
+
+#[test]
+fn the_picture_shakes_at_a_guess_and_stands_still_when_it_was_wrong() {
+    let mut views = views_with_shakes();
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![(key(0), EventStatus::Predicted(flash(0)))]);
+    send(&mut views, &mut bridge, vec![]);
+    let [x, y] = views.overlay().shake();
+    assert!(x.hypot(y) > 0.0 && x.hypot(y) <= 0.5);
+    send(&mut views, &mut bridge, vec![(key(0), EventStatus::Canceled)]);
+    assert_eq!(views.overlay().shake(), [0.0; 2]);
+
+    send(&mut views, &mut bridge, vec![(key(1), EventStatus::Predicted(flash(1)))]);
+    send(&mut views, &mut bridge, vec![(key(1), EventStatus::Verified(flash(1)))]);
+    let shown = views.overlay().shake();
+    assert_ne!(shown, [0.0; 2], "a confirmed one goes on");
+    views.set_game_seconds(0.0);
+    send(&mut views, &mut bridge, vec![(key(1), EventStatus::Canceled)]);
+    assert_eq!(views.overlay().shake(), shown, "it stands still in a pause");
+
+    views.session_replaced();
+    send(&mut views, &mut offline_bridge(), vec![]);
+    assert_eq!(views.overlay().shake(), [0.0; 2]);
+}
+
+#[test]
+fn a_view_shakes_the_picture_too() {
+    struct Start;
+    impl SceneView<Burst> for Start {
+        fn on_start(&mut self, ctx: &mut ViewContext<'_, Burst>) {
+            ctx.shake(app::Shake::new(0.5));
+        }
+    }
+    let mut views = Views::<Burst>::new();
+    views.scene_view(Start);
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![]);
+    assert_eq!(views.overlay().shake(), [0.0; 2], "it starts at its place");
+    send(&mut views, &mut bridge, vec![]);
+    assert_ne!(views.overlay().shake(), [0.0; 2]);
 }
 
 // ---- rising texts ----
