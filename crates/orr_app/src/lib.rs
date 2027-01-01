@@ -31,6 +31,7 @@ mod erp;
 #[cfg(all(test, feature = "erp"))]
 mod erp_tests;
 mod finder;
+mod flash;
 mod font;
 mod frame_limit;
 mod gamepad;
@@ -83,6 +84,7 @@ pub use input::{Device, InputContext, KeyLayout, Stick};
 pub use key_menu::{button_label, key_label, mouse_label, KeyRow, KeyWords};
 pub use dial::WheelDial;
 pub use effects::{Burst, Dot, Popup};
+pub use flash::Flash;
 pub use shake::Shake;
 pub use lobby::JoinWords;
 pub use start_menu::StartWords;

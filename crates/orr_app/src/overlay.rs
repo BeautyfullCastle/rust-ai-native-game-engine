@@ -91,6 +91,7 @@ pub struct Overlay {
     pictures: Vec<PictureBox>,
     dots: Vec<Dot>,
     shake: [f32; 2],
+    flash: [f32; 4],
     /// The characters without a glyph that were drawn so far (kept when the frame is cleared).
     missing: BTreeSet<char>,
     /// The font of the run, or `None` for the 5x7 bitmap font. Kept when the frame is cleared.
@@ -365,8 +366,18 @@ impl Overlay {
         self.shake = shake;
     }
 
+    /// The color that lies over the world in this frame (see [`crate::Flash`]), under the panels. The last number is its
+    /// opacity: 0 when nothing flashes.
+    pub fn flash(&self) -> [f32; 4] {
+        self.flash
+    }
+
+    pub(crate) fn set_flash(&mut self, flash: [f32; 4]) {
+        self.flash = flash;
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.dots.is_empty() && self.texts.is_empty() && self.labels.is_empty() && self.panels.is_empty() && self.pictures.is_empty() && self.lines.is_empty() && self.rects.is_empty()
+        self.flash[3] == 0.0 && self.dots.is_empty() && self.texts.is_empty() && self.labels.is_empty() && self.panels.is_empty() && self.pictures.is_empty() && self.lines.is_empty() && self.rects.is_empty()
     }
 
     pub(crate) fn clear(&mut self) {
@@ -378,6 +389,7 @@ impl Overlay {
         self.pictures.clear();
         self.dots.clear();
         self.shake = [0.0; 2];
+        self.flash = [0.0; 4];
     }
 
     /// Adds the world items to the 2D draw list of the scene (after its own items).
@@ -412,13 +424,17 @@ impl Overlay {
         }
     }
 
-    /// Adds the panels and the pictures to a draw list in the order of the calls, with the camera of [`fill_text_list`].
+    /// Adds the flash, then the panels and the pictures to a draw list in the order of the calls, with the camera of [`fill_text_list`].
     /// `images` gives a picture without a height the one of its image.
     fn fill_panel_list(&self, list: &mut RenderList, size: (u32, u32), images: &ImageSet) {
         let place = |rect: &ScreenRect, height: f32| {
             let half = [rect.w * 0.5, height * 0.5];
             ([rect.x + half[0], size.1 as f32 - rect.y - half[1]], half)
         };
+        if self.flash[3] > 0.0 {
+            let (center, half) = place(&ScreenRect::new(0.0, 0.0, size.0 as f32, size.1 as f32), size.1 as f32);
+            list.quad(center, half, 0.0, self.flash);
+        }
         let mut pictures = self.pictures.iter().peekable();
         for under in 0..=self.panels.len() {
             while let Some(item) = pictures.next_if(|item| item.above == under) {
@@ -451,7 +467,7 @@ fn fill_text_list(texts: &[TextItem], list: &mut RenderList, size: (u32, u32)) {
     }
 }
 
-/// Draws the labels, the panels, the pictures and the text of an [`Overlay`] over a picture that is already drawn.
+/// Draws the labels, the flash, the panels, the pictures and the text of an [`Overlay`] over a picture that is already drawn.
 pub(crate) struct TextPass {
     renderer: Renderer<Wgpu>,
     list: RenderList,
@@ -475,7 +491,7 @@ impl TextPass {
         }
     }
 
-    /// Draws the labels of the world that `eye` sees, then the panels and the pictures, then the text of
+    /// Draws the labels of the world that `eye` sees, then the flash, the panels and the pictures, then the text of
     /// `overlay` into `view` (`size` pixels) and keeps what is there.
     pub(crate) fn draw(&mut self, view: &<Wgpu as Rhi>::TextureView, size: (u32, u32), overlay: &Overlay, eye: &Eye) {
         self.list.clear();
@@ -647,6 +663,42 @@ mod tests {
             assert_eq!(at(23, 20), [255; 3], "the text is over the picture");
         }
         assert_eq!(text.uploaded.len(), 1);
+    }
+
+    #[test]
+    fn a_flash_covers_the_whole_world_of_a_2d_and_a_3d_run_and_nothing_of_the_window() {
+        let Ok(rhi) = Wgpu::headless(orr_render::orr_rhi::WgpuOptions::default()) else {
+            eprintln!("no GPU adapter: the flash check is skipped");
+            return;
+        };
+        let format = TextureFormat::Rgba8UnormSrgb;
+        let size = (120, 80);
+        let mut overlay = Overlay::default();
+        overlay.set_flash([0.0, 0.0, 1.0, 1.0]);
+        assert!(!overlay.is_empty());
+        overlay.label([0.0; 2], 14.0, WHITE, "HH");
+        overlay.panel(ScreenRect::new(0.0, 0.0, 30.0, 30.0), [1.0, 0.0, 0.0, 1.0]);
+        overlay.text([2.0, 2.0], 14.0, WHITE, "H");
+        let mut text = TextPass::new(rhi.clone(), format, ImageSet::default());
+        let mut flat = Renderer::new(rhi.clone(), format);
+        let mut space = orr_render::Renderer3D::with_settings(rhi, format, crate::Quality::Low.settings());
+        let (eye, eye3) = (orr_render::Camera::new([0.0; 2], 1.0), orr_render::Camera3D::perspective([0.0, 0.0, 5.0], [0.0; 3], 60.0));
+        let mut world = RenderList::new();
+        world.quad([0.0; 2], [9.0; 2], 0.0, [0.0, 1.0, 0.0, 1.0]);
+        let mut both = |overlay: &Overlay| {
+            let flat = crate::shot::render_rgba(&mut flat, &mut text, overlay, &world, &eye, size);
+            [flat, crate::shot::render_rgba3(&mut space, &mut text, overlay, &RenderList3D::new(), &eye3, size)]
+        };
+        for pixels in both(&overlay) {
+            let at = |x: usize, y: usize| <[u8; 3]>::try_from(&pixels[(y * 120 + x) * 4..][..3]).unwrap();
+            assert!((0..80).flat_map(|y| (0..120).map(move |x| (x, y))).filter(|(x, y)| *x >= 30 || *y >= 30).all(|(x, y)| at(x, y) == [0, 0, 255]), "the world and its label");
+            assert_eq!((at(25, 25), at(3, 10)), ([255, 0, 0], [255; 3]), "the panel and the text are over it");
+        }
+        overlay.clear();
+        assert!(overlay.is_empty());
+        overlay.set_flash([0.0, 0.0, 1.0, 0.5]);
+        let [flat, _] = both(&overlay);
+        assert!(flat.chunks(4).all(|p| p[1] > 100 && p[2] > 100), "the world is seen through half of it");
     }
 
     #[test]

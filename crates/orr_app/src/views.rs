@@ -21,6 +21,7 @@ use orr_view::{RenderItem, RenderItem3, Transform2, Transform3};
 use crate::audio::{Audio, SoundHandle, SoundOut};
 use crate::audio_settings::AudioFile;
 use crate::effects::{Burst, Effect, Effects, Popup};
+use crate::flash::Flash;
 use crate::shake::Shake;
 use crate::font::FontHandle;
 use crate::frame_limit::FrameLimit;
@@ -270,6 +271,12 @@ impl<'a, G: Game> ViewContext<'a, G> {
     /// the game use [`crate::App::on_event_shake`].
     pub fn shake(&mut self, shake: Shake) {
         self.effects.start(None, shake, 0.0);
+    }
+
+    /// Lays a color over the world that fades (see [`Flash`]). Call it once for each flash, as with
+    /// [`ViewContext::burst`]. For the events of the game use [`crate::App::on_event_flash`].
+    pub fn flash(&mut self, flash: Flash) {
+        self.effects.start(None, flash, 0.0);
     }
 
     /// Sends a one-off command to the simulation (same as [`Bridge::send_command`]).
@@ -575,7 +582,7 @@ pub struct Views<G: Game> {
     replaced: bool,
     sounds: EventSounds<G>,
     effects: Effects,
-    /// See [`Views::on_event_burst`], [`Views::on_event_popup`] and [`Views::on_event_shake`].
+    /// See [`Views::on_event_burst`], [`Views::on_event_popup`], [`Views::on_event_shake`] and [`Views::on_event_flash`].
     event_effects: Vec<EventEffect<G>>,
     checkpoints: Vec<Checkpoint<G>>,
     /// The label of the autosave now (see [`Views::autosave`]).
@@ -761,7 +768,7 @@ impl<G: Game> Views<G> {
         self.frame_time = Duration::try_from_secs_f32(seconds).unwrap_or_default();
     }
 
-    /// How far the effects ([`Burst`], [`Popup`], [`Shake`]) go on in each of the next [`Views::dispatch`] calls. [`crate::App`] sets it
+    /// How far the effects ([`Burst`], [`Popup`], [`Shake`], [`Flash`]) go on in each of the next [`Views::dispatch`] calls. [`crate::App`] sets it
     /// every frame, to 0 while the game stands still; without this call it is a 60th of a second.
     pub fn set_game_seconds(&mut self, seconds: f32) {
         self.game_seconds = seconds.max(0.0);
@@ -851,6 +858,12 @@ impl<G: Game> Views<G> {
     /// [`Views::on_event_burst`].
     pub fn on_event_shake(&mut self, shake_of: impl Fn(&G::Event) -> Option<Shake> + 'static) {
         self.event_effects.push(Box::new(move |event| shake_of(event).map(Effect::Shake)));
+    }
+
+    /// Lays the [`Flash`] that `flash_of` makes of an event over the world. It follows rollbacks like
+    /// [`Views::on_event_burst`].
+    pub fn on_event_flash(&mut self, flash_of: impl Fn(&G::Event) -> Option<Flash> + 'static) {
+        self.event_effects.push(Box::new(move |event| flash_of(event).map(Effect::Flash)));
     }
 
     /// Saves to `slot` with the label `label_of` says, whenever a verified event gets `Some`. Needs
@@ -1121,6 +1134,7 @@ impl<G: Game> Views<G> {
         drop(ctx);
         overlay.show_dots(effects.dots());
         overlay.set_shake(effects.shake());
+        overlay.set_flash(effects.flash());
         let scale = overlay.ui_scale();
         for label in effects.labels() {
             overlay.label3(label.at, label.size * scale, label.color, &label.text);

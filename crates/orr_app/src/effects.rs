@@ -1,5 +1,5 @@
-//! Bursts of small dots that fly apart, texts that rise and a picture that shakes, all for a moment: the answer of the
-//! picture to a hit, a pick-up, a landing.
+//! Bursts of small dots that fly apart, texts that rise, a picture that shakes and a color over the window, all for a
+//! moment: the answer of the picture to a hit, a pick-up, a landing.
 //!
 //! Only the views have them. The simulation never sees them, so they change no checksum, save or recording. A dot
 //! is not stored: its place follows from the burst, its number and the age of the burst, so a burst costs the same
@@ -10,6 +10,7 @@
 
 use orr_bridge::EventKey;
 
+use crate::flash::{self, Flash};
 use crate::overlay::LabelItem;
 use crate::shake::{self, Shake};
 
@@ -21,6 +22,8 @@ const MAX_LIVE_DOTS: u32 = 2048;
 const MAX_LIVE_POPUPS: usize = 128;
 /// The most shakes at a time. The oldest ones go first.
 const MAX_LIVE_SHAKES: usize = 32;
+/// The most flashes at a time. The oldest ones go first.
+const MAX_LIVE_FLASHES: usize = 32;
 /// The longest time an effect lasts, in seconds.
 pub(crate) const MAX_SECONDS: f32 = 10.0;
 
@@ -220,6 +223,7 @@ pub(crate) enum Effect {
     Burst(Burst),
     Popup(Popup),
     Shake(Shake),
+    Flash(Flash),
 }
 
 impl Effect {
@@ -228,6 +232,7 @@ impl Effect {
             Effect::Burst(burst) => burst.shows(),
             Effect::Popup(popup) => popup.shows(),
             Effect::Shake(shake) => shake.shows(),
+            Effect::Flash(flash) => flash.shows(),
         }
     }
 
@@ -236,6 +241,7 @@ impl Effect {
             Effect::Burst(burst) => burst.seconds,
             Effect::Popup(popup) => popup.seconds,
             Effect::Shake(shake) => shake.seconds,
+            Effect::Flash(flash) => flash.seconds,
         }
     }
 }
@@ -255,6 +261,12 @@ impl From<Popup> for Effect {
 impl From<Shake> for Effect {
     fn from(shake: Shake) -> Self {
         Effect::Shake(shake)
+    }
+}
+
+impl From<Flash> for Effect {
+    fn from(flash: Flash) -> Self {
+        Effect::Flash(flash)
     }
 }
 
@@ -283,12 +295,13 @@ impl Effects {
         }
         self.live.push(Live { guess, effect, seed: self.started, age });
         self.started = self.started.wrapping_add(1);
-        let (mut dots, mut popups, mut shakes) = (0, 0, 0);
+        let (mut dots, mut popups, mut shakes, mut flashes) = (0, 0, 0, 0);
         for live in &self.live {
             match &live.effect {
                 Effect::Burst(burst) => dots += burst.count,
                 Effect::Popup(_) => popups += 1,
                 Effect::Shake(_) => shakes += 1,
+                Effect::Flash(_) => flashes += 1,
             }
         }
         // The oldest ones of the kind that is over its limit make room.
@@ -297,6 +310,7 @@ impl Effects {
                 Effect::Burst(burst) if dots > MAX_LIVE_DOTS => dots -= burst.count,
                 Effect::Popup(_) if popups > MAX_LIVE_POPUPS => popups -= 1,
                 Effect::Shake(_) if shakes > MAX_LIVE_SHAKES => shakes -= 1,
+                Effect::Flash(_) if flashes > MAX_LIVE_FLASHES => flashes -= 1,
                 _ => return true,
             }
             false
@@ -350,6 +364,14 @@ impl Effects {
     pub(crate) fn shake(&self) -> [f32; 2] {
         shake::sum(self.live.iter().filter_map(|live| match &live.effect {
             Effect::Shake(shake) => Some((shake, live.seed, live.age)),
+            _ => None,
+        }))
+    }
+
+    /// The color over the world. Its opacity is 0 when nothing flashes.
+    pub(crate) fn flash(&self) -> [f32; 4] {
+        flash::blend(self.live.iter().filter_map(|live| match &live.effect {
+            Effect::Flash(flash) => Some((flash, live.age)),
             _ => None,
         }))
     }
@@ -493,5 +515,26 @@ mod tests {
         assert_ne!(effects.shake(), [0.0; 2]);
         effects.advance(0.25);
         assert_eq!(effects.shake(), [0.0; 2], "it is over");
+    }
+
+    #[test]
+    fn a_flash_that_cannot_be_shown_is_left_out_and_flashes_push_out_only_flashes() {
+        let mut effects = Effects::default();
+        let good = Flash::new([1.0; 4]);
+        for bad in [Flash::new([1.0, 1.0, 1.0, 0.0]), Flash::new([f32::NAN, 0.0, 0.0, 1.0]), good.seconds(0.0), good.seconds(f32::NAN)] {
+            effects.start(None, bad, 0.0);
+        }
+        assert!(effects.live.is_empty());
+
+        effects.start(None, Shake::new(1.0), 0.0);
+        for _ in 0..MAX_LIVE_FLASHES + 5 {
+            effects.start(None, good.seconds(1.0), 0.0);
+        }
+        assert_eq!(effects.live.len(), MAX_LIVE_FLASHES + 1);
+        assert_eq!(effects.flash(), [1.0; 4]);
+        effects.advance(0.5);
+        assert_eq!(effects.flash()[3], 0.5);
+        effects.advance(0.5);
+        assert_eq!(effects.flash(), [0.0; 4], "it is over");
     }
 }

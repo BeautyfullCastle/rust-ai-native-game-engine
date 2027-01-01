@@ -1,4 +1,4 @@
-//! Event sounds (`Views::on_event_sound`) bursts (`Views::on_event_burst`), popups (`Views::on_event_popup`) and shakes (`Views::on_event_shake`), the audio controls of `ctx.audio()` and WAV clips, against the
+//! Event sounds (`Views::on_event_sound`) bursts (`Views::on_event_burst`), popups (`Views::on_event_popup`), shakes (`Views::on_event_shake`) and flashes (`Views::on_event_flash`), the audio controls of `ctx.audio()` and WAV clips, against the
 //! real mixer. The rollback test runs two prediction sessions on a delayed loopback link, as
 //! `tests/views.rs` does, so the bridge itself delivers `Predicted`, `Verified` and `Canceled`.
 #![allow(clippy::float_arithmetic)]
@@ -454,6 +454,51 @@ fn a_view_shakes_the_picture_too() {
     assert_eq!(views.overlay().shake(), [0.0; 2], "it starts at its place");
     send(&mut views, &mut bridge, vec![]);
     assert_ne!(views.overlay().shake(), [0.0; 2]);
+}
+
+// ---- a color over the world ----
+
+#[test]
+fn a_color_lies_over_the_world_at_a_guess_and_goes_when_it_was_wrong() {
+    let mut views = Views::<Burst>::new();
+    views.on_event_flash(|flash: &Flash| (flash.owner < 9).then(|| app::Flash::new([1.0, 0.0, 0.0, 0.5]).seconds(5.0)));
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![(key(9), EventStatus::Verified(flash(9)))]);
+    assert_eq!(views.overlay().flash(), [0.0; 4], "this event has none");
+    send(&mut views, &mut bridge, vec![(key(0), EventStatus::Predicted(flash(0)))]);
+    let [red, _, _, opacity] = views.overlay().flash();
+    assert!(red == 1.0 && opacity > 0.4 && opacity <= 0.5);
+    send(&mut views, &mut bridge, vec![(key(0), EventStatus::Canceled)]);
+    assert_eq!(views.overlay().flash(), [0.0; 4]);
+
+    send(&mut views, &mut bridge, vec![(key(1), EventStatus::Predicted(flash(1)))]);
+    send(&mut views, &mut bridge, vec![(key(1), EventStatus::Verified(flash(1)))]);
+    let shown = views.overlay().flash();
+    assert!(shown[3] > 0.0, "a confirmed one goes on");
+    views.set_game_seconds(0.0);
+    send(&mut views, &mut bridge, vec![(key(1), EventStatus::Canceled)]);
+    assert_eq!(views.overlay().flash(), shown, "it stands still in a pause");
+
+    views.session_replaced();
+    send(&mut views, &mut offline_bridge(), vec![]);
+    assert_eq!(views.overlay().flash(), [0.0; 4]);
+}
+
+#[test]
+fn a_view_lays_a_color_over_the_world_too() {
+    struct Start;
+    impl SceneView<Burst> for Start {
+        fn on_start(&mut self, ctx: &mut ViewContext<'_, Burst>) {
+            ctx.flash(app::Flash::new([0.0, 0.0, 0.0, 1.0]));
+        }
+    }
+    let mut views = Views::<Burst>::new();
+    views.scene_view(Start);
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![]);
+    assert_eq!(views.overlay().flash(), [0.0, 0.0, 0.0, 1.0]);
+    send(&mut views, &mut bridge, vec![]);
+    assert!((0.0..1.0).contains(&views.overlay().flash()[3]));
 }
 
 // ---- rising texts ----
