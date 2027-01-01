@@ -132,8 +132,9 @@ Restart (`R` on the pause screen and after the last gem) only works in a game yo
 - `.on_event_flash(|_: &Hit| Some(Flash::new([0.9, 0.1, 0.1, 0.35])))` lays a color over the world that fades. Black with the
   opacity 1.0 shows a new level out of the dark.
 - `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
-  `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
-  the `theme` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.
+  `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. `.music(|frame| ..)` names the track, so a level can have
+  its own: add a second `.sound_file` and choose by `frame.level()`. One track goes over into the next in a second. For a game
+  without music delete the `theme`, `.music` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.
 - A save holds the whole level as it was, so a change of `scenes/level.scene.yaml` shows in a new game, not in an old save.
   Raise `SAVE_VERSION` in `src/main.rs` when you add or change a component: the game then refuses the old saves with a clear message.
   The saves are in the folder `saves` next to `crash.txt` (see below). A networked game has none.

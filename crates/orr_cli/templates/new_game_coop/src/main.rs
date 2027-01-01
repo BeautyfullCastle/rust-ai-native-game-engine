@@ -290,11 +290,6 @@ impl Hud {
 }
 
 impl SceneView<Together> for Hud {
-    /// The music plays from the first picture on, also on the pause screen, until the window closes.
-    fn on_start(&mut self, ctx: &mut ViewContext<'_, Together>) {
-        ctx.audio().play_named_with("theme", 1.0, true); // full volume, in a loop
-    }
-
     /// Another game from the start menu: the screens of the last one are over.
     fn on_load(&mut self, _ctx: &mut ViewContext<'_, Together>) {
         self.screens.resume();
@@ -445,7 +440,7 @@ fn main() -> Result<(), orr_app::Error> {
         // The points it gave, rising from the same place.
         .on_event_popup(|picked: &Picked| Some(Popup::flat([fp_to_f32(picked.at.x), fp_to_f32(picked.at.y) + 0.3], SPARK, format!("+{}", picked.value))))
         .sound_file("theme", data_file("assets/theme.ogg"))
-        .sound_bus("theme", Bus::Music) // the MUSIC row of the sound settings
+        .music(|_frame| Some("theme")) // in a loop, also on the pause screen. Another name for another level: `frame.level()`
         .bus_volume(Bus::Music, 0.5) // until the players choose another volume
         .remember_audio("{{name}}") // the volumes, for the next run
         .title("{{name}}")

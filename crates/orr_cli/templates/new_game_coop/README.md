@@ -145,8 +145,9 @@ Give the whole folder to the player, who double-clicks the program. `orr pack --
   opacity 1.0 shows a new level out of the dark.
 - `NameTag` writes the name over each player. `ctx.draw().label([x, y], size, color, text)` puts a text over any place of the world.
 - `assets/theme.ogg` is the background music (CC0, free to use): replace it with your own WAV or Ogg Vorbis file, which plays in a loop.
-  `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. For a game without music delete `on_start` in `Hud`,
-  the `theme` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.
+  `.bus_volume(Bus::Music, ..)` in `src/main.rs` is how loud it starts. `.music(|frame| ..)` names the track, so a level can have
+  its own: add a second `.sound_file` and choose by `frame.level()`. One track goes over into the next in a second. For a game
+  without music delete the `theme`, `.music` and `Bus::Music` lines in `main` and the `MUSIC` row in `screens`.
 - When the game dies, `crash.txt` says why. It is in `%LOCALAPPDATA%\orrery\games\{{name}}` on Windows and in
   `~/.local/share/orrery/games/{{name}}` on Linux. `crash.orrp` beside it is the game that died:
   `--replay crash.orrp` plays it again up to the same tick, in the same version of the game. Ask your players for

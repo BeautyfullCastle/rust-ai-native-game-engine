@@ -212,7 +212,7 @@ fn the_music_starts_once_repeats_and_follows_its_volume() {
     let sound = Rc::new(RefCell::new(Counted { out, started: 0, stopped: 0 }));
     views.set_sound_out(sound.clone());
     views.sound("theme", orr_app::clip_from_ogg(include_bytes!("../templates/theme.ogg")).unwrap());
-    views.sound_bus("theme", Bus::Music);
+    views.music(|_frame| Some("theme")); // as in `main`
 
     show(&mut run, &mut views, 5, Move::default());
     assert!(sound.borrow_mut().loudest() > 0.05);

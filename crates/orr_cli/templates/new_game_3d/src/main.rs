@@ -167,11 +167,6 @@ impl View3D for Look {
 pub struct Hud(pub Screens);
 
 impl SceneView<Roll> for Hud {
-    /// The music plays from the first picture on, also on the pause screen, until the window closes.
-    fn on_start(&mut self, ctx: &mut ViewContext<'_, Roll>) {
-        ctx.audio().play_named_with("theme", 1.0, true); // full volume, in a loop
-    }
-
     fn on_update(&mut self, ctx: &mut ViewContext<'_, Roll>) {
         let Some(frame) = ctx.verified() else { return };
         let taken = frame.singleton::<Score>().gems;
@@ -289,7 +284,7 @@ fn main() -> Result<(), orr_app::Error> {
             Some(Burst::new(at, GEM).push([0.0, 3.0, 0.0]).gravity(9.8))
         })
         .sound_file("theme", data_file("assets/theme.ogg"))
-        .sound_bus("theme", Bus::Music) // the MUSIC row of the sound settings
+        .music(|_frame| Some("theme")) // in a loop, also on the pause screen. Another name for another level: `frame.level()`
         .bus_volume(Bus::Music, 0.5) // until the player chooses another volume
         .remember_audio("{{name}}") // the volumes, for the next run
         .title("{{name}}")

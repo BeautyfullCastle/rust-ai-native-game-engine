@@ -25,6 +25,7 @@ use crate::flash::Flash;
 use crate::shake::Shake;
 use crate::font::FontHandle;
 use crate::frame_limit::FrameLimit;
+use crate::music::Music;
 use crate::overlay::Overlay;
 use crate::player_file::Place;
 use crate::quality::Quality;
@@ -581,6 +582,7 @@ pub struct Views<G: Game> {
     /// `session_replaced` was called: the next frame of view calls starts with a resync.
     replaced: bool,
     sounds: EventSounds<G>,
+    music: Music,
     effects: Effects,
     /// See [`Views::on_event_burst`], [`Views::on_event_popup`], [`Views::on_event_shake`] and [`Views::on_event_flash`].
     event_effects: Vec<EventEffect<G>>,
@@ -723,7 +725,7 @@ impl<G: Game> Default for Views<G> {
 
 impl<G: Game> Views<G> {
     pub fn new() -> Self {
-        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: Wish::default(), menu: Wish::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), game_seconds: 1.0 / 60.0, replaced: false, sounds: EventSounds::new(), effects: Effects::default(), event_effects: Vec::new(), checkpoints: Vec::new(), autosave: None }
+        Self { layers: Vec::new(), scenes: Vec::new(), started: false, snapshot: None, waiting: Vec::new(), announced: BTreeMap::new(), announced_signals: BTreeMap::new(), overlay: Overlay::default(), audio: Audio::default(), audio_file: None, saves: SaveDesk::default(), quality: QualityState::default(), picture: PictureDesk::default(), restart: Wish::default(), menu: Wish::default(), connection_lost: false, frame_time: Duration::from_secs_f32(1.0 / 60.0), game_seconds: 1.0 / 60.0, replaced: false, sounds: EventSounds::new(), music: Music::default(), effects: Effects::default(), event_effects: Vec::new(), checkpoints: Vec::new(), autosave: None }
     }
 
     /// One view (made by `factory`) for every entity that has component `C`.
@@ -839,6 +841,12 @@ impl<G: Game> Views<G> {
     /// that were still unconfirmed. Several bindings may exist: each can start a sound.
     pub fn on_event_sound<S: Into<String>>(&mut self, name_of: impl Fn(&G::Event) -> Option<S> + 'static) {
         self.sounds.names.push(Box::new(move |event| name_of(event).map(Into::into)));
+    }
+
+    /// Chooses the music from the verified frame (see [`crate::App::music`]). [`Views::dispatch`] starts and changes it,
+    /// and the change goes on by the time of [`Views::set_frame_seconds`].
+    pub fn music<S: Into<String>>(&mut self, track_of: impl Fn(FrameView<'_>) -> Option<S> + 'static) {
+        self.music.choose(Box::new(move |frame| track_of(frame).map(Into::into)));
     }
 
     /// Shows the [`Burst`] that `burst_of` makes of an event. It follows rollbacks like [`Views::on_event_sound`]: a
@@ -958,6 +966,7 @@ impl<G: Game> Views<G> {
             eprintln!("the last autosave was not written: {error}");
         }
         self.session_replaced();
+        self.music.stop(&mut self.audio);
         self.saves.disable();
         self.game_paused(false);
         self.restart = Wish::default();
@@ -1000,7 +1009,7 @@ impl<G: Game> Views<G> {
 
     /// `false` when no view is registered, so the caller can skip the work of building poses.
     pub fn is_empty(&self) -> bool {
-        self.layers.is_empty() && self.scenes.is_empty() && self.sounds.names.is_empty() && self.event_effects.is_empty() && self.checkpoints.is_empty() && !self.saves.enabled()
+        self.layers.is_empty() && self.scenes.is_empty() && self.sounds.names.is_empty() && !self.music.is_chosen() && self.event_effects.is_empty() && self.checkpoints.is_empty() && !self.saves.enabled()
     }
 
     /// One frame of view callbacks, in this order:
@@ -1132,6 +1141,7 @@ impl<G: Game> Views<G> {
             }
         }
         drop(ctx);
+        self.music.update(snapshot.verified(), self.frame_time.as_secs_f32(), &mut audio);
         overlay.show_dots(effects.dots());
         overlay.set_shake(effects.shake());
         overlay.set_flash(effects.flash());

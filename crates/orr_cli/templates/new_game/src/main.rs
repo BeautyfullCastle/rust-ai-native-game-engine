@@ -167,11 +167,6 @@ impl View2D for Look {
 pub struct Hud(pub Screens);
 
 impl SceneView<Collect> for Hud {
-    /// The music plays from the first picture on, also on the pause screen, until the window closes.
-    fn on_start(&mut self, ctx: &mut ViewContext<'_, Collect>) {
-        ctx.audio().play_named_with("theme", 1.0, true); // full volume, in a loop
-    }
-
     fn on_update(&mut self, ctx: &mut ViewContext<'_, Collect>) {
         let Some(frame) = ctx.verified() else { return };
         let points: u32 = frame.iter::<Score>().map(|(_, score)| score.points).sum();
@@ -275,7 +270,7 @@ fn main() -> Result<(), orr_app::Error> {
         .on_event_sound(|_: &Picked| Some("pickup"))
         .on_event_burst(|picked: &Picked| Some(Burst::flat([fp_to_f32(picked.at.x), fp_to_f32(picked.at.y)], SPARK))) // dots that fly apart
         .sound_file("theme", data_file("assets/theme.ogg"))
-        .sound_bus("theme", Bus::Music) // the MUSIC row of the sound settings
+        .music(|_frame| Some("theme")) // in a loop, also on the pause screen. Another name for another level: `frame.level()`
         .bus_volume(Bus::Music, 0.5) // until the player chooses another volume
         .remember_audio("{{name}}") // the volumes, for the next run
         .title("{{name}}")

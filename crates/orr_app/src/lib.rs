@@ -46,6 +46,7 @@ mod look;
 mod models;
 mod mouse;
 mod mouse_menu;
+mod music;
 mod net;
 mod overlay;
 mod pace;
