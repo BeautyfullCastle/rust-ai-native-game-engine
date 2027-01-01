@@ -310,6 +310,16 @@ impl Audio {
         self.play(&clip)
     }
 
+    /// Starts the clip registered under `name` as music (see [`crate::App::music`]): in a loop at `part` of its own
+    /// volume, and in [`Bus::Music`] when no bus was named for it. Gives its own volume too.
+    pub(crate) fn play_music(&mut self, name: &str, part: f32) -> Option<(SoundHandle, f32)> {
+        let bus = self.named_bus.get(name).copied().unwrap_or(Bus::Music);
+        let clip = self.clips.get(name)?.clone();
+        let full = clip.amplitude();
+        let handle = self.play(&clip.bus(bus).volume(full * part).looped())?;
+        Some((handle, full))
+    }
+
     /// Sets the linear volume (0..=1) of a playing sound, over 20 ms. Does nothing when it ended.
     pub fn set_volume(&mut self, handle: SoundHandle, volume: f32) {
         if let Some(out) = self.out() {

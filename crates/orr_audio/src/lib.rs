@@ -187,6 +187,11 @@ impl Clip {
         self
     }
 
+    /// The linear amplitude that the clip plays at: of [`Clip::volume`], else of [`Clip::with_gain_milli`].
+    pub fn amplitude(&self) -> f32 {
+        if self.gain < 1.0 { self.gain } else { Decibels(self.authored_db).as_amplitude() }
+    }
+
     /// This clip played in a loop, from the first frame to the last and again, until it is
     /// stopped ([`EventAudio::stop`]). A looped sound never ends by itself.
     pub fn looped(mut self) -> Self {

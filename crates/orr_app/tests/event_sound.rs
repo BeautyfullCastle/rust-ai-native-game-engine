@@ -756,6 +756,101 @@ fn the_volumes_that_a_player_chose_are_heard_in_the_next_run() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// ---- the music that the state of the game chooses ----
+
+/// A game whose music is the name in `track`: `calm` is heard on the left side only and `fight` on the right.
+struct Tuned {
+    recorder: Rc<RefCell<Recorder>>,
+    views: Views<Burst>,
+    bridge: InProc<Burst, PlayHost<Burst>>,
+    track: Rc<RefCell<Option<&'static str>>>,
+}
+
+impl Tuned {
+    fn new() -> Self {
+        let (recorder, track) = (Recorder::new(), Rc::new(RefCell::new(Some("calm"))));
+        let mut views = Views::<Burst>::new();
+        views.set_sound_out(recorder.clone());
+        let side = |left, right| Clip::from_stereo(RATE, vec![[left, right]; 2205]).unwrap();
+        views.sound("calm", side(0.4, 0.0));
+        views.sound("fight", side(0.0, 0.8).volume(0.5));
+        let now = track.clone();
+        views.music(move |_frame| *now.borrow());
+        Self { recorder, views, bridge: offline_bridge(), track }
+    }
+
+    /// Plays `track` for `pictures` 60ths of a second. How loud the left and the right side are at the end.
+    fn play(&mut self, track: Option<&'static str>, pictures: usize) -> [f32; 2] {
+        *self.track.borrow_mut() = track;
+        let mut last = Vec::new();
+        for _ in 0..pictures {
+            send(&mut self.views, &mut self.bridge, vec![]);
+            last = render(&self.recorder, 735);
+        }
+        [0, 1].map(|side| last[last.len() - 100..].iter().skip(side).step_by(2).fold(0.0f32, |peak, v| peak.max(v.abs())))
+    }
+
+    #[track_caller]
+    fn hears(&mut self, track: Option<&'static str>, pictures: usize, expected: [f32; 2]) {
+        let heard = self.play(track, pictures);
+        assert!(heard.iter().zip(expected).all(|(heard, expected)| (heard - expected).abs() < 0.03), "heard {heard:?}, expected {expected:?}");
+    }
+
+    fn counts(&self) -> (usize, usize) {
+        (self.recorder.borrow().plays.len(), self.recorder.borrow().stops.len())
+    }
+}
+
+#[test]
+fn the_music_goes_over_into_the_track_that_the_game_names() {
+    let mut game = Tuned::new();
+    game.hears(Some("calm"), 3, [0.4, 0.0]); // at once: nothing played before
+    game.hears(Some("calm"), 200, [0.4, 0.0]); // again and again
+    assert_eq!(game.counts(), (1, 0));
+    // Half way both are heard, together as loud as one. The clip of the other one has a volume of its own.
+    game.hears(Some("fight"), 30, [0.283, 0.283]);
+    game.hears(Some("fight"), 40, [0.0, 0.4]);
+    assert_eq!(game.counts(), (2, 1));
+    // A game that changes its mind gets the old track back from where it is.
+    game.hears(Some("calm"), 30, [0.283, 0.283]);
+    game.hears(Some("fight"), 60, [0.0, 0.4]);
+    assert_eq!(game.counts(), (3, 2));
+    // A new session, as after a restart or a load, does not start the music again.
+    game.views.session_replaced();
+    game.hears(Some("fight"), 5, [0.0, 0.4]);
+    assert_eq!(game.counts(), (3, 2));
+    game.hears(None, 30, [0.0, 0.283]);
+    game.hears(None, 40, [0.0, 0.0]);
+    assert_eq!(game.counts(), (3, 3));
+    game.hears(Some("calm"), 3, [0.4, 0.0]);
+}
+
+#[test]
+fn the_music_is_in_the_music_bus_and_a_name_without_a_sound_is_silence() {
+    let mut game = Tuned::new();
+    game.views.bus_volume(Bus::Effects, 0.0);
+    game.views.bus_volume(Bus::Music, 0.5);
+    game.hears(Some("calm"), 3, [0.2, 0.0]);
+    game.views.sound_bus("fight", Bus::Speech);
+    game.hears(Some("fight"), 70, [0.0, 0.4]);
+    game.hears(Some("fihgt"), 70, [0.0, 0.0]);
+    assert_eq!(game.counts(), (2, 2));
+}
+
+#[test]
+fn the_old_track_goes_on_while_there_is_no_voice_for_the_next() {
+    let mut game = Tuned::new();
+    game.hears(Some("calm"), 3, [0.4, 0.0]);
+    let silence = Clip::from_stereo(RATE, vec![[0.0; 2]; 2205]).unwrap().looped();
+    let mut others = Vec::new();
+    while let Some(other) = game.recorder.borrow_mut().mixer().play(&silence) {
+        others.push(other);
+    }
+    game.hears(Some("fight"), 70, [0.4, 0.0]);
+    game.recorder.borrow_mut().mixer().stop(others[0]);
+    game.hears(Some("fight"), 70, [0.0, 0.4]);
+}
+
 // ---- WAV files as clips ----
 
 fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {

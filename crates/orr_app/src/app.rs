@@ -854,6 +854,27 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Chooses the background music from the state of the game: `track_of` names a sound ([`App::sound_file`]), which
+    /// plays in a loop, or says `None` for silence. When the name changes, the old track goes over into the new one
+    /// in a second; as long as it stays the same, the music goes on, also through a restart, a load and a pause.
+    ///
+    /// ```no_run
+    /// # use orr_app::App;
+    /// # fn tracks<G: orr_sim::Game<Config = ()>>(app: App<G>) -> App<G> {
+    /// app.sound_file("meadow", "assets/meadow.ogg")
+    ///     .sound_file("cave", "assets/cave.ogg")
+    ///     .music(|frame| Some(if frame.level() == 0 { "meadow" } else { "cave" }))
+    /// # }
+    /// ```
+    ///
+    /// The music is in [`Bus::Music`] unless [`App::sound_bus`] names another bus. The frame is the verified one, so a
+    /// wrong prediction never changes the music. In the start menu there is no game and no music. A second call
+    /// replaces the first.
+    pub fn music<S: Into<String>>(mut self, track_of: impl Fn(FrameView<'_>) -> Option<S> + 'static) -> Self {
+        self.views.music(track_of);
+        self
+    }
+
     /// Shows a [`Burst`] (dots that fly apart and vanish) for each event of the game that `burst_of` makes one of:
     /// `|event| Some(Burst::flat([x, y], color))`. The event has to say where it happened. It works like
     /// [`App::on_event_sound`] in a networked game: a burst starts at once, and one that the prediction got wrong goes
