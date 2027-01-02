@@ -28,6 +28,12 @@ const LINE_WIDTH: f32 = 2.0;
 /// How much the dots of a burst shine by themselves in 3D, so that they show in the shadow too.
 const DOT_GLOW: f32 = 0.6;
 
+/// A dot of a burst or a trail in a 3D list: a small sphere that shines.
+pub(crate) fn add_dot3(dot: &Dot, list: &mut RenderList3D) {
+    let material = Material { emissive: DOT_GLOW, ..Material::new([dot.color[0], dot.color[1], dot.color[2]]) };
+    list.sphere(dot.pos, [0.0, 0.0, 0.0, 1.0], dot.radius, &material);
+}
+
 /// A piece of text at a screen position.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextItem {
@@ -409,8 +415,7 @@ impl Overlay {
     /// Adds the world items to the 3D draw list of the scene.
     pub(crate) fn add_to_list3(&self, list: &mut RenderList3D) {
         for dot in &self.dots {
-            let material = Material { emissive: DOT_GLOW, ..Material::new([dot.color[0], dot.color[1], dot.color[2]]) };
-            list.sphere(dot.pos, [0.0, 0.0, 0.0, 1.0], dot.radius, &material);
+            add_dot3(dot, list);
         }
         for rect in &self.rects {
             let corners = [[rect.min[0], rect.min[1]], [rect.max[0], rect.min[1]], [rect.max[0], rect.max[1]], [rect.min[0], rect.max[1]]];

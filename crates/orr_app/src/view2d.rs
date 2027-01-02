@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use crate::camera_delay::CameraDelay;
+use crate::trail::{Trail, Trails};
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
 use orr_render::{extract_items, Camera, RenderList};
@@ -103,6 +104,26 @@ pub trait View2D: Extractor {
         0.0
     }
 
+    /// The dots that the entity of `item` leaves behind (see [`Trail`]). `None` stops them, and the ones that are out
+    /// vanish in their time. They lie under every entity with the same [`View2D::draw_order`], and over those with a
+    /// lower one. Called once per entity and picture while the game runs. By default no entity has a trail.
+    ///
+    /// ```
+    /// # use orr_app::{Camera, Entity, Extracted, Extractor, FrameView, RenderItem, Trail, View2D};
+    /// # struct Look { rocket: Entity }
+    /// # impl Extractor for Look { fn extract(&self, _: FrameView<'_>, _: &mut Vec<Extracted>) {} }
+    /// # impl View2D for Look {
+    /// # fn camera(&self, _: FrameView<'_>) -> Camera { Camera::new([0.0, 0.0], 5.0) }
+    /// fn trail(&self, _frame: FrameView<'_>, item: &RenderItem) -> Option<Trail> {
+    ///     (item.entity == self.rocket).then(|| Trail::new([1.0, 0.6, 0.2]).from([-0.5, 0.0, 0.0]))
+    /// }
+    /// # }
+    /// ```
+    fn trail(&self, frame: FrameView<'_>, item: &RenderItem) -> Option<Trail> {
+        let _ = (frame, item);
+        None
+    }
+
     /// Items drawn below every extracted entity (floor, background). None by default.
     fn backdrop(&self, frame: FrameView<'_>, out: &mut Vec<RenderItem>) {
         let _ = (frame, out);
@@ -168,7 +189,29 @@ fn order_key(order: f32) -> i32 {
     if order < 0.0 { -size } else { size }
 }
 
-/// Fills `list` with the backdrop, then every entity of `world`, and returns the camera for a picture of `screen` pixels.
+/// Where the dots of `trail` come out of `item`.
+fn outlet(trail: &Trail, item: &RenderItem) -> [f32; 3] {
+    let (sin, cos) = item.transform.rot.sin_cos();
+    let [x, y, _] = trail.from;
+    [item.transform.pos.x + x * cos - y * sin, item.transform.pos.y + x * sin + y * cos, 0.0]
+}
+
+/// Adds the entities, whose order is in `keys`, and the dots of the trails, each one under the entities of its order.
+fn add_entities(items: &[RenderItem], keys: &[i32], trails: &Trails, list: &mut RenderList) {
+    let mut from = 0;
+    for (order, dot) in trails.dots() {
+        let to = from + keys[from..].partition_point(|key| *key < order);
+        if to > from {
+            extract_items(&items[from..to], list);
+            from = to;
+        }
+        list.circle([dot.pos[0], dot.pos[1]], dot.radius, dot.color);
+    }
+    extract_items(&items[from..], list);
+}
+
+/// Fills `list` with the backdrop, then every entity of `world` and their trails, and returns the camera for a picture of `screen` pixels.
+#[allow(clippy::too_many_arguments)] // the parts of `Display2`, borrowed one by one
 pub(crate) fn fill_draw_list(
     view: &SharedView,
     world: &ViewWorld<SharedView>,
@@ -177,14 +220,27 @@ pub(crate) fn fill_draw_list(
     list: &mut RenderList,
     screen: (u32, u32),
     delay: &mut CameraDelay<2>,
+    trails: &mut Trails,
 ) -> Camera {
     items.clear();
     view.0.backdrop(frame, items);
     let backdrop = items.len();
     world.render_items(items);
-    items[backdrop..].sort_by_cached_key(|item| order_key(view.0.draw_order(frame, item))); // stable
+    let mut entities: Vec<(i32, RenderItem)> = items.drain(backdrop..).map(|item| (order_key(view.0.draw_order(frame, &item)), item)).collect();
+    entities.sort_by_key(|(key, _)| *key); // stable
+    if trails.begin() {
+        for (key, item) in &entities {
+            if let Some(trail) = view.0.trail(frame, item) {
+                trails.leave(item.entity, &trail, outlet(&trail, item), true, *key);
+            }
+        }
+        trails.end();
+    }
+    let keys: Vec<i32> = entities.iter().map(|(key, _)| *key).collect();
+    items.extend(entities.into_iter().map(|(_, item)| item));
     list.clear();
-    extract_items(items, list);
+    extract_items(&items[..backdrop], list);
+    add_entities(&items[backdrop..], &keys, trails, list);
     let bounds = view.0.camera_bounds(frame);
     let inside = |camera| bounds.map_or(camera, |bounds| keep_inside(camera, bounds, screen));
     // The goal is inside too, else the camera would wait at the edge while the goal comes back from behind it.
@@ -238,7 +294,7 @@ mod tests {
         let frame = Frame::new(ComponentRegistryBuilder::new().build());
         let (mut items, mut list) = (Vec::new(), RenderList::new());
 
-        let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default());
+        let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default(), &mut Trails::default());
 
         let kinds: Vec<u32> = list.shapes.iter().map(|s| s.shape).collect();
         assert_eq!(kinds, [SHAPE_QUAD, SHAPE_CIRCLE]);
@@ -278,7 +334,7 @@ mod tests {
         let (mut items, mut list) = (Vec::new(), RenderList::new());
         for alpha in [0.25, 0.5, 0.75] {
             world.advance(0.25 / 60.0); // a quarter of a tick
-            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default());
+            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default(), &mut Trails::default());
             assert_eq!(camera.center, list.shapes[1].center);
             assert!((camera.center[0] - (3.0 + alpha)).abs() < 1e-5, "{camera:?} at {alpha}");
         }
@@ -328,13 +384,63 @@ mod tests {
             let mut world = ViewWorld::new(view.clone(), ViewConfig::default());
             world.push_predicted(1, &[], &all, false);
             world.advance(0.0);
-            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default());
+            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default(), &mut Trails::default());
             (list.shapes.iter().map(|s| s.center).collect::<Vec<_>>(), list.pictures[0].above)
         };
         let (ground, by_id) = ([0.0, -9.0], [[0.0, 1.0], [2.0, 5.0], [3.0, 1.0]]);
         assert_eq!(order(SharedView(Rc::new(FromAbove))), (vec![ground, by_id[1], by_id[0], by_id[2]], 2));
         assert_eq!(order(SharedView(Rc::new(Look))).1, 2, "the backdrop and entity 0 are below the picture");
         assert_eq!(list.shapes[1..].iter().map(|s| s.center).collect::<Vec<_>>(), by_id, "without an order the ids decide");
+    }
+
+    /// Entity 1 lies in front of the others and leaves a trail of its color.
+    struct Smoking;
+
+    impl Extractor for Smoking {
+        fn extract(&self, _frame: FrameView<'_>, _out: &mut Vec<Extracted>) {}
+    }
+
+    impl View2D for Smoking {
+        fn camera(&self, _frame: FrameView<'_>) -> Camera {
+            Camera::new([0.0, 0.0], 5.0)
+        }
+
+        fn backdrop(&self, _frame: FrameView<'_>, out: &mut Vec<RenderItem>) {
+            out.push(solid_quad([0.0, -9.0], [4.0, 1.0], [0.1, 0.1, 0.1, 1.0]));
+        }
+
+        fn draw_order(&self, _frame: FrameView<'_>, item: &RenderItem) -> f32 {
+            if item.entity.index == 1 { 2.0 } else { item.transform.pos.x }
+        }
+
+        fn trail(&self, _frame: FrameView<'_>, item: &RenderItem) -> Option<Trail> {
+            (item.entity.index == 1).then(|| Trail::new([0.0, 1.0, 0.0]).from([-1.0, 0.0, 0.0]).rate(60.0).speed(0.0))
+        }
+    }
+
+    #[test]
+    fn a_trail_comes_out_of_the_turned_entity_and_lies_right_under_its_order() {
+        let view = SharedView(Rc::new(Smoking));
+        let frame = Frame::new(ComponentRegistryBuilder::new().build());
+        let item = |index: u32, x: f32, rot: f32| {
+            let transform = Transform2::new(Vec2::new(x, 0.0), rot);
+            Extracted { entity: Entity { index, version: 1 }, transform, ..circle_at(x) }
+        };
+        let all = [item(0, 3.0, 0.0), item(1, 0.0, std::f32::consts::FRAC_PI_2), item(2, 1.0, 0.0)];
+        let mut world = ViewWorld::new(view.clone(), ViewConfig::default());
+        world.push_predicted(1, &[], &all, false);
+        world.advance(0.0);
+        let mut trails = Trails::default();
+        trails.seconds = 1.5 / 60.0;
+        let (mut items, mut list) = (Vec::new(), RenderList::new());
+        fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default(), &mut trails);
+
+        let centers: Vec<[f32; 2]> = list.shapes.iter().map(|s| s.center).collect();
+        assert_eq!(centers.len(), 5, "{centers:?}");
+        assert_eq!([centers[0], centers[1]], [[0.0, -9.0], [1.0, 0.0]], "the ground and what is lower than the trail");
+        assert!(centers[2][0].abs() < 1e-6 && (centers[2][1] + 1.0).abs() < 1e-6, "below the entity that points up: {centers:?}");
+        assert_eq!([centers[3], centers[4]], [[0.0, 0.0], [3.0, 0.0]]);
+        assert_eq!(items.len(), 4, "a dot is not an entity");
     }
 
     #[test]
@@ -416,7 +522,7 @@ mod tests {
         world.advance(0.0);
         let frame = Frame::new(ComponentRegistryBuilder::new().build());
         let (mut items, mut list) = (Vec::new(), RenderList::new());
-        let mut right_edge = |screen| edges(fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, screen, &mut CameraDelay::default()), screen)[2];
+        let mut right_edge = |screen| edges(fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, screen, &mut CameraDelay::default(), &mut Trails::default()), screen)[2];
         for screen in [SCREEN, (540, 960)] {
             assert!((right_edge(screen) - 20.0).abs() < 1e-3, "{screen:?}");
         }
@@ -457,7 +563,7 @@ mod tests {
             let mut world = ViewWorld::new(view.clone(), ViewConfig::default());
             world.push_predicted(1, &[], &[circle_at(x)], false);
             world.advance(0.0);
-            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, screen, &mut delay);
+            let camera = fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, screen, &mut delay, &mut Trails::default());
             let [left, _, right, _] = edges(camera, screen);
             assert!(left > -20.001 && right < 20.001, "{camera:?}");
             camera.center[0]
@@ -484,7 +590,7 @@ mod tests {
         let frame = Frame::new(ComponentRegistryBuilder::new().build());
         let (mut items, mut list) = (Vec::new(), RenderList::new());
         for _ in 0..3 {
-            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default());
+            fill_draw_list(&view, &world, FrameView::of(&frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default(), &mut Trails::default());
         }
         assert_eq!(list.shapes.len(), 1);
     }

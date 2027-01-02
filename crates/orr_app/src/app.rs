@@ -56,6 +56,7 @@ use crate::images::{ImageSource, Images};
 use crate::ogg_vorbis::{clip_from_ogg, is_ogg};
 use crate::wav::{clip_from_wav, MAX_WAV_BYTES};
 use crate::shot::{render_rgba, render_rgba3, write_png};
+use crate::trail::Trails;
 use crate::view2d::{fill_draw_list, SharedView, View2D};
 use crate::picture3::ShapeImages;
 use crate::view3d::{fill_draw_list3, ModelDraw, SharedView3, View3D};
@@ -1577,6 +1578,7 @@ struct Display2 {
     /// `camera` without the shake of the picture, for the mouse: a shake must not move the aim.
     steady: Camera,
     delay: CameraDelay<2>,
+    trails: Trails,
     renderer: Option<WindowRenderer<Wgpu>>,
     /// Draws the text of the overlay over the picture; made with the renderer.
     text: Option<TextPass>,
@@ -1595,6 +1597,7 @@ impl Display2 {
             camera: Camera::new([0.0, 0.0], 1.0),
             steady: Camera::new([0.0, 0.0], 1.0),
             delay: CameraDelay::default(),
+            trails: Trails::default(),
             renderer: None,
             text: None,
         }
@@ -1616,6 +1619,7 @@ struct Display3 {
     /// See [`Display2::steady`].
     steady: Option<Camera3D>,
     delay: CameraDelay<3>,
+    trails: Trails,
     renderer: Option<WindowRenderer3D<Wgpu>>,
     images: Images,
     /// Which of the images `renderer` has for its shapes.
@@ -1638,6 +1642,7 @@ impl Display3 {
             camera: None,
             steady: None,
             delay: CameraDelay::default(),
+            trails: Trails::default(),
             renderer: None,
             images,
             shape_images: ShapeImages::default(),
@@ -1726,10 +1731,12 @@ impl Display {
             Display::D2(d) => {
                 d.world.reset();
                 d.delay.reset();
+                d.trails.reset();
             }
             Display::D3(d) => {
                 d.world.reset();
                 d.delay.reset();
+                d.trails.reset();
             }
         }
     }
@@ -1750,17 +1757,23 @@ impl Display {
         // The view world starts anew too.
         if update.resync.is_some() || update.events.iter().any(|event| matches!(event, BridgeEvent::ViewResynced(_))) {
             match self {
-                Display::D2(d) => d.delay.reset(),
-                Display::D3(d) => d.delay.reset(),
+                Display::D2(d) => {
+                    d.delay.reset();
+                    d.trails.reset();
+                }
+                Display::D3(d) => {
+                    d.delay.reset();
+                    d.trails.reset();
+                }
             }
         }
     }
 
-    /// How far the next picture is after the last one: a late camera moves only as long as the game does.
+    /// How far the next picture is after the last one: a late camera and the trails move only as long as the game does.
     fn set_game_seconds(&mut self, seconds: f32) {
         match self {
-            Display::D2(d) => d.delay.seconds = seconds,
-            Display::D3(d) => d.delay.seconds = seconds,
+            Display::D2(d) => (d.delay.seconds, d.trails.seconds) = (seconds, seconds),
+            Display::D3(d) => (d.delay.seconds, d.trails.seconds) = (seconds, seconds),
         }
     }
 
@@ -1786,7 +1799,7 @@ impl Display {
         match self {
             Display::D2(d) => {
                 let [width, height] = overlay.screen_size();
-                d.steady = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32), &mut d.delay);
+                d.steady = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32), &mut d.delay, &mut d.trails);
                 d.camera = shaken(d.steady, overlay.shake());
                 d.images.report_missing(d.list.pictures.iter().map(|p| p.picture.image).chain(overlay.image_names()));
                 overlay.add_to_list(&mut d.list);
@@ -1796,7 +1809,7 @@ impl Display {
                 true
             }
             Display::D3(d) => {
-                let steady = fill_draw_list3(&d.view, &d.world, frame, &mut d.items, &mut d.list, &mut d.models, &mut d.delay, &mut d.images);
+                let steady = fill_draw_list3(&d.view, &d.world, frame, &mut d.items, &mut d.list, &mut d.models, &mut d.delay, &mut d.trails, &mut d.images);
                 let camera = shaken3(steady, overlay.shake());
                 d.steady = Some(steady);
                 overlay.add_to_list3(&mut d.list);
