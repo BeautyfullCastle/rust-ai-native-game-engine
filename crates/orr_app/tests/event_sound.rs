@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
-use orr_app::{self as app, clip_from_wav, AudioConfig, Bus, Clip, EventState, Listener, OfflineAudio, SceneView, SoundHandle, SoundOut, ViewContext, Views};
+use orr_app::{self as app, clip_from_wav, AudioConfig, Bus, Clip, EventState, Listener, OfflineAudio, SceneView, SoundAt, SoundHandle, SoundOut, ViewContext, Views};
 use orr_bridge::{
     Bridge, BridgeConfig, BridgeEvent, EventKey, EventStatus, InProc, LoopbackPair, PlayConfig, PlayHost, PlaySession, PlayerSlot, ViewResync,
 };
@@ -605,6 +605,25 @@ fn a_binding_that_names_no_sound_or_an_unknown_one_plays_nothing_and_a_run_witho
     silent.sound("flash", long_clip());
     silent.on_event_sound(|_flash: &Flash| Some("flash"));
     send(&mut silent, &mut bridge, vec![(key(0), EventStatus::Predicted(flash(0))), (key(0), EventStatus::Canceled)]);
+}
+
+#[test]
+fn a_sound_with_a_place_follows_rollbacks_and_comes_from_its_side() {
+    let recorder = Recorder::new();
+    let mut views = Views::<Burst>::new();
+    views.set_sound_out(recorder.clone());
+    views.sound("flash", long_clip());
+    // Owner 1 is on the right, owner 0 has no sound.
+    views.on_event_sound_at(|flash: &Flash| (flash.owner == 1).then(|| SoundAt::new([4.0, 0.0, 0.0], "flash").reach(10.0, 20.0)));
+    let mut bridge = offline_bridge();
+    send(&mut views, &mut bridge, vec![(key(0), EventStatus::Verified(flash(0))), (key(1), EventStatus::Predicted(flash(1)))]);
+    send(&mut views, &mut bridge, vec![(key(1), EventStatus::Predicted(flash(1)))]);
+    assert_eq!(recorder.borrow().plays.len(), 1);
+    let samples = render(&recorder, 4410);
+    let side = |side: usize| samples[samples.len() - 2000..].iter().skip(side).step_by(2).fold(0.0f32, |peak, v| peak.max(v.abs()));
+    assert!(side(1) > 0.2 && side(0) < 0.01, "{} {}", side(0), side(1));
+    send(&mut views, &mut bridge, vec![(key(1), EventStatus::Canceled)]);
+    assert_eq!(recorder.borrow().stops, recorder.borrow().plays, "the guess was wrong");
 }
 
 // ---- the controls of ctx.audio() ----

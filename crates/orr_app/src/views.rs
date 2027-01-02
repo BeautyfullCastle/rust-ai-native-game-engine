@@ -23,6 +23,7 @@ use crate::audio_settings::AudioFile;
 use crate::effects::{Burst, Effect, Effects, Popup};
 use crate::flash::Flash;
 use crate::shake::Shake;
+use crate::sound_at::{Ears, SoundAt};
 use crate::font::FontHandle;
 use crate::frame_limit::FrameLimit;
 use crate::music::Music;
@@ -595,6 +596,9 @@ type AutosaveLabel = Box<dyn Fn() -> Option<String>>;
 
 type EventEffect<G> = Box<dyn Fn(&<G as Game>::Event) -> Option<Effect>>;
 
+/// Starts the sound of an event, when it has one.
+type EventSound<G> = Box<dyn Fn(&<G as Game>::Event, &mut Audio) -> Option<SoundHandle>>;
+
 type EventName<G> = Box<dyn Fn(&<G as Game>::Event) -> Option<String>>;
 
 /// The most events whose sound is remembered (so that a late `Verified` does not play it again). Keys of
@@ -610,7 +614,7 @@ enum Heard {
 
 /// The sounds that events start (see [`Views::on_event_sound`]).
 struct EventSounds<G: Game> {
-    names: Vec<EventName<G>>,
+    starts: Vec<EventSound<G>>,
     /// What the sound of each event key did: starts once, stops when canceled.
     heard: BTreeMap<EventKey, Heard>,
     /// The sounds of predicted events that are not verified yet, to stop them when a rollback cancels them.
@@ -621,7 +625,7 @@ struct EventSounds<G: Game> {
 
 impl<G: Game> EventSounds<G> {
     fn new() -> Self {
-        Self { names: Vec::new(), heard: BTreeMap::new(), live: BTreeMap::new(), settled: Vec::new() }
+        Self { starts: Vec::new(), heard: BTreeMap::new(), live: BTreeMap::new(), settled: Vec::new() }
     }
 
     /// Keeps the handles of confirmed sounds. Finished ones are dropped, and at most `SOUND_HISTORY` stay.
@@ -655,7 +659,7 @@ impl<G: Game> EventSounds<G> {
     /// there was no `Predicted`, as offline), `Canceled` stops it. A key never starts two sounds, except
     /// that a canceled event may be replaced by a new one with the same key.
     fn status(&mut self, audio: &mut Audio, key: EventKey, status: &EventStatus<G::Event>) {
-        if self.names.is_empty() {
+        if self.starts.is_empty() {
             return;
         }
         let seen = self.heard.get(&key).copied();
@@ -683,7 +687,7 @@ impl<G: Game> EventSounds<G> {
                     _ => {}
                 }
                 self.remember(audio, key, if verified { Heard::Verified } else { Heard::Predicted });
-                let handles: Vec<SoundHandle> = self.names.iter().filter_map(|name| name(payload)).filter_map(|name| audio.play_named(&name)).collect();
+                let handles: Vec<SoundHandle> = self.starts.iter().filter_map(|start| start(payload, audio)).collect();
                 if verified {
                     self.settle(audio, handles);
                 } else if !handles.is_empty() {
@@ -845,7 +849,18 @@ impl<G: Game> Views<G> {
     /// two sounds, so a rollback that keeps an event does not repeat its sound. A resync stops the sounds
     /// that were still unconfirmed. Several bindings may exist: each can start a sound.
     pub fn on_event_sound<S: Into<String>>(&mut self, name_of: impl Fn(&G::Event) -> Option<S> + 'static) {
-        self.sounds.names.push(Box::new(move |event| name_of(event).map(Into::into)));
+        self.sounds.starts.push(Box::new(move |event, audio| audio.play_named(&name_of(event)?.into())));
+    }
+
+    /// Plays the [`SoundAt`] that `sound_of` makes of an event, from its place in the world. It follows rollbacks like
+    /// [`Views::on_event_sound`].
+    pub fn on_event_sound_at(&mut self, sound_of: impl Fn(&G::Event) -> Option<SoundAt> + 'static) {
+        self.sounds.starts.push(Box::new(move |event, audio| audio.play_placed(&sound_of(event)?)));
+    }
+
+    /// Where the camera of the picture hears the world from.
+    pub(crate) fn hear_from(&mut self, ears: Ears) {
+        self.audio.hear_from(ears);
     }
 
     /// Chooses the music from the verified frame (see [`crate::App::music`]). [`Views::dispatch`] starts and changes it,
@@ -1030,7 +1045,7 @@ impl<G: Game> Views<G> {
 
     /// `false` when no view is registered, so the caller can skip the work of building poses.
     pub fn is_empty(&self) -> bool {
-        self.layers.is_empty() && self.scenes.is_empty() && self.sounds.names.is_empty() && !self.music.is_chosen() && self.event_effects.is_empty() && self.checkpoints.is_empty() && !self.saves.enabled()
+        self.layers.is_empty() && self.scenes.is_empty() && self.sounds.starts.is_empty() && !self.music.is_chosen() && self.event_effects.is_empty() && self.checkpoints.is_empty() && !self.saves.enabled()
     }
 
     /// One frame of view callbacks, in this order:
