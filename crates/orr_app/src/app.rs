@@ -691,6 +691,15 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// Plays the sound registered under `name` at `volume` (0..=1, 1 as recorded), however it is played: as music
+    /// ([`App::music`], [`App::menu_music`]), for an event ([`App::on_event_sound`]) or by a view. It makes a file that
+    /// is louder than the others fit without an edit of the file, and multiplies with the volumes that the player
+    /// chooses. Only `ctx.audio().set_volume` on the handle of a playing sound takes its place.
+    pub fn sound_volume(mut self, name: &str, volume: f32) -> Self {
+        self.views.sound_volume(name, volume);
+        self
+    }
+
     /// The volume (0..=1) that the sounds in `bus` start with. Set the defaults of the game here and not in
     /// `on_start` of a view: a view runs after [`App::remember_audio`] and would undo what the player chose.
     pub fn bus_volume(mut self, bus: Bus, volume: f32) -> Self {
@@ -858,7 +867,7 @@ impl<G: Game> App<G> {
 
     /// Chooses the background music from the state of the game: `track_of` names a sound ([`App::sound_file`]), which
     /// plays in a loop, or says `None` for silence. When the name changes, the old track goes over into the new one
-    /// in a second; as long as it stays the same, the music goes on, also through a restart, a load and a pause.
+    /// in a second ([`App::music_fade`]); as long as it stays the same, the music goes on, also through a restart, a load and a pause.
     ///
     /// ```no_run
     /// # use orr_app::App;
@@ -877,9 +886,17 @@ impl<G: Game> App<G> {
         self
     }
 
+    /// How many seconds the music takes to go over from one track into the next ([`App::music`], [`App::menu_music`])
+    /// and into silence: 1 without this, 0 changes at once, 60 at most. Music that starts out of silence is at its full
+    /// volume at once.
+    pub fn music_fade(mut self, seconds: f32) -> Self {
+        self.views.music_fade(seconds);
+        self
+    }
+
     /// The background music of the menu of [`App::start_menu`] and of the wait for the other players: the sound `name`
-    /// ([`App::sound_file`]) in a loop. The music goes over into that of the game ([`App::music`]) and back in a second,
-    /// and goes on without a break when both name the same sound. In a game that names none it fades out. Without this
+    /// ([`App::sound_file`]) in a loop. The music goes over into that of the game ([`App::music`]) and back in a second
+    /// ([`App::music_fade`]), and goes on without a break when both name the same sound. In a game that names none it fades out. Without this
     /// call the menu is silent. A run without the menu does not play it.
     ///
     /// ```no_run

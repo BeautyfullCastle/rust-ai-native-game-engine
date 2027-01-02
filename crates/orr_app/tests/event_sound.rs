@@ -838,6 +838,67 @@ fn the_music_is_in_the_music_bus_and_a_name_without_a_sound_is_silence() {
 }
 
 #[test]
+fn a_track_has_its_own_volume_also_in_the_middle_of_the_fade() {
+    let mut game = Tuned::new();
+    game.views.sound_volume("calm", 0.5);
+    game.views.sound_volume("fight", 0.25); // times the 0.5 of its clip
+    game.views.bus_volume(Bus::Music, 0.8);
+    game.hears(Some("calm"), 3, [0.16, 0.0]);
+    game.hears(Some("fight"), 30, [0.113, 0.057]);
+    game.hears(Some("fight"), 40, [0.0, 0.08]);
+    game.hears(Some("calm"), 70, [0.16, 0.0]);
+}
+
+#[test]
+fn the_game_says_how_long_the_music_takes_to_change() {
+    let mut game = Tuned::new();
+    game.views.music_fade(3.0);
+    game.hears(Some("calm"), 3, [0.4, 0.0]);
+    game.hears(Some("fight"), 90, [0.283, 0.283]);
+    game.hears(Some("fight"), 100, [0.0, 0.4]);
+    // At once, into another track and into silence. What is not a number is read as 0.
+    for seconds in [0.0, -1.0, f32::NAN] {
+        game.views.music_fade(seconds);
+        game.hears(Some("calm"), 4, [0.4, 0.0]);
+        game.hears(None, 4, [0.0, 0.0]);
+        game.hears(Some("fight"), 4, [0.0, 0.4]);
+    }
+    // Even without an end it is a minute at most.
+    game.views.music_fade(f32::INFINITY);
+    game.hears(Some("calm"), 30 * 60, [0.283, 0.283]);
+}
+
+#[test]
+fn a_sound_has_its_own_volume_however_it_is_played() {
+    let heard = |volume: Option<f32>, play: fn(&mut orr_app::Audio)| {
+        let recorder = Recorder::new();
+        let mut views = Views::<Burst>::new();
+        // The volume is set before the clip is there.
+        if let Some(volume) = volume {
+            views.sound_volume("hum", volume);
+        }
+        views.sound("hum", flat_clip(22_050).volume(0.5));
+        views.sound("other", flat_clip(22_050));
+        views.set_sound_out(recorder.clone());
+        views.scene_view(Probe { run: Box::new(move |ctx| play(ctx.audio())) });
+        send(&mut views, &mut offline_bridge(), vec![]);
+        let samples = render(&recorder, 4410);
+        peak(&samples[samples.len() - 2000..])
+    };
+    let near = |heard: f32, level: f32| assert!((heard - level).abs() < 0.01, "heard {heard}, expected {level}");
+    // The clip is recorded at 0.5 and has a volume of 0.5; `play_named_with` takes the place of the second.
+    let once: fn(&mut orr_app::Audio) = |audio| assert!(audio.play_named("hum").is_some());
+    let with: fn(&mut orr_app::Audio) = |audio| assert!(audio.play_named_with("hum", 0.8, true).is_some());
+    near(heard(None, once), 0.25);
+    near(heard(None, with), 0.4);
+    near(heard(Some(0.4), once), 0.1);
+    near(heard(Some(0.4), with), 0.16);
+    near(heard(Some(7.0), once), 0.25);
+    near(heard(Some(f32::NAN), once), 0.0);
+    near(heard(Some(0.4), |audio| assert!(audio.play_named("other").is_some())), 0.5);
+}
+
+#[test]
 fn the_old_track_goes_on_while_there_is_no_voice_for_the_next() {
     let mut game = Tuned::new();
     game.hears(Some("calm"), 3, [0.4, 0.0]);

@@ -162,6 +162,8 @@ pub struct Audio {
     levels: Levels,
     /// The bus of a registered name ([`crate::App::sound_bus`]), over the bus of its clip.
     named_bus: BTreeMap<String, Bus>,
+    /// The volume of a registered name ([`crate::App::sound_volume`]), which its clip and every play multiply with.
+    named_volume: BTreeMap<String, f32>,
     /// Whether the clock of the game stands still (see [`Audio::game_paused`]).
     game_paused: bool,
 }
@@ -180,7 +182,7 @@ impl BusLevel {
 
 impl Default for Audio {
     fn default() -> Self {
-        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), levels: Levels { master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()] }, named_bus: BTreeMap::new(), game_paused: false }
+        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), levels: Levels { master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()] }, named_bus: BTreeMap::new(), named_volume: BTreeMap::new(), game_paused: false }
     }
 }
 
@@ -231,9 +233,21 @@ impl Audio {
         self.named_bus.insert(name.to_string(), bus);
     }
 
-    /// The clip registered under `name`, in the bus that was named for it.
+    pub(crate) fn set_named_volume(&mut self, name: &str, volume: f32) {
+        self.named_volume.insert(name.to_string(), if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 });
+    }
+
+    fn volume_of(&self, name: &str) -> f32 {
+        self.named_volume.get(name).copied().unwrap_or(1.0)
+    }
+
+    /// The clip registered under `name`, in the bus and at the volume that were named for it.
     fn named(&self, name: &str) -> Option<Clip> {
-        let clip = self.clips.get(name)?.clone();
+        let mut clip = self.clips.get(name)?.clone();
+        if let Some(volume) = self.named_volume.get(name) {
+            let own = clip.amplitude();
+            clip = clip.volume(own * volume);
+        }
         Some(match self.named_bus.get(name) {
             Some(bus) => clip.bus(*bus),
             None => clip,
@@ -300,10 +314,10 @@ impl Audio {
         self.play(&clip.clone().looped())
     }
 
-    /// Plays the clip registered under `name` at the linear `volume` (0..=1, 1 as recorded), in a
-    /// loop when `looped`. `None` when there is no such clip or nothing was played.
+    /// Plays the clip registered under `name` at the linear `volume` (0..=1, 1 as recorded, times that of
+    /// [`crate::App::sound_volume`]), in a loop when `looped`. `None` when there is no such clip or nothing was played.
     pub fn play_named_with(&mut self, name: &str, volume: f32, looped: bool) -> Option<SoundHandle> {
-        let mut clip = self.named(name)?.volume(volume);
+        let mut clip = self.named(name)?.volume(volume * self.volume_of(name));
         if looped {
             clip = clip.looped();
         }
@@ -315,12 +329,13 @@ impl Audio {
     pub(crate) fn play_music(&mut self, name: &str, part: f32) -> Option<(SoundHandle, f32)> {
         let bus = self.named_bus.get(name).copied().unwrap_or(Bus::Music);
         let clip = self.clips.get(name)?.clone();
-        let full = clip.amplitude();
+        let full = clip.amplitude() * self.volume_of(name);
         let handle = self.play(&clip.bus(bus).volume(full * part).looped())?;
         Some((handle, full))
     }
 
-    /// Sets the linear volume (0..=1) of a playing sound, over 20 ms. Does nothing when it ended.
+    /// Sets the linear volume (0..=1) of a playing sound, over 20 ms. Does nothing when it ended. It takes the place of
+    /// the volume that the sound started with, that of [`crate::App::sound_volume`] included.
     pub fn set_volume(&mut self, handle: SoundHandle, volume: f32) {
         if let Some(out) = self.out() {
             out.set_volume(handle, volume);
