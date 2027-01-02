@@ -103,6 +103,12 @@ impl<'a> FrameView<'a> {
         orr_ecs::level::count(self.frame)
     }
 
+    /// `map` with the tiles that the rules changed (see [`orr_sim::TileMap::now`]). `View2D::tile_map` of `orr_app` does
+    /// this by itself. It copies all letters of the map.
+    pub fn tiles(&self, map: &orr_sim::TileMap) -> orr_sim::TileMap<orr_sim::ChangedTiles> {
+        map.now(self.frame)
+    }
+
     /// The frame checksum (xxh3), for tests and desync diagnostics.
     pub fn checksum(&self) -> u64 {
         self.frame.checksum()

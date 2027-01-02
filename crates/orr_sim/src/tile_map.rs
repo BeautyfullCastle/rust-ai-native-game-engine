@@ -2,9 +2,12 @@
 
 use orr_fp::FP;
 
+use crate::tile_change::{DrawnTiles, TileLetters};
+
 /// A level made of square tiles, drawn in the source with one letter per tile. The rules ask it where the walls are and
-/// the view draws it, so that both always agree. It is part of the program and not of the game state: tiles do not
-/// change while the game runs. Make what can open, break or move an entity.
+/// the view draws it, so that both always agree. It is part of the program and not of the game state. A tile that breaks or
+/// opens while the game runs is changed in the frame with [`TileMap::set`], and [`TileMap::now`] is the map with these
+/// changes.
 ///
 /// The letters mean what the game says they mean. Every one is a single ASCII character, and all lines are equally long.
 /// A `const` map is checked while the game compiles. [`TileMap::way_to`] leads enemies around the walls.
@@ -33,8 +36,10 @@ use orr_fp::FP;
 /// assert_eq!(step.x - fp!(0.4), fp!(-2.5));
 /// ```
 #[derive(Clone, Copy, Debug)]
-pub struct TileMap {
-    lines: &'static [&'static str],
+pub struct TileMap<L = DrawnTiles> {
+    pub(crate) letters: L,
+    columns: u32,
+    rows: u32,
     size: FP,
     left: FP,
     top: FP,
@@ -72,7 +77,7 @@ impl TileMap {
         }
         assert!(size.raw() >= FP::ONE.raw() / 256 && size.raw() <= FP::ONE.raw() * 1024, "a tile is 1/256 to 1024 wide");
         let (left, top) = (FP::from_raw(-(size.raw() * columns as i64 / 2)), FP::from_raw(size.raw() * lines.len() as i64 / 2));
-        Self { lines, size, left, top }
+        Self { letters: DrawnTiles(lines), columns: columns as u32, rows: lines.len() as u32, size, left, top }
     }
 
     /// The same map with its top left corner at (`left`, `top`).
@@ -81,15 +86,22 @@ impl TileMap {
         self.top = top;
         self
     }
+}
+
+impl<L> TileMap<L> {
+    /// The same map with other letters, as many as before.
+    pub(crate) fn with_letters<M>(&self, letters: M) -> TileMap<M> {
+        TileMap { letters, columns: self.columns, rows: self.rows, size: self.size, left: self.left, top: self.top }
+    }
 
     /// How many tiles lie beside each other.
     pub const fn columns(&self) -> u32 {
-        self.lines[0].len() as u32
+        self.columns
     }
 
     /// How many tiles lie above each other.
     pub const fn rows(&self) -> u32 {
-        self.lines.len() as u32
+        self.rows
     }
 
     /// The width and height of one tile.
@@ -107,21 +119,30 @@ impl TileMap {
         (self.left.saturating_add(self.size.mul_int(self.columns() as i32)), self.top.saturating_sub(self.size.mul_int(self.rows() as i32)))
     }
 
-    /// The letter in `column` (from the left) and `row` (from the top), both from 0. `None` outside the map.
-    pub fn tile(&self, column: u32, row: u32) -> Option<char> {
-        self.lines.get(row as usize)?.as_bytes().get(column as usize).map(|letter| char::from(*letter))
-    }
-
     /// The middle of the tile in `column` and `row`.
     pub fn center(&self, column: u32, row: u32) -> (FP, FP) {
         let middle = |index: u32| FP::from_raw(self.size.raw().saturating_mul(i64::from(index)).saturating_add(self.size.raw() / 2));
         (self.left.saturating_add(middle(column)), self.top.saturating_sub(middle(row)))
     }
 
+    /// The column and row of the tile at a place in the world. `None` outside the map. A place on the edge belongs to the
+    /// tile to the right, or below.
+    pub fn index_at(&self, x: FP, y: FP) -> Option<(u32, u32)> {
+        let index = |from_corner: FP, count: u32| u32::try_from(from_corner.raw().div_euclid(self.size.raw())).ok().filter(|index| *index < count);
+        Some((index(x.saturating_sub(self.left), self.columns)?, index(self.top.saturating_sub(y), self.rows)?))
+    }
+}
+
+impl<L: TileLetters> TileMap<L> {
+    /// The letter in `column` (from the left) and `row` (from the top), both from 0. `None` outside the map.
+    pub fn tile(&self, column: u32, row: u32) -> Option<char> {
+        self.letters.letter(column, row).map(char::from)
+    }
+
     /// The letter at a place in the world. `None` outside the map. A place on the edge belongs to the tile to the right, or below.
     pub fn tile_at(&self, x: FP, y: FP) -> Option<char> {
-        let index = |from_corner: FP| u32::try_from(from_corner.raw().div_euclid(self.size.raw())).ok();
-        self.tile(index(x.saturating_sub(self.left))?, index(self.top.saturating_sub(y))?)
+        let (column, row) = self.index_at(x, y)?;
+        self.tile(column, row)
     }
 
     /// The middles of all tiles with this letter, line by line: where `Game::setup` spawns the coins, for example.

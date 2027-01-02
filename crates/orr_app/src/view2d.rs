@@ -10,7 +10,7 @@ use crate::trail::{Trail, Trails};
 use orr_bridge::FrameView;
 use orr_ecs::Entity;
 use orr_render::{extract_items, Camera, RenderList};
-use orr_sim::TileMap;
+use orr_sim::{TileChange, TileMap};
 use orr_view::{Extracted, Extractor, Picture, RenderItem, Shape, Style, Transform2, Vec2, ViewWorld};
 
 /// The game's 2D look. The [`Extractor`] part reads drawable entities out of a sim
@@ -133,7 +133,8 @@ pub trait View2D: Extractor {
     }
 
     /// The level drawn with letters that lies over the backdrop and below every entity (see [`TileMap`]). Give the rules
-    /// the same one. [`View2D::tile`] says how its letters look. By default there is none.
+    /// the same one. Tiles that they changed with [`TileMap::set`] are drawn changed. [`View2D::tile`] says how its letters
+    /// look. By default there is none.
     ///
     /// ```
     /// # use orr_app::{Camera, Extracted, Extractor, FrameView, Picture, Tile, TileLook, View2D};
@@ -289,7 +290,12 @@ pub(crate) fn fill_draw_list(
     list.clear();
     extract_items(&items[..backdrop], list);
     if let Some(map) = view.0.tile_map(frame) {
-        add_tiles(&map, shaken(camera, shake), screen, |tile| view.0.tile(frame, tile), list);
+        let (camera, look) = (shaken(camera, shake), |tile: Tile| view.0.tile(frame, tile));
+        if frame.registers::<TileChange>() && frame.count::<TileChange>() > 0 {
+            add_tiles(&frame.tiles(&map), camera, screen, look, list);
+        } else {
+            add_tiles(&map, camera, screen, look, list);
+        }
     }
     add_entities(&items[backdrop..], &keys, trails, list);
     camera
@@ -534,6 +540,26 @@ mod tests {
         };
         assert_eq!(fill([0.0; 2]), [[0.0, 1.0], [-0.5, 0.0], [3.0, 0.0]]);
         assert_eq!(fill([100.0, 0.0]).len(), 2, "the shaken picture does not show the tile");
+    }
+
+    #[test]
+    fn a_tile_that_the_rules_changed_is_drawn_changed() {
+        let view = SharedView(Rc::new(Cave));
+        let world = ViewWorld::new(view.clone(), ViewConfig::default());
+        let mut builder = ComponentRegistryBuilder::new();
+        orr_sim::register_tile_changes(&mut builder);
+        let mut frame = Frame::new(builder.build());
+        let tiles = |frame: &Frame| {
+            let (mut items, mut list) = (Vec::new(), RenderList::new());
+            fill_draw_list(&view, &world, FrameView::of(frame), &mut items, &mut list, SCREEN, &mut CameraDelay::default(), &mut Trails::default(), [0.0; 2]);
+            list.shapes[1..].iter().map(|s| s.center).collect::<Vec<_>>() // the first is the backdrop
+        };
+        let map = Cave.tile_map(FrameView::of(&frame)).unwrap();
+        assert_eq!(tiles(&frame), [[-0.5, 0.0]]);
+        map.set(&mut frame, 1, 0, '#');
+        assert_eq!(tiles(&frame), [[-0.5, 0.0], [0.5, 0.0]]);
+        map.set(&mut frame, 0, 0, '.');
+        assert_eq!(tiles(&frame), [[0.5, 0.0]]);
     }
 
     /// The left, bottom, right and top edge of what `camera` shows.

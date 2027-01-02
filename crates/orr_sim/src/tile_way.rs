@@ -2,6 +2,7 @@
 
 use orr_fp::FP;
 
+use crate::tile_change::{DrawnTiles, TileLetters};
 use crate::TileMap;
 
 /// The ways from everywhere on a [`TileMap`] to one place, from [`TileMap::way_to`].
@@ -37,8 +38,8 @@ use crate::TileMap;
 /// }
 /// assert!(ticks < 80, "it cuts the corners");
 /// ```
-pub struct TileWay<F> {
-    map: TileMap,
+pub struct TileWay<F, L = DrawnTiles> {
+    map: TileMap<L>,
     to: (FP, FP),
     solid: F,
     /// How many tiles each tile is away, line by line. [`NO_WAY`] for solid tiles and those without a way.
@@ -51,11 +52,11 @@ const AHEAD: usize = 16;
 /// Most turns in one step. A box that goes through more in one tick stops early.
 const MOST_TURNS: usize = 64;
 
-impl TileMap {
+impl<L: TileLetters> TileMap<L> {
     /// The ways to the place `to` that lead around the solid tiles. There is none when `to` is in a solid tile or outside the map.
-    pub fn way_to<F: Fn(char) -> bool>(&self, to: (FP, FP), solid: F) -> TileWay<F> {
-        let mut way = TileWay { map: *self, to, solid, tiles: vec![NO_WAY; self.columns() as usize * self.rows() as usize] };
-        let Some(last) = self.index_at(to).filter(|tile| way.is_free(*tile)) else { return way };
+    pub fn way_to<F: Fn(char) -> bool>(&self, to: (FP, FP), solid: F) -> TileWay<F, L> {
+        let mut way = TileWay { map: self.clone(), to, solid, tiles: vec![NO_WAY; self.columns() as usize * self.rows() as usize] };
+        let Some(last) = self.index_at(to.0, to.1).filter(|tile| way.is_free(*tile)) else { return way };
         let index = way.index(last);
         way.tiles[index] = 0;
         let mut queue = std::collections::VecDeque::from([last]);
@@ -117,20 +118,13 @@ impl TileMap {
             })
         })
     }
-
-    /// The column and row of a place.
-    fn index_at(&self, (x, y): (FP, FP)) -> Option<(u32, u32)> {
-        let (x, y, ..) = self.in_map((x, y), (FP::ZERO, FP::ZERO));
-        let index = |place: i64, count: u32| u32::try_from(place.div_euclid(self.tile_size().raw())).ok().filter(|index| *index < count);
-        Some((index(x, self.columns())?, index(y, self.rows())?))
-    }
 }
 
-impl<F: Fn(char) -> bool> TileWay<F> {
+impl<F: Fn(char) -> bool, L: TileLetters> TileWay<F, L> {
     /// How many tiles the way from `from` is long, counted to the side, up and down. 0 in the tile of the target.
     /// `None` when there is no way, and outside the map.
     pub fn tiles(&self, from: (FP, FP)) -> Option<u32> {
-        let tile = self.map.index_at(from)?;
+        let tile = self.map.index_at(from.0, from.1)?;
         let away = self.tiles[self.index(tile)];
         // A middle that was pushed into a solid tile finds out again.
         let away = if away == NO_WAY { self.beside(tile).map(|next| self.tiles[self.index(next)]).min()?.saturating_add(1) } else { away };
@@ -166,7 +160,7 @@ impl<F: Fn(char) -> bool> TileWay<F> {
         if let Some(leg) = self.straight(at, self.to, half, left) {
             return Some(leg);
         }
-        let tile = self.map.index_at(at)?;
+        let tile = self.map.index_at(at.0, at.1)?;
         // The tiles ahead. A box that can go straight to one can still do so after the step, and the tiles on a straight
         // line to one are on a shortest way too. So a box never turns back while the target stays.
         let mut ahead = [tile; AHEAD];
@@ -286,7 +280,7 @@ mod tests {
                     let tight = half.0 == fp!(0.5);
                     let mut place = || {
                         let at = free_place(&map, if tight { HALF } else { half }, &mut rng);
-                        if tight { map.index_at(at).map(|tile| map.center(tile.0, tile.1)).unwrap() } else { at }
+                        if tight { map.index_at(at.0, at.1).map(|tile| map.center(tile.0, tile.1)).unwrap() } else { at }
                     };
                     let (mut at, to) = (place(), place());
                     let way = map.way_to(to, solid);
