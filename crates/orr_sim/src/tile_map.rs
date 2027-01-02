@@ -7,7 +7,7 @@ use orr_fp::FP;
 /// change while the game runs. Make what can open, break or move an entity.
 ///
 /// The letters mean what the game says they mean. Every one is a single ASCII character, and all lines are equally long.
-/// A `const` map is checked while the game compiles.
+/// A `const` map is checked while the game compiles. [`TileMap::way_to`] leads enemies around the walls.
 ///
 /// ```
 /// use orr_sim::{fp, TileMap, FP};
@@ -154,12 +154,12 @@ impl TileMap {
     }
 
     /// The box in raw numbers from the top left corner, to the right and down.
-    fn in_map(&self, at: (FP, FP), half: (FP, FP)) -> (i64, i64, i64, i64) {
+    pub(crate) fn in_map(&self, at: (FP, FP), half: (FP, FP)) -> (i64, i64, i64, i64) {
         (at.0.saturating_sub(self.left).raw(), self.top.saturating_sub(at.1).raw(), half.0.raw().max(0), half.1.raw().max(0))
     }
 
     /// The columns (or rows) of `count` that a box of half the size `half` lies over.
-    fn under(&self, at: i64, half: i64, count: u32) -> std::ops::Range<u32> {
+    pub(crate) fn under(&self, at: i64, half: i64, count: u32) -> std::ops::Range<u32> {
         let first = self.index_below(at.saturating_sub(half)).clamp(0, i64::from(count));
         let end = self.index_above(at.saturating_add(half)).clamp(first, i64::from(count));
         first as u32..end as u32

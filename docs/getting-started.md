@@ -346,6 +346,33 @@ fn tile(&self, _frame: FrameView<'_>, tile: Tile) -> Option<TileLook> {
 - 레벨이 여러 개면 지도를 배열에 두고 규칙과 뷰에서 레벨 번호로 고릅니다.
 - 지도는 게임 상태가 아니라 프로그램에 들어 있어서 하는 동안 바뀌지 않습니다. 열리는 문이나 부서지는 벽은 엔티티로 만듭니다. 네트워크 게임은 모든 창이 같은 빌드여야 합니다. `orr_physics`의 물체는 이 벽을 모릅니다.
 
+### 적이 벽을 돌아 쫓아오게 하기
+
+`MAP.way_to(자리, solid)`는 `TileMap`의 모든 칸에서 그 자리까지 가는 길을 찾고, `step`은 적을 그 길로 한 틱만큼 옮깁니다. 아래는 위의 미로에 적을 넣는 예입니다. `Enemy`는 `Coin`처럼 만들어 `register`와 `scene_types`에 등록하고, `chase`를 `systems`의 `move_player` 뒤에 넣습니다.
+
+```rust
+fn chase(ctx: &mut SimContext<Collect>) {
+    let player = ctx.frame.query::<(&Pos, &Score)>().map(|(_, (pos, _))| (pos.x, pos.y)).next();
+    let Some(player) = player else { return };
+    let way = MAP.way_to(player, solid); // 한 틱에 한 번 만들어 모든 적이 함께 씁니다
+    for (_, (pos, _)) in ctx.frame.query::<(&mut Pos, &Enemy)>() {
+        let at = (pos.x, pos.y);
+        if way.tiles(at).is_some_and(|tiles| tiles <= 12) { // 길이 12칸 안일 때만
+            // 둘째 값은 적 크기의 절반, 셋째 값은 한 틱에 가는 거리입니다
+            (pos.x, pos.y) = way.step(at, (fp!(0.4), fp!(0.4)), fp!(0.05)).unwrap_or(at);
+        }
+    }
+}
+```
+
+- 적은 곧게 갈 수 있으면 곧게 가고, 모서리를 돌아가며, 벽에 들어가지 않습니다. 목표에 닿으면 그 자리에 섭니다. 길이 없으면 `step`과 `tiles`가 `None`을 돌려줍니다.
+- `tiles`는 직선거리가 아니라 길의 길이를 칸으로 셉니다. 벽 바로 너머의 적은 멀리 있는 것으로 나옵니다.
+- **`MAP.sees(적, 플레이어, solid)`** 는 둘 사이에 벽이 없는지 알려 줍니다. 보일 때만 쏘거나 쫓는 적에 씁니다.
+- `solid`를 다르게 주면 길도 달라집니다. 물을 피하는 적은 `|tile| tile == '#' || tile == '~'`를, 물 위를 나는 적은 벽만 줍니다. 그때는 `way_to`를 따로 부릅니다.
+- 적의 크기는 한 칸 이하여야 합니다. 더 크면 좁은 길에서 멈춥니다.
+- 위, 아래, 왼쪽, 오른쪽으로 자유롭게 움직이는 게임의 길입니다. 점프와 중력이 있는 게임의 길은 찾지 못합니다. 적끼리는 서로 피하지 않아 겹칠 수 있고, 문처럼 엔티티로 만든 벽은 모릅니다.
+- `way_to`는 지도의 모든 칸을 봅니다. 리눅스에서 40×30칸은 0.007ms, 200×200칸은 0.25ms, 1024×1024칸은 7ms였습니다. 적 하나의 `step`은 0.0014ms였습니다. 아주 큰 지도에서는 목표마다 매 틱 부르지 않습니다.
+
 ### 3D 물체에 그림 입히기
 
 3D 게임은 상자, 바닥, 구, 캡슐에 PNG 그림을 입힙니다. `App`에 `.image_file("crate", data_file("assets/crate.png"))`처럼 등록하고, 뷰의 `picture`에서 엔티티마다 그림을 고릅니다. 아래는 `orr new --template 3d` 게임의 `Look`에 넣는 예입니다. `Picture3`는 `orr_app`에서 가져옵니다.
