@@ -344,7 +344,58 @@ fn tile(&self, _frame: FrameView<'_>, tile: Tile) -> Option<TileLook> {
 - 이웃 칸을 보고 그림을 고를 수 있습니다. 위 칸이 비었을 때만 잔디를 그리려면 `tile.row.checked_sub(1).and_then(|row| MAP.tile(tile.column, row))`을 봅니다. 움직이는 물은 `cell`의 번호에 `frame.tick() / 8`을 씁니다.
 - 타일은 `backdrop`보다 앞에, 모든 엔티티보다 뒤에 그립니다. 화면에 보이는 칸만 그리므로 지도가 커도 느려지지 않습니다.
 - 레벨이 여러 개면 지도를 배열에 두고 규칙과 뷰에서 레벨 번호로 고릅니다.
-- 지도는 게임 상태가 아니라 프로그램에 들어 있어서 하는 동안 바뀌지 않습니다. 열리는 문이나 부서지는 벽은 엔티티로 만듭니다. 네트워크 게임은 모든 창이 같은 빌드여야 합니다. `orr_physics`의 물체는 이 벽을 모릅니다.
+- 지도는 게임 상태가 아니라 프로그램에 들어 있어서 하는 동안 바뀌지 않습니다. 열리는 문이나 부서지는 벽은 엔티티로 만듭니다. 네트워크 게임은 모든 창이 같은 빌드여야 합니다. `orr_physics`의 물체도 막으려면 [벽에 물리 물체가 부딪치게 하기](#벽에-물리-물체가-부딪치게-하기)를 봅니다.
+
+### 벽에 물리 물체가 부딪치게 하기
+
+상자가 쌓이고 굴러떨어지는 2D 게임은 `orr_physics`를 씁니다. `spawn_tile_map`은 `TileMap`의 벽을 움직이지 않는 물리 물체로 만듭니다. `Cargo.toml`의 `orr_sim` 줄을 복사해 이름과 경로를 `orr_physics`로 바꾸고, 지도에 상자를 `o`로, 주인공을 `@`로 그립니다. `Hero`는 `Coin`처럼 만든 표시 컴포넌트입니다.
+
+```rust
+// impl Game 안에서. `register`에서는 `orr_physics::register(builder);`를 부릅니다
+fn setup(frame: &mut Frame, _config: &()) {
+    orr_physics::init(frame, PhysicsConfig::default()); // 중력은 아래로 10
+    spawn_tile_map(frame, &MAP, solid, Collider::new); // 벽
+    for (x, y) in MAP.find('o') {
+        let shape = Shape::box_shape(fp!(0.45), fp!(0.45)); // 상자 크기의 절반
+        spawn_body(frame, Body::new_dynamic(FPVec2::new(x, y), &shape, FP::ONE), Collider::new(shape));
+    }
+    for (x, y) in MAP.find('@') {
+        let shape = Shape::box_shape(fp!(0.4), fp!(0.4));
+        let body = Body::new_dynamic(FPVec2::new(x, y), &shape, FP::ONE).with_fixed_rotation(); // 넘어지지 않습니다
+        let hero = spawn_body(frame, body, Collider::new(shape).with_friction(FP::ZERO)); // 벽에 매달리지 않습니다
+        frame.add(hero, Hero { _unused: 0 });
+    }
+}
+
+fn systems() -> Vec<Box<dyn System<Self>>> {
+    let mut systems = fn_systems![move_hero];
+    systems.push(Box::new(PhysicsSystem::new(|_| ()))); // 물체를 옮기고 벽에 막습니다. 게임의 `Event`가 `()`일 때
+    systems
+}
+
+// 속도만 정하면 물리가 옮깁니다
+fn move_hero(ctx: &mut SimContext<Jumper>) {
+    let input = *ctx.inputs.input(PlayerSlot(0));
+    let heroes: Vec<_> = ctx.frame.query::<(&Hero, &Body)>().map(|(entity, (_, body))| (entity, body.pos)).collect();
+    for (entity, at) in heroes {
+        // 발밑으로 짧은 선을 쏘아 땅에 섰는지 봅니다
+        let (feet, down) = (at - FPVec2::new(FP::ZERO, fp!(0.41)), FPVec2::new(FP::ZERO, -FP::ONE));
+        let grounded = raycast(ctx.frame, feet, down, fp!(0.05), QueryFilter::default()).is_some();
+        let body = ctx.frame.get_mut::<Body>(entity).unwrap();
+        body.vel.x = fp!(5).mul_int(input.dx.clamp(-1, 1));
+        if input.jump != 0 && grounded {
+            body.vel.y = fp!(7);
+        }
+    }
+}
+```
+
+- 뷰는 `Pos` 대신 `frame.iter::<Body>()`의 `pos`와 `angle`로 그립니다. 벽도 `Body`이므로 `body.kind != BODY_DYNAMIC`이면 건너뜁니다. 벽은 위의 `tile`이 그립니다.
+- 벽은 칸마다 하나가 아니라 큰 상자 몇 개가 됩니다. 물체가 바닥을 달리거나 벽을 타고 내려갈 때 칸 사이에 걸리지 않습니다.
+- 벽의 마찰이나 층은 `|shape| Collider::new(shape).with_friction(fp!(0.1))`처럼 정합니다. 얼음과 돌처럼 성질이 다른 벽은 `solid`를 다르게 주어 두 번 부릅니다. 두 종류가 맞닿은 곳에서는 물체가 걸릴 수 있습니다.
+- `spawn_tile_map`은 만든 개체들을 돌려줍니다. 레벨을 바꿀 때는 그 개체들을 지우고 새 지도로 다시 부릅니다. 나중에 지우려면 만들 때 표시 컴포넌트를 붙여 둡니다.
+- 한 칸은 1/8 이상이고 지도는 가로와 세로 2000 이하여야 합니다. 벽의 바깥 모서리 가운데 일부는 0.05만큼 비어 있습니다. 낭떠러지 끝에 빠르게 내려앉는 순간에는 옆으로 가던 속도를 한 틱 잃을 수 있습니다. 위의 `move_hero`처럼 매 틱 속도를 정하면 바로 돌아옵니다. 물체가 한 틱에 한 칸 넘게 움직이면(크기 1인 칸에서 초속 60) 벽을 뚫을 수 있습니다.
+- 씬 파일로 시작하는 게임은 `setup`을 부르지 않습니다. 대신 `PhysicsSystem` 앞의 규칙에서 `if ctx.tick == 1 { .. }` 안에 `init`과 `spawn_tile_map`을 `ctx.frame`으로 부릅니다.
 
 ### 적이 벽을 돌아 쫓아오게 하기
 

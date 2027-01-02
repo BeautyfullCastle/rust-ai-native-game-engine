@@ -169,6 +169,7 @@ mod sleep;
 mod solver;
 mod step;
 mod system;
+mod tile_map;
 mod types;
 
 pub use query::{
@@ -180,6 +181,7 @@ pub use reflection::{register_joints_reflect, register_reflect};
 pub use sleep::{apply_impulse, is_asleep, set_velocity, wake, wake_all};
 pub use step::{step, step_probed, Phase, Scratch, StepStats};
 pub use system::PhysicsSystem;
+pub use tile_map::spawn_tile_map;
 pub use types::{
     Body, Collider, ContactCache, MassData, OverlapPair, PhysicsConfig, PhysicsState, Shape, TriggerEvent, BODY_DYNAMIC,
     BODY_KINEMATIC, BODY_STATIC, COLLIDER_SENSOR, MAX_POLY_VERTS, SHAPE_CAPSULE, SHAPE_CIRCLE, SHAPE_POLYGON, SLEEP_FLAG, TRIGGER_ENTER,
