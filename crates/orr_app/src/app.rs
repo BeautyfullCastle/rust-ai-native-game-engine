@@ -1818,7 +1818,7 @@ impl Display {
         match self {
             Display::D2(d) => {
                 let [width, height] = overlay.screen_size();
-                d.steady = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32), &mut d.delay, &mut d.trails);
+                d.steady = fill_draw_list(&d.view, &d.world, frame, &mut d.items, &mut d.list, (width as u32, height as u32), &mut d.delay, &mut d.trails, overlay.shake());
                 d.camera = shaken(d.steady, overlay.shake());
                 d.images.report_missing(d.list.pictures.iter().map(|p| p.picture.image).chain(overlay.image_names()));
                 overlay.add_to_list(&mut d.list);
