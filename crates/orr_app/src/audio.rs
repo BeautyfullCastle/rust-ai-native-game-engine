@@ -14,6 +14,7 @@ use orr_audio::{Bus, Clip, Listener, OfflineAudio, SoundId};
 use orr_audio::AudioConfig;
 
 use crate::audio_settings::Levels;
+use crate::sound_at::{Ears, SoundAt};
 
 /// The sound of one `play`, to stop it later (see [`Audio::stop`]).
 pub type SoundHandle = SoundId;
@@ -157,6 +158,10 @@ pub struct Audio {
     clips: BTreeMap<String, Clip>,
     /// The listener position that 2D and 3D runs hear placed clips from.
     listener: Listener,
+    /// Where the camera of the last picture hears from.
+    ears: Ears,
+    /// Whether the listener goes with the camera: from the first [`Audio::play_placed`] until [`Audio::set_listener`].
+    follow: Follow,
     /// The master volume (0..=1) and the volume and mute of each bus: applied to an output when it
     /// opens and when they change.
     levels: Levels,
@@ -166,6 +171,15 @@ pub struct Audio {
     named_volume: BTreeMap<String, f32>,
     /// Whether the clock of the game stands still (see [`Audio::game_paused`]).
     game_paused: bool,
+}
+
+/// See `Audio::follow`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Follow {
+    NotYet,
+    Camera,
+    /// A view places the listener itself.
+    Never,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,7 +196,7 @@ impl BusLevel {
 
 impl Default for Audio {
     fn default() -> Self {
-        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), levels: Levels { master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()] }, named_bus: BTreeMap::new(), named_volume: BTreeMap::new(), game_paused: false }
+        Self { port: Port::Silent, clips: BTreeMap::new(), listener: Listener::default(), ears: Ears::default(), follow: Follow::NotYet, levels: Levels { master: 1.0, buses: [BusLevel { volume: 1.0, muted: false }; Bus::ALL.len()] }, named_bus: BTreeMap::new(), named_volume: BTreeMap::new(), game_paused: false }
     }
 }
 
@@ -198,6 +212,7 @@ impl Audio {
     }
 
     pub(crate) fn set_out(&mut self, mut out: Box<dyn SoundOut>) {
+        out.set_listener(self.listener);
         self.apply_levels(out.as_mut());
         self.port = Port::Out(out);
     }
@@ -309,6 +324,30 @@ impl Audio {
         self.play(&clip.clone().at(position, near, far))
     }
 
+    /// Plays a registered sound once from a place in the world (see [`SoundAt`]). From the first call on, the ears
+    /// of the run go with the camera, for [`Audio::play_at`] too, unless a view calls [`Audio::set_listener`].
+    /// `None` when there is no such clip or nothing was played.
+    pub fn play_placed(&mut self, sound: &SoundAt) -> Option<SoundHandle> {
+        if self.follow == Follow::NotYet {
+            self.follow = Follow::Camera;
+            self.place_listener(self.ears.listener);
+        }
+        let [near, far] = sound.reach.unwrap_or_else(|| self.ears.reach());
+        if !sound.at.iter().chain([&near, &far]).all(|v| v.is_finite()) {
+            return None;
+        }
+        let clip = self.named(&sound.name)?.at(sound.at, near, far);
+        self.play(&clip)
+    }
+
+    /// Called with the camera of every picture.
+    pub(crate) fn hear_from(&mut self, ears: Ears) {
+        self.ears = ears;
+        if self.follow == Follow::Camera && self.listener != ears.listener {
+            self.place_listener(ears.listener);
+        }
+    }
+
     /// Plays `clip` again and again until [`Audio::stop`] (music, an engine hum).
     pub fn play_looped(&mut self, clip: &Clip) -> Option<SoundHandle> {
         self.play(&clip.clone().looped())
@@ -417,8 +456,14 @@ impl Audio {
         self.out().is_some_and(|out| out.is_playing(handle))
     }
 
-    /// Moves the ear that placed clips are heard from.
+    /// Moves the ear that placed clips are heard from. From then on it does not go with the camera (see
+    /// [`Audio::play_placed`]): the view moves it.
     pub fn set_listener(&mut self, listener: Listener) {
+        self.follow = Follow::Never;
+        self.place_listener(listener);
+    }
+
+    fn place_listener(&mut self, listener: Listener) {
         self.listener = listener;
         if let Port::Out(out) = &mut self.port {
             out.set_listener(listener);
@@ -485,5 +530,79 @@ mod tests {
         hears(&mixer, 0.6);
         audio.set_bus_paused(Bus::Music, false);
         hears(&mixer, 0.7);
+    }
+
+    /// How loud the left and the right side are at the end of the next 0.1 seconds.
+    fn sides(mixer: &Rc<RefCell<OfflineAudio>>) -> [f32; 2] {
+        let mut samples = vec![0.0; 9600];
+        for block in samples.chunks_mut(256) {
+            mixer.borrow_mut().render(block).unwrap();
+        }
+        [0, 1].map(|side| samples[8600..].iter().skip(side).step_by(2).fold(0.0f32, |peak, v| peak.max(v.abs())))
+    }
+
+    fn audio_with_hum() -> (Audio, Rc<RefCell<OfflineAudio>>) {
+        let mixer = Rc::new(RefCell::new(OfflineAudio::new_offline(Default::default(), 48_000).unwrap()));
+        let mut audio = Audio::default();
+        audio.set_out(Box::new(mixer.clone()));
+        audio.add("hum", Clip::from_stereo(48_000, vec![[0.4; 2]; 48_000 * 5]).unwrap());
+        (audio, mixer)
+    }
+
+    #[test]
+    fn a_placed_sound_is_heard_from_its_side_and_goes_with_the_camera() {
+        let camera = |x: f32| Ears::of_2d(&orr_render::Camera::new([x, 0.0], 5.0));
+        let (mut audio, mixer) = audio_with_hum();
+        audio.hear_from(camera(100.0));
+        audio.play_placed(&SoundAt::flat([105.0, 0.0], "hum")).unwrap();
+        let [left, right] = sides(&mixer);
+        assert!(right > 2.0 * left && left > 0.0, "on the right: {left} {right}");
+        audio.hear_from(camera(110.0));
+        let [left, right] = sides(&mixer);
+        assert!(left > 2.0 * right && right > 0.0, "the camera went past it: {left} {right}");
+        audio.hear_from(camera(150.0));
+        assert_eq!(sides(&mixer), [0.0; 2], "far away");
+
+        assert!(audio.play_placed(&SoundAt::flat([f32::NAN, 0.0], "hum")).is_none());
+        assert!(audio.play_placed(&SoundAt::flat([150.0, 0.0], "hum").reach(f32::NAN, 3.0)).is_none());
+        assert!(audio.play_placed(&SoundAt::flat([150.0, 0.0], "nope")).is_none());
+        // 5 units from the ears in the middle of the picture, where this one is silent.
+        audio.play_placed(&SoundAt::flat([150.0, 0.0], "hum").reach(1.0, 4.0)).unwrap();
+        assert_eq!(sides(&mixer), [0.0; 2]);
+    }
+
+    #[test]
+    fn the_ears_stay_where_a_view_puts_them_and_where_they_were_in_a_game_without_placed_sounds() {
+        let away = Ears::of_2d(&orr_render::Camera::new([500.0, 0.0], 5.0));
+        let hum = |audio: &mut Audio| audio.play_at(&audio.clips["hum"].clone(), [1.0, 0.0, 0.0], 5.0, 50.0).unwrap();
+
+        let (mut audio, mixer) = audio_with_hum();
+        audio.hear_from(away);
+        hum(&mut audio);
+        assert!(sides(&mixer)[1] > 0.1, "`play_at` alone is heard from the origin, as ever");
+        audio.play_placed(&SoundAt::flat([0.0, 0.0], "hum").reach(1.0, 2.0)).unwrap();
+        assert_eq!(sides(&mixer), [0.0; 2], "now the ears are at the camera");
+
+        let (mut audio, mixer) = audio_with_hum();
+        audio.set_listener(Listener::default());
+        audio.hear_from(away);
+        audio.play_placed(&SoundAt::flat([1.0, 0.0], "hum").reach(5.0, 50.0)).unwrap();
+        audio.hear_from(away);
+        assert!(sides(&mixer)[1] > 0.1);
+    }
+
+    #[test]
+    fn a_placed_sound_keeps_the_volume_and_the_bus_of_its_name() {
+        let (mut audio, mixer) = audio_with_hum();
+        audio.play_placed(&SoundAt::flat([0.0, 0.0], "hum")).unwrap();
+        let [full, _] = sides(&mixer);
+        let (mut audio, mixer) = audio_with_hum();
+        audio.set_named_volume("hum", 0.5);
+        audio.set_named_bus("hum", Bus::Speech);
+        audio.play_placed(&SoundAt::flat([0.0, 0.0], "hum")).unwrap();
+        let [half, _] = sides(&mixer);
+        assert!((half - full / 2.0).abs() < 0.01 && full > 0.2, "{half} {full}");
+        audio.set_bus_volume(Bus::Speech, 0.0);
+        assert_eq!(sides(&mixer), [0.0; 2]);
     }
 }

@@ -36,6 +36,7 @@ use crate::clipboard::{self, Clipboard, Edit};
 use crate::effects::{Burst, Popup};
 use crate::flash::Flash;
 use crate::shake::{shaken, shaken3, Shake};
+use crate::sound_at::{Ears, SoundAt};
 use crate::font::{system_font, system_font_candidates, Font, FontHandle};
 use crate::frame_limit::{FrameClock, FrameLimit};
 use crate::overlay::{Overlay, TextPass};
@@ -863,6 +864,16 @@ impl<G: Game> App<G> {
     /// A view then needs no sound code of its own.
     pub fn on_event_sound<S: Into<String>>(mut self, name_of: impl Fn(&G::Event) -> Option<S> + 'static) -> Self {
         self.views.on_event_sound(name_of);
+        self
+    }
+
+    /// Like [`App::on_event_sound`], from the place where the event happened: a sound on the right of the picture comes
+    /// from the right speaker, and one far away is quiet. `sound_of` makes a [`SoundAt`] of an event:
+    /// `|hit| Some(SoundAt::flat([x, y], "hit"))`, or [`SoundAt::new`] in 3D. The ears go with the camera. A sound that
+    /// plays already moves to the other side when the camera turns. A view starts one with
+    /// `ctx.audio().play_placed(..)`.
+    pub fn on_event_sound_at(mut self, sound_of: impl Fn(&G::Event) -> Option<SoundAt> + 'static) -> Self {
+        self.views.on_event_sound_at(sound_of);
         self
     }
 
@@ -1793,6 +1804,14 @@ impl Display {
         }
     }
 
+    /// Where the camera of the last picture hears from. It does not shake with the picture.
+    fn ears(&self) -> Option<Ears> {
+        match self {
+            Display::D2(d) => Some(Ears::of_2d(&d.steady)),
+            Display::D3(d) => d.steady.as_ref().map(Ears::of_3d),
+        }
+    }
+
     /// Builds the draw list of `frame`, adds the world items of the views' `overlay` to it, draws
     /// it and then the overlay text on top. `false` when there is no renderer yet.
     fn draw(&mut self, frame: FrameView<'_>, overlay: &Overlay) -> bool {
@@ -2306,7 +2325,11 @@ impl<G: Game> Runner<G> {
         if let Some(times) = &self.times {
             times.draw(self.views.overlay_over_the_views());
         }
-        if !self.display.draw(snapshot.predicted(), self.views.overlay()) {
+        let drawn = self.display.draw(snapshot.predicted(), self.views.overlay());
+        if let Some(ears) = self.display.ears() {
+            self.views.hear_from(ears);
+        }
+        if !drawn {
             return;
         }
         if let Some(times) = &mut self.times {
@@ -2705,7 +2728,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shake_moves_the_picture_and_not_what_the_mouse_points_at() {
+    fn a_shake_moves_the_picture_and_not_what_the_mouse_points_at_or_the_ears() {
         struct Still;
         impl orr_view::Extractor for Still {
             fn extract(&self, _frame: FrameView<'_>, _out: &mut Vec<orr_view::Extracted>) {}
@@ -2731,13 +2754,16 @@ mod tests {
         let Display::D2(d) = &flat else { unreachable!() };
         assert_eq!(d.camera.center, [2.5, 0.75]);
         assert!(matches!(flat.eye(), Some(Eye::D2(eye)) if eye.center == [2.0, 1.0]));
+        assert_eq!(flat.ears().unwrap().listener.position, [2.0, 1.0, 5.0]);
 
         let mut space = Display::D3(Box::new(Display3::new(Rc::new(Still3), Images::default())));
+        assert!(space.ears().is_none(), "no picture yet");
         space.draw(frame, &overlay);
         let steady = crate::view3d::default_orbit().camera();
         let Display::D3(d) = &space else { unreachable!() };
         assert!(d.camera.is_some_and(|camera| camera.eye == steady.eye && camera.target != steady.target));
         assert!(matches!(space.eye(), Some(Eye::D3(eye)) if eye == steady));
+        assert_eq!(space.ears(), Some(Ears::of_3d(&steady)));
     }
 
     #[test]

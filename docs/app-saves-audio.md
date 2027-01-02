@@ -393,6 +393,8 @@ App::<Burst>::new()
     .on_event_sound(|e: &Flash| Some("flash"))   // 이벤트마다 소리 이름을 돌려준다. None이면 소리 없음
 ```
 
+이벤트가 일어난 자리에서 들리게 하려면 `.on_event_sound_at(|e| Some(SoundAt::flat([x, y], "flash")))`를 씁니다([사용법](getting-started.md#일어난-자리에서-소리-나게-하기)). 켜고 끄는 규칙은 같습니다.
+
 **소리를 켜고 끄는 일을 한 곳이 합니다.** 뷰에 소리 코드가 필요 없습니다. `orr new`로 만든 게임에 이 방법으로 만든 줍는 소리와 소리 설정 화면이 들어 있습니다.
 
 | 이벤트 알림 | 소리 |
