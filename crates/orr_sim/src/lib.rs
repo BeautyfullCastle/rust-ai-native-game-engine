@@ -28,6 +28,7 @@ mod signal;
 mod simulation;
 mod system;
 mod tile_map;
+mod tile_way;
 
 pub use command::{decode_pod, encode_pod, SimCommand};
 pub use context::SimContext;
@@ -44,6 +45,7 @@ pub use signal::{insert_signal, keyed_signals, player_signals, signal_key, SIGNA
 pub use simulation::{build_hash_of, build_registry_with, frame_build_id, Simulation};
 pub use system::{fn_systems, named_system, System};
 pub use tile_map::{Slide, TileMap};
+pub use tile_way::TileWay;
 
 // Re-exported so games don't need a direct `orr_ecs`/`orr_fp` dependency
 // just to write systems.
