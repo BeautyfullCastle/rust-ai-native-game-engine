@@ -8,10 +8,12 @@
 // @param half_size vec3 = 1, 1, 1
 // The size of one image in the world; 0 fits one image to each side.
 // @param tile vec2 = 0, 0
-// The width and height of the image in pixels, and 1 for sharp pixels.
+// The width and height of the whole image in pixels, and 1 for sharp pixels.
 // @param pixels vec2 = 1, 1
 // @param sharp float = 0
 // @param tint vec3 = 1, 1, 1
+// The shown cell of a sheet: its left and top, then its width and height, as parts of the image.
+// @param cell vec4 = 0, 0, 1, 1
 
 const TURN: f32 = 6.2831853;
 
@@ -54,22 +56,43 @@ fn surface(in: SurfaceInput) -> Surface {
         uv = at * count;
     }
     let step = fwidth(uv);
+    let cell = params.cell;
+    // How the place on the sheet changes, before anything below makes it jump.
+    var dx = dpdx(uv) * cell.zw;
+    var dy = dpdy(uv) * cell.zw;
     if (!tiled) {
         // The image repeats: without this its far edge shines through at the edge.
-        let edge = min(0.5 * max(step, 1.0 / params.pixels), vec2<f32>(0.5));
+        let edge = min(0.5 * max(step, 1.0 / (params.pixels * cell.zw)), vec2<f32>(0.5));
         let inside = clamp(uv, edge, 1.0 - edge);
         uv = select(inside, vec2<f32>(uv.x, inside.y), params.shape > 1.5);
+    }
+    let sheet = any(cell.zw < vec2<f32>(1.0));
+    if (sheet) {
+        uv = cell.xy + fract(uv) * cell.zw;
     }
     if (params.sharp > 0.5) {
         // Squares with an edge of one pixel of the screen. Seen from far away the image is filtered.
         let t = uv * params.pixels;
-        let wide = step * params.pixels;
+        let wide = step * cell.zw * params.pixels;
         let border = floor(t + 0.5);
         let square = border + clamp((t - border) / max(wide, vec2<f32>(1e-6)), vec2<f32>(-0.5), vec2<f32>(0.5));
         uv = select(t, square, wide < vec2<f32>(1.0)) / params.pixels;
     }
 
-    let texel = image(uv);
+    var texel = image(uv);
+    if (sheet) {
+        // The neighbors on the sheet must not show. So the smallest level used is the one where the cell is about a pixel,
+        // and the point stays half a pixel of the used level inside the cell.
+        let size = params.pixels * cell.zw;
+        let most = exp2(floor(log2(max(min(size.x, size.y), 1.0))));
+        let texels = max(1.0, max(length(dx * params.pixels), length(dy * params.pixels)));
+        let less = min(1.0, most / texels);
+        dx *= less;
+        dy *= less;
+        let inset = min(vec2<f32>(0.5 * exp2(ceil(log2(texels * less)))) / params.pixels, 0.5 * cell.zw);
+        uv = clamp(uv, cell.xy + inset, cell.xy + cell.zw - inset);
+        texel = textureSampleGrad(surface_texture_0, surface_sampler, uv, dx, dy);
+    }
     var s = default_surface(in);
     s.albedo = texel.rgb * params.tint + in.color * (1.0 - texel.a);
     s.emissive = s.albedo * in.emissive;

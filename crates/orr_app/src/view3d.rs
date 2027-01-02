@@ -360,11 +360,11 @@ fn fill_items(view: &dyn View3D, frame: FrameView<'_>, items: &[RenderItem3], li
             add(list);
             continue;
         };
-        let image = images.for_shape(picture.image);
+        let image = images.for_shape(picture.picture.image);
         let (size, smooth) = image.as_ref().map_or(((1, 1), true), |(_, image)| (image.size(), image.is_smooth()));
         let id = image.map(|(id, _)| id);
         if id.is_none() {
-            images.report_missing([picture.image].into_iter());
+            images.report_missing([picture.picture.image].into_iter());
         }
         match picture.params(&s.shape, size, smooth) {
             Some(params) => list.with_textured_surface(picture3::SURFACE, params, picture3::slots(id), add),

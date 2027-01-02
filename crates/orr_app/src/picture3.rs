@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use orr_render::orr_rhi::Rhi;
 use orr_render::{Renderer3D, SurfaceId, SurfaceShader, MAX_SURFACE_FLOATS, MAX_SURFACE_TEXTURES};
-use orr_view::Shape3;
+use orr_view::{Picture, Shape3};
 
 use crate::images::Images;
 
@@ -20,7 +20,8 @@ static SHADER: LazyLock<SurfaceShader> = LazyLock::new(|| SurfaceShader::compile
 ///
 /// let crate_box = Picture3::new("crate"); // the whole image on each side
 /// let floor = Picture3::new("tiles").tile(2.0); // again and again, each 2 units wide
-/// # let _ = (crate_box, floor);
+/// let grass = Picture3::new("blocks").cell(8, 4, 5); // one drawing of a sheet
+/// # let _ = (crate_box, floor, grass);
 /// ```
 ///
 /// A box shows it on all six sides, and a plane from above. On the sides of a box the image stands upright, and on its top
@@ -30,20 +31,29 @@ static SHADER: LazyLock<SurfaceShader> = LazyLock::new(|| SurfaceShader::compile
 /// Where the image is clear, the color of the shape is seen. Light, shadow, roughness and metal are those of the shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Picture3 {
-    pub(crate) image: &'static str,
-    tile: f32,
+    /// The image, its cell and the width of a tile.
+    pub(crate) picture: Picture,
     tint: [f32; 3],
 }
 
 impl Picture3 {
     pub const fn new(image: &'static str) -> Self {
-        Self { image, tile: 0.0, tint: [1.0; 3] }
+        Self { picture: Picture::new(image), tint: [1.0; 3] }
     }
 
-    /// Repeats the image: one is `width` units of the world wide and keeps its proportions. It begins at the top left
+    /// One cell of a sheet of equal cells, counted from left to right, then from top to bottom. It starts again after the
+    /// last one, so a number that grows with the tick plays the sheet in a loop: `cell(4, 1, frame.tick() / 8)`.
+    /// [`Picture3::tile`] repeats the cell. The neighbors on the sheet do not show; from far away this needs cells whose
+    /// sides are powers of two (16, 32, 64 pixels).
+    pub const fn cell(mut self, columns: u16, rows: u16, index: u64) -> Self {
+        self.picture = self.picture.cell(columns, rows, index);
+        self
+    }
+
+    /// Repeats the image (or its cell): one is `width` units of the world wide and keeps its proportions. It begins at the top left
     /// corner of each side. Around a sphere or a capsule `width` is rounded so that whole images fit.
     pub const fn tile(mut self, width: f32) -> Self {
-        self.tile = width;
+        self.picture = self.picture.tile(width);
         self
     }
 
@@ -64,12 +74,14 @@ impl Picture3 {
         };
         let (width, height) = (width as f32, height as f32);
         // A tile smaller than this is a mistake, and the numbers of the shader must stay finite.
-        let tile = if self.tile.is_finite() && self.tile >= 1e-3 { self.tile.min(1e5) } else { 0.0 };
+        let tile = self.picture.tile;
+        let tile = if tile.is_finite() && tile >= 1e-3 { tile.min(1e5) } else { 0.0 };
+        let [columns, rows] = self.picture.grid.map(f32::from);
+        let [left, top, ..] = self.picture.uv();
         let [red, green, blue] = self.tint.map(|c| if c.is_finite() { c.clamp(0.0, 1e4) } else { 1.0 });
-        let used = [kind, half[0], half[1], half[2], tile, tile * height / width, width, height, f32::from(u8::from(!smooth)), red, green, blue];
-        let mut params = [0.0; MAX_SURFACE_FLOATS];
-        params[..used.len()].copy_from_slice(&used);
-        Some(params)
+        let tile_height = tile * (height / rows) / (width / columns);
+        let sharp = f32::from(u8::from(!smooth));
+        Some([kind, half[0], half[1], half[2], tile, tile_height, width, height, sharp, red, green, blue, left, top, 1.0 / columns, 1.0 / rows])
     }
 }
 
@@ -169,7 +181,7 @@ mod tests {
         fn colors(&mut self, shape: Shape3, picture: Picture3, eye: [f32; 3], points: &[[f32; 2]]) -> Vec<&'static str> {
             let mut list = RenderList3D::new();
             list.lighting = Lighting { intensity: 0.0, sky: [1.0; 3], ground: [1.0; 3], ambient: 0.9, shadows: false, tonemap: false, ..Lighting::default() };
-            let (id, image) = self.images.for_shape(picture.image).unzip();
+            let (id, image) = self.images.for_shape(picture.picture.image).unzip();
             let (size, smooth) = image.map_or(((1, 1), true), |image| (image.size(), image.is_smooth()));
             let params = picture.params(&shape, size, smooth).unwrap();
             let gray = Material::new([0.2; 3]);
@@ -256,6 +268,47 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_of_a_sheet_is_shown_alone_on_every_shape() {
+        // 4 x 4 cells of 16 pixels: red and green over blue and white in cell 6, green in cell 9, the others magenta.
+        let sheet = |x: u32, y: u32| match y / 16 * 4 + x / 16 {
+            6 => [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]][(x % 16 / 8 + y % 16 / 8 * 2) as usize],
+            9 => [0, 255, 0, 255],
+            _ => [255, 0, 255, 255],
+        };
+        let sources = || vec![("sheet".to_string(), ImageSource::Bytes(png(64, sheet)))];
+        let [magenta, cell, green] = [5, 6, 16 + 9].map(|index| Picture3::new("sheet").cell(4, 4, index));
+        for smooth in [true, false] {
+            let Some(mut bench) = Bench::new(smooth) else { return };
+            bench.images = Images::read(sources(), smooth).unwrap();
+            assert_eq!(bench.colors(BOX, magenta, [0.0, 0.0, 7.0], &QUARTERS), ["magenta"; 4]);
+            for eye in [[0.0, 0.0, 7.0], [7.0, 0.0, 0.0], [0.0, 7.0, 0.05]] {
+                assert_eq!(bench.colors(BOX, cell, eye, &QUARTERS), UPRIGHT, "{eye:?}");
+            }
+            assert_eq!(bench.colors(GROUND, cell, [0.0, 7.0, 0.05], &QUARTERS), UPRIGHT);
+            assert_eq!(bench.colors(BALL, cell, [0.0, 0.0, 7.0], &QUARTERS), UPRIGHT);
+            assert_eq!(bench.colors(BALL, cell, [0.0, 0.0, -7.0], &QUARTERS), ["green", "red", "white", "blue"]);
+            // Nothing of the neighbors: at the edges, between tiles, and when a tile is smaller than a pixel.
+            let field = Shape3::Plane { half_x: 40.0, half_z: 40.0 };
+            for (shape, picture, eye, across) in [
+                (BOX, green, [0.0, 0.0, 5.0], 0.91),
+                (BOX, green.tile(0.5), [0.0, 0.0, 5.0], 0.91),
+                (BOX, green.tile(0.04), [0.0, 0.0, 5.0], 0.91),
+                (BOX, green.tile(0.004), [0.0, 0.0, 5.0], 0.91),
+                (BALL, green, [0.0, 0.0, -5.0], 0.6),
+                (BALL, green.tile(0.5), [0.0, 0.0, -5.0], 0.6),
+                (field, green.tile(1.0), [0.0, 2.0, 12.0], 0.4),
+            ] {
+                let line = (-91..=91).map(|i| i as f32 * 0.01).filter(|at| at.abs() <= across);
+                let points: Vec<[f32; 2]> = line.flat_map(|at| [[at, 0.17], [0.13, at]]).collect();
+                let colors = bench.colors(shape, picture, eye, &points);
+                assert!(colors.iter().all(|c| *c == "green"), "{smooth} {shape:?} {picture:?}: {colors:?}");
+            }
+            let tiled = bench.colors(BOX, cell.tile(1.0), [0.0, 0.0, 7.0], &[[-0.45, 0.45], [-0.15, 0.45], [0.15, 0.45], [0.45, 0.45], [-0.45, 0.15]]);
+            assert_eq!(tiled, ["red", "green", "red", "green", "blue"]);
+        }
+    }
+
+    #[test]
     fn pixel_art_has_sharp_squares() {
         let middle: Vec<[f32; 2]> = (-20..=20).map(|x| [x as f32 * 0.01, 0.0]).collect();
         let mixed = |smooth| Some(Bench::new(smooth)?.colors(BOX, Picture3::new("two"), [0.0, 0.0, 7.0], &middle).iter().filter(|c| !["red", "blue"].contains(c)).count());
@@ -270,6 +323,8 @@ mod tests {
         assert!(params.iter().all(|n| n.is_finite()));
         assert_eq!(params[4..6], [0.0, 0.0]);
         assert_eq!(Picture3::new("x").tile(3.0).params(&BALL, (4, 2), true).unwrap()[4..6], [3.0, 1.5], "the proportions stay");
+        let wide = Picture3::new("x").cell(4, 2, 6).tile(3.0).params(&BALL, (8, 8), true).unwrap();
+        assert_eq!((wide[5], &wide[12..]), (6.0, &[0.5, 0.5, 0.25, 0.5][..]), "a cell keeps its own proportions");
         assert!(Picture3::new("x").params(&Shape3::Hull { hull: 0, half: [1.0; 3] }, (1, 1), true).is_none());
     }
 }
