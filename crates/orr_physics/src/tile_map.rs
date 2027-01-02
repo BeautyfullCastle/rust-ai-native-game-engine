@@ -3,7 +3,7 @@
 use crate::{spawn_body, Body, Collider, Shape};
 use orr_ecs::{Entity, Frame};
 use orr_fp::{fp, FPVec2, FP};
-use orr_sim::TileMap;
+use orr_sim::{TileLetters, TileMap};
 
 /// How far the end of a box stays behind a wall that another box makes, so that only one of them touches a body there.
 /// More than `PhysicsConfig::contact_margin` and the depth a resting or pushed body sinks in.
@@ -29,7 +29,9 @@ struct Block {
 /// The tiles become few large boxes, without seams that a body sliding along a floor or a wall would catch on. At some
 /// outer corners of the walls a square of 0.05 (at most a quarter of a tile) is missing.
 ///
-/// The bodies do not follow the map. A game that changes levels despawns the returned entities and calls this again.
+/// The bodies do not follow the map. A game that changes levels, or a tile with [`TileMap::set`], despawns the returned
+/// entities and calls this again, with [`TileMap::now`] for changed tiles. Bodies that sleep on a wall do not notice
+/// that it is gone: call [`wake_all`](crate::wake_all) after that.
 ///
 /// # Panics
 /// When tiles are smaller than 1/8, or the map is wider or higher than 2000.
@@ -55,7 +57,7 @@ struct Block {
 /// let hit = raycast(&mut frame, FPVec2::ZERO, FPVec2::new(FP::ONE, FP::ZERO), fp!(10), QueryFilter::default());
 /// assert_eq!(hit.unwrap().point.x, fp!(1.5));
 /// ```
-pub fn spawn_tile_map(frame: &mut Frame, map: &TileMap, solid: impl Fn(char) -> bool, collider: impl Fn(Shape) -> Collider) -> Vec<Entity> {
+pub fn spawn_tile_map<L: TileLetters>(frame: &mut Frame, map: &TileMap<L>, solid: impl Fn(char) -> bool, collider: impl Fn(Shape) -> Collider) -> Vec<Entity> {
     let size = map.tile_size();
     assert!(size >= FP::ONE / 8, "the tiles of a map with bodies are at least 1/8 wide");
     let longest = map.columns().max(map.rows()) as i32;
@@ -80,7 +82,7 @@ pub fn spawn_tile_map(frame: &mut Frame, map: &TileMap, solid: impl Fn(char) -> 
 /// and then hits the end of the second. So every straight piece of wall has to be the face of a single box. Boxes made
 /// of whole runs of tiles in a row do that for all floors and ceilings. A side wall along several of them gets one more
 /// box, and they end behind it: a whole tile, or [`SETBACK`] where their floor or ceiling reaches the corner.
-fn blocks(map: &TileMap, solid: impl Fn(char) -> bool) -> Vec<Block> {
+fn blocks<L: TileLetters>(map: &TileMap<L>, solid: impl Fn(char) -> bool) -> Vec<Block> {
     let (columns, rows) = (map.columns(), map.rows());
     let mut tiles = Vec::with_capacity((columns * rows) as usize);
     tiles.extend((0..rows).flat_map(|row| (0..columns).map(move |column| (column, row))).map(|(column, row)| map.tile(column, row).is_some_and(&solid)));

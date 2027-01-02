@@ -1,7 +1,7 @@
 //! Draws a [`TileMap`]: only the tiles on the screen, and with one draw call per image.
 
 use orr_render::{Camera, RenderList};
-use orr_sim::TileMap;
+use orr_sim::{TileLetters, TileMap};
 use orr_view::{fp_to_f32, Picture};
 
 /// A tile is drawn larger by this part of its size on every side. Two neighbors compute their common edge each on its
@@ -11,9 +11,10 @@ const OVERLAP: f32 = 1.0 / 4096.0;
 /// One tile that [`crate::View2D::tile`] chooses the look of.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Tile {
-    /// Its letter in the [`TileMap`].
+    /// Its letter in the [`TileMap`], or the one it was changed to with [`TileMap::set`].
     pub letter: char,
     /// From the left, starting at 0. With [`TileMap::tile`] it finds the neighbors, for example to draw grass where no rock lies above.
+    /// In a game that changes tiles, ask [`FrameView::tiles`](crate::FrameView::tiles) for the neighbors. That copies the map.
     pub column: u32,
     /// From the top, starting at 0.
     pub row: u32,
@@ -52,7 +53,7 @@ fn shown(from: f32, to: f32, size: f32, count: u32) -> std::ops::Range<u32> {
 
 /// Adds the tiles that a picture of `screen` pixels shows. Tiles do not overlap, so they are added in the order that draws
 /// fastest: the plain colors, then image after image.
-pub(crate) fn add_tiles(map: &TileMap, camera: Camera, screen: (u32, u32), look: impl Fn(Tile) -> Option<TileLook>, list: &mut RenderList) {
+pub(crate) fn add_tiles<L: TileLetters>(map: &TileMap<L>, camera: Camera, screen: (u32, u32), look: impl Fn(Tile) -> Option<TileLook>, list: &mut RenderList) {
     let size = fp_to_f32(map.tile_size());
     let (left, top) = map.top_left();
     let (left, top) = (fp_to_f32(left), fp_to_f32(top));

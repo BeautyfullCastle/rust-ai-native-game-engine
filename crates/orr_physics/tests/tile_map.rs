@@ -1,7 +1,7 @@
 //! Bodies on the walls of a tile map: nothing leaks, and nothing catches where the boxes of the walls meet.
 use orr_ecs::{ComponentRegistryBuilder, Entity, Frame};
 use orr_fp::{fp, FPVec2, FrameRng, FP};
-use orr_physics::{init, register, spawn_body, spawn_tile_map, step, Body, Collider, PhysicsConfig, Scratch, Shape};
+use orr_physics::{init, is_asleep, register, spawn_body, spawn_tile_map, step, wake_all, Body, Collider, PhysicsConfig, Scratch, Shape};
 use orr_sim::TileMap;
 
 fn solid(tile: char) -> bool {
@@ -248,4 +248,35 @@ fn a_body_that_hits_a_wall_hard_keeps_falling() {
             assert!(body.vel.y < fp!(-9), "{name} from {start} caught at {:?}", body.pos);
         }
     }
+}
+
+#[test]
+fn a_box_that_sleeps_on_a_floor_falls_when_a_tile_breaks() {
+    const PIT: TileMap = TileMap::new(&["#...#", "#####", "#...#", "#####"], FP::ONE);
+    let mut builder = ComponentRegistryBuilder::new();
+    register(&mut builder);
+    orr_sim::register_tile_changes(&mut builder);
+    let mut frame = Frame::new(builder.build());
+    init(&mut frame, PhysicsConfig::default());
+    let mut walls = spawn_tile_map(&mut frame, &PIT, solid, Collider::new);
+    let shape = Shape::box_shape(fp!(0.4), fp!(0.4));
+    let on_floor = spawn_body(&mut frame, Body::new_dynamic(FPVec2::new(FP::ZERO, fp!(1.5)), &shape, FP::ONE), Collider::new(shape));
+    let mut scratch = Scratch::default();
+    for _ in 0..240 {
+        step(&mut frame, &mut scratch, &mut Vec::new());
+    }
+    assert!(is_asleep(&frame, on_floor));
+    assert!((frame.get::<Body>(on_floor).unwrap().pos.y - fp!(1.4)).abs() < fp!(0.05));
+
+    assert_eq!(PIT.set(&mut frame, 2, 1, '.'), Some('#'));
+    for wall in walls.drain(..) {
+        frame.despawn(wall);
+    }
+    let now = PIT.now(&frame);
+    spawn_tile_map(&mut frame, &now, solid, Collider::new);
+    wake_all(&mut frame);
+    for _ in 0..240 {
+        step(&mut frame, &mut scratch, &mut Vec::new());
+    }
+    assert!((frame.get::<Body>(on_floor).unwrap().pos.y - fp!(-0.6)).abs() < fp!(0.05), "on the lower floor: {:?}", frame.get::<Body>(on_floor).unwrap().pos);
 }

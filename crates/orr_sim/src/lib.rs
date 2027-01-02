@@ -27,6 +27,7 @@ mod observer;
 mod signal;
 mod simulation;
 mod system;
+mod tile_change;
 mod tile_map;
 mod tile_way;
 
@@ -44,6 +45,7 @@ pub use input::{
 pub use signal::{insert_signal, keyed_signals, player_signals, signal_key, SIGNAL_SYSTEM_INDEX, PlayerSignal, Players, RawPlayerSignal, SignalKind};
 pub use simulation::{build_hash_of, build_registry_with, frame_build_id, Simulation};
 pub use system::{fn_systems, named_system, System};
+pub use tile_change::{ChangedTiles, DrawnTiles, register_tile_changes, register_tile_changes_reflect, TileChange, TileLetters, TILE_CHANGE_NAME};
 pub use tile_map::{Slide, TileMap};
 pub use tile_way::TileWay;
 
