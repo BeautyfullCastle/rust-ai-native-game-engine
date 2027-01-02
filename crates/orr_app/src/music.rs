@@ -6,8 +6,9 @@ use orr_bridge::FrameView;
 
 use crate::audio::{Audio, SoundHandle};
 
-/// How long a track takes to go over into the next one.
+/// How long a track takes to go over into the next one, unless the game says so.
 const CROSSFADE_SECONDS: f32 = 1.0;
+const LONGEST_CROSSFADE: f32 = 60.0;
 /// The longest step of a fade: a picture that took long must not make the music jump.
 const LONGEST_STEP: f32 = 0.1;
 
@@ -35,7 +36,6 @@ impl Track {
 }
 
 /// See [`crate::Views::music`] and [`crate::App::menu_music`].
-#[derive(Default)]
 pub(crate) struct Music {
     track_of: Option<TrackOf>,
     /// The track of the start menu.
@@ -45,6 +45,14 @@ pub(crate) struct Music {
     leaving: Vec<Track>,
     /// The name without a sound that was told last.
     unknown: Option<String>,
+    /// How long a track takes to go over into the next one; 0 is at once.
+    crossfade: f32,
+}
+
+impl Default for Music {
+    fn default() -> Self {
+        Self { track_of: None, menu: None, playing: None, leaving: Vec::new(), unknown: None, crossfade: CROSSFADE_SECONDS }
+    }
 }
 
 impl Music {
@@ -54,6 +62,10 @@ impl Music {
 
     pub(crate) fn choose_for_menu(&mut self, track: String) {
         self.menu = Some(track);
+    }
+
+    pub(crate) fn fade_for(&mut self, seconds: f32) {
+        self.crossfade = if seconds.is_nan() { 0.0 } else { seconds.clamp(0.0, LONGEST_CROSSFADE) };
     }
 
     pub(crate) fn is_chosen(&self) -> bool {
@@ -77,7 +89,7 @@ impl Music {
     }
 
     fn fade(&mut self, seconds: f32, audio: &mut Audio) {
-        let step = seconds.clamp(0.0, LONGEST_STEP) / CROSSFADE_SECONDS;
+        let step = if self.crossfade > 0.0 { seconds.clamp(0.0, LONGEST_STEP) / self.crossfade } else { 1.0 };
         if let Some(track) = &mut self.playing {
             track.fade(step, audio);
         }

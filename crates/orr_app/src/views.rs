@@ -800,6 +800,11 @@ impl<G: Game> Views<G> {
         self.audio.set_named_bus(name, bus);
     }
 
+    /// Sets the own volume (0..=1) of the clip registered under `name`, now or later (see [`crate::App::sound_volume`]).
+    pub fn sound_volume(&mut self, name: &str, volume: f32) {
+        self.audio.set_named_volume(name, volume);
+    }
+
     /// Sets the volume (0..=1) that `bus` starts with (see [`crate::Audio::set_bus_volume`]).
     pub fn bus_volume(&mut self, bus: Bus, volume: f32) {
         self.audio.set_bus_volume(bus, volume);
@@ -847,6 +852,11 @@ impl<G: Game> Views<G> {
     /// and the change goes on by the time of [`Views::set_frame_seconds`].
     pub fn music<S: Into<String>>(&mut self, track_of: impl Fn(FrameView<'_>) -> Option<S> + 'static) {
         self.music.choose(Box::new(move |frame| track_of(frame).map(Into::into)));
+    }
+
+    /// How long the music takes from one track to the next (see [`crate::App::music_fade`]).
+    pub fn music_fade(&mut self, seconds: f32) {
+        self.music.fade_for(seconds);
     }
 
     /// See [`crate::App::menu_music`].

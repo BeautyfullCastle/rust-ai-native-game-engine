@@ -173,11 +173,13 @@ ctx.audio().set_bus_volume(Bus::Music, 0.4);
 ctx.audio().set_bus_muted(Bus::Music, true);
 ```
 
-실제 음량은 클립 음량(또는 `set_volume`) × 거리 × 버스 × 마스터입니다. 잔향으로 보내는 양도 버스를 따라가서 음소거한 버스는 새 잔향을 남기지 않습니다. 음량 0이나 음소거에서도 반복 소리는 소리 없이 계속 흐르므로 되돌리면 그 지점부터 들립니다. 이름 없이 켜는 클립은 `clip.bus(Bus::Music)`로 정합니다. 불러오기와 리싱크는 버스 음량을 바꾸지 않습니다.
+파일마다 크기가 다르면 `App::sound_volume("theme", 0.6)`으로 이름에 음량(0~1)을 정합니다. 음악, 이벤트 소리, 뷰에서 켜는 소리에 모두 곱해집니다. 켠 뒤에 손잡이로 부르는 `set_volume`은 이 음량까지 대신합니다.
+
+실제 음량은 클립 음량(또는 `play_named_with`의 음량) × 이름의 음량(`sound_volume`) × 거리 × 버스 × 마스터입니다. 잔향으로 보내는 양도 버스를 따라가서 음소거한 버스는 새 잔향을 남기지 않습니다. 음량 0이나 음소거에서도 반복 소리는 소리 없이 계속 흐르므로 되돌리면 그 지점부터 들립니다. 이름 없이 켜는 클립은 `clip.bus(Bus::Music)`로 정합니다. 불러오기와 리싱크는 버스 음량을 바꾸지 않습니다.
 
 ### 배경 음악
 
-`App::music(|frame| Some("theme"))`은 확정된 프레임을 보고 고른 이름의 소리를 반복해 틀고, 이름이 바뀌면 1초에 걸쳐 다음 곡으로 넘어갑니다. 버스를 따로 정하지 않으면 `Bus::Music`이라 `sound_bus`가 필요 없습니다. 시작 메뉴의 곡은 `App::menu_music("title")`로 정합니다. 사용법: [getting-started.md](getting-started.md#레벨마다-다른-음악-틀기).
+`App::music(|frame| Some("theme"))`은 확정된 프레임을 보고 고른 이름의 소리를 반복해 틀고, 이름이 바뀌면 1초(`App::music_fade(초)`로 바꿈)에 걸쳐 다음 곡으로 넘어갑니다. 곡의 크기는 `App::sound_volume`으로 맞춥니다. 버스를 따로 정하지 않으면 `Bus::Music`이라 `sound_bus`가 필요 없습니다. 시작 메뉴의 곡은 `App::menu_music("title")`로 정합니다. 사용법: [getting-started.md](getting-started.md#레벨마다-다른-음악-틀기).
 
 ### 고른 음량 기억하기
 
