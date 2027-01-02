@@ -64,6 +64,7 @@ mod shot;
 mod sound_at;
 mod sound_menu;
 mod start_menu;
+mod tiles;
 mod times;
 mod trail;
 mod typeset;
@@ -107,6 +108,7 @@ pub use orr_bridge::{FrameView, Lifecycle, PlayerSignal, PlayerSlot, Players, Ra
 pub use orr_render::{Camera, Camera3D, Lighting, OrbitCamera};
 pub use orr_ecs::Entity;
 pub use orr_view::{fp_to_f32, fp_to_transform3, fp_to_vec2, Extracted, Extracted3, Extractor, Extractor3, InterpMode, Picture, RenderItem, RenderItem3, Shape, Shape3, Style, Style3, Transform2, Transform3, Vec2};
+pub use tiles::{Tile, TileLook};
 pub use view2d::{picture_quad, solid_quad, View2D};
 pub use orr_gfx_view::{ViewAsset, ViewAssetError, ViewAssets};
 pub use view3d::{default_lighting, default_orbit, extract_default, scene_camera, Look3D, ModelDraw, View3D};

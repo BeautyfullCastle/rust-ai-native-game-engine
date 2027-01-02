@@ -303,6 +303,49 @@ style: Style { shape: Shape::Picture(Picture::new("player")), size: 0.4, half_y:
 - 파일 없이 실행 파일에 넣으려면 `.image_bytes("player", include_bytes!("player.png"))`를 씁니다.
 - 화면에 붙는 하트나 아이콘은 아래의 `picture`로 그립니다. 3D 게임의 상자와 바닥에는 [아래](#3d-물체에-그림-입히기)의 `View3D::picture`로 입힙니다. 전에 만든 프로젝트에서도 위 줄을 더하면 됩니다.
 
+### 글자로 그린 타일 레벨과 벽
+
+벽과 바닥을 칸으로 나눈 2D 레벨은 `TileMap`에 글자로 그립니다. 규칙은 여기에 벽이 있는지 묻고 뷰는 이것을 그리므로, 보이는 벽과 막는 벽이 늘 같습니다. 아래는 `orr new` 2D 게임에 미로를 넣는 예입니다. `TileMap`은 `orr_sim`에서, `Tile`과 `TileLook`은 `orr_app`에서 가져옵니다.
+
+```rust
+const MAP: TileMap = TileMap::new(&[
+    "##########",
+    "#...#....#",
+    "#.#...##.#",
+    "#........#",
+    "##########",
+], FP::ONE); // 한 칸의 크기. 지도의 한가운데가 (0, 0)입니다
+
+fn solid(tile: char) -> bool {
+    tile == '#'
+}
+
+// 규칙 `move_player`에서: 벽에 닿으면 멈추고, 벽을 따라 미끄러집니다. 둘째 값은 캐릭터 크기의 절반입니다
+let step = MAP.slide((pos.x, pos.y), (fp!(0.4), fp!(0.4)), (STEP.mul_int(dx), STEP.mul_int(dy)), solid);
+(pos.x, pos.y) = (step.x, step.y);
+
+// impl View2D for Look 안에서
+fn tile_map(&self, _frame: FrameView<'_>) -> Option<TileMap> {
+    Some(MAP)
+}
+
+fn tile(&self, _frame: FrameView<'_>, tile: Tile) -> Option<TileLook> {
+    match tile.letter {
+        '#' => Some(TileLook::picture(Picture::new("tileset").cell(8, 4, 5))), // 시트의 여섯째 칸
+        '.' => Some(TileLook::color([0.2, 0.2, 0.25, 1.0])), // 그림이 없으면 색만
+        _ => None, // `backdrop`이 보입니다
+    }
+}
+```
+
+- 글자의 뜻은 게임이 정합니다. 한 칸이 ASCII 글자 하나이고 모든 줄의 길이가 같아야 합니다. `const`로 쓰면 틀린 지도는 빌드할 때 오류가 납니다. 한 변은 1024칸까지입니다.
+- `slide`는 아무리 빨리 움직여도 벽을 건너뛰지 않습니다. 돌려준 값의 `hit_x`, `hit_y`는 벽에 막혔는지를 알려 줍니다. 점프하는 게임은 아래로 움직였을 때의 `hit_y`가 땅에 선 것입니다. 지도 밖은 막혀 있지 않으므로 가장자리를 벽으로 두릅니다.
+- `MAP.overlaps(자리, 반크기, solid)`는 벽과 겹치는지 묻습니다. 동전을 아무 데나 놓을 때 벽 속인지 확인하는 데 씁니다. `MAP.tile_at(x, y)`는 그 자리의 글자를 주고(가시, 물), `MAP.find('o')`는 그 글자가 있는 칸들의 가운데를 줍니다. `Game::setup`에서 동전을 놓을 때 씁니다. 씬 파일로 시작하는 게임은 `setup`을 부르지 않으므로 개체를 씬 파일에 둡니다.
+- 이웃 칸을 보고 그림을 고를 수 있습니다. 위 칸이 비었을 때만 잔디를 그리려면 `tile.row.checked_sub(1).and_then(|row| MAP.tile(tile.column, row))`을 봅니다. 움직이는 물은 `cell`의 번호에 `frame.tick() / 8`을 씁니다.
+- 타일은 `backdrop`보다 앞에, 모든 엔티티보다 뒤에 그립니다. 화면에 보이는 칸만 그리므로 지도가 커도 느려지지 않습니다.
+- 레벨이 여러 개면 지도를 배열에 두고 규칙과 뷰에서 레벨 번호로 고릅니다.
+- 지도는 게임 상태가 아니라 프로그램에 들어 있어서 하는 동안 바뀌지 않습니다. 열리는 문이나 부서지는 벽은 엔티티로 만듭니다. 네트워크 게임은 모든 창이 같은 빌드여야 합니다. `orr_physics`의 물체는 이 벽을 모릅니다.
+
 ### 3D 물체에 그림 입히기
 
 3D 게임은 상자, 바닥, 구, 캡슐에 PNG 그림을 입힙니다. `App`에 `.image_file("crate", data_file("assets/crate.png"))`처럼 등록하고, 뷰의 `picture`에서 엔티티마다 그림을 고릅니다. 아래는 `orr new --template 3d` 게임의 `Look`에 넣는 예입니다. `Picture3`는 `orr_app`에서 가져옵니다.
